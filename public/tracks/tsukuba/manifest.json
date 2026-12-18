@@ -93,8 +93,8 @@
     },
     "scene": {
       "path": "scene.bin",
-      "bytes": 8727760,
-      "sha256": "93972d3e032e6dd14271355cfa8d37a6e8114c0140b59824cf0f8c52068e6365"
+      "bytes": 8809240,
+      "sha256": "8843e0c9608d97a5539e7024c6ddfecc4ad0b6674cdc3d572377965302d28840"
     }
   }
 }

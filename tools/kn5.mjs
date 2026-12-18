@@ -85,9 +85,11 @@ export function readKn5(data, visitMesh, {details = false} = {}) {
         }
         const material = materials[uint()]
         if (!material || indices.length % 3) throw new Error(`Некорректная сетка ${name}`)
+        const lodIn = skinned ? undefined : data.readFloatLE(offset + 4)
+        const lodOut = skinned ? undefined : data.readFloatLE(offset + 8)
         offset += skinned ? 12 : 28
         const renderable = skinned || data.readUInt8(offset++) !== 0
-        const mesh = {name, active, visible, renderable, vertices, u, indices, material}
+        const mesh = {name, active, visible, renderable, lodIn, lodOut, vertices, u, indices, material}
         if (details) Object.assign(mesh, {parents, enabled, skinned, transform, normals, tangents, uv})
         visitMesh(mesh)
     }

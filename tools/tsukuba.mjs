@@ -62,22 +62,31 @@ const colors = { ROAD: 0x62656a, GRASS: 0x81954d, GRAVEL: 0xb8a381, PITS: 0x797a
 const scenery = new Map(Object.entries({
     0xf6f2dc: ['sm_4099', 'sm_3900'],
     0xd1d5d4: ['sm_1197', 'sm_1286', 'sm_109', 'sm_1379', 'sm_1225', 'sm_1301', 'sm_3769'],
-    0xa1afb3: ['sm_831', 'sm_140', 'sm_855', 'sm_851', 'sm_551', 'sm_2284', 'sm_2275', 'sm_3776', 'sm_3777'],
-    0x38434c: ['sm_1911', 'sm_1910', 'sm_165', 'sm_1914', 'sm_7', 'sm_490'],
+    0xa1afb3: ['sm_6', 'sm_140', 'sm_551', 'sm_831', 'sm_851', 'sm_855', 'sm_1894', 'sm_2275', 'sm_2284', 'sm_3776',
+        'sm_3777'],
+    0x38434c: ['sm_1911', 'sm_1910', 'sm_165', 'sm_1914', 'sm_490'],
     0xaeb6ba: ['sm_1900', 'sm_1912', 'sm_74', 'sm_1913', 'sm_1895', 'sm_1892'],
-    0x456c82: ['sm_2431', 'sm_2429', 'sm_2427', 'sm_2432', 'sm_2433'],
+    0x456c82: ['sm_2431', 'sm_2429', 'sm_2427', 'sm_2432'],
     0xe17a40: ['sm_4553', 'sm_2305', 'sm_2300', 'sm_2304', 'sm_2303', 'sm_2307', 'sm_2286', 'sm_1603'],
-    0x496679: ['sm_33', 'sm_102', 'sm_100', 'sm_86', 'sm_87', 'sm_1953', 'sm_1946', 'sm_1868', 'sm_1867'],
-    0xbbc5c6: ['sm_32', 'sm_38', 'sm_103', 'sm_5796', 'sm_1997', 'sm_1869', 'sm_170', 'sm_1951', 'sm_1947', 'sm_1940', 'sm_1943'],
-    0xe6e5d8: ['sm_26', 'sm_63', 'sm_68', 'sm_70', 'sm_78', 'sm_128', 'sm_134', 'sm_159', 'sm_1781', 'sm_1864', 'sm_2047', 'Object003_SUB1'],
-    0x35506b: ['sm_60', 'sm_65', 'sm_69', 'sm_93', 'sm_94', 'sm_127', 'sm_138', 'sm_168', 'sm_172', 'sm_1758', 'sm_2049', 'Object003_SUB2', 'Object004'],
-    0xd14f38: ['sm_148', 'sm_1756', 'sm_1753', 'sm_1654', 'sm_1818', 'sm_1670', 'sm_1695', 'sm_1668'],
-    0x59616b: ['sm_126', 'sm_149', 'sm_1880', 'sm_1970', 'sm_1632', 'sm_2281', 'sm_2424', 'sm_2423', 'sm_2449', 'sm_2451', 'sm_2467', 'sm_1580', 'sm_1587'],
-    0xd7c8aa: ['sm_44', 'sm_123', 'sm_135', 'sm_2398', 'sm_2403', 'sm_2414', 'sm_2416', 'sm_2421', 'sm_2457', 'sm_2464', 'sm_2469', 'sm_2480', 'sm_2493']
+    0x496679: ['sm_100', 'sm_86', 'sm_87', 'sm_1953', 'sm_1946', 'sm_1868', 'sm_1867'],
+    0xbbc5c6: ['sm_32', 'sm_33', 'sm_102', 'sm_5796', 'sm_1997', 'sm_1869', 'sm_170', 'sm_1951', 'sm_1947', 'sm_1940', 'sm_1943'],
+    0xe6e5d8: ['sm_26', 'sm_54', 'sm_55', 'sm_63', 'sm_68', 'sm_70', 'sm_78', 'sm_128', 'sm_134', 'sm_141',
+        'sm_235', 'sm_1584', 'sm_1748', 'sm_1770', 'sm_1774', 'sm_1794', 'sm_1821', 'sm_1828', 'sm_2047', 'sm_2395',
+        'sm_2399', 'sm_2410', 'sm_2411', 'sm_2419', 'sm_5799_w', 'Object003_SUB1'],
+    0x35506b: ['sm_0', 'sm_2', 'sm_60', 'sm_64', 'sm_65', 'sm_69', 'sm_93', 'sm_94', 'sm_105', 'sm_106', 'sm_117',
+        'sm_118', 'sm_127', 'sm_168', 'sm_172', 'sm_1758', 'sm_1767', 'sm_1787', 'sm_1801', 'sm_1819', 'sm_1831',
+        'sm_1847', 'sm_1854', 'sm_2049', 'sm_2400', 'sm_2408', 'sm_2417', 'sm_5695', 'Object003_SUB2', 'Object004'],
+    0xd14f38: ['sm_148', 'sm_1654', 'sm_1668', 'sm_1670', 'sm_1695', 'sm_1753', 'sm_1756', 'sm_1785', 'sm_1800',
+        'sm_1803', 'sm_1818', 'sm_1866', 'sm_1995', 'sm_2418'],
+    0x59616b: ['sm_53', 'sm_62', 'sm_67', 'sm_126', 'sm_149', 'sm_1355', 'sm_1580', 'sm_1632', 'sm_1752', 'sm_1814',
+        'sm_1820', 'sm_1870', 'sm_1880', 'sm_1905', 'sm_1970', 'sm_2281', 'sm_2415', 'sm_2423', 'sm_2424',
+        'sm_2430', 'sm_2448', 'sm_2449', 'sm_2451', 'sm_2452', 'sm_2454', 'sm_2455', 'sm_2458', 'sm_2459',
+        'sm_2460', 'sm_2467'],
+    0xd7c8aa: ['sm_44', 'sm_123', 'sm_2398', 'sm_2414', 'sm_2457', 'sm_2464', 'sm_2480', 'sm_2493']
 }).flatMap(([color, names]) => names.map(name => [name, Number(color)])))
 
 function collectMesh(mesh, materials, output) {
-    const {name, vertices, indices, active, visible, renderable, u} = mesh
+    const {name, vertices, indices, active, visible, renderable, lodIn, lodOut, u} = mesh
     const bounds = new Box3().setFromArray(vertices)
     const key = name.match(/^\d+([A-Z]+)/)?.[1]
     const index = materials.findIndex(m => m.key === key)
@@ -86,7 +95,8 @@ function collectMesh(mesh, materials, output) {
         throw new Error('Неизвестная поверхность ' + name)
     }
 
-    const color = name === '1ROAD_green' ? 0x458e71 : colors[key] ?? scenery.get(name)
+    const decor = lodIn === 0 ? scenery.get(name) : undefined
+    const color = name === '1ROAD_green' ? 0x458e71 : colors[key] ?? decor
     const draw = visible && renderable && (color !== undefined || key === 'KERB')
     if (active && (key || draw)) {
         for (let i = 0; i < indices.length; i += 3) {
@@ -104,7 +114,7 @@ function collectMesh(mesh, materials, output) {
             output.scene.push(...xyz, key === 'KERB' ? (stripe % 2 ? 0xcb3737 : 0xfff8eb) : color)
         }
     }
-    return {name, active, visible, renderable, material: mesh.material.name, key, triangles: indices.length / 3, bounds}
+    return {name, active, visible, renderable, lodIn, lodOut, material: mesh.material.name, key, triangles: indices.length / 3, bounds}
 }
 
 function groupTrees(cells, vertices) {

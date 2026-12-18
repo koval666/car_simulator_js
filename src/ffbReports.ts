@@ -1,3 +1,5 @@
+import { assertVirtualMagnitude, VirtualWheel, virtualEffectDurationMs } from './virtualWheel'
+
 type Report = {
     kind: 'Feature' | 'Output'
     id: number
@@ -5,10 +7,22 @@ type Report = {
 }
 
 const blockCount = 40
-const constantForce = 1
-const start = 1
-const stop = 3
-const durationMs = 20
+export const virtualEncoding = Object.freeze({
+    hardwareVerified: false,
+    constantForce: 1,
+    start: 1,
+    stop: 3,
+    allocated: 1,
+    full: 2,
+    durationMs: virtualEffectDurationMs,
+    loops: 1,
+    gain: 255,
+    triggerPlaceholder: 1,
+    triggerSimulated: false,
+    axisXBit: 1,
+})
+
+const { constantForce, start, stop, allocated, full, durationMs } = virtualEncoding
 
 function feature(id: 5 | 6, ...fields: number[]): Report {
     const data = new Uint8Array(4)
@@ -28,8 +42,8 @@ function allocatedBlock(reply: Report) {
     }
 
     const [block, status] = reply.data
-    if (status === 2) throw new Error('Нет свободного блока эффекта')
-    if (status !== 1 || block < 1 || block > blockCount) throw new Error('Блок эффекта не выделен')
+    if (status === full) throw new Error('Нет свободного блока эффекта')
+    if (status !== allocated || block < 1 || block > blockCount) throw new Error('Блок эффекта не выделен')
     return block
 }
 
@@ -37,14 +51,14 @@ function definition(block: number) {
     const report = output(1, block)
     report.data[1] = constantForce
     new DataView(report.data.buffer).setUint16(2, durationMs, true)
-    report.data[8] = 255
-    report.data[9] = 1
-    report.data[10] = 1
+    report.data[8] = virtualEncoding.gain
+    report.data[9] = virtualEncoding.triggerPlaceholder
+    report.data[10] = virtualEncoding.axisXBit
     return report
 }
 
 function magnitude(block: number, value: number) {
-    if (!Number.isInteger(value) || Math.abs(value) > 10000) throw new RangeError('Команда за пределами HID')
+    assertVirtualMagnitude(value)
 
     const report = output(5, block)
     new DataView(report.data.buffer).setInt16(1, value, true)
@@ -54,7 +68,7 @@ function magnitude(block: number, value: number) {
 function operation(block: number, action: typeof start | typeof stop) {
     const report = output(10, block)
     report.data[1] = action
-    report.data[2] = action === start ? 1 : 0
+    report.data[2] = action === start ? virtualEncoding.loops : 0
     return report
 }
 
@@ -62,38 +76,62 @@ const blocks = new Map<number, MemoryEffect>()
 
 function blockLoad() {
     for (let id = 1; id <= blockCount; id++) {
-        if (!blocks.has(id)) return feature(6, id, 1)
+        if (!blocks.has(id)) return feature(6, id, allocated)
     }
-    return feature(6, 0, 2)
+    return feature(6, 0, full)
 }
 
 export class MemoryEffect {
     private readonly block: number
-    private readonly reports: Report[] = []
+    private readonly wheel = new VirtualWheel()
+    private readonly setup: Report[]
+    private readonly operations: (Report & { atMs: number })[] = []
 
     constructor() {
         const create = feature(5, constantForce)
         const reply = blockLoad()
         this.block = allocatedBlock(reply)
+        this.setup = [create, reply, definition(this.block)]
         blocks.set(this.block, this)
-        this.reports.push(create, reply, definition(this.block))
     }
 
-    async play(value: number) {
+    private requireBlock() {
         if (blocks.get(this.block) !== this) throw new Error('Эффект освобождён')
-        const command = magnitude(this.block, value)
-        this.reports.splice(3, 2, command, operation(this.block, start))
-        await new Promise<void>(resolve => setTimeout(resolve, 0))
+    }
+
+    private record(atMs: number, report: Report) {
+        this.operations.push({ ...report, atMs })
+        if (this.operations.length > 1000) this.operations.shift()
+    }
+
+    async setMagnitude(atMs: number, value: number) {
+        this.requireBlock()
+        const report = magnitude(this.block, value)
+        this.wheel.setMagnitude(atMs, value)
+        this.record(atMs, report)
+    }
+
+    async start(atMs: number) {
+        this.requireBlock()
+        this.wheel.start(atMs)
+        this.record(atMs, operation(this.block, start))
     }
 
     release() {
         if (blocks.get(this.block) !== this) return
 
-        this.reports.push(operation(this.block, stop), output(11, this.block))
+        const now = performance.now()
+        this.wheel.stop(now)
+        this.record(now, operation(this.block, stop))
+        this.record(now, output(11, this.block))
         blocks.delete(this.block)
     }
 
+    state(atMs: number) {
+        return this.wheel.snapshot(atMs)
+    }
+
     snapshot() {
-        return this.reports.map(({ kind, id, data }) => ({ kind, id, data: Array.from(data) }))
+        return [...this.setup, ...this.operations].map(report => ({ ...report, data: Array.from(report.data) }))
     }
 }

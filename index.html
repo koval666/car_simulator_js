@@ -45,6 +45,7 @@
             </div>
         </section>
         <aside>
+            <button id="open-ffb-lab">Виртуальная база FFB</button>
             <div class="heading">
                 <small>ПОДВЕСКА</small>
                 <span>Крен <span id="roll">—</span></span>
@@ -220,6 +221,29 @@
                 <button value="apply" id="apply-setup">Применить и начать заново</button>
             </div>
         </form>
+    </dialog>
+    <dialog id="ffb-lab">
+        <form method="dialog" class="heading"><small>FFB · ВИРТУАЛЬНАЯ БАЗА</small><button>Закрыть</button></form>
+        <select id="ffb-case"></select>
+        <p id="ffb-assumptions"></p>
+        <div class="ffb-plot">
+            <div class="ffb-key"><span>Задано</span><span>Выход модели</span><span>Условные единицы</span></div>
+            <svg viewBox="0 0 616 158">
+                <g id="ffb-grid"></g>
+                <path id="ffb-output" />
+                <path id="ffb-demand" />
+                <line id="ffb-cursor" y1="8" y2="131" />
+            </svg>
+        </div>
+        <div id="ffb-events"></div>
+        <div id="ffb-reading"></div>
+        <p id="ffb-result"></p>
+        <details>
+            <summary>Время событий и ограничения проверки</summary>
+            <div id="ffb-times"></div>
+            <p>Поведение прошивки задано для сценария. Время снятия момента на валу и соответствие Н·м неизвестны. Вывод на руль заблокирован.</p>
+        </details>
+        <div class="ffb-footer"><span>Без подключения к рулю</span><button id="ffb-save">Все сценарии · JSON</button></div>
     </dialog>
     <dialog id="calibration">
         <div class="heading"><small>РУЛЬ И ПЕДАЛИ · FFB ОТКЛЮЧЁН</small><button id="close-wheel">Закрыть</button></div>

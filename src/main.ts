@@ -5,6 +5,7 @@ import { startLane } from './lanes'
 import { createGarage } from './garage'
 import { defaultSetup } from './setup'
 import { createTorqueMonitor } from './torqueMonitor'
+import { setupFfbLab } from './ffbLab'
 import { createWheelInput } from './wheelInput'
 import { setupHidPanel } from './hidPanel'
 import { Quaternion, Vector3 } from 'three'
@@ -96,6 +97,7 @@ function ffbRestriction() {
 }
 
 const torque = createTorqueMonitor(ffbRestriction)
+const ffbLab = setupFfbLab()
 element('audio').addEventListener('click', () => torque.stop('Настройки звука'))
 document.querySelector('aside')!.append(torque.panel)
 const wheel = createWheelInput()
@@ -398,7 +400,8 @@ function restart(roll = 0, lift = 0) {
     }
     sound.reset()
     clock.reset()
-    torque.reset()
+    torque.reset(!run ? 'Свободный заезд' : run instanceof Recording ? 'Повтор'
+        : run instanceof Trial ? run.title : 'name' in run ? String(run.name) : 'Манёвр')
     snapshots.reset(capture())
     stand.resetCamera(car.center)
     if (!replay) recording = new Recording(roll, lift, setup, trackStart)
@@ -440,6 +443,14 @@ runs.onchange = () => {
 }
 
 let resumeOnClose = false
+element('open-ffb-lab').onclick = () => {
+    resumeOnClose = !clock.paused
+    pause()
+    ffbLab.open()
+}
+ffbLab.dialog.onclose = () => {
+    if (resumeOnClose) resume()
+}
 element('test-lanes').onclick = () => {
     resumeOnClose = !clock.paused
     pause()
@@ -499,7 +510,7 @@ modelLoading.fallback.onclick = () => {
 }
 
 window.addEventListener('keydown', event => {
-    if (startScreen.open || replayError.open || tilt.opened) return
+    if (startScreen.open || replayError.open || tilt.opened || ffbLab.dialog.open) return
     if (mixer.dialog.open || dialog.open || trials.dialog.open || garage.dialog.open || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
     const code = event.code
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()

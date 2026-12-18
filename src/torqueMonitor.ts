@@ -1,7 +1,9 @@
 import { FfbSimulation, simulationLimits } from './ffbSimulation'
-import { stepsPerSecond } from './clock'
+import { TorqueAnalysis } from './torqueAnalysis'
 import type { Dynamics } from './dynamics'
 import { steeringTorque } from './steeringTorque'
+
+declare const __GAME_VERSION__: string
 
 function slider(name: string, max: number, initial: number) {
     const row = document.createElement('label')
@@ -17,8 +19,45 @@ function slider(name: string, max: number, initial: number) {
     return { row, caption, input }
 }
 
+function formatReport(source: string, summary: ReturnType<TorqueAnalysis['summary']>) {
+    const { raw, preview, skippedSteps, clippedPercent, slewLimitedPercent, longestOppositeMs } = summary.comparison
+    const seconds = (step: number | null) => step === null ? '—' : (step / summary.stepsPerSecond).toFixed(3)
+    const nm = (value: number | null) => value?.toFixed(3) ?? '—'
+    const row = (title: string, a: string | number, b: string | number) =>
+        title.padEnd(10) + String(a).padStart(9) + String(b).padStart(10)
+    const lines = [source + ' · ' + summary.steps + ' шагов']
+    if (summary.invalidSteps) lines.push('Пропуски · ' + summary.invalidSteps)
+    if (skippedSteps) {
+        lines.push('Пик за заезд ' + nm(summary.raw.peakNm) + ' Н·м',
+            'на ' + seconds(summary.raw.peakStep) + ' с',
+            'Пересчёт с нуля после ' + seconds(skippedSteps) + ' с')
+    }
+
+    lines.push(
+        row('Н·м','Расчёт','Просмотр'),
+        row('Пик',nm(raw.peakNm),nm(preview.peakNm)),
+        row('Время, с',seconds(raw.peakStep),seconds(preview.peakStep)),
+        row('Макс. |Δ|',nm(raw.maxJumpNm),nm(preview.maxJumpNm)),
+        row('Время, с',seconds(raw.jumpStep),seconds(preview.jumpStep)),
+        row('Смен знака',raw.signChanges,preview.signChanges),
+        'Порог знака ±' + summary.signThresholdNm + ' Н·м',
+    )
+    if (clippedPercent !== null && slewLimitedPercent !== null) {
+        lines.push(
+            'Разный знак подряд до ' + longestOppositeMs.toFixed(1) + ' мс',
+            'Ограничение предпросмотра',
+            'по модулю ' + clippedPercent.toFixed(1) + '% шагов',
+            'по скорости ' + slewLimitedPercent.toFixed(1) + '% шагов',
+        )
+    }
+    lines.push('Без измерений на валу.')
+    return lines.join('\n')
+}
+
 export function createTorqueMonitor(restriction: () => string | undefined) {
-    const simulation = new FfbSimulation(restriction)
+    let simulation = new FfbSimulation(restriction)
+    const analysis = new TorqueAnalysis()
+    let source = 'Свободный заезд'
     const panel = document.createElement('div')
     const label = document.createElement('div')
     const calculated = document.createElement('span')
@@ -47,23 +86,28 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
     download.onclick = downloadLog
     action.onclick = () => {
         if (simulation.state === 'Включено' || simulation.state === 'Проверка') stop('Остановлено вручную')
-        else if (simulation.state === 'Готово') simulation.start()
-        else void simulation.prepare()
+        else if (simulation.state === 'Готово') {
+            if (simulation.tryStart()) {
+                limited.fill(NaN)
+                sent.fill(NaN)
+            }
+        } else void simulation.prepare()
     }
     controls.append(action,download)
     const status = document.createElement('div')
     status.style.marginBlock = '8px'
-    panel.append(label,chart,smoothing.row,peakLimit.row,rates,status,controls)
+    const details = document.createElement('details')
+    const heading = document.createElement('summary')
+    heading.style.cssText = 'cursor:pointer;color:#65f1fa;padding:6px 0'
+    const report = document.createElement('div')
+    report.style.cssText = 'margin-bottom:10px;white-space:pre-wrap'
+    details.append(heading,report)
+    panel.append(label,chart,smoothing.row,peakLimit.row,details,rates,status,controls)
 
-    const raw = new Float64Array(stepsPerSecond * 3)
-    const preview = new Float64Array(raw.length)
+    const { raw, preview } = analysis
     const limited = new Float64Array(raw.length).fill(NaN)
     const sent = new Float64Array(raw.length).fill(NaN)
     const times = new Float64Array(raw.length)
-    let count = 0
-    let cursor = 0
-    let filtered = 0
-    let delta = Infinity
     let limit = Infinity
     let start = 0
     let steps = 0
@@ -72,26 +116,14 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
     let pollingHz = 0
     let lastDraw = -Infinity
 
-    function filter(value: number) {
-        const target = Math.max(-limit, Math.min(limit,value))
-        if (delta === Infinity) return target
-        return filtered + Math.max(-delta,Math.min(delta,target-filtered))
-    }
-
     function configure() {
         const amount = smoothing.input.valueAsNumber
         const rate = amount ? 30 * (110-amount) / (1.2*amount) : Infinity
-        delta = rate / stepsPerSecond
         limit = peakLimit.input.valueAsNumber || Infinity
         smoothing.caption.textContent = 'Предпросмотр · сглаживание ' + amount + '%' +
             (amount ? ' · ' + rate.toFixed(1) + ' Н·м/с' : ' · выкл.')
         peakLimit.caption.textContent = 'Предел предпросмотра · ' + (limit === Infinity ? 'выкл.' : limit + ' Н·м')
-        filtered = 0
-        for (let i = 0; i < raw.length; i++) {
-            const index = (cursor+i)%raw.length
-            filtered = filter(raw[index])
-            preview[index] = filtered
-        }
+        analysis.configure(limit,rate)
         lastDraw = -Infinity
     }
     smoothing.input.oninput = peakLimit.input.oninput = configure
@@ -102,42 +134,45 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
         lastDraw = -Infinity
     }
 
-    function reset() {
+    function reset(name = 'Свободный заезд') {
         stop('Сброс')
-        raw.fill(0)
-        preview.fill(0)
+        simulation = new FfbSimulation(restriction)
+        source = name
+        analysis.reset()
         limited.fill(NaN)
         sent.fill(NaN)
-        start = steps = polls = filtered = cursor = count = physicsHz = pollingHz = 0
+        start = steps = polls = physicsHz = pollingHz = 0
     }
 
     function sample(car: Dynamics) {
         const torque = steeringTorque(car)
         const now = performance.now()
         simulation.sample(torque, now)
+        const { cursor } = analysis
         times[cursor] = now
-        raw[cursor] = Number.isFinite(torque) ? torque : 0
-        filtered = filter(raw[cursor])
-        preview[cursor] = filtered
+        analysis.sample(torque)
         const command = simulation.command
         limited[cursor] = simulation.limitedNm ?? NaN
         sent[cursor] = command ? command.logical / simulationLimits.unitsPerNm : NaN
-        cursor = (cursor+1) % raw.length
-        count = Math.min(count+1,raw.length)
         steps++
     }
 
     function downloadLog() {
+        const { cursor, count } = analysis
+        const summary = analysis.summary()
         const samples = Array.from({ length: count }, (_, i) => {
             const index = (cursor+raw.length-count+i) % raw.length
             return {
+                step: summary.steps - count + i + 1,
                 atMs: times[index], rawNm: raw[index], previewNm: preview[index],
                 limitedNm: limited[index], sentNm: sent[index],
             }
         })
         const log = {
+            gameVersion: typeof __GAME_VERSION__ === 'string' ? __GAME_VERSION__ : 'неизвестна',
             physicsHz, pollingHz, smoothingPercent: smoothing.input.valueAsNumber,
-            previewLimitNm: limit, samples, simulation: simulation.snapshot(),
+            previewLimitNm: Number.isFinite(limit) ? limit : null,
+            source, summary, samples, simulation: simulation.snapshot(),
         }
         const link = document.createElement('a')
         link.href = URL.createObjectURL(new Blob([JSON.stringify(log)], { type: 'application/json' }))
@@ -151,7 +186,7 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
         context.strokeStyle = color
         let gap = true
         for (let i = 0; i < data.length; i++) {
-            const value = data[(i+cursor)%data.length]
+            const value = data[(i+analysis.cursor)%data.length]
             if (!Number.isFinite(value)) gap = true
             else {
                 if (gap) context.moveTo(i*.5,65-value*scale)
@@ -167,10 +202,14 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
         const format = (value: number | null) => value === null ? '—' : value.toFixed(1)
         rates.textContent = [
             'Физика ' + physicsHz + ' Гц · Опрос руля ' + pollingHz + ' Гц',
+            'Имитация · последний сеанс',
             'В память ' + m.sendHz + ' Гц · всего ' + m.sent,
+            'Пусков ' + m.starts + ' · истечений ' + m.expirations,
+            'Модель базы ' + (m.outputNm === null ? '—' : m.outputNm.toFixed(3) + ' Н·м'),
             'Интервалы, мс · медиана ' + format(m.medianMs),
             'p95 ' + format(m.p95Ms) + ' · p99 ' + format(m.p99Ms) + ' · макс. ' + format(m.maxMs),
             'Возраст при отправке ' + format(m.ageMs) + ' мс',
+            'Сред. ' + format(m.meanAgeMs) + ' · макс. ' + format(m.maxAgeMs) + ' мс',
             'Пропуски ' + m.skipped + ' · Ошибки ' + m.errors,
             'На ограничителе ' + (m.limitedPercent === null ? '—' : format(m.limitedPercent) + '%'),
         ].join('\n')
@@ -199,16 +238,20 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
 
         lastDraw = now
         displayMetrics()
-        const last = raw[(cursor+raw.length-1)%raw.length]
+        const summary = analysis.summary()
+        heading.textContent = 'Сводка заезда · ' + summary.seconds.toFixed(2) + ' с'
+        if (details.open) report.textContent = formatReport(source,summary)
         const command = simulation.command
         const sentNm = command ? (command.logical / simulationLimits.unitsPerNm).toFixed(2) : '—'
-        calculated.textContent = 'Расчёт ' + last.toFixed(2)
-        result.textContent = 'Предпросмотр ' + filtered.toFixed(2)
+        calculated.textContent = 'Расчёт ' + (summary.raw.lastNm?.toFixed(2) ?? '—')
+        result.textContent = 'Предпросмотр ' + (summary.comparison.preview.lastNm?.toFixed(2) ?? '—')
         limitedLabel.textContent = 'Ограничено ' + (simulation.limitedNm?.toFixed(2) ?? '—')
         commandLabel.textContent = 'В память ' + sentNm
 
         let peak = 10
-        for (const value of raw) peak = Math.max(peak,Math.abs(value))
+        for (const data of [raw,preview]) {
+            for (const value of data) if (Number.isFinite(value)) peak = Math.max(peak,Math.abs(value))
+        }
         context.clearRect(0,0,540,130)
         context.fillStyle = '#829ab4'
         context.fillRect(0,64,540,2)

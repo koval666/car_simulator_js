@@ -1,0 +1,60 @@
+#open-ffb-lab {
+    width: 100%;
+    margin: 0 0 14px;
+    color: #65f1fa;
+    background: #102837;
+}
+#ffb-lab {
+    width: min(700px, 96vw);
+    padding: clamp(12px, 3vw, 24px);
+    font-size: 14px;
+    line-height: 1.45;
+}
+#ffb-lab .heading { padding-bottom: 12px }
+#ffb-case {
+    width: 100%;
+    max-width: none;
+    padding: 9px 12px;
+    font: 600 16px system-ui;
+}
+#ffb-assumptions, #ffb-lab details p, .ffb-footer span { color: #aec4d8 }
+#ffb-lab p { margin: 10px 0 }
+.ffb-plot {
+    background: #081423;
+    border: 1px solid #233b50;
+    border-radius: 10px;
+    padding: 10px;
+}
+.ffb-key, .ffb-footer, #ffb-events { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
+.ffb-footer { margin-top: 14px; justify-content: space-between; font-size: 12px }
+.ffb-key { font-size: 12px; gap: 4px 14px; color: #a5bdd5 }
+.ffb-key span:first-child { color: #ffb157 }
+.ffb-key span:nth-child(2) { color: #65f1fa }
+.ffb-key span:last-child { margin-left: auto }
+.ffb-key span:not(:last-child)::before {
+    content: "";
+    display: inline-block;
+    width: 18px;
+    margin-right: 6px;
+    vertical-align: middle;
+    border-top: 3px solid currentColor;
+}
+.ffb-key span:first-child::before { border-top-style: dashed }
+.ffb-plot svg { width: 100%; display: block; margin-top: 6px; overflow: visible }
+#ffb-grid { fill: #9ab2ca; font: 12px monospace }
+#ffb-grid line { stroke: #24374c }
+#ffb-lab path { fill: none; stroke-width: 3; stroke-linejoin: round }
+#ffb-demand { stroke: #ffb157; stroke-dasharray: 7 5 }
+#ffb-output { stroke: #65f1fa }
+#ffb-cursor { stroke: #edf6ff; stroke-width: 1.5 }
+#ffb-events { margin: 12px 0 8px }
+#ffb-events button { font-size: 12px; padding: 7px 9px; min-height: 36px }
+#ffb-events button.active { background: #153845 }
+#ffb-reading, #ffb-times { font: 13px/1.6 monospace; white-space: pre-line; color: #bbccdc }
+#ffb-times { margin-top: 8px }
+#ffb-lab summary { color: #65f1fa; cursor: pointer }
+@media (max-width: 520px) {
+    #ffb-grid { font-size: 17px }
+    .ffb-key span:last-child { margin-left: 0 }
+    #ffb-events button { min-height: 42px }
+}

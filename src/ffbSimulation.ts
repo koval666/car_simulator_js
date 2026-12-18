@@ -1,4 +1,4 @@
-import { MemoryEffect } from './ffbReports'
+import { MemoryEffect, virtualEncoding } from './ffbReports'
 
 export const simulationLimits = Object.freeze({
     maxNm: 1,
@@ -11,6 +11,7 @@ export const simulationLimits = Object.freeze({
 type State = 'Выключено' | 'Проверка' | 'Готово' | 'Включено' | 'Заблокировано'
 type Sample = { session: number, atMs: number, rawNm: number }
 type Command = Sample & { sentMs: number, limitedNm: number, logical: number }
+type ConfirmedCommand = Command & { acknowledgedMs: number, startMs?: number, startAcknowledgedMs?: number }
 type Session = {
     id: number
     unlock?: () => void
@@ -18,7 +19,7 @@ type Session = {
     lastTickMs?: number
     effect?: MemoryEffect
     latest?: Sample
-    previous?: Command
+    previous?: ConfirmedCommand
     pending?: Command
 }
 
@@ -31,7 +32,7 @@ function limit(sample: Sample, now: number, previous?: Command): Command {
     }
 
     const last = previous?.logical ?? 0
-    const maxStep = Math.floor(slewNmPerSecond * unitsPerNm * Math.min(elapsed, periodMs) / 1000)
+    const maxStep = Math.floor(slewNmPerSecond * unitsPerNm * elapsed / 1000)
     const target = Math.max(-maxNm, Math.min(maxNm, sample.rawNm))
     const limited = Math.max(last - maxStep, Math.min(last + maxStep, target * unitsPerNm))
     const logical = Math.trunc(limited)
@@ -44,13 +45,16 @@ export class FfbSimulation {
     private serial = 0
     private session?: Session
     private effect?: MemoryEffect
-    private commands: Command[] = []
+    private commands: ConfirmedCommand[] = []
     private transitions: { session: number, atMs: number, state: State, reason: string }[] = []
     private constrainedMs = 0
     private elapsedMs = 0
     private skipped = 0
     private errors = 0
     private sent = 0
+    private starts = 0
+    private totalAgeMs = 0
+    private maxAgeMs = 0
     state: State = 'Выключено'
     reason = ''
 
@@ -98,22 +102,30 @@ export class FfbSimulation {
         }
     }
 
-    start() {
+    tryStart(): boolean {
         const session = this.session
-        if (!session || this.state !== 'Готово') return
+        if (!session || this.state !== 'Готово') return false
 
         const reason = this.restriction()
-        if (reason) return this.block(reason)
+        if (reason) {
+            this.block(reason)
+            return false
+        }
+
         try {
             this.effect = session.effect = new MemoryEffect()
-            this.commands = []
-            this.skipped = this.errors = this.sent = this.constrainedMs = this.elapsedMs = 0
-            this.transition('Включено')
-            session.latest = { session: session.id, atMs: performance.now(), rawNm: 0 }
-            this.tick(session)
         } catch (error) {
             this.fail(error)
+            return false
         }
+
+        this.commands = []
+        this.skipped = this.errors = this.sent = this.starts = 0
+        this.constrainedMs = this.elapsedMs = this.totalAgeMs = this.maxAgeMs = 0
+        this.transition('Включено')
+        session.latest = { session: session.id, atMs: performance.now(), rawNm: 0 }
+        void this.tick(session)
+        return session === this.session
     }
 
     sample(rawNm: number, atMs: number) {
@@ -124,58 +136,96 @@ export class FfbSimulation {
             return
         }
 
+        const last = session.latest ?? session.pending ?? session.previous
+        if ((last && atMs < last.atMs) || atMs > performance.now()) {
+            return this.fail(new Error('Нарушен порядок образцов'))
+        }
+        if (last && atMs - last.atMs > timeoutMs) return this.fail(new Error('Нет свежего образца'))
+
         session.latest = { session: session.id, atMs, rawNm }
     }
 
-    private tick(session: Session) {
+    private async tick(session: Session) {
         if (session !== this.session || !session.effect) return
         const reason = this.restriction()
         if (reason) return this.stop(reason)
 
         const now = performance.now()
-        const previous = session.previous
-        const sample = session.latest
         if (session.lastTickMs !== undefined) {
-            this.skipped += Math.max(0, Math.floor((now-session.lastTickMs)/periodMs)-1)
+            this.skipped += Math.max(0, Math.floor((now - session.lastTickMs) / periodMs) - 1)
         }
         session.lastTickMs = now
-        const last = session.pending ?? previous
+        const last = session.pending ?? session.previous
         if (last && now - last.sentMs > timeoutMs) {
             return this.fail(new Error(session.pending ? 'Нет ответа' : 'Нет свежей команды'))
         }
-        session.timer = window.setTimeout(() => this.tick(session), periodMs)
+
+        const sample = session.latest
+        const newest = sample ?? last
+        if (newest && now - newest.atMs > timeoutMs) {
+            this.skipped++
+            return this.fail(new Error('Устаревший образец'))
+        }
+
+        session.timer = window.setTimeout(() => void this.tick(session), periodMs)
         if (session.pending || !sample || sample.session !== session.id) {
             this.skipped++
             return
         }
 
         session.latest = undefined
-        if (now < sample.atMs || now - sample.atMs > timeoutMs) {
-            this.skipped++
-            return this.fail(new Error('Устаревший образец'))
-        }
-
         try {
-            const command = limit(sample, now, previous)
+            const command = limit(sample, now, session.previous)
             session.pending = command
-            session.effect.play(command.logical).then(() => {
-                if (session !== this.session) return
-                if (performance.now() - now > timeoutMs) return this.fail(new Error('Поздний ответ'))
+            await session.effect.setMagnitude(now, command.logical)
+            const acknowledgedMs = performance.now()
+            if (!this.acceptResponse(session, command, acknowledgedMs)) return
 
-                session.pending = undefined
-                session.previous = command
-                this.sent++
-                this.commands.push(command)
-                if (this.commands.length > 1000) this.commands.shift()
-                if (previous) {
-                    this.elapsedMs += now - previous.sentMs
-                    if (Math.abs(previous.rawNm-previous.limitedNm) > 1e-9) this.constrainedMs += now - previous.sentMs
-                }
-            }, error => {
-                if (session === this.session) this.fail(error)
-            })
+            const confirmed: ConfirmedCommand = { ...command, acknowledgedMs }
+            this.recordCommand(session, confirmed)
+            if (!session.effect.state(acknowledgedMs).playing) {
+                confirmed.startMs = acknowledgedMs
+                await session.effect.start(acknowledgedMs)
+                const startAcknowledgedMs = performance.now()
+                if (!this.acceptResponse(session, command, startAcknowledgedMs)) return
+                confirmed.startAcknowledgedMs = startAcknowledgedMs
+                this.starts++
+            }
+            session.pending = undefined
         } catch (error) {
-            this.fail(error)
+            if (session === this.session) this.fail(error)
+        }
+    }
+
+    private acceptResponse(session: Session, command: Command, now: number) {
+        if (session !== this.session) return false
+
+        const reason = this.restriction()
+        if (reason) {
+            this.stop(reason)
+            return false
+        }
+        if (now - command.atMs > timeoutMs) {
+            this.fail(new Error('Поздний ответ'))
+            return false
+        }
+        return true
+    }
+
+    private recordCommand(session: Session, command: ConfirmedCommand) {
+        const previous = session.previous
+        session.previous = command
+        this.sent++
+        this.commands.push(command)
+        if (this.commands.length > 1000) this.commands.shift()
+
+        const age = command.sentMs - command.atMs
+        this.totalAgeMs += age
+        this.maxAgeMs = Math.max(this.maxAgeMs, age)
+        if (previous) {
+            const elapsed = command.sentMs - previous.sentMs
+            this.elapsedMs += elapsed
+            if (Math.abs(previous.rawNm - previous.limitedNm) > 1e-9) this.constrainedMs += elapsed
         }
     }
 
@@ -200,11 +250,13 @@ export class FfbSimulation {
     }
 
     metrics() {
+        const now = performance.now()
+        const wheel = this.effect?.state(now)
         const intervals = this.commands.slice(1).map((command, i) => command.sentMs - this.commands[i].sentMs)
         intervals.sort((a,b) => a-b)
         const percentile = (p: number) => intervals[Math.ceil(p*intervals.length)-1] ?? null
         const last = this.commands.at(-1)
-        const cutoffMs = performance.now() - 1000
+        const cutoffMs = now - 1000
         const sendHz = this.commands.filter(command => command.sentMs > cutoffMs).length
         const mid = Math.floor(intervals.length / 2)
         const medianMs = intervals.length && intervals.length % 2 === 0
@@ -213,14 +265,22 @@ export class FfbSimulation {
             sendHz, sent: this.sent, skipped: this.skipped, errors: this.errors,
             limitedPercent: this.elapsedMs ? 100 * this.constrainedMs / this.elapsedMs : null,
             ageMs: last ? last.sentMs - last.atMs : null,
+            meanAgeMs: this.sent ? this.totalAgeMs / this.sent : null,
+            maxAgeMs: this.sent ? this.maxAgeMs : null,
+            starts: this.starts, expirations: wheel?.expirations ?? 0,
+            playing: wheel?.playing ?? false, lastExpiredMs: wheel?.lastExpiredMs ?? null,
+            outputNm: wheel ? wheel.output / unitsPerNm : null,
+            wheel: wheel ?? null,
             medianMs, p95Ms: percentile(.95), p99Ms: percentile(.99), maxMs: percentile(1),
         }
     }
 
     snapshot() {
+        const { wheel, ...metrics } = this.metrics()
         return {
             mode: 'memory', hardwareWrites: 0, measuredNm: null, limits: simulationLimits,
-            transitions: this.transitions, metrics: this.metrics(), commands: this.commands,
+            encoding: virtualEncoding, effectMode: 'timed', restart: 'after-expiry', wheel,
+            transitions: [...this.transitions], metrics, commands: this.commands.map(command => ({ ...command })),
             reports: this.effect?.snapshot() ?? [],
         }
     }

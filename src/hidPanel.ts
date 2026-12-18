@@ -1,4 +1,6 @@
 import { HidAccess } from './hidAccess'
+import { setupHidEnvironment } from './hidEnvironment'
+import { createHidObservation } from './hidObservation'
 import { type HidDevice, type HidNavigator, requestHidReport } from './hidReport'
 import './hidPanel.css'
 
@@ -23,19 +25,26 @@ function downloadProtocol(data: object) {
 }
 
 export function setupHidPanel() {
+    const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
     const scan = document.querySelector<HTMLButtonElement>('#hid-scan')!
     const message = document.getElementById('hid-message')!
     const result = document.getElementById('hid-result')!
+    const description = document.querySelector<HTMLDetailsElement>('#hid-description')!
     const report = document.querySelector<HTMLTextAreaElement>('#hid-report')!
     const copy = document.querySelector<HTMLButtonElement>('#hid-copy')!
     const download = document.querySelector<HTMLAnchorElement>('#hid-download')!
     const form = document.querySelector<HTMLFormElement>('#hid-protocol form')!
-    const firmware = document.querySelector<HTMLInputElement>('#hid-firmware')!
+    setupHidEnvironment(form)
+
     const open = document.querySelector<HTMLButtonElement>('#hid-open')!
     const close = document.querySelector<HTMLButtonElement>('#hid-close')!
     const status = document.getElementById('hid-access')!
+    const activity = document.getElementById('hid-observation')!
     const version = typeof __GAME_VERSION__ === 'string' ? __GAME_VERSION__ : 'неизвестна'
     let access: HidAccess | undefined
+    let observation: ReturnType<typeof createHidObservation> | undefined
+    let timer: number | undefined
+    let selectionInterrupted = false
 
     document.getElementById('hid-version')!.textContent = version
     form.onsubmit = event => event.preventDefault()
@@ -45,7 +54,9 @@ export function setupHidPanel() {
         ...Object.fromEntries(new FormData(form)),
         gamepads: describeGamepads(),
         diagnostics: message.textContent,
-        access: status.textContent,
+        access: access?.summary() ?? '',
+        hidSession: access?.snapshot() ?? null,
+        gamepadObservation: observation?.snapshot() ?? null,
         webhid: report.value ? JSON.parse(report.value) : null,
     })
 
@@ -58,31 +69,67 @@ export function setupHidPanel() {
         return
     }
 
-    function showAccess() {
-        const blocker = access?.openingBlocker(firmware.value.trim()) ?? 'Открытие заблокировано.'
-        scan.disabled = firmware.readOnly = !!access?.active
-        open.disabled = !!blocker || !!access?.active
-        close.disabled = !access?.canClose
-        status.textContent = [blocker, access?.message, access?.lastInput].filter(Boolean).join('\n')
+    function showMeasurements() {
+        const state = access?.summary() ?? ''
+        const gamepads = observation?.summary() ?? ''
+        if (status.textContent !== state) status.textContent = state
+        if (activity.textContent !== gamepads) activity.textContent = gamepads
     }
 
-    firmware.oninput = () => {
-        if (!result.hidden) showAccess()
+    function showAccess(transition?: 'opened' | 'closed') {
+        if (transition === 'opened') observation?.opened()
+        if (transition === 'closed') observation?.closed()
+        scan.disabled = !!access?.active
+        open.disabled = !access?.canOpen
+        close.disabled = !access?.canClose
+        showMeasurements()
     }
-    open.onclick = () => access?.open(firmware.value.trim())
-    close.onclick = () => access?.close()
+
+    function stopPolling() {
+        window.clearInterval(timer)
+        timer = undefined
+    }
+
+    function startPolling() {
+        if (!observation || !dialog.open || document.hidden || timer !== undefined) return
+
+        timer = window.setInterval(() => {
+            if (!dialog.open || document.hidden) return
+            observation?.poll()
+            showMeasurements()
+        }, 100)
+    }
+
+    function interrupt(reason: string) {
+        selectionInterrupted = true
+        stopPolling()
+        void access?.close(reason)
+    }
+
+    open.onclick = () => {
+        if (dialog.open && !document.hidden) void access?.open()
+    }
+    close.onclick = () => access?.close('user')
     hid.addEventListener('disconnect', event => access?.disconnect((event as Event & { device: HidDevice }).device))
-    document.getElementById('calibration')!.addEventListener('close', () => access?.close())
-    window.addEventListener('pagehide', () => access?.close())
+    dialog.addEventListener('close', () => interrupt('dialogClosed'))
+    dialog.addEventListener('toggle', startPolling)
+    window.addEventListener('pagehide', () => interrupt('pageHidden'))
+    window.addEventListener('pageshow', startPolling)
     document.addEventListener('visibilitychange', () => {
-        if (document.hidden) void access?.close()
+        if (document.hidden) interrupt('visibilityLost')
+        else startPolling()
     })
 
     scan.onclick = async () => {
+        if (scan.disabled || !dialog.open || document.hidden) return
+
+        stopPolling()
+        selectionInterrupted = false
         access = undefined
-        status.textContent = ''
-        scan.disabled = true
-        result.hidden = true
+        observation = undefined
+        scan.disabled = open.disabled = close.disabled = true
+        result.hidden = description.hidden = true
+        description.open = false
         report.value = ''
         if (download.hasAttribute('href')) {
             URL.revokeObjectURL(download.href)
@@ -92,17 +139,27 @@ export function setupHidPanel() {
         copy.textContent = 'Скопировать JSON'
         try {
             const data = await requestHidReport(hid)
+            if (selectionInterrupted || !dialog.open || document.hidden) {
+                message.textContent = 'Выбор прерван. Повторите диагностику.'
+                return
+            }
             if (!data) {
                 message.textContent = 'Устройство не выбрано. Если базы нет в списке, проверьте USB и разрешения WebHID.'
                 return
             }
 
             message.textContent = data.summary
-            if (data.matchedDevice) access = new HidAccess(data.matchedDevice, showAccess)
-            showAccess()
             report.value = data.json
             download.href = URL.createObjectURL(new Blob([data.json], { type: 'application/json' }))
+            description.hidden = false
+            if (!data.matchedDevice) return
+
+            access = new HidAccess(data.matchedDevice, showAccess)
+            observation = createHidObservation()
+            observation.begin()
+            showAccess()
             result.hidden = false
+            startPolling()
         } catch (error) {
             message.textContent = error instanceof DOMException && ['NotAllowedError', 'SecurityError'].includes(error.name)
                 ? 'Доступ не предоставлен. Проверьте разрешение на HID-устройства в настройках сайта.'

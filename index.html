@@ -225,8 +225,22 @@
                 <span>WebHID · Запись отключена</span>
             </div>
             <p id="hid-message">Выберите рулевую базу в окне Chrome. Команды на устройство не отправляются.</p>
+            <div id="hid-result" hidden>
+                <p id="hid-access"></p>
+                <div class="wheel-actions">
+                    <button id="hid-open" disabled>Открыть без записи</button>
+                    <button id="hid-close" disabled>Закрыть интерфейс</button>
+                </div>
+                <p id="hid-observation"></p>
+                <p id="hid-guide">С выключенным усилием слегка поверните руль, нажмите педаль и лепесток. Повторите при открытом интерфейсе и после закрытия. Если ввод пропал, закройте интерфейс и остановите проверку.</p>
+            </div>
+            <div class="wheel-actions">
+                <button id="hid-export">Скачать протокол</button>
+                <span>Только на этот ПК · <span id="hid-version"></span></span>
+            </div>
             <details id="hid-protocol">
-                <summary>Окружение и протокол проверки</summary>
+                <summary>Окружение и заметки · необязательно</summary>
+                <p>Доступные версии Windows и Chrome подставляются автоматически. Протокол включает список Gamepad, активность осей и кнопок, описание WebHID и поля ниже. Не указывайте личные данные.</p>
                 <form autocomplete="off">
                     <label>Версия Windows<input name="windows" placeholder="winver"></label>
                     <label>Версия Chrome<input name="chrome" placeholder="chrome://version"></label>
@@ -234,29 +248,18 @@
                     <label>Версия ПО Simucube<input name="software"></label>
                     <label>Профиль и настройки базы<input name="profile" placeholder="Угол, усиление, фильтры"></label>
                     <label>Подключение P1000<input name="pedals" placeholder="USB или через базу"></label>
-                    <label>Наблюдения до открытия<textarea name="before" rows="2"></textarea></label>
-                    <label>Во время чтения<textarea name="during" rows="2"></textarea></label>
-                    <label>После закрытия<textarea name="after" rows="2"></textarea></label>
-                    <label>После переподключения<textarea name="reconnected" rows="2"></textarea></label>
+                    <label>Заметка к проверке<textarea name="notes" rows="2" placeholder="Например, перестали работать педали"></textarea></label>
                 </form>
-                <p>Сверьте центр, направление и крайние положения руля, педали, кнопки и профиль. При потере ввода закройте интерфейс и прекратите проверку.</p>
-                <p>Версия игры · <span id="hid-version"></span></p>
-                <p>Протокол включает заполненные поля, список устройств Gamepad и полученное описание WebHID. Сохраняйте его локально, без серийных номеров и личных данных.</p>
-                <button id="hid-export">Скачать протокол</button>
             </details>
-            <div id="hid-result" hidden>
-                <p id="hid-access"></p>
-                <div class="wheel-actions">
-                    <button id="hid-open" disabled>Открыть без записи</button>
-                    <button id="hid-close" disabled>Закрыть интерфейс</button>
-                </div>
+            <details id="hid-description" hidden>
+                <summary>Исходное описание WebHID</summary>
                 <textarea id="hid-report" readonly spellcheck="false" rows="5"></textarea>
                 <div class="wheel-actions">
                     <button id="hid-copy">Скопировать JSON</button>
                     <a id="hid-download" download="ffb-webhid.json">Скачать отчёт</a>
                     <span>Отчёт остаётся на этом ПК.</span>
                 </div>
-            </div>
+            </details>
         </div>
         <div id="assignments"></div>
         <div class="wheel-actions"><button id="use-wheel" disabled>За руль</button><button id="use-keys">Клавиатура</button></div>

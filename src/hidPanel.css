@@ -1,5 +1,7 @@
-#hid-protocol { margin-top: 12px }
-#hid-protocol summary { cursor: pointer; color: #65f1fa }
+.hid-panel details { margin-top: 12px }
+.hid-panel summary { cursor: pointer; color: #65f1fa }
+#hid-observation:empty, #hid-observation:empty + #hid-guide { display: none }
+#hid-observation { white-space: pre-line; color: #a1efcd; overflow-wrap: anywhere }
 #hid-protocol form {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
@@ -18,4 +20,4 @@
     resize: vertical;
 }
 #hid-access { color: #ffbf71 }
-#hid-export, #hid-result .wheel-actions { margin-top: 10px }
+#hid-result .wheel-actions, #hid-result + .wheel-actions { margin-top: 10px }

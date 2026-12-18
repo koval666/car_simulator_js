@@ -1,12 +1,8 @@
 import type { HidDevice } from './hidReport'
 
-const verifiedFirmware: readonly string[] = []
-
 type InputReport = Event & { reportId: number, data: DataView }
 
 function describeState(data: DataView) {
-    if (data.byteLength !== 60) return 'Некорректный размер Input 2.'
-
     const flags = data.getUint8(0)
     const effect = data.getUint8(1)
     return `Input 2 · Пауза ${flags & 1} · Приводы ${flags >> 1 & 1} · Защита ${flags >> 2 & 1} · ` +
@@ -15,97 +11,154 @@ function describeState(data: DataView) {
 }
 
 export class HidAccess {
-    private phase: 'closed' | 'opening' | 'open' | 'closing' = 'closed'
+    private phase: 'ready' | 'opening' | 'open' | 'closing' | 'closeFailed' | 'closed' | 'openFailed' = 'ready'
     private disconnected = false
-    private closeRequested = false
-    message = ''
-    lastInput = ''
+    private requestedAt?: string
+    private openedAt?: string
+    private closedAt?: string
+    private closeReason?: string
+    private error?: string
+    private input2Count = 0
+    private input4Count = 0
+    private invalidInputCount = 0
+    private lastPidState = ''
 
-    constructor(private readonly device: HidDevice, private readonly changed: () => void) {}
+    constructor(private readonly device: HidDevice,
+        private readonly changed: (transition?: 'opened' | 'closed') => void) {}
 
     get active() {
-        return this.phase !== 'closed'
+        return this.phase === 'opening' || this.phase === 'open' ||
+            this.phase === 'closing' || this.phase === 'closeFailed'
+    }
+
+    get canOpen() {
+        return this.phase === 'ready' && !this.disconnected && !this.device.opened
     }
 
     get canClose() {
-        return this.phase === 'open' || this.phase === 'opening' && !this.closeRequested
+        return this.phase === 'open' || this.phase === 'closeFailed' ||
+            this.phase === 'opening' && !this.closeReason
     }
 
-    openingBlocker(firmware: string) {
-        if (this.disconnected) return 'База отключена. Повторите выбор устройства.'
-        if (this.active) return ''
-        if (this.device.opened) return 'Интерфейс уже открыт вне этой проверки.'
-        if (!firmware) return 'Версия прошивки неизвестна. Доступно только описание.'
-        if (!verifiedFirmware.includes(firmware)) {
-            return 'Связь прошивки с этим описанием не подтверждена. Ручной ввод версии не разрешает открытие.'
+    private describePhase() {
+        switch (this.phase) {
+            case 'ready':
+                if (this.disconnected) return ''
+                return this.device.opened
+                    ? 'Интерфейс уже открыт вне этой проверки.'
+                    : 'Проверьте ввод Gamepad перед открытием.'
+            case 'opening':
+                return this.closeReason ? 'Закроем интерфейс сразу после открытия.' : 'Открытие интерфейса…'
+            case 'open':
+                return 'Интерфейс открыт без записи. Проверьте ввод Gamepad и закройте интерфейс.'
+            case 'closing':
+                return 'Закрытие интерфейса…'
+            case 'closeFailed':
+                return 'Не удалось закрыть интерфейс. Повторите закрытие.'
+            case 'closed':
+                return 'Интерфейс закрыт. Проверьте ввод Gamepad после закрытия.'
+            case 'openFailed':
+                return 'Не удалось открыть интерфейс. Проверьте разрешения и другие программы.'
         }
-        return ''
+    }
+
+    summary() {
+        return [
+            this.describePhase(),
+            this.disconnected && 'База отключена.',
+            this.error,
+            this.openedAt && `Input 2 · ${this.input2Count} · Input 4 · ${this.input4Count}`,
+            this.invalidInputCount > 0 && `Некорректный размер · ${this.invalidInputCount}`,
+            this.lastPidState && this.lastPidState + '. Эти флаги не подтверждают безопасность базы.',
+            !this.active && (this.disconnected || this.requestedAt) &&
+                'Сохраните протокол. Для новой проверки повторите выбор базы.',
+        ].filter(Boolean).join('\n')
+    }
+
+    snapshot() {
+        return {
+            phase: this.phase, disconnected: this.disconnected,
+            requestedAt: this.requestedAt, openedAt: this.openedAt, closedAt: this.closedAt,
+            closeReason: this.closeReason, error: this.error,
+            input2Count: this.input2Count, input4Count: this.input4Count,
+            invalidInputCount: this.invalidInputCount, lastPidState: this.lastPidState,
+        }
     }
 
     private onInput = (event: Event) => {
-        const { reportId, data } = event as InputReport
-        if (reportId !== 2) return
+        if (this.phase !== 'open') return
 
-        const state = describeState(data)
-        if (state === this.lastInput) return
-        this.lastInput = state
-        this.changed()
+        const { reportId, data } = event as InputReport
+        if (reportId !== 2 && reportId !== 4) return
+        if (data.byteLength !== 60) {
+            this.invalidInputCount++
+            return
+        }
+
+        if (reportId === 2) {
+            this.input2Count++
+            this.lastPidState = describeState(data)
+        } else {
+            this.input4Count++
+        }
     }
 
-    async open(firmware: string) {
-        if (this.active || this.openingBlocker(firmware)) return
+    async open() {
+        if (!this.canOpen) return
 
-        this.closeRequested = false
+        this.requestedAt = new Date().toISOString()
         this.phase = 'opening'
-        this.message = 'Открытие интерфейса…'
-        this.lastInput = ''
         this.changed()
-        this.device.addEventListener('inputreport', this.onInput)
         try {
             await this.device.open()
         } catch (error) {
-            this.device.removeEventListener('inputreport', this.onInput)
-            this.phase = 'closed'
-            this.message = 'Не удалось открыть интерфейс. Проверьте разрешения и другие программы. ' + String(error)
+            this.phase = 'openFailed'
+            this.error = String(error)
             this.changed()
             return
         }
 
         this.phase = 'open'
-        if (this.closeRequested) return this.close()
+        this.openedAt = new Date().toISOString()
+        if (this.closeReason) return this.close(this.closeReason)
 
-        this.message = 'Интерфейс открыт без записи. Проверьте ввод Gamepad и закройте интерфейс.'
-        this.changed()
+        this.device.addEventListener('inputreport', this.onInput)
+        this.changed('opened')
     }
 
-    async close() {
+    async close(reason: string) {
+        if (!this.canClose) return
+
+        this.closeReason ??= reason
         if (this.phase === 'opening') {
-            this.closeRequested = true
-            this.message = 'Ожидаем завершения открытия для закрытия интерфейса.'
             this.changed()
             return
         }
-        if (this.phase !== 'open') return
 
         this.phase = 'closing'
-        this.message = 'Закрытие интерфейса…'
-        this.changed()
         this.device.removeEventListener('inputreport', this.onInput)
+        this.changed()
         try {
             await this.device.close()
-            this.phase = 'closed'
-            this.message = 'Интерфейс закрыт.'
         } catch (error) {
-            this.phase = this.device.opened ? 'open' : 'closed'
-            this.message = 'Ошибка закрытия интерфейса. ' + String(error)
+            this.error = 'Ошибка закрытия интерфейса. ' + String(error)
+            if (this.device.opened) {
+                this.phase = 'closeFailed'
+                this.changed()
+                return
+            }
         }
-        this.changed()
+
+        this.phase = 'closed'
+        this.closedAt = new Date().toISOString()
+        this.changed('closed')
     }
 
     disconnect(device: HidDevice) {
         if (device !== this.device) return
+
         this.disconnected = true
-        void this.close()
-        this.changed()
+        if (this.canClose) void this.close('disconnect')
+        else this.changed()
     }
 }

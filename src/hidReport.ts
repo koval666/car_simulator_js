@@ -1,3 +1,6 @@
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
+
 const pidUsagePage = 0x0f
 
 const itemFields = [
@@ -100,7 +103,7 @@ function describeInterface(device: HidDevice) {
 
 const simucubeCollections = '8cfdd8093257c942a7233dff78843c81dba7fcefe851d59d3b53cf6d9fac8d18'
 
-async function compareInterfaces(interfaces: ReturnType<typeof describeInterface>[]) {
+function compareInterfaces(interfaces: ReturnType<typeof describeInterface>[]) {
     if (interfaces.length !== 1) return 'Выбрано несколько интерфейсов. Требуется один интерфейс базы.'
 
     const [entry] = interfaces
@@ -109,8 +112,7 @@ async function compareInterfaces(interfaces: ReturnType<typeof describeInterface
     }
 
     const data = new TextEncoder().encode(JSON.stringify(entry.collections))
-    const hash = await crypto.subtle.digest('SHA-256', data)
-    const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
+    const digest = bytesToHex(sha256(data))
     if (digest !== simucubeCollections) return 'Структура отчётов WebHID отличается от образца Simucube 2 Pro.'
 }
 
@@ -125,7 +127,7 @@ export async function requestHidReport(hid: NonNullable<HidNavigator['hid']>) {
         `страница PID (0x0f) ${entry.hasPidUsage ? 'найдена' : 'не найдена'}`
     ).join('\n')
 
-    const mismatch = await compareInterfaces(interfaces)
+    const mismatch = compareInterfaces(interfaces)
     return {
         summary: summary + '\n' + (mismatch ?? 'VID/PID и структура всех отчётов совпали с образцом Simucube 2 Pro.'),
         json: JSON.stringify({ interfaces }, null, 2),

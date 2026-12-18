@@ -9,7 +9,7 @@ import { buildCabin } from './cabin'
 import { createChase } from './chase'
 import { buildAsphalt } from './asphalt'
 import { createMarket } from './market'
-import { heightAt as parkingHeight } from './parking'
+import { heightAt as parkingHeight, storeBox } from './parking'
 import type { TrackScene } from './trackScene'
 
 type HeightAt = (x: number, z: number) => number
@@ -245,8 +245,13 @@ export function createStand(canvas: HTMLCanvasElement) {
     controls.maxZoom = 3
     controls.target.set(0,.56,0)
     let view = 'chase'
-    function setView(next: string) {
+    let fixed = false
+    let mirrored = false
+
+    function setView(next: string, origin = car.position) {
         view = next
+        fixed = false
+        mirrored = false
         follow.reset(view === 'chase')
         cabin.visible = view === 'driver'
         body.visible = !cabin.visible
@@ -256,12 +261,38 @@ export function createStand(canvas: HTMLCanvasElement) {
         controls.target.set(0,.56,0)
         if (view === 'plan') camera.position.set(0,12,.0001)
         else if (view === 'side') camera.position.set(-7,1.1,0)
-        else camera.position.set(-5,3.6,-4)
+        else {
+            camera.position.set(-5,3.6,-4)
+            if (view === 'orbit' && lot.visible) {
+                const x = origin.x + camera.position.x
+                const z = origin.z + camera.position.z
+                mirrored = x >= storeBox.minX && x <= storeBox.maxX && z >= storeBox.minZ && z <= storeBox.maxZ
+                if (mirrored) camera.position.z *= -1
+            }
+        }
         camera.zoom = view === 'plan' ? .21 : 1
         camera.updateProjectionMatrix()
         controls.update()
     }
     setView(view)
+
+    function toggleFixedCamera() {
+        if (view === 'driver') return
+        if (fixed) {
+            setView(view)
+            return
+        }
+
+        if (view !== 'chase') chase.position.copy(camera.position)
+        controls.enabled = false
+        follow.reset(false)
+        fixed = true
+    }
+
+    function resetCamera(origin: T.Vector3) {
+        if (fixed || mirrored) setView(view, origin)
+        else follow.resetMotion()
+    }
 
     function resize() {
         const { clientWidth: width, clientHeight: height } = canvas
@@ -303,25 +334,28 @@ export function createStand(canvas: HTMLCanvasElement) {
         }
         points.needsUpdate = true
         target.copy(car.position)
-        if (view === 'driver') {
+        const inside = view === 'driver'
+        let active: T.Camera = chase
+        if (fixed) {
+            target.y += .56
+            chase.lookAt(target)
+        } else if (inside) {
             rim.rotation.z = pose.steering * T.MathUtils.degToRad(steeringLock)
             chase.position.set(-.36,1.11,.19).applyQuaternion(pose.orientation).add(car.position)
             chase.quaternion.copy(pose.orientation)
             chase.rotateX(-.085)
-            renderer.render(scene,chase)
         } else if (view === 'chase') {
             follow.position(chase.position,target,forward,lot.visible,alpha)
             track?.limitCamera(chase.position,car.position)
             chase.lookAt(target)
-            renderer.render(scene, chase)
         } else {
             target.y += .56
             camera.position.sub(controls.target).add(target)
             controls.target.copy(target)
-            renderer.render(scene, camera)
-            return camera
+            active = camera
         }
-        return chase
+        renderer.render(scene, active)
+        return { camera: active, inside, fixed }
     }
-    return { setView, draw, setDiagnostics, setArea, stepChase: follow.step, resetChase: follow.resetMotion }
+    return { setView, toggleFixedCamera, resetCamera, draw, setDiagnostics, setArea, stepChase: follow.step }
 }

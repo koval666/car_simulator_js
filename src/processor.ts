@@ -6,11 +6,11 @@ import { PowerSound, WheelSound, AirSound, ImpactSound, sampleRate } from './syn
 const samplesPerStep = sampleRate / stepsPerSecond
 const slew = 1 - Math.exp(-1 / (.022 * sampleRate))
 const fade = 1 - Math.exp(-1 / (.005 * sampleRate))
-const cabinFilter = 1 - Math.exp(-2 * Math.PI * 1130 / sampleRate)
 const bodyFilter = 1 - Math.exp(-2 * Math.PI * 168 / sampleRate)
 const echoFilter = 1 - Math.exp(-2 * Math.PI * 2240 / sampleRate)
 
 class SpatialChannel {
+    private readonly cabinFilter: number
     private readonly delay = new Float32Array(Math.ceil(.64 * sampleRate) + 1)
     private cursor = 0
     private muffled = 0
@@ -28,15 +28,20 @@ class SpatialChannel {
     left = 0
     right = 0
 
+    constructor(cutoff = 1130, private readonly cabinGain = 1) {
+        this.cabinFilter = 1 - Math.exp(-2 * Math.PI * cutoff / sampleRate)
+    }
+
     silence() {
         this.delay.fill(0)
         this.reflected = this.muffled = this.body = 0
     }
 
     sample(signal: number, path: Path, inside: number) {
-        this.muffled += cabinFilter * (signal - this.muffled)
+        this.muffled += this.cabinFilter * (signal - this.muffled)
         this.body += bodyFilter * (signal - this.body)
-        const source = signal + inside * (.75 * this.muffled + .58 * this.body - signal)
+        const cabin = this.cabinGain * (.75 * this.muffled + .58 * this.body)
+        const source = signal + inside * (cabin - signal)
         this.shadow += slew * (path.shadow - this.shadow)
         this.echoShadow += slew * (path.echoShadow - this.echoShadow)
         const direct = source + this.shadow * (this.body - source)
@@ -68,11 +73,75 @@ class SpatialChannel {
     }
 }
 
+class TravelDelay {
+    private readonly leftHistory = new Float32Array(2 * sampleRate + 2)
+    private readonly rightHistory = new Float32Array(this.leftHistory.length)
+    private cursor = 0
+    private target?: number
+    private smoothed = 0
+    private tap = 0
+    private mix = 0
+    private available = 0
+    left = 0
+    right = 0
+
+    setTravel(seconds?: number) {
+        const target = seconds === undefined ? undefined
+            : Math.min(this.leftHistory.length - 2, seconds * sampleRate)
+        if (target === undefined || this.target === undefined || Math.abs(target - this.target) > .02 * sampleRate) {
+            this.available = 0
+        }
+        this.target = target
+    }
+
+    silence() {
+        this.leftHistory.fill(0)
+        this.rightHistory.fill(0)
+        this.mix = 0
+        this.setTravel()
+    }
+
+    sample(left: number, right: number) {
+        const n = this.leftHistory.length
+        this.leftHistory[this.cursor] = left
+        this.rightHistory[this.cursor] = right
+        this.left = left
+        this.right = right
+
+        if (this.target === undefined || this.available < this.target) {
+            this.mix = Math.max(0, this.mix - 75 / sampleRate)
+        } else {
+            if (!this.mix) this.smoothed = this.tap = this.target
+            this.smoothed += slew * (this.target - this.smoothed)
+            this.tap += slew * (this.smoothed - this.tap)
+            this.mix = Math.min(1, this.mix + 75 / sampleRate)
+        }
+
+        if (this.mix) {
+            const whole = Math.floor(this.tap)
+            const fraction = this.tap - whole
+            const a = (this.cursor + n - whole) % n
+            const b = (a + n - 1) % n
+            const delayedLeft = this.leftHistory[a] * (1 - fraction) + this.leftHistory[b] * fraction
+            const delayedRight = this.rightHistory[a] * (1 - fraction) + this.rightHistory[b] * fraction
+            this.left += this.mix * (delayedLeft - left)
+            this.right += this.mix * (delayedRight - right)
+        }
+        this.cursor = (this.cursor + 1) % n
+        this.available++
+    }
+}
+
 class Mixer {
     private readonly power = new PowerSound()
     private readonly wheels = Array.from({ length: 4 }, () => new WheelSound())
     private readonly air = new AirSound()
-    private readonly paths = Array.from({ length: 7 }, () => new SpatialChannel())
+    readonly travel = new TravelDelay()
+    private readonly paths = Array.from({ length: 10 }, (_, index) => {
+        if (index === 4) return new SpatialChannel(760)
+        if (index === 5) return new SpatialChannel(520, .38)
+        return new SpatialChannel()
+    })
     private readonly transmission = new ImpactSound()
     private readonly impacts = Array.from({ length: 4 }, () => ({
         impact: new ImpactSound(), stop: new ImpactSound(), wall: new ImpactSound()
@@ -83,6 +152,7 @@ class Mixer {
     right = 0
 
     pause() {
+        this.travel.silence()
         this.transmission.silence()
         for (const voices of this.impacts) {
             voices.impact.silence()
@@ -126,18 +196,25 @@ class Mixer {
             this.paths[i].sample(source, paths[i], this.cabin)
         }
 
-        this.paths[4].sample(gains[1] * this.power.front, paths[4], this.cabin)
-        this.paths[5].sample(gains[1] * this.power.rear, paths[5], this.cabin)
-        const center = gains[1] * (this.power.center + this.transmission.sample())
-            + gains[3] * this.air.air + (a.scrapedWheel < 0 ? scrape : 0)
-        this.paths[6].sample(center, paths[6], this.cabin)
-        this.left = this.right = 0
-        for (let i = 0; i < 7; i++) {
-            this.left += this.paths[i].left
-            this.right += this.paths[i].right
+        const engine = gains[1]
+        this.paths[4].sample(engine * this.power.front, paths[4], this.cabin)
+        this.paths[5].sample(engine * this.power.rear, paths[5], this.cabin)
+        const environment = gains[3] * this.air.air + (a.scrapedWheel < 0 ? scrape : 0)
+        this.paths[6].sample(environment, paths[6], this.cabin)
+        this.paths[7].sample(engine * this.power.intake, paths[7], this.cabin)
+        const gearbox = this.power.center + this.transmission.sample()
+        this.paths[8].sample(engine * gearbox, paths[8], this.cabin)
+        this.paths[9].sample(engine * this.power.differential, paths[9], this.cabin)
+
+        let left = 0
+        let right = 0
+        for (let i = 0; i < this.paths.length; i++) {
+            left += this.paths[i].left
+            right += this.paths[i].right
         }
-        this.left *= gains[0]
-        this.right *= gains[0]
+        this.travel.sample(left, right)
+        this.left = this.travel.left * gains[0]
+        this.right = this.travel.right * gains[0]
     }
 }
 
@@ -186,6 +263,7 @@ export class CarProcessor {
 
         this.inside = message.inside
         this.paths = message.paths
+        this.mixer.travel.setTravel(message.travel)
         if (this.arrival !== undefined) {
             const interval = (currentFrame - this.arrival) / sampleRate
             const target = Math.max(.03, Math.min(.09, interval * 1.65)) * sampleRate

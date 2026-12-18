@@ -85,9 +85,10 @@ function cycle(slope: number, edge: number) {
     return table
 }
 
-const idle = cycle(3.4, -.45)
-const drive = cycle(7.8, .22)
-const coast = cycle(2.4, .8)
+const idle = cycle(1.8, -.45)
+const drive = cycle(3.2, .22)
+const coast = cycle(1.5, .8)
+const variationGain = 5 * Math.sqrt(sampleRate / 44100)
 
 function lookup(table: Float32Array, phase: number) {
     const pos = phase * tableSize
@@ -97,9 +98,9 @@ function lookup(table: Float32Array, phase: number) {
 
 export class PowerSound {
     private readonly noise = new Noise()
-    private readonly manifold = new Resonator(380, 2.3)
-    private readonly induction = new Resonator(1380, 1.15)
-    private readonly block = new Resonator(810, 2)
+    private readonly manifold = new Resonator(480, 2.1)
+    private readonly induction = new Resonator(830, 1.6)
+    private readonly block = new Resonator(2850, 1.3)
     private readonly muffler = new Resonator(119, 1.8)
     private readonly pipe = new Resonator(297, 2)
     private readonly gearbox = new Resonator(1220, 3)
@@ -107,8 +108,10 @@ export class PowerSound {
     private readonly friction = new Resonator(235, 1.7)
     private phase = 0
     private load = 0
+    private traction = 0
     private firing = 0
     private flow = 0
+    private steadyFlow = 0
     private overrun = 0
     private variation = 0
     private clutch = 0
@@ -116,8 +119,10 @@ export class PowerSound {
     private gear = 0
     private axle = 0
     front = 0
+    intake = 0
     rear = 0
     center = 0
+    differential = 0
 
     startStep(frame: Frame, step: number) {
         this.noise.seed(step, 4)
@@ -127,36 +132,60 @@ export class PowerSound {
 
     sample(a: Frame, b: Frame, t: number) {
         const rpm = Math.abs(mix(a.rpm, b.rpm, t))
-        const rotation = clamp(rpm / 650)
-        const speed = clamp(rpm / 7400)
         const torque = mix(a.torque, b.torque, t)
         const gas = mix(a.throttle, b.throttle, t)
         this.load = envelope(this.load, mix(a.load, b.load, t))
-        this.flow = envelope(this.flow, rotation * (.18 + .82 * gas))
+        this.traction = envelope(this.traction, clamp(torque / 220))
+        this.overrun = envelope(this.overrun, clamp(-torque / 36) * (1 - gas))
         this.firing = mix(this.firing, a.firing ? 1 : 0, attack)
-        this.overrun = envelope(this.overrun, clamp(-torque / 45) * (1 - gas))
 
+        this.engine(rpm, gas)
+        this.transmission(a, b, t, torque)
+    }
+
+    private engine(rpm: number, gas: number) {
+        const rotation = clamp(rpm / 650)
+        const speed = clamp(rpm / 7400)
+        const driveLevel = this.load * (.4 + .6 * this.traction)
         this.phase += rpm / (120 * sampleRate)
         this.phase -= Math.floor(this.phase)
         const phase = this.phase * 4 % 1
+        const crank = Math.sin(2 * tau * this.phase)
+        const third = Math.sin(6 * tau * this.phase + .6)
+        const cycleWave = Math.sin(tau * this.phase)
+        const valves = Math.sin(8 * tau * this.phase + .6 * crank)
         const noise = this.noise.sample()
         this.variation = mix(this.variation, noise, fastRelease)
-        const crank = Math.sin(2 * tau * this.phase)
-        const imbalance = .11 * crank + .065 * Math.sin(tau * this.phase)
-        const pressure = mix(lookup(idle, phase), lookup(drive, phase), this.load)
-        const pulse = mix(pressure, lookup(coast, phase), this.overrun) * (1 + imbalance + 1.6 * this.variation)
-        const combustion = rotation * this.firing * (.041 + .067 * this.load) * pulse
-        const pumping = .018 * rotation * this.overrun * lookup(coast, phase)
-        const exhaust = combustion + pumping
-        this.rear = .57 * exhaust + .6 * this.muffler.sample(exhaust) + .37 * this.pipe.sample(exhaust)
+        const imbalance = .17 * crank + .21 * cycleWave + variationGain * this.variation
+        const coastPulse = lookup(coast, phase)
+        const drivePulse = lookup(drive, phase)
+        const idlePulse = lookup(idle, phase) * (1 + .36 * clamp((1800 - rpm) / 900))
+        const pressure = mix(idlePulse, drivePulse, driveLevel)
+        const pulse = mix(pressure, coastPulse, this.overrun) * (1 + imbalance)
+        const combustion = rotation * this.firing * (.043 + .033 * this.load + .04 * driveLevel) * pulse
+        const pumping = .02 * rotation * this.overrun * coastPulse
+        const exhaust = combustion + pumping + .046 * rotation * driveLevel * this.firing * third
+        this.rear = .48 * exhaust + .62 * this.muffler.sample(exhaust) + .39 * this.pipe.sample(exhaust)
 
-        const mechanical = (.023 + .033 * speed) * rotation
-        const valves = Math.sin(8 * tau * this.phase + .6 * crank)
-        const intake = this.flow * (.08 + .32 * speed) * (1 + .24 * valves)
-        this.front = mechanical * (.76 * crank + .38 * valves + this.block.sample(noise))
-            + .45 * combustion + this.manifold.sample(.8 * combustion + intake * noise)
-            + .55 * this.induction.sample(intake * this.noise.sample())
+        const mechanical = rotation * (.009 + .043 * speed * speed)
+        const braking = rotation * this.overrun * (.033 + .05 * speed)
+        const valveNoise = rotation * (.008 + .067 * speed) * (1 + .54 * valves)
+        const body = (.014 + .054 * driveLevel) * speed * cycleWave
+        const growl = (braking + (.069 + .083 * speed) * rotation * driveLevel) * third * (1 + imbalance)
+        this.front = body + growl + .38 * combustion + valveNoise * this.block.sample(noise)
+            + mechanical * (.52 * crank + .38 * valves)
 
+        this.flow = envelope(this.flow, rotation * gas * (.3 + .7 * speed))
+        this.steadyFlow = mix(this.steadyFlow, this.flow, release)
+        const opening = Math.max(0, this.flow - this.steadyFlow)
+        const intake = (.065 * this.flow + .068 * opening) * (1 + .42 * this.traction)
+        const breath = this.noise.sample() * (1 + .32 * valves)
+        const suction = (.16 + .46 * this.firing) * drivePulse * (1 + imbalance)
+        const induction = intake * (suction + .6 * third + 1.42 * breath)
+        this.intake = this.manifold.sample(induction) + .75 * this.induction.sample(induction)
+    }
+
+    private transmission(a: Frame, b: Frame, t: number, torque: number) {
         const input = Math.abs(mix(a.input, b.input, t))
         const shaft = Math.abs(mix(a.shaft, b.shaft, t))
         this.gear = envelope(this.gear, a.gear === 0 ? 0 : clamp(input / 320) * (a.gear < 0 ? .54 : .18))
@@ -165,7 +194,7 @@ export class PowerSound {
         this.locking = envelope(this.locking, level(mix(a.differential, b.differential, t), 900))
         this.center = this.gear * this.gearbox.sample(this.noise.sample())
             + .29 * this.clutch * this.friction.sample(this.noise.sample())
-        this.rear += (this.axle + .26 * this.locking) * this.finalDrive.sample(this.noise.sample())
+        this.differential = (this.axle + .26 * this.locking) * this.finalDrive.sample(this.noise.sample())
     }
 }
 

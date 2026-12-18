@@ -1,5 +1,5 @@
 import { Vector3, type Camera } from 'three'
-import { sprungCenter } from './coupe'
+import { coupe, sprungCenter } from './coupe'
 import type { Dynamics } from './dynamics'
 import { storeBox } from './parking'
 import { ParkingContacts } from './collision'
@@ -7,6 +7,8 @@ import { Signals, type Frame } from './signals'
 import { BufferedAudio } from './bufferedAudio'
 import AudioWorker from './audio-worker?worker'
 import worklet from './worklet.ts?worker&url'
+
+const soundSpeed = 343
 
 export type Path = {
     left: number
@@ -21,7 +23,7 @@ export type Path = {
 export type AudioMessage =
     | { kind: 'settings', levels: number[] }
     | { kind: 'pause' | 'reset', generation: number }
-    | { kind: 'frames', generation: number, first: number, frames: Frame[], inside: boolean, paths: Path[] }
+    | { kind: 'frames', generation: number, first: number, frames: Frame[], inside: boolean, paths: Path[], travel?: number }
 
 export type Diagnostics = {
     underruns: number
@@ -81,29 +83,38 @@ function propagation(source: Vector3,
     path.echoLeft = .48 * echo.left
     path.echoRight = .48 * echo.right
     path.echoShadow = echo.shadow
-    path.delay = (echo.distance - direct.distance) / 343
+    path.delay = (echo.distance - direct.distance) / soundSpeed
     return path
 }
 
-function acousticPaths(car: Dynamics, camera: Camera, inside: boolean) {
-    const listener = {
-        position: camera.getWorldPosition(new Vector3()),
-        right: new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize(),
-        inside
-    }
+function travelTime(car: Dynamics, listener: Vector3) {
+    const relative = car.center.clone().sub(listener)
+    const projection = relative.dot(car.linear)
+    const difference = soundSpeed ** 2 - car.linear.lengthSq()
+    if (difference <= 0) return
+    return (Math.sqrt(projection ** 2 + difference * relative.lengthSq()) - projection) / difference
+}
+
+function acousticPaths(car: Dynamics, listener: Listener) {
     const parking = car.barriers instanceof ParkingContacts
     const paths = car.wheels.map(wheel => {
         const hub = wheel.arm.clone().applyQuaternion(car.orientation).add(car.center)
         return propagation(hub, listener, parking)
     })
 
-    const source = (height: number, z: number) => new Vector3(0, height, z)
-        .sub(new Vector3().fromArray(sprungCenter)).applyQuaternion(car.orientation).add(car.center)
+    const center = new Vector3().fromArray(sprungCenter)
+    const source = (height: number, z: number, axis?: Vector3) => {
+        const position = new Vector3(0, height, z).sub(center).applyQuaternion(car.orientation).add(car.center)
+        return propagation(position, listener, parking, axis)
+    }
     const rear = new Vector3(0, 0, 1).applyQuaternion(car.orientation)
-    const front = inside ? undefined : rear.clone().negate()
-    paths.push(propagation(source(.6, -1.3), listener, parking, front))
-    paths.push(propagation(source(.24, 2.05), listener, parking, rear))
+    const front = listener.inside ? undefined : rear.clone().negate()
+    paths.push(source(.48, -coupe.wheelbase / 2, front))
+    paths.push(source(.28, 2.09, rear))
     paths.push(propagation(car.center, listener, parking))
+    paths.push(source(.6, -1.7, front))
+    paths.push(source(.32, -.55))
+    paths.push(source(.3, coupe.wheelbase / 2))
     return paths
 }
 
@@ -330,11 +341,17 @@ export class Sound {
         this.car = car
     }
 
-    view(camera: Camera, inside: boolean) {
+    view(camera: Camera, inside: boolean, fixed: boolean) {
         if (!this.car) return
+        const listener = {
+            position: camera.getWorldPosition(new Vector3()),
+            right: new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize(),
+            inside
+        }
+        const travel = fixed ? travelTime(this.car, listener.position) : undefined
         this.send({
             kind: 'frames', generation: this.generation, first: this.steps - this.frames.length,
-            frames: this.frames, inside, paths: acousticPaths(this.car, camera, inside)
+            frames: this.frames, inside, paths: acousticPaths(this.car, listener), travel
         })
         this.frames = []
         this.car = undefined

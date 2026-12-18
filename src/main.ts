@@ -190,9 +190,7 @@ element('diagnostics').onclick = () => {
     stand.setDiagnostics(diagnostics)
 }
 
-let inside = false
 function showView(view: string) {
-    inside = view === 'driver'
     stand.setView(view)
     for (const id of views) element(id).classList.toggle('active', id === view)
 }
@@ -273,7 +271,7 @@ function restart(roll = 0, lift = 0) {
     clock.reset()
     torque.reset()
     snapshots.reset(capture())
-    stand.resetChase()
+    stand.resetCamera(car.center)
     if (!replay) recording = new Recording(roll, lift, setup, trackStart)
 }
 
@@ -369,6 +367,7 @@ window.addEventListener('keydown', event => {
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
     if (code === 'KeyP') togglePause()
+    else if (code === 'KeyC') stand.toggleFixedCamera()
     else if (code === 'Backspace') reset()
     else if (!replay && !touchEnabled) keys.press(code)
 })
@@ -405,8 +404,8 @@ function render(nowMs: number) {
     torque.frame(nowMs,polling,diagnostics)
     updateInstruments(car, acceleration, handbrake, diagnostics)
     snapshots.interpolate(displayPose, clock.alpha)
-    const camera = stand.draw(displayPose, clock.alpha)
-    sound.view(camera, inside)
+    const { camera, inside, fixed } = stand.draw(displayPose, clock.alpha)
+    sound.view(camera, inside, fixed)
     requestAnimationFrame(render)
 }
 

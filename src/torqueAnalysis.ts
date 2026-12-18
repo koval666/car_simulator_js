@@ -1,8 +1,9 @@
 import { stepsPerSecond } from './clock'
 import type { WheelTorque } from './steeringTorque'
 
+export const chartSeconds = 3
 const signThresholdNm = .01
-const chartSteps = 3 * stepsPerSecond
+const chartSteps = chartSeconds * stepsPerSecond
 const radiusSteps = 12
 const spikeThresholdNm = 1
 
@@ -22,6 +23,17 @@ type TorqueSample = {
 }
 
 type RecordedSample = TorqueSample & { step: number }
+
+function windowSpan(samples: RecordedSample[]) {
+    if (!samples.length) return null
+
+    const firstStep = samples[0].step
+    const lastStep = samples[samples.length - 1].step
+    return {
+        firstStep, lastStep, sampleCount: samples.length,
+        spanMs: 1000 * (lastStep - firstStep) / stepsPerSecond,
+    }
+}
 
 class IsolatedSpikes {
     private count = 0
@@ -188,7 +200,11 @@ export class TorqueAnalysis {
     }
 
     extremumWindows() {
-        return { radiusSteps, peak: this.peak.slice(), jump: this.jump.slice() }
+        return {
+            radiusSteps, radiusMs: 1000 * radiusSteps / stepsPerSecond,
+            peak: this.peak.slice(), peakSpan: windowSpan(this.peak),
+            jump: this.jump.slice(), jumpSpan: windowSpan(this.jump),
+        }
     }
 
     private compare(value: number, step: number) {

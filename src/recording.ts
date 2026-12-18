@@ -4,6 +4,8 @@ import type { TrackPackage } from './trackPackage'
 import { coupe } from './coupe'
 import { stepsPerSecond } from './clock'
 
+const modelVersion = '18-v4'
+
 export type Run = {
     surface?: 'split' | 'slippery'
     steps: number
@@ -28,13 +30,18 @@ export class Recording implements Run {
         const location = track
             ? { surface: track.id, physicsVersion: track.physicsVersion, start: { ...track.start } }
             : { surface: 'parking' }
-        this.parameters = { coupe, stepsPerSecond, model: '18-v4', ...location }
+        this.parameters = { coupe, stepsPerSecond, model: modelVersion, ...location }
         this.setup = Object.freeze(normalizeSetup(setup))
         this.roll = roll
         this.lift = lift
     }
 
     incompatibilityReason(track?: TrackStart) {
+        if (this.parameters.model !== modelVersion) return 'Заезд записан с другой версией физической модели.'
+        if (this.parameters.stepsPerSecond !== stepsPerSecond) {
+            return `Частота физики в записи — ${this.parameters.stepsPerSecond} Гц. Для повтора требуется ${stepsPerSecond} Гц.`
+        }
+
         const { surface, physicsVersion, start } = this.parameters
         if (surface !== (track?.id ?? 'parking')) return 'Заезд записан на другой площадке.'
         if (!track) return

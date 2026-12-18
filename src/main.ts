@@ -14,7 +14,7 @@ import { TiltPanel } from './tiltPanel'
 import { Keyboard, DriverAssists } from './driver'
 import { Recording, Replay, type Run } from './recording'
 import { maneuvers } from './maneuvers'
-import { SimulationClock } from './clock'
+import { SimulationClock, stepsPerSecond } from './clock'
 import { createPose, PoseHistory } from './poses'
 import { coupe, sprungCenter } from './coupe'
 import { Dynamics } from './dynamics'
@@ -313,7 +313,7 @@ function displayClock() {
     starter.disabled = !car.drive.canStartEngine
     element('resume').hidden = !clock.paused || !!finished()
     element('pause').textContent = finished() ? 'Ещё раз' : clock.paused ? 'Продолжить' : 'Пауза'
-    element('status').textContent = (replay ? 'ПОВТОР' : 'ЗАПИСЬ') + (clock.paused ? ' · ПАУЗА' : ' · 360 ГЦ')
+    element('status').textContent = (replay ? 'ПОВТОР' : 'ЗАПИСЬ') + (clock.paused ? ' · ПАУЗА' : ` · ${stepsPerSecond} ГЦ`)
     replayButton.disabled = !recording.steps
     element('reset').textContent = replay ? 'За руль' : 'Сброс'
     autoClutch.disabled = autoShift.disabled = !!replay

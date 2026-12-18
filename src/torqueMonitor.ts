@@ -1,5 +1,5 @@
 import { FfbSimulation, simulationLimits } from './ffbSimulation'
-import { TorqueAnalysis } from './torqueAnalysis'
+import { chartSeconds, TorqueAnalysis } from './torqueAnalysis'
 import type { Dynamics } from './dynamics'
 import type { WheelTorque } from './steeringTorque'
 
@@ -79,7 +79,7 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
     limitedLabel.style.color = '#87ee99'
     const commandLabel = document.createElement('span')
     commandLabel.style.color = '#ca9fff'
-    label.append('Руль · 3 с · Н·м\n',calculated,' · ',result,'\n',limitedLabel,' · ',commandLabel)
+    label.append('Руль · ' + chartSeconds + ' с · Н·м\n',calculated,' · ',result,'\n',limitedLabel,' · ',commandLabel)
     const chart = document.createElement('canvas')
     chart.width = 540
     chart.height = 130
@@ -196,17 +196,22 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
     }
 
     function plot(data: Float64Array, color: string, scale: number) {
+        const spacing = (chart.width - 1) / (data.length - 1)
         context.beginPath()
         context.strokeStyle = color
         let gap = true
         for (let i = 0; i < data.length; i++) {
             const value = data[(i+analysis.cursor)%data.length]
-            if (!Number.isFinite(value)) gap = true
-            else {
-                if (gap) context.moveTo(i*.5,65-value*scale)
-                else context.lineTo(i*.5,65-value*scale)
-                gap = false
+            if (!Number.isFinite(value)) {
+                gap = true
+                continue
             }
+
+            const x = .5 + i * spacing
+            const y = chart.height / 2 - value * scale
+            if (gap) context.moveTo(x,y)
+            context.lineTo(x,y)
+            gap = false
         }
         context.stroke()
     }
@@ -216,7 +221,7 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
         const format = (value: number | null) => value === null ? '—' : value.toFixed(1)
         rates.textContent = [
             'Физика ' + physicsHz + ' Гц · Опрос руля ' + pollingHz + ' Гц',
-            'Имитация · последний сеанс',
+            'Имитация · цель ' + simulationLimits.forceHz + ' Гц · последний сеанс',
             'В память ' + m.sendHz + ' Гц · всего ' + m.sent,
             'Пусков ' + m.starts + ' · истечений ' + m.expirations,
             'Разрывов ' + m.gaps + ' · всего ' + format(m.gapMs) + ' мс · макс. ' + format(m.maxGapMs) + ' мс',
@@ -267,10 +272,12 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
         for (const data of [raw,preview]) {
             for (const value of data) if (Number.isFinite(value)) peak = Math.max(peak,Math.abs(value))
         }
-        context.clearRect(0,0,540,130)
+        context.clearRect(0,0,chart.width,chart.height)
         context.fillStyle = '#829ab4'
-        context.fillRect(0,64,540,2)
+        context.fillRect(0,chart.height / 2 - 1,chart.width,2)
         context.lineWidth = 3
+        context.lineCap = 'round'
+        context.lineJoin = 'round'
         plot(raw,calculated.style.color,60/peak)
         plot(preview,result.style.color,60/peak)
         plot(limited,limitedLabel.style.color,60/peak)

@@ -1,10 +1,13 @@
 import { MemoryEffect, virtualEncoding } from './ffbReports'
 
+const forceHz = 100
+
 export const simulationLimits = Object.freeze({
     maxNm: 1,
     slewNmPerSecond: 10,
     unitsPerNm: 1000,
-    periodMs: 10,
+    forceHz,
+    periodMs: 1000 / forceHz,
     timeoutMs: 50,
 })
 

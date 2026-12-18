@@ -1,9 +1,10 @@
 import type { Command } from './dynamics'
+import { stepsPerSecond } from './clock'
 
 type Frame = [seconds: number, throttle: number, steering?: number, clutch?: number, brake?: number]
 
 function at([seconds, throttle, steering = 0, clutch = 0, brake = 0]: Frame) {
-    return { step: Math.round(seconds * 360), command: { gear: 1, handbrake: 0, throttle, steering, clutch, brake } }
+    return { step: Math.round(seconds * stepsPerSecond), command: { gear: 1, handbrake: 0, throttle, steering, clutch, brake } }
 }
 
 function record(name: string, frames: Frame[]) {
@@ -50,5 +51,5 @@ export const maneuvers = [
     { ...record('Старт · слева лёд', [...launch,[1.25,1],[4,1]]), surface: 'split' as const },
     { ...record('Торможение · скользко', [...launch,[4,.45],[4.15,0,0,1,1],[9,0,0,1,1]]),
         surface: 'slippery' as const },
-    record('Прогрев шин', [...turn, [11.4, .139, .65], [11.4 + 1 / 360, .22, .65], [80, .22, .65]])
+    record('Прогрев шин', [...turn, [11.4, .139, .65], [11.4 + 1 / stepsPerSecond, .22, .65], [80, .22, .65]])
 ]

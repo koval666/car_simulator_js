@@ -1,67 +1,19 @@
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { coupe, hubs, massCenter, mountHeight } from './coupe'
+import { coupe, hubs, massCenter, mountHeight, steeringLock } from './coupe'
 import type { Pose } from './poses'
+
+import { buildBody } from './body'
+import { buildCabin } from './cabin'
+import { createChase } from './chase'
+import { buildAsphalt } from './asphalt'
+import { createMarket } from './market'
+import { heightAt } from './parking'
 
 const cyan = 0x58eafa
 const green = 0x80ff9a
 const road = new T.Plane(new T.Vector3(0,1,0), 0)
 const newtonsPerMeter = 4000
-const front = -coupe.wheelbase / 2 - coupe.frontOverhang
-
-function buildEnvelope() {
-    const body = new T.Group()
-    const sections = [
-        [0, .80, .51, .72], [.06, .96, .67, .82], [.20, 1, .78, .83],
-        [.34, .99, .84, .85], [.50, .98, 1.27, .74],
-        [.57, .97, coupe.height, .72], [.66, .98, 1.28, .73],
-        [.84, 1, .92, .84], [.96, .99, .88, .89], [1, .90, .81, .83]
-    ]
-    const points: T.Vector3[] = []
-    const indices: number[] = []
-    for (const [fraction, shoulder, height, roof] of sections) {
-        const z = front + fraction * coupe.length
-        const shoulderHeight = Math.min(.77, height - .06)
-        const side = [[.86, .15], [shoulder, .36], [shoulder, shoulderHeight], [roof, height]]
-        const ring = [...side, ...side.slice().reverse().map(([x,y]) => [-x,y])]
-        const offset = points.length
-        for (const [x,y] of ring) points.push(new T.Vector3(x * coupe.width / 2, y, z))
-        if (!offset) continue
-        for (let i = 0; i < 8; i++) {
-            const a = offset + i
-            const b = offset + (i + 1) % 8
-            indices.push(a-8, b-8, a, a, b-8, b)
-        }
-    }
-    const end = points.length - 8
-    for (let i = 1; i < 7; i++) {
-        indices.push(0, i+1, i, end, end+i, end+i+1)
-    }
-    const shell = new T.BufferGeometry().setFromPoints(points)
-    shell.setIndex(indices)
-    shell.computeVertexNormals()
-    body.add(new T.Mesh(shell, new T.MeshPhongMaterial({
-        color: 0x298abb, transparent: true, opacity: .32, side: T.DoubleSide, depthWrite: false
-    })))
-    body.add(new T.LineSegments(new T.EdgesGeometry(shell, 5),
-        new T.LineBasicMaterial({ color: 0x89d8ff, transparent: true, opacity: .8 })))
-    const rear = front + coupe.length
-    const fascia = new T.Mesh(new T.BoxGeometry(1.54, .145, .04),
-        new T.MeshStandardMaterial({ color: 0x101927 }))
-    fascia.position.set(0, .65, rear)
-    body.add(fascia)
-    for (const x of [-.52, .52]) {
-        const lamp = new T.Mesh(new T.BoxGeometry(.32, .046, .05), new T.MeshBasicMaterial({ color: 0xeeffff }))
-        lamp.position.set(x,.45,front)
-        body.add(lamp)
-        const tail = new T.Mesh(new T.BoxGeometry(.42, .049, .02),
-            new T.MeshBasicMaterial({ color: 0xff3254 }))
-        tail.position.set(x, .66, rear + .024)
-        body.add(tail)
-    }
-    return body
-}
-
 function buildWheel() {
     const wheel = new T.Group()
     const tire = new T.Mesh(new T.CylinderGeometry(coupe.radius, coupe.radius,
@@ -169,12 +121,15 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
     contact.add(patch, normal, tangent)
 
     const direction = new T.Vector3()
+    const up = new T.Vector3()
+    const right = new T.Vector3()
+    const basis = new T.Matrix4()
     function setDiagnostics(enabled: boolean) {
         hub.visible = ray.visible = enabled
         if (!enabled) contact.visible = false
     }
 
-    function update(pose: Pose, state: Pose['wheels'][number]) {
+    function update(pose: Pose, state: Pose['wheels'][number], parking: boolean) {
         hub.position.y = state.travel
         wheel.position.y = state.travel
         wheel.rotation.set(-state.spin, state.steer, 0, 'YXZ')
@@ -183,7 +138,8 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
         const origin = contact.position.set(x, mountHeight, z)
         origin.applyQuaternion(pose.orientation).add(pose.position)
         direction.set(0,-1,0).applyQuaternion(pose.orientation)
-        const distance = direction.y < 0 ? -origin.y / direction.y : Infinity
+        const surface = state.load > 0 ? state.pressureY : parking ? heightAt(state.pressureX,state.pressureZ) : 0
+        const distance = direction.y < 0 ? (surface-origin.y) / direction.y : Infinity
         const reach = mountHeight - y + coupe.droop + coupe.radius
         const length = T.MathUtils.clamp(distance, 0, reach)
         ray.scale.y = length
@@ -191,10 +147,13 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
 
         contact.visible = state.load > 0
         if (!contact.visible) return
-        origin.set(state.pressureX, 0, state.pressureZ)
+        origin.set(state.pressureX, surface, state.pressureZ)
         direction.set(-Math.sin(state.steer), 0, -Math.cos(state.steer))
-        direction.applyQuaternion(pose.orientation).setY(0).normalize()
-        contact.rotation.y = Math.atan2(-direction.x, -direction.z)
+        up.set(state.normalX,state.normalY,state.normalZ).normalize()
+        direction.applyQuaternion(pose.orientation).negate()
+        right.crossVectors(up,direction).normalize()
+        direction.crossVectors(right,up)
+        contact.quaternion.setFromRotationMatrix(basis.makeBasis(right,up,direction))
         sizeArrow(normal, state.load)
         sizeArrow(tangent, Math.hypot(state.fx, state.fy))
         if (tangent.visible) tangent.setDirection(direction.set(-state.fy,0,-state.fx).normalize())
@@ -206,17 +165,39 @@ export function createStand(canvas: HTMLCanvasElement) {
     const renderer = new T.WebGLRenderer({ canvas, antialias: true })
     const scene = new T.Scene()
     renderer.localClippingEnabled = true
-    scene.background = new T.Color(0x091321)
-    scene.fog = new T.Fog(0x091321, 12, 65)
-    const sun = new T.DirectionalLight(0xffffff, 3)
-    sun.position.set(-4,6,-3)
-    scene.add(sun, new T.HemisphereLight(0xdeefff, 0x8aa9d2, 2))
+    scene.background = new T.Color(0xb6dcfa)
+    scene.fog = new T.Fog(0xdcebf5, 65, 180)
+    const sun = new T.DirectionalLight(0xfff3dd, 2.2)
+    sun.position.set(-40,65,30)
+    scene.add(sun, new T.HemisphereLight(0xdeefff, 0x989393, 1.65))
     const grid = buildGrid()
     const axes = new T.AxesHelper(1)
     axes.position.set(1.55, .01, -1.8)
     const car = new T.Group()
     scene.add(grid, axes, car)
-    car.add(buildEnvelope())
+    const lot = new T.Group()
+    lot.add(buildAsphalt(), createMarket())
+    scene.add(lot)
+    function setParking(active: boolean) {
+        lot.visible = active
+        grid.visible = !active
+    }
+    setParking(true)
+    const body = buildBody()
+    const { cabin, rim } = buildCabin()
+    car.add(body,cabin)
+    const shade = document.createElement('canvas')
+    shade.width = shade.height = 128
+    const c = shade.getContext('2d')!
+    const gradient = c.createRadialGradient(64,64,0,64,64,64)
+    gradient.addColorStop(0,'#000d')
+    gradient.addColorStop(.65,'#000a')
+    gradient.addColorStop(1,'#0000')
+    c.fillStyle = gradient
+    c.fillRect(0,0,128,128)
+    const shadow = new T.Mesh(new T.PlaneGeometry(3.25,6,8,20).rotateX(-Math.PI/2),
+        new T.MeshBasicMaterial({ map: new T.CanvasTexture(shade), transparent: true, depthWrite: false }))
+    scene.add(shadow)
     const wheels = hubs.map(createWheelView)
     for (const wheel of wheels) {
         car.add(wheel.assembly)
@@ -231,7 +212,8 @@ export function createStand(canvas: HTMLCanvasElement) {
         for (const wheel of wheels) wheel.setDiagnostics(enabled)
     }
 
-    const chase = new T.PerspectiveCamera(53, 1, .1, 80)
+    const follow = createChase(canvas)
+    const chase = new T.PerspectiveCamera(53, 1, .05, 200)
     const camera = new T.OrthographicCamera(-1,1,1,-1,.01,80)
     const controls = new OrbitControls(camera, canvas)
     controls.enablePan = false
@@ -242,6 +224,11 @@ export function createStand(canvas: HTMLCanvasElement) {
     let view = 'chase'
     function setView(next: string) {
         view = next
+        follow.reset(view === 'chase')
+        cabin.visible = view === 'driver'
+        body.visible = !cabin.visible
+        chase.fov = cabin.visible ? 72 : 53
+        chase.updateProjectionMatrix()
         controls.enabled = view === 'orbit' || view === 'side'
         controls.target.set(0,.56,0)
         if (view === 'plan') camera.position.set(0,12,.0001)
@@ -277,15 +264,31 @@ export function createStand(canvas: HTMLCanvasElement) {
         grid.position.set(Math.round(car.position.x / 10) * 10, 0, Math.round(car.position.z / 10) * 10)
         let totalTravel = 0
         for (let i = 0; i < wheels.length; i++) {
-            wheels[i].update(pose, pose.wheels[i])
+            wheels[i].update(pose, pose.wheels[i], lot.visible)
             totalTravel += pose.wheels[i].travel
         }
         center.position.y = massCenter[1] + totalTravel * coupe.wheelMass / coupe.mass
-        target.copy(car.position).setY(.56)
-        if (view === 'chase') {
-            forward.set(0,0,-1).applyQuaternion(pose.orientation).setY(0).normalize()
-            chase.position.copy(target).addScaledVector(forward, -6.2).setY(3.35)
-            chase.lookAt(target.addScaledVector(forward, 1.4))
+        forward.set(0,0,-1).applyQuaternion(pose.orientation).setY(0).normalize()
+        shadow.position.set(car.position.x,.009,car.position.z)
+        shadow.rotation.y = Math.atan2(-forward.x,-forward.z)
+        const points = shadow.geometry.attributes.position
+        for (let i = 0; i < points.count; i++) {
+            const x = points.getX(i), z = points.getZ(i)
+            points.setY(i,lot.visible ? heightAt(car.position.x-x*forward.z-z*forward.x,
+                car.position.z+x*forward.x-z*forward.z) : 0)
+        }
+        points.needsUpdate = true
+        target.copy(car.position)
+        target.y += .56
+        if (view === 'driver') {
+            rim.rotation.z = pose.steering * T.MathUtils.degToRad(steeringLock)
+            chase.position.set(-.36,1.11,.19).applyQuaternion(pose.orientation).add(car.position)
+            chase.quaternion.copy(pose.orientation)
+            chase.rotateX(-.085)
+            renderer.render(scene,chase)
+        } else if (view === 'chase') {
+            follow.position(chase.position,target,forward,lot.visible)
+            chase.lookAt(target)
             renderer.render(scene, chase)
         } else {
             camera.position.sub(controls.target).add(target)
@@ -293,5 +296,5 @@ export function createStand(canvas: HTMLCanvasElement) {
             renderer.render(scene, camera)
         }
     }
-    return { setView, draw, setDiagnostics }
+    return { setView, draw, setDiagnostics, setParking }
 }

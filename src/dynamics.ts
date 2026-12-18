@@ -1,3 +1,5 @@
+import { ParkingContacts } from './collision'
+import { heightAt } from './parking'
 import type { SurfaceFriction } from './patch'
 import { Quaternion, Vector3 } from 'three'
 import { steeringAngle, Wheel } from './contact'
@@ -15,6 +17,7 @@ export class Dynamics {
     readonly angular = new Vector3()
     readonly wheels: Wheel[]
     readonly drive = new Powertrain()
+    private readonly barriers?: ParkingContacts
     private readonly inverse = new Quaternion()
     private readonly up = new Vector3()
     private readonly normal = new Vector3()
@@ -30,8 +33,10 @@ export class Dynamics {
     constructor(roll = 0,
         lift = 0,
         rollingResistance: number = coupe.rollingResistance,
-        frictionAt?: SurfaceFriction) {
-        this.wheels = hubs.map((_, i) => new Wheel(i, frictionAt))
+        frictionAt?: SurfaceFriction,
+        parking = false) {
+        if (parking) this.barriers = new ParkingContacts()
+        this.wheels = hubs.map((_, i) => new Wheel(i, frictionAt, parking ? heightAt : undefined))
         this.rollingResistance = rollingResistance
         this.orientation.setFromAxisAngle(this.axis.set(0,0,1), roll)
         this.center.y += lift
@@ -55,7 +60,7 @@ export class Dynamics {
         this.angular.toArray(this.velocity, 3)
         for (const w of this.wheels) this.velocity[6 + w.index] = w.speed
         for (const w of this.wheels) {
-            w.locate(this.center, this.orientation, this.up, this.normal, this.velocity)
+            w.locate(this.center, this.orientation, this.up, this.inverse, this.velocity)
             w.measureSuspension()
         }
     }
@@ -75,7 +80,7 @@ export class Dynamics {
             bias.y += 2 * w.speed
             bias.crossVectors(omega, bias)
             this.inertia.addWheel(w.index, w.arm, bias, this.forces)
-            w.addForces(this.forces)
+            w.addForces(this.forces, this.inverse)
         }
         this.inertia.factor()
         this.inertia.solve(this.forces, this.forces)
@@ -87,6 +92,7 @@ export class Dynamics {
         for (const wheel of this.wheels) {
             wheel.prepare(this.inertia, this.velocity, dt, brakeLimit(input, wheel.index < 2), this.rollingResistance)
         }
+        this.barriers?.prepare(this.center, this.orientation, this.inertia, dt)
         const [, , left, right] = this.wheels
         for (let iteration = 0; iteration < 32; iteration++) {
             const impulse = this.drive.solveClutch(left.omega, right.omega)
@@ -98,6 +104,7 @@ export class Dynamics {
                 const index = iteration % 2 === 0 ? i : 3 - i
                 this.wheels[this.reverseOrder ? index ^ 1 : index].solve(this.velocity, dt)
             }
+            this.barriers?.solve(this.velocity)
         }
         this.reverseOrder = !this.reverseOrder
     }

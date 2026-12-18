@@ -18,12 +18,12 @@ export class Constraint {
     inverseMass = 0
     impulse = 0
 
-    setPoint(r: Vector3, axis: Vector3, wheel: number) {
+    setPoint(r: Vector3, axis: Vector3, wheel?: number) {
         this.row.set([axis.x, axis.y, axis.z,
             r.y * axis.z - r.z * axis.y,
             r.z * axis.x - r.x * axis.z,
             r.x * axis.y - r.y * axis.x])
-        this.row[6 + wheel] = axis.y
+        if (wheel !== undefined) this.row[6 + wheel] = axis.y
     }
 
     prepare(matrix: Inertia) {

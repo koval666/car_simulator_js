@@ -12,16 +12,21 @@ import { createStand } from './scene'
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
 const stand = createStand(canvas)
-let car = new Dynamics()
+let car = new Dynamics(0,0,undefined,undefined,true)
 const sample = createPose()
 const displayPose = createPose()
-function capture() {
+function capture(steering = 0) {
+    sample.steering = steering
     sample.orientation.copy(car.orientation)
     sample.position.fromArray(sprungCenter).negate().applyQuaternion(car.orientation).add(car.center)
     for (const w of car.wheels) {
         const wheel = sample.wheels[w.index]
         wheel.travel = w.travel
         wheel.load = w.load
+        wheel.normalX = w.patch.normal.x
+        wheel.normalY = w.patch.normal.y
+        wheel.normalZ = w.patch.normal.z
+        wheel.pressureY = w.patch.pressureCenter.y
         wheel.pressureX = w.patch.pressureCenter.x
         wheel.pressureZ = w.patch.pressureCenter.z
         wheel.steer = w.steer
@@ -52,11 +57,27 @@ const clock = new SimulationClock(dt => {
     acceleration.copy(car.linear)
     car.step(dt, command)
     acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(inverse.copy(car.orientation).invert())
-    snapshots.push(capture())
+    snapshots.push(capture(command.steering))
 })
-const views = ['chase', 'orbit', 'plan', 'side']
-let diagnostics = true
-element('diagnostics').classList.add('active')
+const views = ['chase', 'driver', 'orbit', 'plan', 'side']
+let diagnostics = false
+document.querySelector('main')!.classList.add('clean')
+stand.setDiagnostics(false)
+const full = element('fullscreen')
+function updateScreen() {
+    full.textContent = document.fullscreenElement ? 'В окно' : 'На весь экран'
+}
+full.hidden = !document.fullscreenEnabled
+document.addEventListener('fullscreenchange', updateScreen)
+full.onclick = async () => {
+    try {
+        if (document.fullscreenElement) await document.exitFullscreen()
+        else await document.documentElement.requestFullscreen()
+    } catch {
+        updateScreen()
+        full.title = 'Браузер отклонил переключение экрана'
+    }
+}
 element('diagnostics').onclick = () => {
     diagnostics = !diagnostics
     document.querySelector('main')!.classList.toggle('clean', !diagnostics)
@@ -76,7 +97,9 @@ canvas.onpointerdown = () => {
 }
 
 const mm = (value: number) => Math.round(value * 1000)
-element('size').textContent = `Сетка 1 м · База ${mm(coupe.wheelbase)} мм · Колея ${mm(coupe.frontTrack)} / ${mm(coupe.rearTrack)} мм`
+const dimensions = `· База ${mm(coupe.wheelbase)} мм · Колея ${mm(coupe.frontTrack)} / ${mm(coupe.rearTrack)} мм`
+
+element('size').textContent = 'Парковка ' + dimensions
 
 function displayClock() {
     element('pause').textContent = finished() ? 'Ещё раз' : clock.paused ? 'Продолжить' : 'Пауза'
@@ -114,7 +137,10 @@ function restart(roll = 0, lift = 0) {
     assists = new DriverAssists()
     acceleration.setScalar(0)
     handbrake = 0
-    car = new Dynamics(roll, lift)
+    const parking = !replay || replay.run instanceof Recording
+    stand.setParking(parking)
+    element('size').textContent = (parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
+    car = new Dynamics(roll, lift, undefined, undefined, parking)
     clock.reset()
     snapshots.reset(capture())
     if (!replay) recording = new Recording(roll, lift)

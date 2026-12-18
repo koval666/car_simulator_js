@@ -1,7 +1,7 @@
 import { Vector3, type Quaternion } from 'three'
 import { coupe, gravity, hubs, mountHeight, sprungCenter, staticLoad } from './coupe'
 import { addScaled, Constraint, dot, Inertia } from './inertia'
-import { ContactPatch, type SurfaceFriction } from './patch'
+import { ContactPatch, type SurfaceFriction, type SurfaceHeight } from './patch'
 import { Traction } from './traction'
 import { wheelInertia } from './powertrain'
 
@@ -19,10 +19,11 @@ export class Wheel {
     readonly mount = new Vector3()
     readonly preload: number
     readonly restLength: number
-    readonly normal = new Constraint()
+    private readonly normal = new Constraint()
     readonly forward = new Constraint()
     readonly left = new Constraint()
     readonly stop = new Constraint()
+    private readonly localNormal = new Vector3()
     private readonly forwardAxis = new Vector3()
     private readonly leftAxis = new Vector3()
     private readonly twist = new Constraint()
@@ -58,8 +59,8 @@ export class Wheel {
         return used / this.impulseLimit
     }
 
-    constructor(index: number, frictionAt?: SurfaceFriction) {
-        this.patch = new ContactPatch(frictionAt)
+    constructor(index: number, frictionAt?: SurfaceFriction, heightAt?: SurfaceHeight) {
+        this.patch = new ContactPatch(frictionAt, heightAt)
         this.traction = this.patch.samples.map(sample => new Traction(sample))
         this.index = index
         this.preload = staticLoad(index < 2) - coupe.wheelMass * gravity
@@ -70,7 +71,7 @@ export class Wheel {
     locate(center: Vector3,
         orientation: Quaternion,
         up: Vector3,
-        localNormal: Vector3,
+        inverse: Quaternion,
         velocity: Float64Array) {
         const [x, y, z] = hubs[this.index]
         this.arm.set(x - sprungCenter[0], y + this.travel - sprungCenter[1], z - sprungCenter[2])
@@ -88,7 +89,7 @@ export class Wheel {
             this.slipRatio = this.slipAngle = 0
             return
         }
-        this.normal.setPoint(this.patch.arm, localNormal, this.index)
+        const localNormal = this.localNormal.copy(this.patch.normal).applyQuaternion(inverse)
         this.forwardAxis.set(-Math.sin(this.steer), 0, -Math.cos(this.steer))
         this.forwardAxis.addScaledVector(localNormal, -localNormal.dot(this.forwardAxis)).normalize()
         this.forward.setPoint(this.patch.arm, this.forwardAxis, this.index)
@@ -106,9 +107,20 @@ export class Wheel {
         this.stopForce = 12e6 * (compression ** 2 - extension ** 2)
     }
 
-    addForces(force: Float64Array) {
+    addForces(force: Float64Array, inverse: Quaternion) {
         force[6 + this.index] -= this.spring + this.damper + this.stopForce
-        addScaled(force, this.normal.row, this.load)
+        if (!this.load) return
+        if (!this.patch.hasSlope) {
+            this.normal.setPoint(this.patch.arm, this.localNormal, this.index)
+            addScaled(force, this.normal.row, this.load)
+            return
+        }
+        for (const part of this.patch.samples) {
+            if (!part.load) continue
+            this.localNormal.copy(part.ray.normal).applyQuaternion(inverse)
+            this.normal.setPoint(part.arm, this.localNormal, this.index)
+            addScaled(force, this.normal.row, part.load)
+        }
     }
 
     prepare(matrix: Inertia, velocity: Float64Array, dt: number, brake: number, rollingResistance: number) {

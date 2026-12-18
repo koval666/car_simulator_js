@@ -1,4 +1,5 @@
 export const gravity = 9.81
+export const steeringLock = 450
 export const mountHeight = 0.60
 export const coupe = Object.freeze({
     length: 4.265,

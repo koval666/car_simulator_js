@@ -18,7 +18,7 @@ canvas {
     min-height: 0;
     min-width: 0;
     touch-action: none;
-    mask-image: radial-gradient(ellipse closest-side, black 70%, transparent 125%);
+    border-radius: 12px;
 }
 header, footer, .legend, .heading { display: flex; justify-content: space-between; align-items: center }
 header { grid-area: header; padding: 22px 0 6px }
@@ -30,6 +30,7 @@ b:last-of-type { background: #ffaf44; margin-left: 18px }
 button { background: #101f31; color: inherit; border: 1px solid #344963; border-radius: 7px; padding: 11px 16px; font: 500 14px system-ui; cursor: pointer }
 button:hover, button.active { border-color: #65f1fa; color: #65f1fa }
 #pause { background: #69e1e9; color: #041322; min-width: 120px }
+.views { flex-wrap: wrap }
 .views, .actions, .controls { display: flex; gap: 6px }
 aside { grid-area: panel; align-self: center; font-variant-numeric: tabular-nums }
 .heading { color: #abc1d9; padding-bottom: 14px }
@@ -126,13 +127,13 @@ output { white-space: pre; line-height: 1.5; text-align: right }
 }
 section { position: relative; grid-area: scene; min-height: 0; min-width: 0; overflow: hidden }
 .hud, .keys { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none }
-.hud { top: 3%; display: flex; align-items: center; gap: 14px; font-variant-numeric: tabular-nums; white-space: nowrap;
+.hud { top: 12px; left: 12px; transform: none; display: flex; align-items: center; gap: 14px; font-variant-numeric: tabular-nums; white-space: nowrap;
     padding: 6px 16px; background: #081423df; border: 1px solid #30445a; border-radius: 12px }
 #gear { font-size: 25px; color: #65f1fa; font-weight: bold }
 #speed { min-width: 2ch; font-size: 28px }
 #hand { color: #ffb157 }
 #hand:empty { display: none }
-.keys { bottom: 1%; color: #c1d8ee; width: 100%; font-size: 12px; line-height: 1.65; text-shadow: 0 1px 3px #000 }
+.keys { bottom: 0; padding: 25px 0 8px; background: linear-gradient(transparent,#091321ba); color: white; width: 100%; font-size: 12px; line-height: 1.65; text-shadow: 0 1px 3px #000 }
 .keys span { display: block }
 aside { max-height: 100%; overflow: auto; padding-right: 5px }
 #body-data, #wheel-data { font-size: 12px; line-height: 1.55; white-space: pre-wrap; color: #c3daee; margin: 12px 0 0 }

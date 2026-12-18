@@ -91,32 +91,33 @@ export class Traction {
 
         const blend = Math.min(1, Math.max(Math.abs(vx), Math.abs(vy), Math.abs(rim)) / 1.5)
         const rolling = blend * blend * (3 - 2 * blend)
-        this.camberSpeed = .08 * camber * Math.abs(along) * rolling
-        const lateral = across + this.camberSpeed
-        const spinSpeed = speed - Math.abs(along)
-        const lateralScale = Math.max(.1, Math.hypot(along, spinSpeed))
-        const angle = Math.atan2(lateral, lateralScale)
-        const spin = spinSpeed / scale
-        const longitudinal = stiffnessX / Math.sqrt(1 + (spin / .16) ** 2)
-        const demand = Math.hypot(longitudinal * this.slipRatio, stiffnessY * angle) * tire.stiffness
-        const ratio = demand * this.weight / this.capacity
-        const saturation = ratio > 1e-6 ? ratio / Math.tanh(ratio) : 1
-        const softness = saturation * rolling / (tire.stiffness * dt)
-        const angleScale = angle === 0 ? lateralScale : lateral / angle
+        const slip = along - rim
+        const transport = Math.max(.1, Math.abs(rim))
+        const brush = tire.stiffness / transport
+        const grip = this.capacity / this.weight
+        const demand = brush * Math.hypot(stiffnessX * slip, stiffnessY * across)
+        const slidingLength = Math.min(1, demand / (3 * grip))
+        const slidingLoad = slidingLength ** 2 * (3 - 2 * slidingLength)
+        const adhesionLength = 1 - slidingLength
+        const adhesion = brush * adhesionLength ** 2
+        const sliding = slidingLoad ? grip * slidingLoad / Math.hypot(slip, across) : 0
+        const responseX = adhesion * stiffnessX + sliding
+        const responseY = adhesion * stiffnessY + sliding
+        this.camberSpeed = .08 * camber * Math.abs(along) * rolling * adhesion * stiffnessY / responseY
 
-        const distance = scale * dt
-        const lengthX = relaxationX + distance
-        const lengthY = relaxationY + distance
-        const retainX = rolling * relaxationX / lengthX
-        const retainY = rolling * relaxationY / lengthY
-        this.softnessX = softness * scale / (longitudinal * (1 - retainX))
-        this.softnessY = softness * angleScale / (stiffnessY * (1 - retainY))
+        const distance = transport * dt
+        const retainX = rolling * relaxationX * adhesionLength / (relaxationX * adhesionLength + distance)
+        const retainY = rolling * relaxationY * adhesionLength / (relaxationY * adhesionLength + distance)
+        this.softnessX = rolling / (dt * responseX * (1 - retainX))
+        this.softnessY = rolling / (dt * responseY * (1 - retainY))
         this.memoryX = retainX * oldX * this.softnessX
         this.memoryY = retainY * oldY * this.softnessY
 
         this.staticShare = 1 - rolling
         if (!this.staticShare) return
 
+        const lengthX = relaxationX + scale * dt
+        const lengthY = relaxationY + scale * dt
         this.steeringTwist = steeringRate * (forward.z * left.x - forward.x * left.z)
         this.twistMemoryX = (oldX - oldWeight * previousX) * relaxationX / lengthX
         this.twistMemoryY = (oldY - oldWeight * previousY) * relaxationY / lengthY

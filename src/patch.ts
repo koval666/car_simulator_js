@@ -5,6 +5,9 @@ export type SurfaceMaterial = (x: number, z: number) => 'asphalt' | 'curb'
 export type SurfaceHeight = (x: number, z: number) => number
 export type SurfaceFriction = (x: number, z: number) => number
 
+const normalStep = .005
+const deflectionTolerance = 1e-8
+
 export class AsphaltRay {
     readonly normal = new Vector3(0,1,0)
     readonly point = new Vector3()
@@ -45,13 +48,13 @@ export class AsphaltRay {
 
     measureNormal(heightAt: SurfaceHeight) {
         const { x, z } = this.point
-        const step = .005
-        this.normal.set(heightAt(x - step, z) - heightAt(x + step, z),
-            2 * step, heightAt(x, z - step) - heightAt(x, z + step)).normalize()
+        this.normal.set(heightAt(x - normalStep, z) - heightAt(x + normalStep, z),
+            2 * normalStep, heightAt(x, z - normalStep) - heightAt(x, z + normalStep)).normalize()
     }
 }
 
 class TreadArc {
+    private readonly radial = new Vector3()
     private minimumHeight = 0
     private distanceSquared = 0
     private offset = 0
@@ -61,13 +64,13 @@ class TreadArc {
         const height = heightAt(center.x + axis.x * offset, center.z + axis.z * offset)
         if (height <= this.minimumHeight) return
 
-        const vertical = Math.max(0, center.y - height)
+        const vertical = center.y - height
         const distanceSquared = vertical ** 2 + offset ** 2
         if (distanceSquared >= this.distanceSquared) return
 
         this.distanceSquared = distanceSquared
         this.offset = offset
-        this.height = center.y - vertical
+        this.height = height
     }
 
     findContact(center: Vector3,
@@ -76,32 +79,43 @@ class TreadArc {
         depth: number,
         ray: AsphaltRay,
         heightAt: SurfaceHeight) {
-        if (depth >= radius) return depth
+        const height = heightAt(center.x, center.z)
+        const clearance = center.y - height
+        const inside = clearance < 0
+        const maxDeflection = inside ? radius - clearance : radius
+        if (depth + deflectionTolerance >= maxDeflection) return depth
 
-        this.minimumHeight = center.y - radius + depth + 1e-8
-        this.distanceSquared = Infinity
+        this.minimumHeight = inside ? -Infinity : center.y - radius + depth + deflectionTolerance
+        this.distanceSquared = height > this.minimumHeight ? clearance ** 2 : Infinity
+        this.height = height
         this.offset = 0
+
         let step = radius / Math.ceil(radius / .03)
         for (let d = step; d < radius; d += step) {
             this.probe(center, axis, d, heightAt)
             this.probe(center, axis, -d, heightAt)
         }
-        if (!this.offset) return depth
+        if (this.distanceSquared === Infinity) return depth
 
-        for (let i = 0; i < 6; i++) {
+        const refinements = this.distanceSquared < step ** 2 ? 16 : 6
+        for (let i = 0; i < refinements; i++) {
             const d = this.offset
             step *= .5
             this.probe(center, axis, d - step, heightAt)
             this.probe(center, axis, d + step, heightAt)
         }
 
-        const deflection = radius - Math.sqrt(this.distanceSquared)
-        if (deflection <= depth) return depth
+        const distance = Math.sqrt(this.distanceSquared)
+        const deflection = inside ? radius + distance : radius - distance
+        if (deflection <= depth + deflectionTolerance) return depth
 
         ray.point.copy(center).addScaledVector(axis, this.offset)
         ray.point.y = this.height
         ray.measureNormal(heightAt)
-        if (ray.normal.y < .7) ray.normal.subVectors(center, ray.point).normalize()
+        if (!inside && ray.normal.y < .7 && center.y > this.height) {
+            this.radial.subVectors(center, ray.point).normalize()
+            ray.normal.lerp(this.radial, Math.min(1, distance / normalStep)).normalize()
+        }
         ray.hit = true
         return deflection
     }

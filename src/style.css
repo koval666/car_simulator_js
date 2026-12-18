@@ -224,7 +224,16 @@ body:has(#start-screen[open]) section > :not(canvas) { display: none }
 body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #start-screen { width: fit-content; background: transparent; border: 0; padding: 8px; transform: translateY(-9dvh) }
 #start-screen::backdrop { background: radial-gradient(ellipse, #06111f45, #030912ae) }
-#start {
+#resume {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 2;
+    box-shadow: 0 6px 24px #03091280;
+}
+body:has(dialog[open]) #resume { display: none }
+#start, #resume:not([hidden]) {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -238,14 +247,14 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     font: 700 26px system-ui;
     touch-action: manipulation;
 }
-#start::before {
+#start::before, #resume::before {
     content: '';
     border-block: 10px solid transparent;
     border-left: 16px solid currentColor;
 }
-#start:hover { background: #93f7fc }
-#start:focus-visible { outline: 2px solid #e0fcff; outline-offset: 3px }
-#start:active { background: #50c6d0 }
+:is(#start, #resume):hover { background: #93f7fc }
+:is(#start, #resume):focus-visible { outline: 2px solid #e0fcff; outline-offset: 3px }
+:is(#start, #resume):active { background: #50c6d0 }
 #audio.silent { text-decoration: line-through }
 #mixer { width: min(440px, 95vw) }
 #channels { margin: 10px 0 }

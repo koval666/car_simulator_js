@@ -183,6 +183,7 @@ const dimensions = `· База ${mm(coupe.wheelbase)} мм · Колея ${mm(c
 element('size').textContent = 'Парковка ' + dimensions
 
 function displayClock() {
+    element('resume').hidden = !clock.paused || !!finished()
     element('pause').textContent = finished() ? 'Ещё раз' : clock.paused ? 'Продолжить' : 'Пауза'
     element('status').textContent = (replay ? 'ПОВТОР' : 'ЗАПИСЬ') + (clock.paused ? ' · ПАУЗА' : ' · 360 ГЦ')
     replayButton.disabled = !recording.steps
@@ -294,6 +295,12 @@ garage.dialog.onclose = () => {
     if (resumeOnClose && clock.paused && !document.hidden && document.hasFocus() && !dialog.open) clock.togglePause()
 }
 element('pause').onclick = togglePause
+element('resume').onclick = () => {
+    if (clock.paused && !finished()) {
+        clock.togglePause()
+        displayClock()
+    }
+}
 element('step').onclick = () => {
     if (!finished()) {
         sound.pause(true)

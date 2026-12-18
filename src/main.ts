@@ -185,6 +185,29 @@ const inverse = new Quaternion()
 let handbrake = 0
 const autoClutch = document.querySelector<HTMLInputElement>('#clutch')!
 const autoShift = document.querySelector<HTMLInputElement>('#shift')!
+const assistSettingsKey = 'car-simulator.assists.v1'
+
+function restoreAssistSettings() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(assistSettingsKey) ?? '{}')
+        if (typeof saved?.autoClutch === 'boolean') autoClutch.checked = saved.autoClutch
+        if (typeof saved?.autoShift === 'boolean') autoShift.checked = saved.autoShift
+    } catch {}
+}
+
+function saveAssistSettings() {
+    try {
+        localStorage.setItem(assistSettingsKey, JSON.stringify({
+            autoClutch: autoClutch.checked,
+            autoShift: autoShift.checked,
+        }))
+    } catch {}
+}
+
+restoreAssistSettings()
+autoClutch.addEventListener('change', saveAssistSettings)
+autoShift.addEventListener('change', saveAssistSettings)
+
 const clock = new SimulationClock(dt => {
     assists.autoClutch = autoClutch.checked
     assists.autoShift = autoShift.checked

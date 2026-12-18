@@ -15,7 +15,9 @@ function markLanes(c: CanvasRenderingContext2D) {
         for (const side of [-1.25, 1.17]) c.fillRect(side, -brakeX, .08, brakeX - entry)
         c.fillRect(-1.25, -startX, 2.5, .18)
 
-        for (const x of [entry + 2, startX + 2.5, 3, 10, 20]) {
+        const arrows = [entry + 2, startX + 2.5]
+        for (let x = brakeX - 4; x > lane.endX + 1; x -= 9) arrows.push(x)
+        for (const x of arrows) {
             c.beginPath()
             c.moveTo(-.7, -x + .6)
             c.lineTo(0, -x - .45)
@@ -37,15 +39,18 @@ function markLanes(c: CanvasRenderingContext2D) {
         lane.labels.forEach((label, i) => c.fillText(label, 0, -(entry + 6) / 2 - i, 2.1))
         c.fillText('СТАРТ', 0, -(startX - 1) / 2, 2.1)
         c.textBaseline = 'middle'
-        for (const obstacle of lane.obstacles) {
-            c.fillText(Math.round(obstacle.height * 1000) + ' мм', 0, -(obstacle.x - 2) / 2, 2.1)
+        for (const [i, obstacle] of lane.obstacles.entries()) {
+            const previous = lane.obstacles[i - 1]
+            const x = previous ? (previous.x + obstacle.x) / 2 : obstacle.x - 2
+            const offset = .2 * Math.sign(obstacle.skew)
+            c.fillText(Math.round(obstacle.height * 1000) + ' мм', offset, -x / 2, obstacle.skew ? 1.7 : 2.1)
         }
         c.restore()
 
         for (const obstacle of lane.obstacles) {
             c.save()
             c.translate(obstacle.x, obstacle.z)
-            c.transform(1, 0, lane.skew, 1, 0, 0)
+            c.transform(1, 0, obstacle.skew, 1, 0, 0)
             const stripe = obstacle.halfWidth / 2
             for (let i = -2; i < 2; i++) {
                 c.fillStyle = i % 2 ? color : '#20262a'
@@ -161,11 +166,16 @@ function coordinates(ranges: number[][]) {
     return [...values].sort((a,b) => a-b)
 }
 
-function surface(xs: number[], zs: number[], material: T.MeshLambertMaterial) {
-    const geometry = new T.PlaneGeometry(1,1,xs.length-1,zs.length-1)
+function surface(columns: { x: number, skew?: number }[],
+    zs: number[],
+    material: T.MeshLambertMaterial,
+    centerZ = 0) {
+    const geometry = new T.PlaneGeometry(1,1,columns.length-1,zs.length-1)
     let i = 0
     for (const z of zs) {
-        for (const x of xs) {
+        const dz = T.MathUtils.clamp(z - centerZ, -halfWidth, halfWidth)
+        for (const column of columns) {
+            const x = Math.fround(column.x + (column.skew ?? 0) * dz)
             geometry.attributes.position.setXYZ(i,x,heightAt(x,z),z)
             geometry.attributes.uv.setXY(i++, .5+x/(2*bounds), .5-z/(2*bounds))
         }
@@ -180,22 +190,26 @@ export function buildAsphalt() {
     let edge = laneEdge
     const xs = coordinates([[-bounds,bounds,2*bounds], [-4,4,80]])
     const zs = coordinates([[-bounds,edge,bounds+edge], [-16,-9,70], ...curbs.map(({z}) => [z-1,z+1,80])])
-    asphalt.add(surface(xs, zs, material))
+    asphalt.add(surface(xs.map(x => ({ x })), zs, material))
 
     for (const [index, lane] of lanes.entries()) {
         const next = lanes[index + 1]
         const end = next ? (next.z + lane.z) / 2 : bounds
-        const slopes = lane.skew ? [[lane.z - halfWidth, lane.z + halfWidth, 120]]
-            : lane.obstacles.flatMap(({z, halfWidth}) => [
-                [z - halfWidth, z - halfWidth + edgeRamp, 13],
-                [z + halfWidth - edgeRamp, z + halfWidth, 13]
-            ])
+        const slopes = lane.obstacles.flatMap(({z, halfWidth}) => [
+            [z - halfWidth, z - halfWidth + edgeRamp, 32],
+            [z + halfWidth - edgeRamp, z + halfWidth, 32]
+        ])
         const across = coordinates([[edge, end, 1], ...slopes])
-        const along = coordinates([[-bounds, bounds, 1], ...lane.obstacles.map(({x, halfWidth}) => {
-            const extent = lane.radius + Math.abs(lane.skew) * halfWidth
-            return [x - extent, x + extent, Math.ceil(extent * 2 / (lane.curb ? .015 : .05))]
-        })])
-        asphalt.add(surface(along, across, material))
+        const profiles = lane.obstacles.flatMap(({x, height, skew}) => {
+            const segments = Math.ceil(Math.sqrt(height / .0001))
+            const xs = coordinates([
+                [x - lane.radius, x - lane.halfTop, segments],
+                [x + lane.halfTop, x + lane.radius, segments]
+            ])
+            return xs.map(x => ({ x, skew }))
+        })
+        const along = [{ x: -bounds }, ...profiles, { x: bounds }]
+        asphalt.add(surface(along, across, material, lane.z))
         edge = end
     }
     return asphalt

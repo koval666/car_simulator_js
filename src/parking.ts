@@ -29,7 +29,7 @@ function laneHeight(x: number, z: number, profiles: typeof lanes) {
         for (const obstacle of lane.obstacles) {
             const dz = z - obstacle.z
             if (Math.abs(dz) >= obstacle.halfWidth) continue
-            const dx = Math.abs(x - obstacle.x - lane.skew * dz)
+            const dx = Math.abs(x - obstacle.x - obstacle.skew * dz)
             if (dx >= lane.radius) continue
 
             const ramp = Math.max(0, dx - lane.halfTop)

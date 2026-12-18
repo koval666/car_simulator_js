@@ -54,8 +54,25 @@ export function createTrials() {
     const lane = dialog.querySelector<HTMLSelectElement>('#lane')!
     const speed = dialog.querySelector<HTMLSelectElement>('#start-speed')!
     const reports = dialog.querySelector('#reports')!
+    const profileTitle = dialog.querySelector('#profile-title')!
+    const bars = dialog.querySelector<HTMLElement>('#profile-bars')!
+    const maxHeight = Math.max(...lanes.flatMap(item => item.obstacles.map(obstacle => obstacle.height)))
     const history = new Map<number,Measurement[]>()
     lanes.forEach((item, i) => lane.add(new Option(item.name, String(i))))
+
+    function showProfile() {
+        const { obstacles, curb } = lanes[Number(lane.value)]
+        profileTitle.textContent = (curb ? 'Поребрики' : 'Кочки') + ' · ' + obstacles.length + ' шт. · Высота в мм'
+        bars.classList.toggle('curbs', curb)
+        bars.replaceChildren()
+        for (const obstacle of obstacles) {
+            const bar = document.createElement('span')
+            bar.textContent = String(Math.round(obstacle.height * 1000))
+            bar.style.setProperty('--height', 30 * obstacle.height / maxHeight + 'px')
+            bars.append(bar)
+        }
+    }
+    lane.onchange = showProfile
 
     function showReports() {
         reports.replaceChildren()
@@ -86,6 +103,7 @@ export function createTrials() {
             const previous = history.get(trial.speed) ?? []
             history.set(trial.speed, [result, ...previous.slice(0,1)])
         }
+        showProfile()
         showReports()
         dialog.returnValue = ''
         dialog.showModal()

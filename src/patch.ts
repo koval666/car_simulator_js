@@ -1,4 +1,4 @@
-import { Vector3, type Quaternion } from 'three'
+import { Vector3, Quaternion } from 'three'
 import { coupe, halfPatchLength, halfPatchWidth, shoulderGap } from './coupe'
 
 export type SurfaceHeight = (x: number, z: number) => number
@@ -15,7 +15,6 @@ export class AsphaltRay {
     cast(origin: Vector3,
         up: Vector3,
         extent: number,
-        frictionAt?: SurfaceFriction,
         heightAt?: SurfaceHeight) {
         this.distance = up.y > 0.01 ? origin.y / up.y : Infinity
         if (heightAt && up.y > 0.01) {
@@ -29,16 +28,75 @@ export class AsphaltRay {
         }
         this.hit = this.distance >= 0 && this.distance <= extent
         this.point.copy(origin).addScaledVector(up, this.hit ? -this.distance : -extent)
-        if (frictionAt) this.friction = this.hit ? Math.max(0, frictionAt(this.point.x, this.point.z)) : 0
 
         if (heightAt && this.hit) {
-            const { x, z } = this.point
-            const step = .005
-            this.normal.set(heightAt(x - step, z) - heightAt(x + step, z),
-                2 * step, heightAt(x, z - step) - heightAt(x, z + step)).normalize()
+            this.measureNormal(heightAt)
         } else {
             this.normal.set(0,1,0)
         }
+    }
+
+    measureNormal(heightAt: SurfaceHeight) {
+        const { x, z } = this.point
+        const step = .005
+        this.normal.set(heightAt(x - step, z) - heightAt(x + step, z),
+            2 * step, heightAt(x, z - step) - heightAt(x, z + step)).normalize()
+    }
+}
+
+class TreadArc {
+    private minimumHeight = 0
+    private distanceSquared = 0
+    private offset = 0
+    private height = 0
+
+    private probe(center: Vector3, axis: Vector3, offset: number, heightAt: SurfaceHeight) {
+        const height = heightAt(center.x + axis.x * offset, center.z + axis.z * offset)
+        if (height <= this.minimumHeight) return
+
+        const vertical = Math.max(0, center.y - height)
+        const distanceSquared = vertical ** 2 + offset ** 2
+        if (distanceSquared >= this.distanceSquared) return
+
+        this.distanceSquared = distanceSquared
+        this.offset = offset
+        this.height = center.y - vertical
+    }
+
+    findContact(center: Vector3,
+        axis: Vector3,
+        radius: number,
+        depth: number,
+        ray: AsphaltRay,
+        heightAt: SurfaceHeight) {
+        if (depth >= radius) return depth
+
+        this.minimumHeight = center.y - radius + depth + 1e-8
+        this.distanceSquared = Infinity
+        this.offset = 0
+        let step = radius / Math.ceil(radius / .03)
+        for (let d = step; d < radius; d += step) {
+            this.probe(center, axis, d, heightAt)
+            this.probe(center, axis, -d, heightAt)
+        }
+        if (!this.offset) return depth
+
+        for (let i = 0; i < 6; i++) {
+            const d = this.offset
+            step *= .5
+            this.probe(center, axis, d - step, heightAt)
+            this.probe(center, axis, d + step, heightAt)
+        }
+
+        const deflection = radius - Math.sqrt(this.distanceSquared)
+        if (deflection <= depth) return depth
+
+        ray.point.copy(center).addScaledVector(axis, this.offset)
+        ray.point.y = this.height
+        ray.measureNormal(heightAt)
+        if (ray.normal.y < .7) ray.normal.subVectors(center, ray.point).normalize()
+        ray.hit = true
+        return deflection
     }
 }
 
@@ -49,6 +107,7 @@ function sample(index: number) {
         lateral: column * halfPatchWidth,
         longitudinal: row * halfPatchLength,
         radius: coupe.radius - (row === 0 ? 0 : shoulderGap),
+        arcRadius: row === 0 ? coupe.radius : .12,
         weight: (row === 0 ? .5 : .25) * (column === 0 ? .5 : .25),
         ray: new AsphaltRay(),
         arm: new Vector3(),
@@ -67,12 +126,45 @@ export class ContactPatch {
     readonly normal = new Vector3()
     hasSlope = false
     private readonly origin = new Vector3()
+    private readonly axis = new Vector3()
+    private readonly inverse = new Quaternion()
+    private readonly arc = new TreadArc()
     private readonly pointVelocity = new Vector3()
     load = 0
 
     constructor(frictionAt?: SurfaceFriction, heightAt?: SurfaceHeight) {
         this.heightAt = heightAt
         this.frictionAt = frictionAt
+    }
+
+    private locateSupport(part: ReturnType<typeof sample>,
+        mount: Vector3,
+        orientation: Quaternion,
+        up: Vector3,
+        length: number,
+        restLength: number) {
+        const { ray, radius, arcRadius, offset } = part
+        this.origin.copy(offset).applyQuaternion(orientation).add(mount)
+        ray.cast(this.origin, up, restLength + coupe.droop + radius, this.heightAt)
+        const depth = length + radius - ray.distance
+        part.deflection = ray.hit ? Math.max(0, depth * up.dot(ray.normal)) : 0
+        if (this.heightAt && up.y > .01) {
+            const center = this.origin.addScaledVector(up, -length - radius)
+            center.y += arcRadius
+            part.deflection = this.arc.findContact(center, this.axis, arcRadius,
+                part.deflection, ray, this.heightAt)
+        }
+        if (this.frictionAt) {
+            ray.friction = ray.hit ? Math.max(0, this.frictionAt(ray.point.x, ray.point.z)) : 0
+        }
+        if (!part.deflection) return
+
+        if (this.heightAt) {
+            offset.subVectors(ray.point, mount).applyQuaternion(this.inverse)
+            offset.y += length + radius
+        } else {
+            offset.y += depth
+        }
     }
 
     update(mount: Vector3,
@@ -84,7 +176,8 @@ export class ContactPatch {
         steer: number,
         steeringRate: number,
         velocity: Float64Array,
-        index: number) {
+        index: number,
+        camber: number) {
         this.load = 0
         this.hasSlope = false
         this.normal.set(0,0,0)
@@ -92,15 +185,20 @@ export class ContactPatch {
         this.pressureCenter.set(0,0,0)
         const c = Math.cos(steer)
         const s = Math.sin(steer)
+        const cosCamber = Math.cos(camber)
+        const sinCamber = Math.sin(camber)
         const angular = this.pointVelocity.fromArray(velocity, 3)
+        if (this.heightAt) {
+            this.axis.set(s, 0, c).applyQuaternion(orientation).setY(0).normalize()
+            this.inverse.copy(orientation).invert()
+        }
+
         for (const part of this.samples) {
-            const offset = part.offset.set(c * part.lateral + s * part.longitudinal,
-                0, c * part.longitudinal - s * part.lateral)
-            this.origin.copy(offset).applyQuaternion(orientation).add(mount)
-            part.ray.cast(this.origin, up, restLength + coupe.droop + part.radius, this.frictionAt, this.heightAt)
-            const depth = length + part.radius - part.ray.distance
-            const projection = up.dot(part.ray.normal)
-            part.deflection = part.ray.hit ? Math.max(0, depth * projection) : 0
+            const lateral = cosCamber * part.lateral - sinCamber * part.radius
+            const offset = part.offset.set(c * lateral + s * part.longitudinal,
+                part.radius * (1 - cosCamber) - sinCamber * part.lateral,
+                c * part.longitudinal - s * lateral)
+            this.locateSupport(part, mount, orientation, up, length, restLength)
             part.load = 0
             if (part.deflection <= 0) continue
 
@@ -114,7 +212,6 @@ export class ContactPatch {
             const damping = coupe.tireDamping * Math.min(1, part.deflection / .003)
             part.load = part.weight * Math.max(0, coupe.tireRate * part.deflection + damping * rate)
             this.load += part.load
-            r.y += part.deflection / projection
             if (part.ray.normal.x || part.ray.normal.z) this.hasSlope = true
             this.normal.addScaledVector(part.ray.normal, part.load)
             this.arm.addScaledVector(r, part.load)

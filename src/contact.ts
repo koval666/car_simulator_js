@@ -2,6 +2,7 @@ import { Vector3, type Quaternion } from 'three'
 import { coupe, gravity, hubs, mountHeight, sprungCenter, staticLoad } from './coupe'
 import { addScaled, Constraint, dot, Inertia } from './inertia'
 import { ContactPatch, type SurfaceFriction, type SurfaceHeight } from './patch'
+import { Tire } from './tire'
 import { Traction } from './traction'
 import { wheelInertia } from './powertrain'
 
@@ -13,6 +14,7 @@ export function steeringAngle(command: number, index: number) {
 
 export class Wheel {
     readonly index: number
+    readonly tire: Tire
     readonly patch: ContactPatch
     readonly traction: Traction[]
     readonly arm = new Vector3()
@@ -27,6 +29,7 @@ export class Wheel {
     private readonly forwardAxis = new Vector3()
     private readonly leftAxis = new Vector3()
     private readonly twist = new Constraint()
+    private trail = 0
     private impulseLimit = 0
     private brakeImpulse = 0
     private brakeCapacity = 0
@@ -36,6 +39,8 @@ export class Wheel {
     steeringRate = 0
     omega = 0
     spin = 0
+    camber = 0
+    antiRoll = 0
     spring = 0
     damper = 0
     stopForce = 0
@@ -59,7 +64,11 @@ export class Wheel {
         return used / this.impulseLimit
     }
 
-    constructor(index: number, frictionAt?: SurfaceFriction, heightAt?: SurfaceHeight) {
+    constructor(index: number,
+        frictionAt?: SurfaceFriction,
+        heightAt?: SurfaceHeight,
+        coldPressure?: number) {
+        this.tire = new Tire(coldPressure)
         this.patch = new ContactPatch(frictionAt, heightAt)
         this.traction = this.patch.samples.map(sample => new Traction(sample))
         this.index = index
@@ -80,7 +89,7 @@ export class Wheel {
         this.mount.y += length
         this.mount.applyQuaternion(orientation).add(center)
         this.patch.update(this.mount, orientation, up, this.arm, length, this.restLength,
-            this.steer, this.steeringRate, velocity, this.index)
+            this.steer, this.steeringRate, velocity, this.index, this.camber)
         this.deflection = this.patch.samples[4].deflection
         this.rollingRadius = coupe.radius - this.deflection
         this.load = this.patch.load
@@ -98,17 +107,21 @@ export class Wheel {
         localNormal.toArray(this.twist.row, 3)
     }
 
-    measureSuspension() {
-        const tune = this.index < 2 ? coupe.front : coupe.rear
-        this.spring = this.preload + tune.rate * this.travel
-        this.damper = tune.damping * this.speed
-        const compression = Math.max(0, this.travel - (coupe.bump - .02))
-        const extension = Math.max(0, -this.travel - (coupe.droop - .02))
-        this.stopForce = 12e6 * (compression ** 2 - extension ** 2)
+    updateTire(velocity: Float64Array, dt: number) {
+        const speed = Math.hypot(velocity[0], velocity[2])
+        let slipWork = 0
+        if (this.impulseLimit > 0) {
+            const slip = dot(this.forward.row, velocity) - this.rollingRadius * this.omega
+            const vy = dot(this.left.row, velocity)
+            const yaw = dot(this.twist.row, velocity)
+            for (const part of this.traction) slipWork += part.slipWork(slip, vy, yaw)
+        }
+        const rollingWork = Math.max(0, -this.rollingTorque * this.omega * dt)
+        this.tire.update(slipWork, rollingWork, speed, dt)
     }
 
     addForces(force: Float64Array, inverse: Quaternion) {
-        force[6 + this.index] -= this.spring + this.damper + this.stopForce
+        force[6 + this.index] -= this.spring + this.damper + this.stopForce + this.antiRoll
         if (!this.load) return
         if (!this.patch.hasSlope) {
             this.normal.setPoint(this.patch.arm, this.localNormal, this.index)
@@ -144,13 +157,20 @@ export class Wheel {
         const vy = dot(this.left.row, velocity)
         const yaw = dot(this.twist.row, velocity)
         const rim = this.omega * this.rollingRadius
+        this.tire.prepare(this.load)
+        this.trail = 0
         for (const part of this.traction) {
-            part.prepare(this.patch, this.forwardAxis, this.leftAxis, vx, vy, yaw, this.steeringRate, rim, dt)
+            part.prepare(this.patch, this.tire, this.forwardAxis, this.leftAxis, vx, vy, yaw,
+                this.steeringRate, this.camber, rim, dt)
+            this.trail += Math.abs(part.x) * part.weight
             this.slipRatio += part.weight * part.slipRatio
             this.slipAngle += part.weight * part.slipAngle
             this.impulseLimit += part.capacity * dt
         }
-        const resistance = rollingResistance * this.load * this.rollingRadius * Math.tanh(rim / .15)
+
+        const rolling = Math.tanh(rim / .15)
+        this.trail *= this.tire.trailScale * rolling
+        const resistance = rollingResistance * this.load * this.rollingRadius * rolling
         this.rollingTorque = -Math.sign(resistance) * Math.min(Math.abs(resistance), Math.abs(this.omega) * wheelInertia / dt)
         this.omega += this.rollingTorque * dt / wheelInertia
     }
@@ -184,8 +204,9 @@ export class Wheel {
             part.solve(slip, vy, yaw, along, this.left.inverseMass)
             jx += part.impulseX
             jy += part.impulseY
-            moment += part.x * part.impulseY - part.y * part.impulseX
+            moment += part.momentImpulse(this.trail)
         }
+
         this.omega -= (jx - this.forward.impulse) * this.rollingRadius / wheelInertia
         this.forward.apply(velocity, jx)
         this.left.apply(velocity, jy)

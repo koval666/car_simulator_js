@@ -1,20 +1,24 @@
+import { defaultSetup, type VehicleSetup } from './setup'
 import type { Command } from './dynamics'
 import { coupe } from './coupe'
 import { stepsPerSecond } from './clock'
 
 export type Run = {
+    surface?: 'split' | 'slippery'
     steps: number
     changes: { step: number, command: Command }[]
 }
 
 export class Recording implements Run {
-    readonly parameters = { coupe, stepsPerSecond, surface: 'parking', model: '07.9-3x3-v1' }
+    readonly parameters = { coupe, stepsPerSecond, surface: 'parking', model: '14-v1' }
+    readonly setup: Readonly<VehicleSetup>
     readonly roll: number
     readonly lift: number
     steps = 0
     changes: Run['changes'] = []
 
-    constructor(roll = 0, lift = 0) {
+    constructor(roll = 0, lift = 0, setup: VehicleSetup = defaultSetup) {
+        this.setup = Object.freeze({ ...setup })
         this.roll = roll
         this.lift = lift
     }

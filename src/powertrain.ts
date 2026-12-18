@@ -1,3 +1,5 @@
+import type { VehicleSetup } from './setup'
+
 export type DriveInput = {
     gear: number
     throttle: number
@@ -11,6 +13,9 @@ const engineInertia = 0.22
 const radiansPerRpm = Math.PI / 30
 const idleRpm = 850
 const clutchCapacity = 340
+const shiftDelay = .045
+const engagementTime = .27
+const shiftDuration = shiftDelay + engagementTime
 const finalDrive = 4.1
 const gearRatios = [-3.438, 0, 3.626, 2.189, 1.541, 1.213, 1, 0.767]
 
@@ -34,9 +39,9 @@ function fullThrottleTorque(rpm: number) {
     return 0
 }
 
-export function brakeLimit(input: DriveInput, front: boolean) {
-    const serviceTorque = 6000 * input.brake
-    return front ? serviceTorque * 0.65 / 2 : serviceTorque * 0.35 / 2 + 1200 * input.handbrake
+export function brakeLimit(brake: number, handbrake: number, front: boolean) {
+    const serviceTorque = 6000 * brake
+    return front ? serviceTorque * 0.65 / 2 : serviceTorque * 0.35 / 2 + 1200 * handbrake
 }
 
 export class Powertrain {
@@ -48,6 +53,17 @@ export class Powertrain {
     private dt = 0
     private maxImpulse = 0
     private impulse = 0
+    private lockingImpulse = 0
+    private shiftTime = shiftDuration
+    private upshift = false
+
+    get axleTorque() {
+        return this.clutchTorque * this.ratio
+    }
+
+    get lockingTorque() {
+        return this.dt > 0 ? this.lockingImpulse / this.dt : 0
+    }
 
     get clutchTorque() {
         return this.dt > 0 ? this.impulse / this.dt : 0
@@ -65,20 +81,38 @@ export class Powertrain {
         return idleTorque + throttle * (fullThrottleTorque(rpm) - idleTorque)
     }
 
-    begin(dt: number, input: DriveInput, speed: number) {
+    begin(dt: number, input: DriveInput, speed: number, throttle: number) {
         const requested = input.gear
         const reverseAllowed = requested !== -1 || Math.abs(speed) <= 0.5
         const forwardAllowed = requested <= 0 || speed >= -0.5
-        if (Number.isInteger(requested) && requested >= -1 && requested <= 6 && reverseAllowed && forwardAllowed) {
+        const validGear = Number.isInteger(requested) && requested >= -1 && requested <= 6
+        if (requested !== this.gear && validGear && reverseAllowed && forwardAllowed) {
+            this.shiftTime = requested > 0 && this.gear > 0 ? 0 : shiftDuration
+            this.upshift = requested > this.gear
             this.gear = requested
         }
 
         this.ratio = gearRatios[this.gear + 1] * finalDrive
-        this.omega += this.engineTorque(input.throttle) * dt / engineInertia
+        const phase = Math.max(0, (this.shiftTime - shiftDelay) / engagementTime)
+        const engagement = phase * phase * (3 - 2 * phase)
+        this.shiftTime = Math.min(shiftDuration, this.shiftTime + dt)
+        this.omega += this.engineTorque(this.upshift ? throttle * engagement : throttle) * dt / engineInertia
         this.dt = dt
-        this.maxImpulse = clutchCapacity * (1 - input.clutch) * dt
+        this.maxImpulse = clutchCapacity * Math.min(1 - input.clutch, engagement) * dt
+        this.lockingImpulse = 0
         this.impulse = 0
         this.clutchSlip = 0
+    }
+
+    solveDifferential(mode: VehicleSetup['differential'], leftOmega: number, rightOmega: number) {
+        if (mode === 'open') return 0
+        const target = this.lockingImpulse + (rightOmega - leftOmega) * wheelInertia / 2
+        const factor = this.impulse >= 0 ? .22 : .07
+        const limit = mode === 'locked' ? Infinity : 15 * this.dt + factor * Math.abs(this.impulse * this.ratio)
+        const total = Math.max(-limit, Math.min(limit, target))
+        const delta = total - this.lockingImpulse
+        this.lockingImpulse = total
+        return delta
     }
 
     solveClutch(leftOmega: number, rightOmega: number) {

@@ -1,14 +1,20 @@
 import type { Vector3 } from 'three'
 import type { ContactPatch } from './patch'
+import type { Tire } from './tire'
 
 type Sample = ContactPatch['samples'][number]
 const stiffnessX = 70000
 const stiffnessY = 55000
+const relaxationX = .16
+const relaxationY = .32
 
 export class Traction {
     private readonly sample: Sample
     private steeringX = 0
     private steeringY = 0
+    private camberSpeed = 0
+    private memoryX = 0
+    private memoryY = 0
     private softnessX = 0
     private softnessY = 0
     private limit = 0
@@ -34,21 +40,25 @@ export class Traction {
     }
 
     prepare(patch: ContactPatch,
+        tire: Tire,
         forward: Vector3,
         left: Vector3,
         vx: number,
         vy: number,
         yaw: number,
         steeringRate: number,
+        camber: number,
         rim: number,
         dt: number) {
+        const oldX = this.impulseX
+        const oldY = this.impulseY
         this.reset()
         const sample = this.sample
         if (!sample.load) return
 
         this.appliedLoad = sample.load
         this.weight = sample.load / patch.load
-        this.capacity = sample.ray.friction * sample.load
+        this.capacity = sample.ray.friction * tire.grip * sample.load
         this.limit = this.capacity * dt
         this.x = sample.arm.dot(forward) - patch.arm.dot(forward)
         this.y = sample.arm.dot(left) - patch.arm.dot(left)
@@ -62,21 +72,43 @@ export class Traction {
         this.slipAngle = Math.atan2(across, Math.max(.1, Math.abs(along)))
         if (!this.capacity) return
 
-        const demand = Math.hypot(stiffnessX * this.slipRatio, stiffnessY * this.slipAngle)
-        const ratio = demand / (patch.load * sample.ray.friction)
-        const saturation = ratio > 1e-6 ? ratio / Math.tanh(ratio) : 1
         const blend = Math.min(1, Math.max(speed, Math.abs(across)) / 1.5)
-        const softness = saturation * blend * blend * (3 - 2 * blend) / dt
-        this.softnessX = softness * scale / stiffnessX
-        const angleScale = Math.abs(across) > 1e-8 ? across / this.slipAngle : Math.max(.1, Math.abs(along))
-        this.softnessY = softness * angleScale / stiffnessY
+        const rolling = blend * blend * (3 - 2 * blend)
+        this.camberSpeed = .08 * camber * Math.abs(along) * rolling
+        const lateral = across + this.camberSpeed
+        const angle = Math.atan2(lateral, Math.max(.1, Math.abs(along)))
+        const demand = Math.hypot(stiffnessX * this.slipRatio, stiffnessY * angle) * tire.stiffness
+        const ratio = demand * this.weight / this.capacity
+        const saturation = ratio > 1e-6 ? ratio / Math.tanh(ratio) : 1
+        const softness = saturation * rolling / (tire.stiffness * dt)
+        const angleScale = Math.abs(lateral) > 1e-8 ? lateral / angle : Math.max(.1, Math.abs(along))
+
+        const distance = scale * dt
+        const retainX = rolling * relaxationX / (relaxationX + distance)
+        const retainY = rolling * relaxationY / (relaxationY + distance)
+        this.softnessX = softness * scale / (stiffnessX * (1 - retainX))
+        this.softnessY = softness * angleScale / (stiffnessY * (1 - retainY))
+        this.memoryX = retainX * oldX * this.softnessX
+        this.memoryY = retainY * oldY * this.softnessY
+    }
+
+    momentImpulse(trail: number) {
+        const usedSquared = (this.impulseX ** 2 + this.impulseY ** 2) / this.limit ** 2
+        const arm = this.x - trail * Math.max(0, 1 - usedSquared)
+        return arm * this.impulseY - this.y * this.impulseX
+    }
+
+    slipWork(slip: number, vy: number, yaw: number) {
+        const sx = slip - yaw * this.y + this.steeringX
+        const sy = vy + yaw * this.x + this.steeringY
+        return Math.max(0, -this.impulseX * sx - this.impulseY * sy)
     }
 
     solve(slip: number, vy: number, yaw: number, along: number, across: number) {
         const sx = slip - yaw * this.y + this.steeringX
         const sy = vy + yaw * this.x + this.steeringY
-        const bx = along * this.impulseX - this.weight * sx
-        const by = across * this.impulseY - this.weight * sy
+        const bx = along * this.impulseX + this.memoryX - this.weight * sx
+        const by = across * this.impulseY + this.memoryY - this.weight * (sy + this.camberSpeed)
         const dx = along + this.softnessX
         const dy = across + this.softnessY
         this.impulseX = bx / dx

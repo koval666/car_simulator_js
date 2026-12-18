@@ -1,3 +1,6 @@
+import { defaultSetup, type VehicleSetup } from './setup'
+import { measureSuspension } from './suspension'
+import { SlipControl } from './slipControl'
 import { ParkingContacts } from './collision'
 import { heightAt } from './parking'
 import type { SurfaceFriction } from './patch'
@@ -17,6 +20,7 @@ export class Dynamics {
     readonly angular = new Vector3()
     readonly wheels: Wheel[]
     readonly drive = new Powertrain()
+    private readonly slipControl = new SlipControl()
     private readonly barriers?: ParkingContacts
     private readonly inverse = new Quaternion()
     private readonly up = new Vector3()
@@ -34,9 +38,10 @@ export class Dynamics {
         lift = 0,
         rollingResistance: number = coupe.rollingResistance,
         frictionAt?: SurfaceFriction,
-        parking = false) {
+        parking = false,
+        readonly setup: VehicleSetup = defaultSetup) {
         if (parking) this.barriers = new ParkingContacts()
-        this.wheels = hubs.map((_, i) => new Wheel(i, frictionAt, parking ? heightAt : undefined))
+        this.wheels = hubs.map((_, i) => new Wheel(i, frictionAt, parking ? heightAt : undefined, setup.pressure))
         this.rollingResistance = rollingResistance
         this.orientation.setFromAxisAngle(this.axis.set(0,0,1), roll)
         this.center.y += lift
@@ -49,6 +54,8 @@ export class Dynamics {
         this.refresh()
     }
 
+    get absActive() { return this.slipControl.absActive }
+    get tcActive() { return this.slipControl.tcActive }
     get roll() { return Math.atan2(this.normal.x, this.normal.y) }
     get speed() { return -this.velocity[2] }
 
@@ -59,9 +66,9 @@ export class Dynamics {
         this.scratch.copy(this.linear).applyQuaternion(this.inverse).toArray(this.velocity)
         this.angular.toArray(this.velocity, 3)
         for (const w of this.wheels) this.velocity[6 + w.index] = w.speed
+        measureSuspension(this.wheels)
         for (const w of this.wheels) {
             w.locate(this.center, this.orientation, this.up, this.inverse, this.velocity)
-            w.measureSuspension()
         }
     }
 
@@ -90,7 +97,9 @@ export class Dynamics {
 
     private solveContacts(dt: number, input: Command) {
         for (const wheel of this.wheels) {
-            wheel.prepare(this.inertia, this.velocity, dt, brakeLimit(input, wheel.index < 2), this.rollingResistance)
+            const brake = this.slipControl.serviceBrake(input, wheel.index)
+            const limit = brakeLimit(brake, input.handbrake, wheel.index < 2)
+            wheel.prepare(this.inertia, this.velocity, dt, limit, this.rollingResistance)
         }
         this.barriers?.prepare(this.center, this.orientation, this.inertia, dt)
         const [, , left, right] = this.wheels
@@ -98,14 +107,18 @@ export class Dynamics {
             const impulse = this.drive.solveClutch(left.omega, right.omega)
             left.omega += impulse / wheelInertia
             right.omega += impulse / wheelInertia
-            left.driveTorque += impulse / dt
-            right.driveTorque = left.driveTorque
             for (let i = 0; i < 4; i++) {
                 const index = iteration % 2 === 0 ? i : 3 - i
                 this.wheels[this.reverseOrder ? index ^ 1 : index].solve(this.velocity, dt)
             }
+            const transfer = this.drive.solveDifferential(this.setup.differential, left.omega, right.omega)
+            left.omega += transfer / wheelInertia
+            right.omega -= transfer / wheelInertia
             this.barriers?.solve(this.velocity)
         }
+        left.driveTorque = this.drive.axleTorque / 2 + this.drive.lockingTorque
+        right.driveTorque = this.drive.axleTorque / 2 - this.drive.lockingTorque
+        for (const wheel of this.wheels) wheel.updateTire(this.velocity, dt)
         this.reverseOrder = !this.reverseOrder
     }
 
@@ -132,7 +145,8 @@ export class Dynamics {
             w.steer = steer
         }
         this.refresh()
-        this.drive.begin(dt, input, this.speed)
+        const throttle = this.slipControl.update(input, this.setup, this.wheels, this.speed, dt)
+        this.drive.begin(dt, input, this.speed, throttle)
         this.predict(dt, bodyForce, bodyArm)
         this.solveContacts(dt, input)
         this.integrate(dt)

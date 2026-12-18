@@ -10,11 +10,14 @@ interface TrackFile {
 const parts = ['surface', 'walls', 'scene'] as const
 type Part = typeof parts[number]
 
+type StartPose = { x: number, y: number, z: number, yaw: number }
+
 interface Manifest {
     id: 'tsukuba-full'
     formatVersion: 1
     physicsVersion: string
-    start: { x: number, y: number, z: number, yaw: number }
+    start: StartPose
+    gridStart: StartPose
     materials: { key: string, friction: number }[]
     files: Record<Part, TrackFile>
 }
@@ -26,11 +29,14 @@ export interface TrackPackage {
     scene: Float32Array
 }
 
+function validPose(start: StartPose) {
+    return start && [start.x, start.y, start.z, start.yaw].every(Number.isFinite)
+}
+
 function validate(manifest: Manifest) {
-    const start = manifest?.start
     if (manifest?.id !== 'tsukuba-full' || manifest.formatVersion !== 1 ||
         typeof manifest.physicsVersion !== 'string' || !manifest.physicsVersion ||
-        !start || ![start.x, start.y, start.z, start.yaw].every(Number.isFinite) ||
+        !validPose(manifest.start) || !validPose(manifest.gridStart) ||
         !Array.isArray(manifest.materials) || !manifest.materials.length ||
         !manifest.materials.every(m => typeof m?.key === 'string' && Number.isFinite(m.friction))) {
         throw new Error('Несовместимое описание трассы. Повторите npm run track.')

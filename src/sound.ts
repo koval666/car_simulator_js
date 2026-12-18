@@ -2,6 +2,7 @@ import { Vector3, type Camera } from 'three'
 import { sprungCenter } from './coupe'
 import type { Dynamics } from './dynamics'
 import { storeBox } from './parking'
+import { ParkingContacts } from './collision'
 import { Signals, type Frame } from './signals'
 import { BufferedAudio } from './bufferedAudio'
 import AudioWorker from './audio-worker?worker'
@@ -90,7 +91,7 @@ function acousticPaths(car: Dynamics, camera: Camera, inside: boolean) {
         right: new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize(),
         inside
     }
-    const parking = car.barriers !== undefined
+    const parking = car.barriers instanceof ParkingContacts
     const paths = car.wheels.map(wheel => {
         const hub = wheel.arm.clone().applyQuaternion(car.orientation).add(car.center)
         return propagation(hub, listener, parking)

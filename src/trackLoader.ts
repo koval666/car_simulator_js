@@ -7,7 +7,10 @@ const details = dialog.querySelector('p')!
 const bar = dialog.querySelector('progress')!
 const retry = dialog.querySelector<HTMLButtonElement>('#track-retry')!
 const megabytes = (bytes: number) => (bytes / 1e6).toFixed(2).replace('.', ',')
-export const tsukubaSelected = new URLSearchParams(location.search).get('track') === 'tsukuba'
+export type StartPosition = 'grid' | 'hairpin'
+const query = new URLSearchParams(location.search)
+export const tsukubaSelected = query.get('track') === 'tsukuba'
+export const initialPosition: StartPosition = query.get('start') === 'hairpin' ? 'hairpin' : 'grid'
 
 function showStage(title: string) {
     stage.textContent = title
@@ -20,13 +23,37 @@ export function preparingScene() {
     return showStage('Готовим сцену')
 }
 
-export function setupTrackChoice() {
+export function setupTrackChoice(changeStart: (position: StartPosition) => void) {
     dialog.close()
     const choice = document.querySelector<HTMLElement>('#track-choice')!
     if (tsukubaSelected) choice.hidden = false
     const current = choice.querySelectorAll('a')[tsukubaSelected ? 1 : 0]
     current.classList.add('active')
     current.removeAttribute('href')
+    if (!tsukubaSelected) return
+
+    const positions = document.querySelector<HTMLElement>('#start-choice')!
+    const grid = positions.querySelector<HTMLButtonElement>('#start-grid')!
+    const hairpin = positions.querySelector<HTMLButtonElement>('#start-hairpin')!
+    positions.hidden = false
+
+    function display(position: StartPosition) {
+        grid.disabled = position === 'grid'
+        hairpin.disabled = position === 'hairpin'
+    }
+
+    function select(position: StartPosition) {
+        const url = new URL(location.href)
+        if (position === 'grid') url.searchParams.delete('start')
+        else url.searchParams.set('start', position)
+        history.replaceState(history.state, '', url)
+        display(position)
+        changeStart(position)
+    }
+
+    display(initialPosition)
+    grid.onclick = () => select('grid')
+    hairpin.onclick = () => select('hairpin')
 }
 
 function report(received: number, total: number) {

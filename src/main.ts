@@ -17,19 +17,27 @@ import { coupe, sprungCenter } from './coupe'
 import { Dynamics } from './dynamics'
 import { updateInstruments } from './instruments'
 import { createStand } from './scene'
-import { loadTsukuba, preparingScene, setupTrackChoice, tsukubaSelected } from './trackLoader'
+import {
+    initialPosition, loadTsukuba, preparingScene, setupTrackChoice, tsukubaSelected, type StartPosition
+} from './trackLoader'
 import { TrackSurface } from './trackSurface'
 import { createTrackScene } from './trackScene'
 
 async function prepareTrack() {
     const data = await loadTsukuba()
-    const surface = new TrackSurface(data.surface, data.manifest.materials)
+    const surface = new TrackSurface(data.surface, data.manifest.materials, data.walls)
     await preparingScene()
     const view = createTrackScene(data.scene, data.walls, surface)
-    return { manifest: data.manifest, surface, view }
+    const { id, physicsVersion, start, gridStart } = data.manifest
+    const starts = {
+        grid: { id, physicsVersion, start: gridStart },
+        hairpin: { id, physicsVersion, start }
+    }
+    return { starts, surface, view }
 }
 
 let freeTrack = tsukubaSelected ? await prepareTrack() : undefined
+let startPosition: StartPosition = initialPosition
 
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
@@ -242,10 +250,12 @@ function restart(roll = 0, lift = 0) {
     const friction = run?.surface === 'split' ? (x: number) => x < 0 ? .25 : 1
         : run?.surface === 'slippery' ? () => .45 : undefined
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), run?.surface)
-    element('site').textContent = track ? 'TSUKUBA · ПЕРВАЯ ШПИЛЬКА' : parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М'
+    const title = startPosition === 'grid' ? 'TSUKUBA · ПОЛНЫЙ КРУГ' : 'TSUKUBA · ПЕРВАЯ ШПИЛЬКА'
+    element('site').textContent = track ? title : parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М'
     element('size').textContent = (track ? 'Tsukuba ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
 
-    const start = track?.manifest.start
+    const trackStart = track?.starts[startPosition]
+    const start = trackStart?.start
     car = new Dynamics(roll, start?.y ?? lift, run instanceof Trial ? 0 : undefined, friction,
         track?.surface ?? parking, active)
     if (start) car.startRolling(start.x, start.z, start.yaw, 0)
@@ -261,7 +271,7 @@ function restart(roll = 0, lift = 0) {
     torque.reset()
     snapshots.reset(capture())
     stand.resetChase()
-    if (!replay) recording = new Recording(roll, lift, setup, track?.manifest)
+    if (!replay) recording = new Recording(roll, lift, setup, trackStart)
 }
 
 function reset(roll = 0, lift = 0) {
@@ -274,7 +284,7 @@ function reset(roll = 0, lift = 0) {
 function play(run: Run) {
     if (!run.steps) return
     if (run instanceof Recording) {
-        const reason = run.incompatibilityReason(freeTrack?.manifest)
+        const reason = run.incompatibilityReason(freeTrack?.starts[startPosition])
         if (reason) {
             pause()
             replayError.querySelector('p')!.textContent = reason
@@ -400,5 +410,8 @@ function render(nowMs: number) {
 restart()
 pause()
 render(performance.now())
-setupTrackChoice()
+setupTrackChoice(position => {
+    startPosition = position
+    restart()
+})
 startScreen.showModal()

@@ -226,7 +226,7 @@ body:has(#start-screen[open]) section > :not(canvas) { display: none }
 body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #start-screen { width: fit-content; background: transparent; border: 0; padding: 8px; transform: translateY(-9dvh) }
 #start-screen::backdrop { background: radial-gradient(ellipse, #06111f45, #030912ae) }
-#track-choice:not([hidden]) {
+#track-choice:not([hidden]), #start-choice:not([hidden]) {
     display: flex;
     padding: 4px;
     background: #071424ed;
@@ -246,6 +246,24 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 }
 #track-choice a.active { background: #204256; color: #78f7ff; pointer-events: none }
 #track-choice a:hover, #track-loading a:hover { color: white; background: #243b53 }
+#start-choice button {
+    flex: 1;
+    border: 0;
+    padding: 12px 9px;
+    font-size: inherit;
+    background: transparent;
+    color: #c3d6e9;
+    font-weight: 600;
+    white-space: nowrap;
+}
+#start-choice button:disabled { background: #204256; color: #78f7ff; opacity: 1 }
+#start-choice button:enabled:hover { background: #243b53; color: white }
+@media (max-width: 370px) {
+    #start-choice button { white-space: normal; font-size: 13px }
+}
+@media (max-height: 360px) {
+    #start-screen:has(#start-choice:not([hidden])) { transform: none }
+}
 #start { width: 100% }
 #track-loading { width: min(390px, 94vw); padding: 24px }
 #track-loading h2 { margin: 10px 0 16px; font-size: 20px }

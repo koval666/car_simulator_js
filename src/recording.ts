@@ -10,6 +10,8 @@ export type Run = {
     changes: { step: number, command: Command }[]
 }
 
+type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start'>
+
 export class Recording implements Run {
     readonly parameters
     readonly setup: Readonly<VehicleSetup>
@@ -21,7 +23,7 @@ export class Recording implements Run {
     constructor(roll = 0,
         lift = 0,
         setup: VehicleSetup = defaultSetup,
-        track?: TrackPackage['manifest']) {
+        track?: TrackStart) {
 
         const location = track
             ? { surface: track.id, physicsVersion: track.physicsVersion, start: { ...track.start } }
@@ -32,7 +34,7 @@ export class Recording implements Run {
         this.lift = lift
     }
 
-    incompatibilityReason(track?: TrackPackage['manifest']) {
+    incompatibilityReason(track?: TrackStart) {
         const { surface, physicsVersion, start } = this.parameters
         if (surface !== (track?.id ?? 'parking')) return 'Заезд записан на другой площадке.'
         if (!track) return

@@ -1,4 +1,5 @@
 import { Vector3 } from 'three'
+import { TrackWalls } from './trackWalls'
 import type { Surface } from './patch'
 
 type TrackMaterial = { key: string, friction: number }
@@ -43,6 +44,7 @@ function height(face: Triangle, x: number, z: number) {
 }
 
 export class TrackSurface implements Surface {
+    readonly walls?: TrackWalls
     readonly minimumHeight = Infinity
     private readonly faces: Triangle[] = []
     private readonly minX = Infinity
@@ -51,7 +53,8 @@ export class TrackSurface implements Surface {
     private readonly offsets: Uint32Array
     private readonly indices: Uint32Array
 
-    constructor(data: Float32Array, materials: TrackMaterial[]) {
+    constructor(data: Float32Array, materials: TrackMaterial[], walls?: Float32Array) {
+        if (walls) this.walls = new TrackWalls(walls)
         if (data.length % 10 || !data.every(Number.isFinite)) throw new Error('Повреждена сетка покрытия')
 
         let maxX = -Infinity

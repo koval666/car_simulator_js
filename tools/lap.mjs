@@ -1,0 +1,93 @@
+import { Ray, Vector3 } from 'three'
+
+function heightSampler(surface) {
+    const cells = new Map()
+    const cell = value => Math.floor(value / 5)
+    const normal = new Vector3()
+    const edge = new Vector3()
+    for (let i = 0; i < surface.length; i += 10) {
+        const [a, b, c] = [i, i + 3, i + 6].map(j => new Vector3().fromArray(surface, j))
+        normal.subVectors(b, a).cross(edge.subVectors(c, a)).normalize()
+        if (Math.abs(normal.y) < .5) continue
+        const face = {a, b, c}
+        for (let x = cell(Math.min(a.x, b.x, c.x)); x <= cell(Math.max(a.x, b.x, c.x)); x++) {
+            for (let z = cell(Math.min(a.z, b.z, c.z)); z <= cell(Math.max(a.z, b.z, c.z)); z++) {
+                const key = x + ',' + z
+                if (!cells.has(key)) cells.set(key, [])
+                cells.get(key).push(face)
+            }
+        }
+    }
+    const ray = new Ray(new Vector3(), new Vector3(0, -1, 0))
+    const hit = new Vector3()
+    return (x, z) => {
+        ray.origin.set(x, 100, z)
+        let y = -Infinity
+        for (const {a, b, c} of cells.get(cell(x) + ',' + cell(z)) ?? []) {
+            if (ray.intersectTriangle(a, b, c, false, hit)) y = Math.max(y, hit.y)
+        }
+        if (!Number.isFinite(y)) throw new Error('Нет покрытия в точке X ' + x + ', Z ' + z)
+        return y
+    }
+}
+
+function measureLap(points, height) {
+    const path = points.map(p => new Vector3(p.x, height(p.x, p.z), p.z))
+    const heights = path.map(p => p.y)
+    const minY = Math.min(...heights)
+    const maxY = Math.max(...heights)
+    let meters = 0
+    let samples = 0
+    for (let i = 0; i < path.length; i++) {
+        const next = (i + 1) % path.length
+        meters += path[i].distanceTo(path[next])
+        const {x, z, dx, dz, left, right} = points[i]
+        const across = Math.ceil((left + right) / .05)
+        for (let j = 0; j <= across; j++) {
+            const offset = (left + right) * j / across - left
+            height(x - dz * offset, z + dx * offset)
+            samples++
+        }
+    }
+    return {meters, minY, maxY, elevationRange: maxY - minY, sections: path.length, samples}
+}
+
+function paintGrid(scene, transforms, height) {
+    function corner(x, z) {
+        return [x, height(x, z) + .015, z]
+    }
+
+    function stripe(a, b, c, d, color) {
+        scene.push(...a, ...b, ...c, color, ...c, ...d, ...a, color)
+    }
+
+    for (const {name, world} of transforms) {
+        if (!name.startsWith('AC_START_')) continue
+        const point = (s, r) => corner(world[12] + s * world[8] - r * world[10], world[14] + s * world[10] + r * world[8])
+        const white = 0xf3efe3
+        stripe(point(1.7, -1.25), point(1.7, 1.25), point(1.83, 1.25), point(1.83, -1.25), white)
+        for (const r of [-1.25, 1.12]) {
+            stripe(point(.65, r), point(.65, r + .13), point(1.7, r + .13), point(1.7, r), white)
+        }
+    }
+
+    const endpoints = ['AC_TIME_0_L', 'AC_TIME_0_R'].map(id => transforms.find(t => t.name === id).world)
+    const [l, r] = endpoints
+    const line = (z, s) => corner(l[12] + (r[12] - l[12]) * (z - l[14]) / (r[14] - l[14]) + s, z)
+    for (let i = 0; i < 32; i++) {
+        const z = -180 + i * .5
+        for (const s of [0, .5]) {
+            const color = (i + 2 * s) % 2 ? 0xf3efe3 : 0x292b2d
+            stripe(line(z, s), line(z + .5, s), line(z + .5, s + .5), line(z, s + .5), color)
+        }
+    }
+}
+
+export function prepareLap(output, points, transforms, grid) {
+    const height = heightSampler(new Float32Array(output.surface))
+    const lap = measureLap(points, height)
+    const x = grid.world[12], z = grid.world[14]
+    const gridStart = {x, y: height(x, z), z, yaw: Math.atan2(-grid.world[8], -grid.world[10])}
+    paintGrid(output.scene, transforms, height)
+    return {gridStart, lap}
+}

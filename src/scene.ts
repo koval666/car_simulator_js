@@ -170,7 +170,8 @@ export function createStand(canvas: HTMLCanvasElement) {
     const renderer = new T.WebGLRenderer({ canvas, antialias: true })
     const scene = new T.Scene()
     scene.background = new T.Color(0xb6dcfa)
-    scene.fog = new T.Fog(0xdcebf5, 65, 180)
+    const parkingFog = new T.Fog(0xdcebf5, 65, 180)
+    const trackFog = new T.Fog(scene.background, 120, 450)
     const sun = new T.DirectionalLight(0xfff3dd, 2.2)
     sun.position.set(-40,65,30)
     scene.add(sun, new T.HemisphereLight(0xdeefff, 0x989393, 1.65))
@@ -194,6 +195,9 @@ export function createStand(canvas: HTMLCanvasElement) {
         if (track) scene.remove(track.mesh)
         track = typeof area === 'object' ? area : undefined
         if (track) scene.add(track.mesh)
+        scene.fog = track ? trackFog : parkingFog
+        chase.far = scene.fog.far + 20
+        chase.updateProjectionMatrix()
         renderer.localClippingEnabled = !track
         slick.visible = !!surface
         slick.position.set(surface === 'split' ? -80 : 0,.002,0)

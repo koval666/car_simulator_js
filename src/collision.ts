@@ -2,6 +2,7 @@ import { Vector3, Quaternion } from 'three'
 import { coupe, sprungCenter } from './coupe'
 import { Constraint, dot, type Inertia } from './inertia'
 import { AsphaltRay, type Surface } from './patch'
+import type { TrackWalls, WallDirection, WallSegment } from './trackWalls'
 import { bounds, storeBox } from './parking'
 
 const halfWidth = coupe.width / 2
@@ -38,14 +39,14 @@ class WallContact extends ContactNormal {
     gap = 0
 }
 
-export class ParkingContacts {
-    private readonly inverse = new Quaternion()
+export abstract class BarrierContacts {
+    protected readonly inverse = new Quaternion()
     private readonly contacts: WallContact[] = []
     private count = 0
-    private readonly arm = new Vector3()
+    protected readonly arm = new Vector3()
     private readonly axis = new Vector3()
-    private readonly offset = new Vector3()
-    private readonly halfAxes = [new Vector3(), new Vector3(), new Vector3()]
+    protected readonly offset = new Vector3()
+    protected readonly halfAxes = [new Vector3(), new Vector3(), new Vector3()]
     private readonly correction = new Vector3();
 
     *activeContacts() {
@@ -67,19 +68,8 @@ export class ParkingContacts {
         right.set(halfWidth, 0, 0).applyQuaternion(orientation)
         up.set(0, halfHeight, 0).applyQuaternion(orientation)
         back.set(0, 0, halfLength).applyQuaternion(orientation)
-        const offset = this.offset.set(0, bodyOffsetY, bodyOffsetZ).applyQuaternion(orientation)
-        for (const side of signs) {
-            for (const end of signs) {
-                for (const level of signs) {
-                    const x = offset.x + side * right.x + end * back.x + level * up.x
-                    const z = offset.z + side * right.z + end * back.z + level * up.z
-                    this.checkVertex(center, x, z)
-                }
-
-                this.checkStoreCorner(storeX + side * storeHalfWidth - center.x,
-                    storeZ + end * storeHalfLength - center.z)
-            }
-        }
+        this.offset.set(0, bodyOffsetY, bodyOffsetZ).applyQuaternion(orientation)
+        this.collect(center)
 
         for (let i = 0; i < this.count; i++) {
             const contact = this.contacts[i]
@@ -90,29 +80,22 @@ export class ParkingContacts {
         }
     }
 
-    private checkVertex(center: Vector3, x: number, z: number) {
-        const wx = center.x + x
-        const wz = center.z + z
-        this.arm.set(x, 0, z).applyQuaternion(this.inverse)
-        this.add(bounds - Math.abs(wx), -Math.sign(wx), 0)
-        this.add(bounds - Math.abs(wz), 0, -Math.sign(wz))
+    protected abstract collect(center: Vector3): void
 
-        const dx = wx - storeX
-        const dz = wz - storeZ
-        const gapX = Math.abs(dx) - storeHalfWidth
-        const gapZ = Math.abs(dz) - storeHalfLength
-        if (gapX > 0 && gapZ > 0) return
-        if (gapX > gapZ) this.add(gapX, Math.sign(dx), 0)
-        else this.add(gapZ, 0, Math.sign(dz))
+    protected vertex(side: number, end: number, level: number) {
+        const [right, up, back] = this.halfAxes
+        const x = this.offset.x + side * right.x + end * back.x + level * up.x
+        const z = this.offset.z + side * right.z + end * back.z + level * up.z
+        return this.arm.set(x, 0, z)
     }
 
-    private projectedGap(x: number, z: number, nx: number, nz: number) {
+    protected projectedGap(x: number, z: number, nx: number, nz: number) {
         let gap = Math.abs(x * nx + z * nz)
         for (const axis of this.halfAxes) gap -= Math.abs(axis.x * nx + axis.z * nz)
         return gap
     }
 
-    private checkStoreCorner(x: number, z: number) {
+    protected checkCorner(x: number, z: number, neighbors?: WallDirection[]) {
         const dx = x - this.offset.x
         const dz = z - this.offset.z
         let gap = -Infinity
@@ -134,6 +117,11 @@ export class ParkingContacts {
             }
         }
 
+        if (neighbors) {
+            for (const direction of neighbors) {
+                if (nx * direction.x + nz * direction.z > 1e-8) return
+            }
+        }
         if (gap > 0) {
             const px = dx + nx * gap
             const pz = dz + nz * gap
@@ -146,7 +134,7 @@ export class ParkingContacts {
         this.add(gap, nx, nz)
     }
 
-    private add(gap: number, nx: number, nz: number) {
+    protected add(gap: number, nx: number, nz: number) {
         if (gap > margin) return
         const contact = this.contacts[this.count] ??= new WallContact()
         this.count++
@@ -170,6 +158,102 @@ export class ParkingContacts {
             if (depth > 0) correction.addScaledVector(normal, depth)
         }
         center.add(correction)
+    }
+}
+
+export class ParkingContacts extends BarrierContacts {
+    protected collect(center: Vector3) {
+        for (const side of signs) {
+            for (const end of signs) {
+                for (const level of signs) {
+                    const { x, z } = this.vertex(side, end, level)
+                    this.checkVertex(center, x, z)
+                }
+
+                this.checkCorner(storeX + side * storeHalfWidth - center.x,
+                    storeZ + end * storeHalfLength - center.z)
+            }
+        }
+    }
+
+    private checkVertex(center: Vector3, x: number, z: number) {
+        const wx = center.x + x
+        const wz = center.z + z
+        this.arm.set(x, 0, z).applyQuaternion(this.inverse)
+        this.add(bounds - Math.abs(wx), -Math.sign(wx), 0)
+        this.add(bounds - Math.abs(wz), 0, -Math.sign(wz))
+
+        const dx = wx - storeX
+        const dz = wz - storeZ
+        const gapX = Math.abs(dx) - storeHalfWidth
+        const gapZ = Math.abs(dz) - storeHalfLength
+        if (gapX > 0 && gapZ > 0) return
+        if (gapX > gapZ) this.add(gapX, Math.sign(dx), 0)
+        else this.add(gapZ, 0, Math.sign(dz))
+    }
+}
+
+export class TrackContacts extends BarrierContacts {
+    constructor(private readonly walls: TrackWalls) {
+        super()
+    }
+
+    protected collect(center: Vector3) {
+        const walls = this.walls.near(center.x, center.z)
+        if (!walls) return
+
+        const [right, up, back] = this.halfAxes
+        const halfY = Math.abs(right.y) + Math.abs(up.y) + Math.abs(back.y)
+        const y = center.y + this.offset.y
+        for (const wall of walls) {
+            if (y + halfY < wall.bottom || y - halfY > wall.top) continue
+            this.checkSegment(center, wall)
+        }
+    }
+
+    private checkSegment(center: Vector3, wall: WallSegment) {
+        const { tx, tz, length } = wall
+        const x = wall.x - center.x
+        const z = wall.z - center.z
+        const dx = x - this.offset.x
+        const dz = z - this.offset.z
+        const direction = dx * tz - dz * tx > 0 ? -1 : 1
+        const nx = direction * tz
+        const nz = -direction * tx
+        const gap = this.projectedGap(dx, dz, nx, nz)
+        if (gap > margin) return
+
+        let bodyGap = -Infinity
+        const midX = dx + tx * length / 2
+        const midZ = dz + tz * length / 2
+        for (const edge of this.halfAxes) {
+            const size = Math.hypot(edge.x, edge.z)
+            if (!size) continue
+            const ax = edge.z / size
+            const az = -edge.x / size
+            const radius = Math.abs(tx * ax + tz * az) * length / 2
+            bodyGap = Math.max(bodyGap, this.projectedGap(midX, midZ, ax, az) - radius)
+            if (bodyGap > margin) return
+        }
+
+        if (bodyGap >= gap - 1e-10) {
+            this.checkCorner(x, z, wall.atStart)
+            this.checkCorner(wall.endX - center.x, wall.endZ - center.z, wall.atEnd)
+            if (bodyGap > gap + 1e-10) return
+        }
+
+        for (const side of signs) {
+            for (const end of signs) {
+                for (const level of signs) {
+                    const { x: vx, z: vz } = this.vertex(side, end, level)
+                    const along = (vx - x) * tx + (vz - z) * tz
+                    if (along < 0 || along > length) continue
+
+                    this.arm.set(vx, 0, vz).applyQuaternion(this.inverse)
+                    this.add((vx - x) * nx + (vz - z) * nz, nx, nz)
+                }
+            }
+        }
     }
 }
 

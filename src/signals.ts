@@ -1,7 +1,7 @@
 import type { Wheel } from './contact'
 import { staticLoad } from './coupe'
 import type { Dynamics } from './dynamics'
-import type { ParkingContacts } from './collision'
+import type { BarrierContacts } from './collision'
 import { finalDrive } from './powertrain'
 
 export type SoundEvent = {
@@ -99,7 +99,7 @@ export class Signals {
         this.loadedTime += dt
     }
 
-    private walls(barriers: ParkingContacts | undefined, dt: number, events: SoundEvent[]) {
+    private walls(barriers: BarrierContacts | undefined, dt: number, events: SoundEvent[]) {
         let scrape = 0
         let scrapedWheel = -1
         if (!barriers) return { scrape, scrapedWheel }

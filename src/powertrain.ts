@@ -13,6 +13,7 @@ const engineInertia = 0.22
 const radiansPerRpm = Math.PI / 30
 const idleRpm = 850
 const clutchCapacity = 340
+const transmissionEfficiency = .93
 const torsenBiasRatio = 2
 const shiftDelay = .045
 const engagementTime = .27
@@ -60,12 +61,13 @@ export class Powertrain {
     private dt = 0
     private maxImpulse = 0
     private impulse = 0
+    private axleImpulse = 0
     private lockingImpulse = 0
     private shiftTime = shiftDuration
     private upshift = false
 
     get axleTorque() {
-        return this.clutchTorque * this.ratio
+        return this.dt > 0 ? this.axleImpulse / this.dt : 0
     }
 
     get lockingTorque() {
@@ -118,11 +120,12 @@ export class Powertrain {
         this.maxImpulse = clutchCapacity * Math.min(1 - input.clutch, engagement) * dt
         this.lockingImpulse = 0
         this.impulse = 0
+        this.axleImpulse = 0
         this.clutchSlip = 0
     }
 
     private lockingImpulseLimit(setup: VehicleSetup) {
-        const axleImpulse = Math.abs(this.impulse * this.ratio)
+        const axleImpulse = Math.abs(this.axleImpulse)
         switch (setup.differential) {
             case 'open': return 0
             case 'locked': return Infinity
@@ -153,7 +156,15 @@ export class Powertrain {
         const delta = total - this.impulse
         this.impulse = total
         this.omega -= delta / engineInertia
-        this.clutchSlip = slip - delta * inverseInertia
-        return delta * this.ratio / 2
+
+        const input = total * this.ratio
+        const drive = input * transmissionEfficiency
+        const coast = input / transmissionEfficiency
+        const stop = this.axleImpulse - (leftOmega + rightOmega) * wheelInertia
+        const output = Math.max(Math.min(drive, coast), Math.min(Math.max(drive, coast), stop))
+        const wheelImpulse = (output - this.axleImpulse) / 2
+        this.axleImpulse = output
+        this.clutchSlip = slip - delta / engineInertia - this.ratio * wheelImpulse / wheelInertia
+        return wheelImpulse
     }
 }

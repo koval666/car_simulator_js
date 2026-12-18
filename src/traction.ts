@@ -84,7 +84,9 @@ export class Traction {
         this.camberSpeed = .08 * camber * Math.abs(along) * rolling
         const lateral = across + this.camberSpeed
         const angle = Math.atan2(lateral, Math.max(.1, Math.abs(along)))
-        const demand = Math.hypot(stiffnessX * this.slipRatio, stiffnessY * angle) * tire.stiffness
+        const spin = Math.max(0, Math.abs(rim) - Math.abs(along)) / scale
+        const longitudinal = stiffnessX / Math.sqrt(1 + (spin / .16) ** 2)
+        const demand = Math.hypot(longitudinal * this.slipRatio, stiffnessY * angle) * tire.stiffness
         const ratio = demand * this.weight / this.capacity
         const saturation = ratio > 1e-6 ? ratio / Math.tanh(ratio) : 1
         const softness = saturation * rolling / (tire.stiffness * dt)
@@ -93,7 +95,7 @@ export class Traction {
         const distance = scale * dt
         const retainX = rolling * relaxationX / (relaxationX + distance)
         const retainY = rolling * relaxationY / (relaxationY + distance)
-        this.softnessX = softness * scale / (stiffnessX * (1 - retainX))
+        this.softnessX = softness * scale / (longitudinal * (1 - retainX))
         this.softnessY = softness * angleScale / (stiffnessY * (1 - retainY))
         this.memoryX = retainX * oldX * this.softnessX
         this.memoryY = retainY * oldY * this.softnessY

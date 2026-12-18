@@ -78,6 +78,7 @@ export class DriverAssists {
     private neutralSelected = false
     private cooldown = 0
     private release = 1
+    private upshift = false
 
     command(dt: number, input: Pedals, car: Dynamics): Command {
         const { requested, steering, brake, throttle, handbrake, clutch } = input
@@ -96,13 +97,17 @@ export class DriverAssists {
             if (current > 1 && car.speed < [0, 0, 6, 9, 12, 15, 19][current]) gear--
         }
         if (gear !== current) {
-            this.cooldown = Math.max(.45, this.cooldown)
+            this.upshift = current > 0 && gear > current
+            this.cooldown = Math.max(this.upshift ? .5 : .45, this.cooldown)
             this.release = 1
         }
         const opening = gear === 0 ? 1 : Math.max(0, Math.min(1, (1600 - rpm) / 750))
-        this.release = Math.max(opening, this.release - 2.5 * dt)
-        const cut = this.autoShift && gear > 1 && this.cooldown > .2 && this.release > .35
-        return { gear, steering, throttle: cut ? 0 : throttle, brake, handbrake,
+        const restoring = this.autoShift && this.upshift && this.cooldown > 0
+        this.release = Math.max(opening, this.release - (restoring ? 2 : 2.5) * dt)
+
+        const recovery = restoring ? Math.max(0, 1 - this.release / .55) : 1
+        const matching = restoring ? Math.max(0, 1 - Math.max(0, car.drive.clutchSlip) / 80) : 1
+        return { gear, steering, throttle: throttle * recovery * matching, brake, handbrake,
             clutch: this.autoClutch ? Math.max(clutch, this.release) : clutch }
     }
 }

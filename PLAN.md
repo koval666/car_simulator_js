@@ -250,25 +250,12 @@ Chrome 159 на Windows, эмуляция касаний в 800 × 360, 740 × 3
 
 ### Независимая остановка и пределы вывода
 
-- [ ] 11.16 Найти подтверждение производителя для конкретной прошивки или запросить его у Simucube. Выяснить, где отсчитывается Duration, сколько раз выполняется эффект, продлевает ли его обновление величины, что происходит при задержке пакета, остановке обмена, закрытии Chrome и потере USB. Проверить влияние фильтров базы и поведение после восстановления связи.
+- [ ] 11.16 Проверить гарантии для конкретной прошивки по открытым материалам и локальным отчётам. Выяснить, где отсчитывается Duration, сколько раз выполняется эффект, продлевает ли его обновление величины, что происходит при задержке пакета, остановке обмена, закрытии Chrome и потере USB. Проверить влияние фильтров базы и поведение после восстановления связи.
 - [ ] 11.17 Согласовать допустимое время до снятия момента, источник пределов и способ измерения независимо от страницы. В протоколе различать время последней команды, окончание эффекта и фактическое прекращение момента. Таймер страницы, Worker, обработчик закрытия и успешное завершение `sendReport` не подтверждают независимую остановку.
 - [ ] 11.18 Подтвердить по документации и предусмотренной производителем безопасной процедуре для этой базы, что устаревшее усилие прекратится в пределах 11.17 даже при полном зависании браузера. Исключить бесконечный эффект, повторный запуск из очереди и возобновление после переподключения. Внести доказательства в 11.5. Если безопасной проверки нет, зафиксировать блокировку и продолжить только работу без усилия.
 - [ ] 11.19 Установить связь между расчётным моментом на руле в Н·м, логическим значением HID, направлением оси и ограничениями активного профиля Simucube. Проверить влияние общего усиления и диапазона базы. Не приравнивать максимум HID к паспортному моменту. Если профиль или масштаб не подтверждены, включение недоступно.
 
-**Статус 11.16–11.19.** [Руководство по силе FFB](https://docs.simucube.com/Simucube%202/Setting%20up%20FFB%20strength.html) описывает влияние настроек игры и профиля базы. [Ответ представителя Granite Devices](https://community.granitedevices.com/t/simucube-2-discussion-thread/2664?page=58) касается потери USB. При зависшей вкладке USB может оставаться подключённым. Ни в этих материалах, ни в присланном дескрипторе не найдено верхней границы времени до снятия момента на валу для конкретной прошивки. Версия прошивки неизвестна. До подтверждения этой границы и масштаба команды аппаратный вывод заблокирован.
-
-<details>
-<summary>Черновик обращения в Simucube после получения версий из 11.11</summary>
-
-We are evaluating USB HID PID Constant Force on a Simucube 2 Pro (firmware ___, software ___, Windows ___, Chrome ___). We have only enumerated the descriptor. No force reports have been sent.
-
-1. Does this firmware support direct WebHID access alongside Gamepad input? Which PID reports and block allocation sequence are supported?
-2. For a single finite effect, where is Duration enforced? Which units and loop count mean exactly one run? Can an update restart, extend or replay it?
-3. If the browser freezes with USB connected, what is the guaranteed worst-case time from the last accepted command to removal of motor torque, including firmware filters? Can queued or late commands restart force after expiry, tab closure, USB loss or reconnection?
-4. How do signed Constant Force values map to shaft direction and torque under the active profile, gain and filters? Which independent limits apply?
-5. Is there a manufacturer-approved way to validate expiry and measure this bound independently of the browser? Please provide applicable firmware versions and documentation.
-
-</details>
+**Статус 11.16–11.19.** [Разбор протокола и критерии проверки](FFB.md#проверка-аппаратного-вывода). По открытым материалам установлена семантика завершения эффекта PID. Для SC2 Pro остаются неизвестными максимальный срок снятия момента при зависании с подключённым USB, обработка запоздалого запуска и шкала момента со знаком. Критерии измерения предложены, численные пределы не согласованы. До подтверждения этих условий оставляем аппаратный вывод заблокированным. Проверяем только ввод и имитацию в памяти.
 
 ### Реализация и проверка без физического вывода
 

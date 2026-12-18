@@ -186,8 +186,9 @@ main.clean { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'header
     .views button, .controls button { padding: 7px 9px; font-size: 12px }
     .hud { top: 6px; left: 6px; padding: 2px 9px; font-size: 11px }
     #gear, #speed { font-size: 19px }
-    main.clean { min-height: 0; height: 100dvh; grid-template-rows: auto minmax(210px,1fr) auto auto }
-    main.clean footer { min-height: 0; padding: 4px 0 }
+    main.clean { container-type: inline-size; min-height: 0; height: 100dvh; grid-template-rows: auto 1fr auto auto }
+    main.clean section { min-height: 160px }
+    main.clean footer { min-height: auto; padding: 4px 0 }
     .clean header { padding: 4px 0 }
     .clean .legend { padding: 3px 0; font-size: 11px }
     .clean .controls { width: 100%; flex-wrap: nowrap; gap: 4px }
@@ -205,19 +206,20 @@ main.clean { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'header
 }
 @media (max-height: 450px) {
     .clean .legend { display: none }
-    main.clean { grid-template-areas: 'header' 'scene' 'footer'; grid-template-rows: auto minmax(210px,1fr) auto }
     .keys { font-size: 10px; line-height: 1.2 }
 }
 
-section { container-type: inline-size }
-@container (max-width: 539px) {
-    section:has(.touch-panel:not([hidden])) canvas { height: calc(100% - 108px - clamp(90px,26dvh,122px)) }
-}
-@media (max-width: 549px) and (max-height: 490px) {
-    main.clean.touch-mode { grid-template-rows: auto minmax(320px,1fr) auto auto }
+section { container-type: size; display: flex; flex-direction: column }
+@container (width < 420px) {
+    main.clean.touch-mode section { min-height: 320px }
 }
 
-dialog { width: min(720px,95vw); background: #0d1c2c; color: #edf6ff; border: 1px solid #344963; border-radius: 14px }
+dialog {
+    inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    max-width: calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 12px);
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 12px);
+    width: min(720px,95vw); background: #0d1c2c; color: #edf6ff; border: 1px solid #344963; border-radius: 14px
+}
 dialog::backdrop { background: #030912ba }
 body:has(#start-screen[open]) section { position: fixed; inset: 0; z-index: 1 }
 body:has(#start-screen[open]) section > :not(canvas) { display: none }
@@ -320,7 +322,7 @@ dialog > .wheel-actions { margin-top: 14px }
     .lane-picker select { min-height: 44px }
 }
 @media (min-width: 670px) and (max-height: 540px) {
-    #garage { width: min(760px,96vw); max-height: 96dvh; padding: 10px 14px }
+    #garage { width: min(760px,96vw); padding: 10px 14px }
     #garage form { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px 16px }
     #garage .heading, #garage form > p, .garage-actions { grid-column: 1 / -1 }
     #garage fieldset { grid-row: span 3; padding-block: 8px }
@@ -347,7 +349,7 @@ dialog > .wheel-actions { margin-top: 14px }
     .views { gap: 4px; justify-content: flex-end }
 }
 @media (max-height: 440px) {
-    #mixer { padding: 10px 14px; max-height: 96dvh }
+    #mixer { padding: 10px 14px }
     #mixer .heading { padding: 0 }
     #channels { margin: 4px 0 }
     #channels input { height: 32px }

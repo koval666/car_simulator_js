@@ -1,7 +1,5 @@
 .touch-panel {
-    position: absolute;
-    inset: auto 0 0;
-    container-type: inline-size;
+    flex: none;
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
@@ -91,7 +89,8 @@
 .touch-pedals .brake { --accent: #ff846c }
 .touch-pedals .clutch { --accent: #edcc91 }
 
-@container (min-width: 540px) {
+@container (min-width: 540px) or ((min-width: 420px) and (height < 350px)) {
+    .touch-panel { position: absolute; inset: auto 0 0 }
     .touch-layout {
         grid-template-areas: 'wheel options pedals' 'wheel gears pedals';
         grid-template-columns: minmax(0, 1fr) clamp(254px, 45%, 324px) minmax(0, 1fr);
@@ -105,9 +104,15 @@
     .touch-layout .options label { font-size: clamp(11px, 1.8cqw, 13px) }
 }
 
-@container (max-width: 539px) {
-    .touch-layout { background: #091321 }
+@container (420px <= width < 540px) and (height < 350px) {
+    .touch-layout {
+        grid-template-columns: minmax(0, 1fr) clamp(222px, 50%, 244px) 136px;
+        padding: 4px;
+        gap: 4px;
+    }
+    .touch-layout .options label { gap: 2px }
+    .touch-layout .steering { font-size: 12px }
 }
-@container (min-width: 540px) and (max-width: 620px) {
+@container (min-width: 420px) and (max-width: 620px) {
     .touch-pedals button, .touch-layout .handbrake { font-size: 11px }
 }

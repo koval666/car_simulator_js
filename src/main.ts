@@ -136,6 +136,7 @@ element('wheel').onclick = () => {
     dialog.scrollTop = 0
 }
 element('close-wheel').onclick = () => dialog.close()
+dialog.addEventListener('close', wheel.clear)
 function selectWheel(enabled: boolean) {
     wheelEnabled = enabled
     touchEnabled = false
@@ -160,7 +161,8 @@ function sampleInput(dt: number) {
 
     const keyboard = keys.sample(dt, gear, car.speed)
     if (!wheelEnabled) return keyboard
-    return { ...wheel.sample(gear), requested: keyboard.requested, handbrake: keyboard.handbrake }
+    const input = wheel.sample(gear)
+    return { ...input, requested: keyboard.requested ?? input.requested, handbrake: keyboard.handbrake }
 }
 
 let assists = new DriverAssists()
@@ -478,7 +480,7 @@ document.addEventListener('visibilitychange', () => {
 function render(nowMs: number) {
     const polling = dialog.open || wheelEnabled
     if (polling) {
-        wheel.poll()
+        wheel.poll(!clock.paused && !replay)
         useWheel.disabled = !wheel.connected
         if (wheelEnabled && !wheel.connected) {
             wheelEnabled = false

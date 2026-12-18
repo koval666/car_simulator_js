@@ -1,4 +1,5 @@
 import { steeringLock } from './coupe'
+import { requestedGear } from './driver'
 import './wheelInput.css'
 
 const profileKey = 'car-simulator.axes.v1'
@@ -10,7 +11,7 @@ function defaults() {
 }
 
 type Binding = ReturnType<typeof defaults>
-type Profile = Record<Control, Binding>
+type Profile = Record<Control, Binding> & { shifts: ShiftBindings }
 
 function loadProfile(): Partial<Profile> {
     try {
@@ -20,6 +21,10 @@ function loadProfile(): Partial<Profile> {
             for (const [key, value] of Object.entries(defaults())) {
                 if (typeof entry[key] !== typeof value) return {}
             }
+        }
+        const shifts = profile.shifts
+        if (typeof shifts?.up !== 'string' || typeof shifts.down !== 'string' || shifts.up === shifts.down) {
+            delete profile.shifts
         }
         return profile
     } catch {
@@ -148,6 +153,83 @@ function describe(pad: Gamepad) {
     return `#${pad.index} ${pad.id}\n${axes.join(' · ')}\nКнопок ${pad.buttons.length} · нажаты ${pressed.join(' · ') || '—'}`
 }
 
+type Shift = 'up' | 'down'
+type ShiftBindings = Record<Shift, string>
+
+function createShiftControls(bindings: ShiftBindings, sources: Map<string, string>, disarm: () => void) {
+    const panel = element('div', '', 'wheel-axes')
+    let listening: Shift | undefined
+    let previous: Set<string> | undefined
+    let pending: Shift | undefined
+
+    function assign(direction: Shift, source: string) {
+        bindings[direction] = source
+        listening = undefined
+        disarm()
+        show()
+    }
+
+    function createRow(direction: Shift, prompt: string) {
+        const row = element('div', '', 'wheel-axis')
+        const title = direction === 'up' ? 'Передача выше' : 'Передача ниже'
+        const source = bindings[direction]
+        const label = source ? sources.get(source) ?? `${source.split(':').pop()} · нет устройства` : 'Не назначено'
+        const waiting = direction === listening
+        const buttons = element('div', '', 'wheel-points')
+        const listen = action(waiting ? 'Отмена' : source ? 'Изменить' : 'Назначить', () => {
+            listening = waiting ? undefined : direction
+            show()
+        })
+        const reset = action('Сбросить', () => assign(direction, ''))
+        reset.disabled = !source
+        buttons.append(listen, reset)
+        row.append(element('strong', title), element('p', waiting ? prompt : label, 'wheel-devices'), buttons)
+        return row
+    }
+
+    function show(prompt = 'Нажмите кнопку или лепесток') {
+        panel.replaceChildren(createRow('up', prompt), createRow('down', prompt))
+    }
+
+    function clear() {
+        previous = undefined
+        pending = undefined
+        if (listening) {
+            listening = undefined
+            show()
+        }
+    }
+
+    function read(pressed: Set<string>, driving: boolean) {
+        const last = previous
+        previous = pressed
+        if (!driving) pending = undefined
+        if (!last) return
+
+        if (listening) {
+            const fresh = [...pressed].filter(source => !last.has(source))
+            if (!fresh.length) return
+            if (fresh.length > 1) return show('Нажмите только одну кнопку')
+            const other = listening === 'up' ? 'down' : 'up'
+            if (fresh[0] === bindings[other]) return show('Кнопка занята. Нажмите другую')
+            assign(listening, fresh[0])
+        } else if (driving) {
+            const up = pressed.has(bindings.up) && !last.has(bindings.up)
+            const down = pressed.has(bindings.down) && !last.has(bindings.down)
+            if (up !== down) pending = up ? 'up' : 'down'
+        }
+    }
+
+    function consume(gear: number) {
+        const shift = pending
+        pending = undefined
+        if (shift) return requestedGear(shift === 'up' ? 'KeyE' : 'KeyQ', gear)
+    }
+
+    show()
+    return { panel, show, read, clear, consume, get listening() { return !!listening } }
+}
+
 export function createWheelInput() {
     const panel = element('div', '', 'wheel-input')
     const devices = element('div', '', 'wheel-devices')
@@ -158,7 +240,8 @@ export function createWheelInput() {
     confirm.disabled = true
     const sources = new Map<string, string>()
     const values = new Map<string, number>()
-    const keys = new Map<number, string[]>()
+    const buttons = new Map<string, string>()
+    const keys = new Map<number, { axes: string[], buttons: string[] }>()
     let devicesChanged = true
     let signature = ''
     let connected = false
@@ -170,8 +253,10 @@ export function createWheelInput() {
         steering: saved.steering ?? defaults(),
         throttle: saved.throttle ?? defaults(),
         brake: saved.brake ?? defaults(),
-        clutch: saved.clutch ?? defaults()
+        clutch: saved.clutch ?? defaults(),
+        shifts: saved.shifts ?? { up: '', down: '' }
     }
+    const shifts = createShiftControls(profile.shifts, buttons, disarm)
     const controls = Object.keys(names) as Control[]
     let axes = setup()
 
@@ -188,6 +273,7 @@ export function createWheelInput() {
 
     function clear() {
         hasSample = false
+        shifts.clear()
     }
 
     function disarm() {
@@ -204,24 +290,32 @@ export function createWheelInput() {
     function updateSources(pads: Gamepad[]) {
         sources.clear()
         keys.clear()
+        buttons.clear()
         generation++
         const ids = pads.map(identity)
         for (const pad of pads) {
             const id = identity(pad)
             const duplicate = ids.indexOf(id) !== ids.lastIndexOf(id)
+            const device = duplicate ? `temporary:${generation}:${pad.index}` : id
             const axisKeys = pad.axes.map((_, i) => {
-                const key = duplicate ? `temporary:${generation}:${pad.index}:${i}` : `${id}:${i}`
+                const key = `${device}:${i}`
                 sources.set(key, `#${pad.index} · A${i} · ${pad.id}`)
                 return key
             })
-            keys.set(pad.index, axisKeys)
+            const buttonKeys = pad.buttons.map((_, i) => {
+                const key = `${device}:B${i}`
+                buttons.set(key, `#${pad.index} · B${i} · ${pad.id}`)
+                return key
+            })
+            keys.set(pad.index, { axes: axisKeys, buttons: buttonKeys })
         }
         for (const axis of axes) axis.populate(sources)
+        shifts.show()
         devicesChanged = false
         disarm()
     }
 
-    function poll() {
+    function poll(driving = false) {
         let pads: Gamepad[]
         try {
             pads = Array.from(navigator.getGamepads()).filter((pad): pad is Gamepad => !!pad?.connected)
@@ -247,21 +341,29 @@ export function createWheelInput() {
         }
 
         values.clear()
+        const pressed = new Set<string>()
         for (const pad of pads) {
-            const axisKeys = keys.get(pad.index)!
+            const { axes: axisKeys, buttons: buttonKeys } = keys.get(pad.index)!
+            pad.buttons.forEach((button, i) => {
+                if (button.pressed) pressed.add(buttonKeys[i])
+            })
             pad.axes.forEach((v, i) => {
                 if (Number.isFinite(v)) values.set(axisKeys[i], v)
             })
         }
 
+        shifts.read(pressed, driving && connected && !visible)
         const assigned = controls.map(control => profile[control].source).filter(Boolean)
         const unique = assigned.length === new Set(assigned).size
         const valid = axes.map(axis => axis.read(values, visible)).every(Boolean)
-        const ready = valid && unique && assigned.length > 0
-        if ((!ready && connected) || (ready && confirm.disabled)) disarm()
-        if (confirm.disabled === ready) confirm.disabled = !ready
+        const available = Object.values(profile.shifts).every(source => !source || buttons.has(source))
+        const ready = valid && unique && available && assigned.length > 0
+        const canSave = ready && !shifts.listening
+        if ((!ready && connected) || (canSave && confirm.disabled && !connected)) disarm()
+        if (confirm.disabled === canSave) confirm.disabled = !canSave
         if (visible && !ready) {
-            const reason = !unique ? 'Назначьте разные оси.' : !valid ? 'Проверьте назначение и крайние положения.'
+            const reason = !available ? 'Подключите устройство с назначенными кнопками или сбросьте их.'
+                : !unique ? 'Назначьте разные оси.' : !valid ? 'Проверьте назначение и крайние положения.'
                 : 'Назначьте хотя бы одну ось.'
             if (status.textContent !== reason) status.textContent = reason
         }
@@ -274,7 +376,8 @@ export function createWheelInput() {
         if (before !== generation || confirm.disabled || !panel.closest('dialog[open]')) return
         connected = true
         status.textContent = 'Управление подтверждено.'
-        if (controls.some(control => profile[control].source.startsWith('temporary:'))) {
+        const assigned = [...controls.map(control => profile[control].source), ...Object.values(profile.shifts)]
+        if (assigned.some(source => source.startsWith('temporary:'))) {
             status.textContent += ' Одинаковые устройства. Профиль действует до изменения подключений и не сохраняется.'
             return
         }
@@ -289,6 +392,8 @@ export function createWheelInput() {
     function reset() {
         disarm()
         for (const control of controls) profile[control] = defaults()
+        profile.shifts.up = profile.shifts.down = ''
+        shifts.show()
         axes = setup()
         try {
             localStorage.removeItem(profileKey)
@@ -297,9 +402,9 @@ export function createWheelInput() {
         }
     }
 
-    function sample(_gear: number) {
+    function sample(gear: number) {
         const [steering, throttle, brake, clutch] = axes.map(axis => hasSample ? axis.value : 0)
-        return { steering, throttle, brake, clutch, handbrake: 0, requested: undefined }
+        return { steering, throttle, brake, clutch, handbrake: 0, requested: shifts.consume(gear) }
     }
 
     window.addEventListener('gamepadconnected', onDeviceChange)
@@ -307,6 +412,6 @@ export function createWheelInput() {
     actions.append(confirm, action('Сбросить профиль', reset))
     panel.append(element('p', 'Gamepad API · Только чтение. Выключите усилие на базе.'), devices,
         element('p', 'Назначьте оси. Удерживая каждое положение, нажмите соответствующую кнопку. Показаны исходное значение и команда. Поворот влево положительный.'),
-        grid, actions, status)
+        grid, shifts.panel, actions, status)
     return { panel, poll, sample, clear, get connected() { return connected } }
 }

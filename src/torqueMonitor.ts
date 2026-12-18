@@ -1,9 +1,18 @@
 import { FfbSimulation, simulationLimits } from './ffbSimulation'
 import { TorqueAnalysis } from './torqueAnalysis'
+import type { Wheel } from './contact'
 import type { Dynamics } from './dynamics'
-import { steeringTorque } from './steeringTorque'
+import { steeringTorqueByWheel } from './steeringTorque'
 
 declare const __GAME_VERSION__: string
+
+function contactSample(wheel: Wheel, contributionNm: number) {
+    return {
+        steerRad: wheel.steer, steeringRateRadPerSec: wheel.steeringRate,
+        loadN: wheel.load, appliedLoadN: wheel.appliedLoad,
+        fxN: wheel.fx, fyN: wheel.fy, patchMomentNm: wheel.patchMoment, contributionNm,
+    }
+}
 
 function slider(name: string, max: number, initial: number) {
     const row = document.createElement('label')
@@ -21,12 +30,19 @@ function slider(name: string, max: number, initial: number) {
 
 function formatReport(source: string, summary: ReturnType<TorqueAnalysis['summary']>) {
     const { raw, preview, skippedSteps, clippedPercent, slewLimitedPercent, longestOppositeMs } = summary.comparison
+    const spikes = summary.isolatedSpikes
     const seconds = (step: number | null) => step === null ? '—' : (step / summary.stepsPerSecond).toFixed(3)
     const nm = (value: number | null) => value?.toFixed(3) ?? '—'
     const row = (title: string, a: string | number, b: string | number) =>
         title.padEnd(10) + String(a).padStart(9) + String(b).padStart(10)
     const lines = [source + ' · ' + summary.steps + ' шагов']
     if (summary.invalidSteps) lines.push('Пропуски · ' + summary.invalidSteps)
+    lines.push(
+        'Выбросы в 1 шаг · |М| > ' + spikes.thresholdNm + ' Н·м · ' + spikes.count,
+        'На первом шаге кадра · ' + spikes.firstInBatch,
+        'При изменении оси · ' + spikes.axisChanges,
+        'Смен знака выбросов · ' + spikes.signChanges,
+    )
     if (skippedSteps) {
         lines.push('Пик за заезд ' + nm(summary.raw.peakNm) + ' Н·м',
             'на ' + seconds(summary.raw.peakStep) + ' с',
@@ -107,7 +123,6 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
     const { raw, preview } = analysis
     const limited = new Float64Array(raw.length).fill(NaN)
     const sent = new Float64Array(raw.length).fill(NaN)
-    const times = new Float64Array(raw.length)
     let limit = Infinity
     let start = 0
     let steps = 0
@@ -144,13 +159,16 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
         start = steps = polls = physicsHz = pollingHz = 0
     }
 
-    function sample(car: Dynamics) {
-        const torque = steeringTorque(car)
+    function sample(car: Dynamics, steering: number, rawAxis: number | null, firstInBatch: boolean) {
+        const { leftNm, rightNm, totalNm } = steeringTorqueByWheel(car)
         const now = performance.now()
-        simulation.sample(torque, now)
         const { cursor } = analysis
-        times[cursor] = now
-        analysis.sample(torque)
+        const step = analysis.sample({
+            atMs: now, rawNm: totalNm, rawAxis, steering, firstInBatch,
+            left: contactSample(car.wheels[0],leftNm),
+            right: contactSample(car.wheels[1],rightNm),
+        })
+        simulation.sample(totalNm, now, step)
         const command = simulation.command
         limited[cursor] = simulation.limitedNm ?? NaN
         sent[cursor] = command ? command.logical / simulationLimits.unitsPerNm : NaN
@@ -162,9 +180,10 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
         const summary = analysis.summary()
         const samples = Array.from({ length: count }, (_, i) => {
             const index = (cursor+raw.length-count+i) % raw.length
+            const { step, atMs, rawAxis, steering, firstInBatch } = analysis.recent[index]
             return {
-                step: summary.steps - count + i + 1,
-                atMs: times[index], rawNm: raw[index], previewNm: preview[index],
+                step, atMs, rawAxis, steering, firstInBatch,
+                rawNm: raw[index], previewNm: preview[index],
                 limitedNm: limited[index], sentNm: sent[index],
             }
         })
@@ -172,7 +191,7 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
             gameVersion: typeof __GAME_VERSION__ === 'string' ? __GAME_VERSION__ : 'неизвестна',
             physicsHz, pollingHz, smoothingPercent: smoothing.input.valueAsNumber,
             previewLimitNm: Number.isFinite(limit) ? limit : null,
-            source, summary, samples, simulation: simulation.snapshot(),
+            source, summary, samples, extremumWindows: analysis.extremumWindows(), simulation: simulation.snapshot(),
         }
         const link = document.createElement('a')
         link.href = URL.createObjectURL(new Blob([JSON.stringify(log)], { type: 'application/json' }))
@@ -205,6 +224,7 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
             'Имитация · последний сеанс',
             'В память ' + m.sendHz + ' Гц · всего ' + m.sent,
             'Пусков ' + m.starts + ' · истечений ' + m.expirations,
+            'Разрывов ' + m.gaps + ' · всего ' + format(m.gapMs) + ' мс · макс. ' + format(m.maxGapMs) + ' мс',
             'Модель базы ' + (m.outputNm === null ? '—' : m.outputNm.toFixed(3) + ' Н·м'),
             'Интервалы, мс · медиана ' + format(m.medianMs),
             'p95 ' + format(m.p95Ms) + ' · p99 ' + format(m.p99Ms) + ' · макс. ' + format(m.maxMs),

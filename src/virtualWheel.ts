@@ -15,6 +15,10 @@ export class VirtualWheel {
     private expiresMs: number | null = null
     private lastExpiredMs: number | null = null
     private expirations = 0
+    private gapStartMs: number | null = null
+    private gaps = 0
+    private gapMs = 0
+    private maxGapMs = 0
 
     constructor(mode: PlaybackMode = 'timed') {
         this.mode = mode
@@ -26,20 +30,30 @@ export class VirtualWheel {
         this.magnitude = value
     }
 
-    start(timeMs: number) {
+    start(timeMs: number, durationMs = virtualEffectDurationMs) {
+        if (!Number.isFinite(durationMs) || durationMs <= 0) throw new RangeError('Некорректный срок эффекта')
         this.acceptAt(timeMs)
+        if (this.gapStartMs !== null && timeMs > this.gapStartMs) {
+            const gap = timeMs - this.gapStartMs
+            this.gaps++
+            this.gapMs += gap
+            this.maxGapMs = Math.max(this.maxGapMs, gap)
+        }
+        this.gapStartMs = null
         this.playing = true
-        this.expiresMs = this.mode === 'timed' ? timeMs + virtualEffectDurationMs : null
+        this.expiresMs = this.mode === 'timed' ? timeMs + durationMs : null
     }
 
     stop(timeMs: number) {
         this.acceptAt(timeMs)
+        this.gapStartMs = null
         this.endPlayback()
     }
 
     disconnect(timeMs: number) {
         this.advanceTo(timeMs)
         this.connected = false
+        this.gapStartMs = null
         this.endPlayback()
         this.magnitude = 0
     }
@@ -59,6 +73,9 @@ export class VirtualWheel {
             expiresMs: this.expiresMs,
             lastExpiredMs: this.lastExpiredMs,
             expirations: this.expirations,
+            gaps: this.gaps,
+            gapMs: this.gapMs,
+            maxGapMs: this.maxGapMs,
         }
     }
 
@@ -72,6 +89,7 @@ export class VirtualWheel {
         this.timeMs = timeMs
         if (this.expiresMs !== null && timeMs >= this.expiresMs) {
             this.lastExpiredMs = this.expiresMs
+            this.gapStartMs = this.expiresMs
             this.expirations++
             this.endPlayback()
         }

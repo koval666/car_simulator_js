@@ -1,8 +1,9 @@
 export const stepsPerSecond = 360
 const maxStepsPerFrame = 24
+type SimulationStep = (dt: number, stepInBatch: number, count: number) => void
 
 export class SimulationClock {
-    private readonly step: (dt: number) => void
+    private readonly step: SimulationStep
     private frameOriginMs?: number
     private originSteps = 0
     private frameCount = 0
@@ -13,7 +14,7 @@ export class SimulationClock {
     private averageStepMs = 0
     private pendingSteps = 0
 
-    constructor(step: (dt: number) => void) {
+    constructor(step: SimulationStep) {
         this.step = step
     }
 
@@ -56,7 +57,7 @@ export class SimulationClock {
     private advance(count: number) {
         const startMs = performance.now()
         for (let i = 0; i < count; i++) {
-            this.step(1 / stepsPerSecond)
+            this.step(1 / stepsPerSecond, i, count)
             this.completedSteps++
         }
         this.averageStepMs = (performance.now() - startMs) / count

@@ -402,8 +402,9 @@ export function createWheelInput() {
         }
     }
 
-    function sample(gear: number) {
-        const [steering, throttle, brake, clutch] = axes.map(axis => hasSample ? axis.value : 0)
+    function sample(gear: number, appliedSteering: number, remainingSteps: number) {
+        const [target, throttle, brake, clutch] = axes.map(axis => hasSample ? axis.value : 0)
+        const steering = remainingSteps === 1 ? target : appliedSteering + (target - appliedSteering) / remainingSteps
         return { steering, throttle, brake, clutch, handbrake: 0, requested: shifts.consume(gear) }
     }
 
@@ -416,6 +417,7 @@ export function createWheelInput() {
     return {
         panel, poll, sample, clear,
         get connected() { return connected },
+        get steering() { return hasSample && profile.steering.source ? axes[0].value : null },
         get steeringConfirmed() { return connected && !!profile.steering.source },
     }
 }

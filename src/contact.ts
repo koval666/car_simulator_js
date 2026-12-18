@@ -164,6 +164,8 @@ export class Wheel {
             return
         }
 
+        const previousX = this.forward.impulse
+        const previousY = this.left.impulse
         this.forward.prepare(matrix)
         this.left.prepare(matrix)
         this.twist.prepare(matrix)
@@ -175,7 +177,7 @@ export class Wheel {
         this.trail = 0
         for (const part of this.traction) {
             part.prepare(this.patch, this.tire, this.forwardAxis, this.leftAxis, vx, vy, yaw,
-                this.steeringRate, this.camber, rim, dt)
+                this.steeringRate, this.camber, rim, dt, previousX, previousY)
             this.trail += Math.abs(part.x) * part.weight
             this.slipRatio += part.weight * part.slipRatio
             this.slipAngle += part.weight * part.slipAngle
@@ -215,7 +217,7 @@ export class Wheel {
         let moment = 0
         for (const part of this.traction) {
             if (!part.capacity) continue
-            part.solve(slip, vy, yaw, along, this.left.inverseMass)
+            part.solve(slip, vy, yaw, along, this.left.inverseMass, this.forward.impulse, this.left.impulse)
             jx += part.impulseX
             jy += part.impulseY
             moment += part.momentImpulse(this.trail)

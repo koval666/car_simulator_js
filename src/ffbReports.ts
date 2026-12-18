@@ -1,4 +1,4 @@
-import { assertVirtualMagnitude, VirtualWheel, virtualEffectDurationMs } from './virtualWheel'
+import { assertVirtualMagnitude, VirtualWheel } from './virtualWheel'
 
 type Report = {
     kind: 'Feature' | 'Output'
@@ -14,7 +14,7 @@ export const virtualEncoding = Object.freeze({
     stop: 3,
     allocated: 1,
     full: 2,
-    durationMs: virtualEffectDurationMs,
+    durationMs: 50,
     loops: 1,
     gain: 255,
     triggerPlaceholder: 1,
@@ -95,8 +95,11 @@ export class MemoryEffect {
         blocks.set(this.block, this)
     }
 
-    private requireBlock() {
+    private receiveBefore(validUntilMs: number) {
         if (blocks.get(this.block) !== this) throw new Error('Эффект освобождён')
+        const now = performance.now()
+        if (!Number.isFinite(validUntilMs) || now >= validUntilMs) throw new Error('Просроченная команда')
+        return now
     }
 
     private record(atMs: number, report: Report) {
@@ -104,17 +107,21 @@ export class MemoryEffect {
         if (this.operations.length > 1000) this.operations.shift()
     }
 
-    async setMagnitude(atMs: number, value: number) {
-        this.requireBlock()
+    async setMagnitude(value: number, validUntilMs: number) {
         const report = magnitude(this.block, value)
+        const atMs = this.receiveBefore(validUntilMs)
         this.wheel.setMagnitude(atMs, value)
         this.record(atMs, report)
     }
 
-    async start(atMs: number) {
-        this.requireBlock()
-        this.wheel.start(atMs)
-        this.record(atMs, operation(this.block, start))
+    async start(validUntilMs: number, renewByMs: number | null) {
+        const startMs = this.receiveBefore(validUntilMs)
+        if (renewByMs !== null && startMs > renewByMs) throw new Error('Опоздание продления эффекта')
+
+        const expiresMs = Math.min(startMs + durationMs, validUntilMs)
+        this.wheel.start(startMs, expiresMs - startMs)
+        this.record(startMs, operation(this.block, start))
+        return { startMs, expiresMs }
     }
 
     release() {

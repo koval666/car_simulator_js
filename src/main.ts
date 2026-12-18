@@ -162,7 +162,9 @@ useWheel.onclick = () => {
 }
 element('use-keys').onclick = () => selectWheel(false)
 
-function sampleInput(dt: number) {
+let appliedSteering = 0
+
+function sampleInput(dt: number, remainingSteps: number) {
     const gear = car.drive.gear
     if (touchEnabled) {
         const input = touch.sample(gear)
@@ -175,7 +177,7 @@ function sampleInput(dt: number) {
 
     const keyboard = keys.sample(dt, gear, car.speed)
     if (!wheelEnabled) return keyboard
-    const input = wheel.sample(gear)
+    const input = wheel.sample(gear, appliedSteering, remainingSteps)
     return { ...input, requested: keyboard.requested ?? input.requested, handbrake: keyboard.handbrake }
 }
 
@@ -211,18 +213,19 @@ restoreAssistSettings()
 autoClutch.addEventListener('change', saveAssistSettings)
 autoShift.addEventListener('change', saveAssistSettings)
 
-const clock = new SimulationClock(dt => {
+const clock = new SimulationClock((dt, stepInBatch, count) => {
     assists.autoClutch = autoClutch.checked
     assists.autoShift = autoShift.checked
     const command = replay ? replay.command(clock.steps)
-        : assists.command(dt, sampleInput(dt), car)
+        : assists.command(dt, sampleInput(dt, count - stepInBatch), car)
     if (!replay) recording.append(command)
     handbrake = command.handbrake
+    appliedSteering = command.steering
     acceleration.copy(car.linear)
     car.step(dt, command)
     sound.step(car, dt)
     measurement?.sample(car, clock.steps)
-    torque.sample(car)
+    torque.sample(car, command.steering, wheelEnabled && !replay ? wheel.steering : null, stepInBatch === 0)
     acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(inverse.copy(car.orientation).invert())
     snapshots.push(capture(command.steering, command.brake))
     stand.stepChase(sample, car.linear, -acceleration.z, dt)
@@ -373,6 +376,7 @@ function restart(roll = 0, lift = 0) {
     assists = new DriverAssists()
     acceleration.setScalar(0)
     handbrake = 0
+    appliedSteering = 0
     const run = replay?.run
     const free = !run || run instanceof Recording
     const track = free ? freeTrack : undefined

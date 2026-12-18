@@ -26,7 +26,13 @@ function wheelAngleDerivative(wheel: Wheel) {
     return ((c - offset * s) ** 2 + s ** 2) * centerLock / steeringLock
 }
 
-export function steeringTorque(car: Dynamics): number {
+export function steeringTorqueByWheel(car: Dynamics) {
     const [left, right] = car.wheels
-    return wheelTorque(left) * wheelAngleDerivative(left) + wheelTorque(right) * wheelAngleDerivative(right)
+    const leftNm = wheelTorque(left) * wheelAngleDerivative(left)
+    const rightNm = wheelTorque(right) * wheelAngleDerivative(right)
+    return { leftNm, rightNm, totalNm: leftNm + rightNm }
+}
+
+export function steeringTorque(car: Dynamics): number {
+    return steeringTorqueByWheel(car).totalNm
 }

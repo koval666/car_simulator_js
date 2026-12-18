@@ -19,6 +19,12 @@ export class Traction {
     private readonly sample: Sample
     private steeringX = 0
     private steeringY = 0
+    private steeringTwist = 0
+    private staticShare = 0
+    private twistMemoryX = 0
+    private twistMemoryY = 0
+    private twistResponseX = 0
+    private twistResponseY = 0
     private camberSpeed = 0
     private memoryX = 0
     private memoryY = 0
@@ -56,9 +62,13 @@ export class Traction {
         steeringRate: number,
         camber: number,
         rim: number,
-        dt: number) {
+        dt: number,
+        previousX: number,
+        previousY: number) {
+
         const oldX = this.impulseX
         const oldY = this.impulseY
+        const oldWeight = this.weight
         this.reset()
         const sample = this.sample
         if (!sample.load) return
@@ -79,7 +89,7 @@ export class Traction {
         this.slipAngle = Math.atan2(across, Math.max(.1, Math.abs(along)))
         if (!this.capacity) return
 
-        const blend = Math.min(1, Math.max(speed, Math.abs(across)) / 1.5)
+        const blend = Math.min(1, Math.max(Math.abs(vx), Math.abs(vy), Math.abs(rim)) / 1.5)
         const rolling = blend * blend * (3 - 2 * blend)
         this.camberSpeed = .08 * camber * Math.abs(along) * rolling
         const lateral = across + this.camberSpeed
@@ -93,12 +103,24 @@ export class Traction {
         const angleScale = Math.abs(lateral) > 1e-8 ? lateral / angle : Math.max(.1, Math.abs(along))
 
         const distance = scale * dt
-        const retainX = rolling * relaxationX / (relaxationX + distance)
-        const retainY = rolling * relaxationY / (relaxationY + distance)
+        const lengthX = relaxationX + distance
+        const lengthY = relaxationY + distance
+        const retainX = rolling * relaxationX / lengthX
+        const retainY = rolling * relaxationY / lengthY
         this.softnessX = softness * scale / (longitudinal * (1 - retainX))
         this.softnessY = softness * angleScale / (stiffnessY * (1 - retainY))
         this.memoryX = retainX * oldX * this.softnessX
         this.memoryY = retainY * oldY * this.softnessY
+
+        this.staticShare = 1 - rolling
+        if (!this.staticShare) return
+
+        this.steeringTwist = steeringRate * (forward.z * left.x - forward.x * left.z)
+        this.twistMemoryX = (oldX - oldWeight * previousX) * relaxationX / lengthX
+        this.twistMemoryY = (oldY - oldWeight * previousY) * relaxationY / lengthY
+        const response = this.weight * tire.stiffness * dt * dt
+        this.twistResponseX = response * stiffnessX / lengthX
+        this.twistResponseY = response * stiffnessY / lengthY
     }
 
     momentImpulse(trail: number) {
@@ -120,11 +142,28 @@ export class Traction {
         if (curb) work.curbSlip += energy
     }
 
-    solve(slip: number, vy: number, yaw: number, along: number, across: number) {
+    solve(slip: number,
+        vy: number,
+        yaw: number,
+        along: number,
+        across: number,
+        totalX: number,
+        totalY: number) {
+
         const sx = slip - yaw * this.y + this.steeringX
         const sy = vy + yaw * this.x + this.steeringY
-        const bx = along * this.impulseX + this.memoryX - this.weight * sx
-        const by = across * this.impulseY + this.memoryY - this.weight * (sy + this.camberSpeed)
+        let bx = along * this.impulseX + this.memoryX - this.weight * sx
+        let by = across * this.impulseY + this.memoryY - this.weight * (sy + this.camberSpeed)
+        if (this.staticShare) {
+            const twist = yaw + this.steeringTwist
+            const relativeX = -twist * this.y
+            const relativeY = twist * this.x
+            const elasticX = this.weight * totalX + this.twistMemoryX - this.twistResponseX * relativeX
+            const elasticY = this.weight * totalY + this.twistMemoryY - this.twistResponseY * relativeY
+            bx += this.staticShare * (along * (elasticX - this.impulseX) + this.weight * relativeX)
+            by += this.staticShare * (across * (elasticY - this.impulseY) + this.weight * relativeY)
+        }
+
         const dx = along + this.softnessX
         const dy = across + this.softnessY
         this.impulseX = bx / dx

@@ -9,9 +9,14 @@ export const simulationLimits = Object.freeze({
 })
 
 type State = 'Выключено' | 'Проверка' | 'Готово' | 'Включено' | 'Заблокировано'
-type Sample = { session: number, atMs: number, rawNm: number }
+type Sample = { session: number, step: number | null, atMs: number, rawNm: number }
 type Command = Sample & { sentMs: number, limitedNm: number, logical: number }
-type ConfirmedCommand = Command & { acknowledgedMs: number, startMs?: number, startAcknowledgedMs?: number }
+type ConfirmedCommand = Command & {
+    acknowledgedMs: number
+    startMs?: number
+    expiresMs?: number
+    startAcknowledgedMs?: number
+}
 type Session = {
     id: number
     unlock?: () => void
@@ -123,12 +128,12 @@ export class FfbSimulation {
         this.skipped = this.errors = this.sent = this.starts = 0
         this.constrainedMs = this.elapsedMs = this.totalAgeMs = this.maxAgeMs = 0
         this.transition('Включено')
-        session.latest = { session: session.id, atMs: performance.now(), rawNm: 0 }
+        session.latest = { session: session.id, step: null, atMs: performance.now(), rawNm: 0 }
         void this.tick(session)
         return session === this.session
     }
 
-    sample(rawNm: number, atMs: number) {
+    sample(rawNm: number, atMs: number, step: number) {
         const session = this.session
         if (!session || this.state !== 'Включено') return
         if (!Number.isFinite(rawNm) || !Number.isFinite(atMs)) {
@@ -142,7 +147,7 @@ export class FfbSimulation {
         }
         if (last && atMs - last.atMs > timeoutMs) return this.fail(new Error('Нет свежего образца'))
 
-        session.latest = { session: session.id, atMs, rawNm }
+        session.latest = { session: session.id, step, atMs, rawNm }
     }
 
     private async tick(session: Session) {
@@ -162,7 +167,7 @@ export class FfbSimulation {
 
         const sample = session.latest
         const newest = sample ?? last
-        if (newest && now - newest.atMs > timeoutMs) {
+        if (newest && now >= newest.atMs + timeoutMs) {
             this.skipped++
             return this.fail(new Error('Устаревший образец'))
         }
@@ -177,27 +182,29 @@ export class FfbSimulation {
         try {
             const command = limit(sample, now, session.previous)
             session.pending = command
-            await session.effect.setMagnitude(now, command.logical)
+            const validUntilMs = command.atMs + timeoutMs
+            const renewByMs = session.effect.state(now).expiresMs
+            await session.effect.setMagnitude(command.logical, validUntilMs)
             const acknowledgedMs = performance.now()
-            if (!this.acceptResponse(session, command, acknowledgedMs)) return
+            if (!this.acceptResponse(session, validUntilMs, acknowledgedMs)) return
 
             const confirmed: ConfirmedCommand = { ...command, acknowledgedMs }
             this.recordCommand(session, confirmed)
-            if (!session.effect.state(acknowledgedMs).playing) {
-                confirmed.startMs = acknowledgedMs
-                await session.effect.start(acknowledgedMs)
-                const startAcknowledgedMs = performance.now()
-                if (!this.acceptResponse(session, command, startAcknowledgedMs)) return
-                confirmed.startAcknowledgedMs = startAcknowledgedMs
-                this.starts++
-            }
+            const playback = await session.effect.start(validUntilMs, renewByMs)
+            const startAcknowledgedMs = performance.now()
+            if (!this.acceptResponse(session, validUntilMs, startAcknowledgedMs)) return
+
+            confirmed.startMs = playback.startMs
+            confirmed.expiresMs = playback.expiresMs
+            confirmed.startAcknowledgedMs = startAcknowledgedMs
+            this.starts++
             session.pending = undefined
         } catch (error) {
             if (session === this.session) this.fail(error)
         }
     }
 
-    private acceptResponse(session: Session, command: Command, now: number) {
+    private acceptResponse(session: Session, validUntilMs: number, now: number) {
         if (session !== this.session) return false
 
         const reason = this.restriction()
@@ -205,7 +212,7 @@ export class FfbSimulation {
             this.stop(reason)
             return false
         }
-        if (now - command.atMs > timeoutMs) {
+        if (now >= validUntilMs) {
             this.fail(new Error('Поздний ответ'))
             return false
         }
@@ -268,6 +275,7 @@ export class FfbSimulation {
             meanAgeMs: this.sent ? this.totalAgeMs / this.sent : null,
             maxAgeMs: this.sent ? this.maxAgeMs : null,
             starts: this.starts, expirations: wheel?.expirations ?? 0,
+            gaps: wheel?.gaps ?? 0, gapMs: wheel?.gapMs ?? 0, maxGapMs: wheel?.maxGapMs ?? 0,
             playing: wheel?.playing ?? false, lastExpiredMs: wheel?.lastExpiredMs ?? null,
             outputNm: wheel ? wheel.output / unitsPerNm : null,
             wheel: wheel ?? null,
@@ -279,7 +287,7 @@ export class FfbSimulation {
         const { wheel, ...metrics } = this.metrics()
         return {
             mode: 'memory', hardwareWrites: 0, measuredNm: null, limits: simulationLimits,
-            encoding: virtualEncoding, effectMode: 'timed', restart: 'after-expiry', wheel,
+            encoding: virtualEncoding, effectMode: 'timed', restart: 'each-fresh-command', wheel,
             transitions: [...this.transitions], metrics, commands: this.commands.map(command => ({ ...command })),
             reports: this.effect?.snapshot() ?? [],
         }

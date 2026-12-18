@@ -1,3 +1,4 @@
+import type { SurfaceFriction } from './patch'
 import { Quaternion, Vector3 } from 'three'
 import { steeringAngle, Wheel } from './contact'
 import { coupe, gravity, hubs, sprungCenter, sprungInertia } from './coupe'
@@ -12,7 +13,7 @@ export class Dynamics {
     readonly orientation = new Quaternion()
     readonly linear = new Vector3()
     readonly angular = new Vector3()
-    readonly wheels = hubs.map((_, i) => new Wheel(i))
+    readonly wheels: Wheel[]
     readonly drive = new Powertrain()
     private readonly inverse = new Quaternion()
     private readonly up = new Vector3()
@@ -26,7 +27,11 @@ export class Dynamics {
     private reverseOrder = false
     private readonly rollingResistance: number
 
-    constructor(roll = 0, lift = 0, rollingResistance: number = coupe.rollingResistance) {
+    constructor(roll = 0,
+        lift = 0,
+        rollingResistance: number = coupe.rollingResistance,
+        frictionAt?: SurfaceFriction) {
+        this.wheels = hubs.map((_, i) => new Wheel(i, frictionAt))
         this.rollingResistance = rollingResistance
         this.orientation.setFromAxisAngle(this.axis.set(0,0,1), roll)
         this.center.y += lift
@@ -83,7 +88,7 @@ export class Dynamics {
             wheel.prepare(this.inertia, this.velocity, dt, brakeLimit(input, wheel.index < 2), this.rollingResistance)
         }
         const [, , left, right] = this.wheels
-        for (let iteration = 0; iteration < 16; iteration++) {
+        for (let iteration = 0; iteration < 32; iteration++) {
             const impulse = this.drive.solveClutch(left.omega, right.omega)
             left.omega += impulse / wheelInertia
             right.omega += impulse / wheelInertia
@@ -114,7 +119,11 @@ export class Dynamics {
     }
 
     step(dt: number, input = neutral, bodyForce?: Vector3, bodyArm?: Vector3) {
-        for (const w of this.wheels) w.steer = steeringAngle(input.steering, w.index)
+        for (const w of this.wheels) {
+            const steer = steeringAngle(input.steering, w.index)
+            w.steeringRate = (steer - w.steer) / dt
+            w.steer = steer
+        }
         this.refresh()
         this.drive.begin(dt, input, this.speed)
         this.predict(dt, bodyForce, bodyArm)

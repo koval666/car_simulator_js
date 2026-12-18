@@ -1,3 +1,5 @@
+import { stepsPerSecond } from './clock'
+import type { Wheel } from './contact'
 import { Euler, type Vector3 } from 'three'
 import type { Dynamics } from './dynamics'
 
@@ -26,12 +28,23 @@ const rows = ['ПЛ', 'ПП', 'ЗЛ', 'ЗП'].map(name => {
     return { travel, deflection, load, grip, dots }
 })
 
-function displayPatch(dots: HTMLElement[], samples: readonly { load: number }[]) {
+function displayPatch(dots: HTMLElement[], wheel: Wheel) {
     for (const [index, dot] of dots.entries()) {
-        const load = samples[index].load
+        const load = wheel.patch.samples[index].load
+        const part = wheel.traction[index]
         const label = load > 0 && load < 1 ? '<1 Н' : Math.round(load) + ' Н'
-        if (dot.title === label) continue
-        dot.title = label
+        const force = label + ' сейчас'
+        let title = force
+        if (part.appliedLoad > 0) {
+            title += '\nЗа шаг · нагрузка ' + Math.round(part.appliedLoad) + ' Н' +
+                '\nВперёд ' + decimal(part.impulseX * stepsPerSecond) + ' Н · влево ' +
+                decimal(part.impulseY * stepsPerSecond) + ' Н' +
+                '\nПредел ' + decimal(part.capacity) + ' Н · скольжение ' +
+                decimal(part.slipRatio * 100) + '% · увод ' + decimal(part.slipAngle * 180 / Math.PI) + '°'
+        }
+        if (dot.title !== title) dot.title = title
+        if (dot.dataset.load === label) continue
+        dot.dataset.load = label
         if (load <= 0) dot.style.background = ''
         else if (load < 450) dot.style.background = `color-mix(in srgb, #157ca0, #65f1fa ${load / 4.5}%)`
         else dot.style.background = `color-mix(in srgb, #65f1fa, #ffb157 ${Math.min(100, (load - 450) / 4.5)}%)`
@@ -66,14 +79,14 @@ export function updateInstruments(car: Dynamics,
         'Скольжение сцепления ' + Math.round(drive.clutchSlip * 30 / Math.PI) + ' об/мин'
     ].join('\n'))
     const moments = wheels.map((w, i) => ['ПЛ','ПП','ЗЛ','ЗП'][i] +
-        decimal(w.omega).padStart(8) + String(Math.round(w.driveTorque)).padStart(8) +
-        String(Math.round(w.brakeTorque)).padStart(8))
-    display(wheelData, ['   рад/с   привод   тормоз  Н·м', ...moments].join('\n'))
+        decimal(w.omega).padStart(7) + String(Math.round(w.driveTorque)).padStart(7) +
+        String(Math.round(w.brakeTorque)).padStart(7) + decimal(w.patchMoment).padStart(8))
+    display(wheelData, ['    рад/с привод тормоз   Mz Н·м', ...moments].join('\n'))
 
     display(rollDisplay, decimal(roll * 180 / Math.PI) + '°')
     for (const [index, wheel] of wheels.entries()) {
         const row = rows[index]
-        displayPatch(row.dots, wheel.patch.samples)
+        displayPatch(row.dots, wheel)
         display(row.travel, decimal(wheel.travel * 1000))
         display(row.deflection, decimal(wheel.deflection * 1000))
         display(row.grip, wheel.load > 0 ? Math.round(wheel.utilization * 100) + '%' : '—')

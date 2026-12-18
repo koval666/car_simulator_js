@@ -5,6 +5,7 @@ export type Pose = {
     position: Vector3
     orientation: Quaternion
     wheels: {
+        camber: number
         travel: number
         spin: number
         steer: number
@@ -27,7 +28,7 @@ export function createPose(): Pose {
         orientation: new Quaternion(),
         wheels: Array.from({ length: 4 }, () => ({
             normalX: 0, normalY: 1, normalZ: 0, pressureY: 0,
-            travel: 0, spin: 0, steer: 0, load: 0, fx: 0, fy: 0, pressureX: 0, pressureZ: 0
+            camber: 0, travel: 0, spin: 0, steer: 0, load: 0, fx: 0, fy: 0, pressureX: 0, pressureZ: 0
         }))
     }
 }
@@ -67,6 +68,7 @@ export class PoseHistory {
             const from = this.previous.wheels[i]
             const to = this.current.wheels[i]
             const wheel = target.wheels[i]
+            wheel.camber = MathUtils.lerp(from.camber, to.camber, alpha)
             wheel.travel = MathUtils.lerp(from.travel, to.travel, alpha)
             wheel.spin = MathUtils.lerp(from.spin, to.spin, alpha)
             wheel.steer = MathUtils.lerp(from.steer, to.steer, alpha)

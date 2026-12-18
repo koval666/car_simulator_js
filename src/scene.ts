@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { coupe, hubs, massCenter, mountHeight, steeringLock } from './coupe'
+import type { Run } from './recording'
 import type { Pose } from './poses'
 
 import { buildBody } from './body'
@@ -132,7 +133,7 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
     function update(pose: Pose, state: Pose['wheels'][number], parking: boolean) {
         hub.position.y = state.travel
         wheel.position.y = state.travel
-        wheel.rotation.set(-state.spin, state.steer, 0, 'YXZ')
+        wheel.rotation.set(-state.spin, state.steer, -state.camber, 'YZX')
         if (!hub.visible) return
 
         const origin = contact.position.set(x, mountHeight, z)
@@ -178,7 +179,14 @@ export function createStand(canvas: HTMLCanvasElement) {
     const lot = new T.Group()
     lot.add(buildAsphalt(), createMarket())
     scene.add(lot)
-    function setParking(active: boolean) {
+    const slick = new T.Mesh(new T.PlaneGeometry(160,160), new T.MeshBasicMaterial({
+        color: 0x8ccfff, transparent: true, opacity: .34, depthWrite: false
+    }))
+    slick.rotation.x = -Math.PI / 2
+    scene.add(slick)
+    function setParking(active: boolean, surface?: Run['surface']) {
+        slick.visible = !!surface
+        slick.position.set(surface === 'split' ? -80 : 0,.002,0)
         lot.visible = active
         grid.visible = !active
     }

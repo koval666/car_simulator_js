@@ -222,3 +222,35 @@ dialog > .wheel-actions { margin-top: 14px }
 @media (min-width: 981px) and (max-width: 1220px) {
     .views button { padding-inline: 9px }
 }
+
+#setup {
+    position: absolute; right: 12px; top: 12px; display: flex; gap: 8px; align-items: center;
+    background: #081423ed; border-radius: 12px; padding: 9px 12px;
+}
+#diff-name { color: #74f3fb }
+#diff-name::after { content: ' ▾' }
+#abs-state, #tc-state { font: bold 11px monospace; color: #9bacbe }
+#setup .armed { color: #80ff9a }
+#setup .working { color: #ffb157 }
+#garage { width: min(465px,96vw); padding: clamp(12px,3vw,24px) }
+#garage form { display: grid; gap: 15px }
+#garage .heading { padding: 0 }
+#garage fieldset { margin: 0; min-width: 0; padding: 14px 10px; border: 1px solid #344963; border-radius: 8px }
+#garage legend, #pressure-value { color: #65f1fa }
+#garage fieldset label { white-space: nowrap; display: inline-block; padding-block: 5px }
+#garage p { color: #b9cbdf; font-size: 13px; line-height: 1.5; margin: 0 }
+#garage #diff-info { margin-top: 6px; min-height: 3em }
+#pressure-value { float: right; font-variant-numeric: tabular-nums }
+#garage input[type=range] { width: 100%; margin: 12px 0 0 }
+.garage-actions { display: flex; justify-content: space-between; gap: 8px }
+#apply-setup { background: #65f1fa; color: #081423 }
+#tire-data { color: #c3daee; font-size: 12px; line-height: 1.55; white-space: pre-wrap }
+@container (max-width: 590px) {
+    #setup { right: 6px; top: 6px; padding: 7px; font-size: 11px; gap: 4px }
+    .hud { top: 6px; left: 6px; gap: 5px; font-size: 11px; padding: 3px 6px }
+    #gear, #speed { font-size: 17px }
+}
+@container (max-width: 405px) {
+    #setup { top: 42px; left: 6px; right: auto }
+    #tire-data { font-size: 11px }
+}

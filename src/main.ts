@@ -1,3 +1,5 @@
+import { createGarage } from './garage'
+import { defaultSetup } from './setup'
 import { createTorqueMonitor } from './torqueMonitor'
 import { createWheelInput } from './wheelInput'
 import { Quaternion, Vector3 } from 'three'
@@ -15,7 +17,10 @@ import { createStand } from './scene'
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
 const stand = createStand(canvas)
-let car = new Dynamics(0,0,undefined,undefined,true)
+const garage = createGarage()
+let setup = defaultSetup
+garage.display(setup)
+let car = new Dynamics(0,0,undefined,undefined,true,setup)
 const sample = createPose()
 const displayPose = createPose()
 function capture(steering = 0) {
@@ -24,6 +29,7 @@ function capture(steering = 0) {
     sample.position.fromArray(sprungCenter).negate().applyQuaternion(car.orientation).add(car.center)
     for (const w of car.wheels) {
         const wheel = sample.wheels[w.index]
+        wheel.camber = w.camber
         wheel.travel = w.travel
         wheel.load = w.load
         wheel.normalX = w.patch.normal.x
@@ -194,14 +200,19 @@ function restart(roll = 0, lift = 0) {
     assists = new DriverAssists()
     acceleration.setScalar(0)
     handbrake = 0
-    const parking = !replay || replay.run instanceof Recording
-    stand.setParking(parking)
+    const run = replay?.run
+    const parking = !run || run instanceof Recording
+    const active = run instanceof Recording ? run.setup : setup
+    garage.display(active)
+    const friction = run?.surface === 'split' ? (x: number) => x < 0 ? .25 : 1
+        : run?.surface === 'slippery' ? () => .45 : undefined
+    stand.setParking(parking,run?.surface)
     element('size').textContent = (parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
-    car = new Dynamics(roll, lift, undefined, undefined, parking)
+    car = new Dynamics(roll, lift, undefined, friction, parking, active)
     clock.reset()
     torque.reset()
     snapshots.reset(capture())
-    if (!replay) recording = new Recording(roll, lift)
+    if (!replay) recording = new Recording(roll, lift, setup)
 }
 
 function reset(roll = 0, lift = 0) {
@@ -228,6 +239,23 @@ runs.onchange = () => {
     runs.blur()
 }
 
+let resumeOnClose = false
+element('setup').onclick = () => {
+    resumeOnClose = !clock.paused
+    pause()
+    const preset = replay && !(replay.run instanceof Recording)
+    element('apply-setup').textContent = preset ? 'Повторить манёвр' : 'Применить и начать заново'
+    garage.open(replay?.run instanceof Recording ? replay.run.setup : setup)
+}
+garage.dialog.onclose = () => {
+    if (garage.dialog.returnValue === 'apply') {
+        setup = garage.read()
+        if (replay && !(replay.run instanceof Recording)) play(replay.run)
+        else reset()
+        resumeOnClose = true
+    }
+    if (resumeOnClose && clock.paused && !document.hidden && document.hasFocus() && !dialog.open) clock.togglePause()
+}
 element('pause').onclick = togglePause
 element('step').onclick = () => {
     if (!finished()) clock.singleStep()
@@ -236,7 +264,7 @@ element('reset').onclick = () => reset()
 element('tilt').onclick = () => reset(Math.PI / 60)
 element('drop').onclick = () => reset(0, .15)
 window.addEventListener('keydown', event => {
-    if (dialog.open || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
+    if (dialog.open || garage.dialog.open || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
     const code = event.code
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
@@ -259,12 +287,14 @@ function render(nowMs: number) {
             wheelEnabled = false
             pause()
             updateInput()
+            if (garage.dialog.open) garage.dialog.close()
             if (!dialog.open) dialog.showModal()
         }
     }
     clock.frame(nowMs, replay ? replay.run.steps - clock.steps : Infinity)
     if (finished() && !clock.paused) pause()
     displayClock()
+    garage.indicate(car.absActive, car.tcActive)
     torque.frame(nowMs,polling,diagnostics)
     updateInstruments(car, acceleration, handbrake, diagnostics)
     snapshots.interpolate(displayPose, clock.alpha)

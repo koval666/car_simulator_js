@@ -10,6 +10,7 @@ const direction = document.getElementById('direction')!
 const rpm = document.getElementById('rpm')!
 const hand = document.getElementById('hand')!
 const bodyData = document.getElementById('body-data')!
+const tireData = document.getElementById('tire-data')!
 const wheelData = document.getElementById('wheel-data')!
 const rollDisplay = document.getElementById('roll')!
 const table = document.querySelector('tbody')!
@@ -82,6 +83,13 @@ export function updateInstruments(car: Dynamics,
         decimal(w.omega).padStart(7) + String(Math.round(w.driveTorque)).padStart(7) +
         String(Math.round(w.brakeTorque)).padStart(7) + decimal(w.patchMoment).padStart(8))
     display(wheelData, ['    рад/с привод тормоз   Mz Н·м', ...moments].join('\n'))
+
+    const tires = wheels.map((w,i) => ['ПЛ','ПП','ЗЛ','ЗП'][i] +
+        decimal(w.tire.temperature).padStart(6) + Math.round(w.tire.pressure).toString().padStart(5) +
+        (100*w.tire.wear).toFixed(3).padStart(8) + decimal(w.camber*degrees).padStart(7))
+    display(tireData, ['      °C  кПа   Износ % Развал°', ...tires,
+        'Δω задних ' + decimal(wheels[2].omega-wheels[3].omega) + ' рад/с',
+        'Блокировка ' + decimal(drive.lockingTorque) + ' Н·м'].join('\n'))
 
     display(rollDisplay, decimal(roll * 180 / Math.PI) + '°')
     for (const [index, wheel] of wheels.entries()) {

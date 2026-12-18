@@ -54,8 +54,11 @@ function verified(data: Uint8Array, file: TrackFile) {
     return data.length === file.bytes && bytesToHex(sha256(data)) === file.sha256
 }
 
-async function download(url: URL, file: TrackFile, progress: (bytes: number) => void) {
-    const response = await fetch(url, { cache: 'no-store' })
+async function download(url: URL,
+    file: TrackFile,
+    signal: AbortSignal,
+    progress: (bytes: number) => void) {
+    const response = await fetch(url, { cache: 'no-store', signal })
     if (!response.ok || !response.body) throw new Error('Не удалось получить ' + file.path)
     const stream = response.body.getReader()
     const data = new Uint8Array(file.bytes)
@@ -75,8 +78,10 @@ async function download(url: URL, file: TrackFile, progress: (bytes: number) => 
     return data
 }
 
-export async function readTrack(url: URL, progress: (received: number, total: number) => void) {
-    const response = await fetch(url, { cache: 'no-store' })
+export async function readTrack(url: URL,
+    progress: (received: number, total: number) => void,
+    signal: AbortSignal) {
+    const response = await fetch(url, { cache: 'no-store', signal })
     if (!response.ok || !response.headers.get('content-type')?.includes('json')) {
         throw new Error('Нет локального пакета Tsukuba. Выполните npm run track на компьютере со стендом.')
     }
@@ -96,6 +101,7 @@ export async function readTrack(url: URL, progress: (received: number, total: nu
     for (const part of parts) {
         const file = manifest.files[part]
         const stored = await cache?.match(key(file)).then(r => r?.arrayBuffer()).catch(() => undefined)
+        signal.throwIfAborted()
         if (stored && verified(new Uint8Array(stored), file)) {
             result[part] = new Float32Array(stored)
         } else {
@@ -106,12 +112,13 @@ export async function readTrack(url: URL, progress: (received: number, total: nu
     if (total) progress(0, total)
     for (const part of missing) {
         const file = manifest.files[part]
-        const data = await download(new URL(file.path, url), file, bytes => {
+        const data = await download(new URL(file.path, url), file, signal, bytes => {
             received += bytes
             progress(received, total)
         })
         result[part] = new Float32Array(data.buffer)
         await cache?.put(key(file), new Response(data)).catch(() => undefined)
+        signal.throwIfAborted()
     }
     return result
 }

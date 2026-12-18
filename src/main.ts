@@ -23,26 +23,11 @@ import { createStand } from './scene'
 import { modelFailureReason } from './gr86'
 import { createModelLoading, type ModelPart } from './modelLoading'
 import {
-    initialPosition, loadTsukuba, preparingScene, setupTrackChoice, tsukubaSelected, type StartPosition
+    displayTrack, initialPosition, prepareArea, requestPosition, setupTrackChoice, type Position
 } from './trackLoader'
-import { TrackSurface } from './trackSurface'
-import { createTrackScene } from './trackScene'
 
-async function prepareTrack() {
-    const data = await loadTsukuba()
-    const surface = new TrackSurface(data.surface, data.manifest.materials, data.walls)
-    await preparingScene()
-    const view = createTrackScene(data.scene, data.walls, surface)
-    const { id, physicsVersion, start, gridStart } = data.manifest
-    const starts = {
-        grid: { id, physicsVersion, start: gridStart },
-        hairpin: { id, physicsVersion, start }
-    }
-    return { starts, surface, view }
-}
-
-let freeTrack = tsukubaSelected ? await prepareTrack() : undefined
-let startPosition: StartPosition = initialPosition
+const parkingArea = { position: 'parking', track: undefined } as const
+let area = await prepareArea(initialPosition(), false) ?? parkingArea
 
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
@@ -379,18 +364,19 @@ function restart(roll = 0, lift = 0) {
     appliedSteering = 0
     const run = replay?.run
     const free = !run || run instanceof Recording
-    const track = free ? freeTrack : undefined
+    const track = free ? area.track : undefined
     const parking = !track && (free || run instanceof Trial)
     const active = replay?.setup ?? setup
     garage.display(active)
     const friction = run?.surface === 'split' ? (x: number) => x < 0 ? .25 : 1
         : run?.surface === 'slippery' ? () => .45 : undefined
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), run?.surface)
-    const title = startPosition === 'grid' ? 'TSUKUBA · ПОЛНЫЙ КРУГ' : 'TSUKUBA · ПЕРВАЯ ШПИЛЬКА'
+    displayTrack(free ? area.position : 'parking', !run)
+    const title = area.position === 'grid' ? 'TSUKUBA · ПОЛНЫЙ КРУГ' : 'TSUKUBA · ПЕРВАЯ ШПИЛЬКА'
     element('site').textContent = track ? title : parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М'
     element('size').textContent = (track ? 'Tsukuba ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
 
-    const trackStart = track?.starts[startPosition]
+    const trackStart = track?.start
     const start = trackStart?.start
     car = new Dynamics(roll, start?.y ?? lift, run instanceof Trial ? 0 : undefined, friction,
         track?.surface ?? parking, active)
@@ -411,8 +397,24 @@ function restart(roll = 0, lift = 0) {
     if (!replay) recording = new Recording(roll, lift, setup, trackStart)
 }
 
+async function changeTrack(position?: Position) {
+    resumeOnClose = !clock.paused
+    pause()
+    const selected = position ?? await requestPosition()
+    const next = selected && await prepareArea(selected, !startScreen.open)
+    if (!next) {
+        if (resumeOnClose) resume()
+        return
+    }
+
+    area = next
+    replay = undefined
+    restart()
+    displayClock()
+}
+
 function reset(roll = 0, lift = 0) {
-    if (roll || lift || replay?.run instanceof Trial) freeTrack = undefined
+    if (roll || lift || replay?.run instanceof Trial) area = parkingArea
     if (replay) resume()
     replay = undefined
     restart(roll, lift)
@@ -421,7 +423,7 @@ function reset(roll = 0, lift = 0) {
 function play(run: Run) {
     if (!run.steps) return
     if (run instanceof Recording) {
-        const reason = run.incompatibilityReason(freeTrack?.starts[startPosition])
+        const reason = run.incompatibilityReason(area.track?.start)
         if (reason) {
             pause()
             replayError.querySelector('p')!.textContent = reason
@@ -514,8 +516,7 @@ modelLoading.fallback.onclick = () => {
 }
 
 window.addEventListener('keydown', event => {
-    if (startScreen.open || replayError.open || tilt.opened || ffbLab.dialog.open) return
-    if (mixer.dialog.open || dialog.open || trials.dialog.open || garage.dialog.open || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
+    if (document.querySelector('dialog[open]') || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
     const code = event.code
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
@@ -555,7 +556,7 @@ function render(nowMs: number) {
     sound.pause(clock.paused)
     clock.frame(nowMs, replay ? replay.run.steps - clock.steps : Infinity)
     if (tilt.active) touch.showSteering(tiltSteering)
-    if (!replay && freeTrack && car.center.y < freeTrack.surface.minimumHeight - 3) reset()
+    if (!replay && area.track && car.center.y < area.track.surface.minimumHeight - 3) reset()
     if (finished() && !clock.paused) pause()
     if (measurement && finished() && !dialog.open && !garage.dialog.open && !trials.dialog.open) {
         resumeOnClose = false
@@ -574,9 +575,6 @@ function render(nowMs: number) {
 
 restart()
 pause()
-setupTrackChoice(position => {
-    startPosition = position
-    restart()
-})
+setupTrackChoice(changeTrack)
 startScreen.showModal()
 void loadModel('exterior')

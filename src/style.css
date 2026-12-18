@@ -266,19 +266,7 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     border-radius: 12px;
     margin-bottom: 12px;
 }
-#track-choice a, #track-loading a {
-    flex: 1;
-    white-space: nowrap;
-    text-align: center;
-    color: #c3d6e9;
-    text-decoration: none;
-    font-weight: 600;
-    padding: 12px;
-    border-radius: 8px;
-}
-#track-choice a.active { background: #204256; color: #78f7ff; pointer-events: none }
-#track-choice a:hover, #track-loading a:hover { color: white; background: #243b53 }
-#start-choice button {
+#track-choice button, #start-choice button {
     flex: 1;
     border: 0;
     padding: 12px 9px;
@@ -288,8 +276,8 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     font-weight: 600;
     white-space: nowrap;
 }
-#start-choice button:disabled { background: #204256; color: #78f7ff; opacity: 1 }
-#start-choice button:enabled:hover { background: #243b53; color: white }
+#track-choice button:disabled, #start-choice button:disabled { background: #204256; color: #78f7ff; opacity: 1; cursor: default }
+#track-choice button:enabled:hover, #start-choice button:enabled:hover { background: #243b53; color: white }
 @media (max-width: 370px) {
     #start-choice button { white-space: normal; font-size: 13px }
 }
@@ -301,7 +289,26 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #track-loading h2 { margin: 10px 0 16px; font-size: 20px }
 #track-loading progress { width: 100%; accent-color: #65f1fa }
 #track-loading p { color: #c3d6e9; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
-#track-loading a { border: 1px solid #344963 }
+#track-menu { width: min(390px, 95vw); padding: 20px }
+#track-menu h2 { margin: 0; color: #edf6ff; font-size: 21px }
+#close-tracks { padding: 8px 12px }
+#track-menu [data-track] {
+    width: 100%; display: grid; grid-template-columns: 1fr auto; align-items: center;
+    gap: 3px 8px; text-align: left; padding: 12px 14px; border-radius: 10px;
+}
+#track-menu [data-track] + button { margin-top: 8px }
+#track-menu [data-track] strong { font-size: 16px; font-weight: 600 }
+#track-menu [data-track] span { grid-column: 1; color: #b6cbe0; font-size: 13px }
+#track-menu [data-track]::after { content: '›'; grid-column: 2; grid-row: 1 / 3; font-size: 23px; color: #91acc4 }
+#track-menu [data-track]:disabled { opacity: 1; background: #123441; border-color: #429da6; color: #78f7ff; cursor: default }
+#track-menu [data-track]:disabled::after { content: '✓'; font-size: 18px; color: inherit }
+#track-menu p { color: #abc1d9; margin: 14px 0 0; font-size: 13px; line-height: 1.4 }
+@media (max-height: 390px) {
+    #track-menu { padding: 10px 14px }
+    #track-menu .heading { padding-bottom: 8px }
+    #track-menu [data-track] { padding-block: 6px }
+    #track-menu p { margin-top: 8px }
+}
 #resume {
     position: fixed;
     top: 50%;

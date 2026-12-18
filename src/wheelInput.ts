@@ -413,5 +413,9 @@ export function createWheelInput() {
     panel.append(element('p', 'Gamepad API · Только чтение. Выключите усилие на базе.'), devices,
         element('p', 'Назначьте оси. Удерживая каждое положение, нажмите соответствующую кнопку. Показаны исходное значение и команда. Поворот влево положительный.'),
         grid, shifts.panel, actions, status)
-    return { panel, poll, sample, clear, get connected() { return connected } }
+    return {
+        panel, poll, sample, clear,
+        get connected() { return connected },
+        get steeringConfirmed() { return connected && !!profile.steering.source },
+    }
 }

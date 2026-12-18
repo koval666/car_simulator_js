@@ -86,7 +86,17 @@ function capture(steering = 0, brake = 0) {
 }
 
 const snapshots = new PoseHistory(sample)
-const torque = createTorqueMonitor()
+function ffbRestriction() {
+    if (document.hidden || !document.hasFocus()) return 'Страница неактивна'
+    if (document.querySelector('dialog[open]')) return 'Закройте диалог'
+    if (replay || measurement) return 'Повтор или испытание'
+    if (clock.paused) return 'Заезд приостановлен'
+    if (!wheelEnabled || !wheel.steeringConfirmed) return 'Назначьте и подтвердите ось руля'
+    if (clock.lagMs > 40) return 'Отставание физики'
+}
+
+const torque = createTorqueMonitor(ffbRestriction)
+element('audio').addEventListener('click', () => torque.stop('Настройки звука'))
 document.querySelector('aside')!.append(torque.panel)
 const wheel = createWheelInput()
 element('assignments').append(wheel.panel)
@@ -111,6 +121,7 @@ function clearInput() {
 }
 
 function updateInput() {
+    torque.stop('Смена ввода')
     clearInput()
     const useTouch = touchEnabled && !replay
     if (!useTouch) {
@@ -294,6 +305,7 @@ function displayClock() {
 }
 
 function pause() {
+    torque.stop('Пауза')
     clearInput()
     clock.pause()
     sound.pause(true)
@@ -430,6 +442,7 @@ element('resume').onclick = () => {
     }
 }
 element('step').onclick = () => {
+    torque.stop('Пошаговый режим')
     if (!finished()) {
         sound.pause(true)
         clock.singleStep()
@@ -483,6 +496,7 @@ function render(nowMs: number) {
         wheel.poll(!clock.paused && !replay)
         useWheel.disabled = !wheel.connected
         if (wheelEnabled && !wheel.connected) {
+            torque.stop('Руль отключён')
             wheelEnabled = false
             pause()
             updateInput()

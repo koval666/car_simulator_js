@@ -39,7 +39,11 @@ export default defineConfig(({ mode, command }) => {
     }
 
     return {
-        define: { __GR86_PATH__: JSON.stringify(model.directory) },
+        define: {
+            __GR86_PATH__: JSON.stringify(model.directory),
+            __GAME_VERSION__: JSON.stringify(process.env.GITHUB_SHA?.slice(0, 12) ||
+                (command === 'serve' ? 'dev' : 'local') + '-' + new Date().toISOString())
+        },
         server: { allowedHosts: [loadEnv(mode, process.cwd(), 'DEV_ALLOWED_HOST').DEV_ALLOWED_HOST].filter(Boolean) },
         build: { copyPublicDir: false },
         plugins: [resources]

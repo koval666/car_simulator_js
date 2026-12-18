@@ -26,15 +26,18 @@ type Collection = {
     children: Collection[]
 }
 
-type HidDevice = {
+export type HidDevice = EventTarget & {
     productName: string
     vendorId: number
     productId: number
     collections: Collection[]
+    readonly opened: boolean
+    open(): Promise<void>
+    close(): Promise<void>
 }
 
-type HidNavigator = Navigator & {
-    hid: { requestDevice(options: { filters: [] }): Promise<HidDevice[]> }
+export type HidNavigator = Navigator & {
+    hid?: EventTarget & { requestDevice(options: { filters: [] }): Promise<HidDevice[]> }
 }
 
 function hexId(value: number) {
@@ -95,8 +98,23 @@ function describeInterface(device: HidDevice) {
     }
 }
 
-export async function requestHidReport(): Promise<{ summary: string, json: string } | undefined> {
-    const { hid } = navigator as HidNavigator
+const simucubeCollections = '8cfdd8093257c942a7233dff78843c81dba7fcefe851d59d3b53cf6d9fac8d18'
+
+async function compareInterfaces(interfaces: ReturnType<typeof describeInterface>[]) {
+    if (interfaces.length !== 1) return 'Выбрано несколько интерфейсов. Требуется один интерфейс базы.'
+
+    const [entry] = interfaces
+    if (entry.vendorId !== '0x16d0' || entry.productId !== '0x0d60') {
+        return 'VID/PID не совпадают с Simucube 2 Pro (0x16d0 / 0x0d60).'
+    }
+
+    const data = new TextEncoder().encode(JSON.stringify(entry.collections))
+    const hash = await crypto.subtle.digest('SHA-256', data)
+    const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
+    if (digest !== simucubeCollections) return 'Структура отчётов WebHID отличается от образца Simucube 2 Pro.'
+}
+
+export async function requestHidReport(hid: NonNullable<HidNavigator['hid']>) {
     const devices = await hid.requestDevice({ filters: [] })
     if (!devices.length) return
 
@@ -107,5 +125,10 @@ export async function requestHidReport(): Promise<{ summary: string, json: strin
         `страница PID (0x0f) ${entry.hasPidUsage ? 'найдена' : 'не найдена'}`
     ).join('\n')
 
-    return { summary, json: JSON.stringify({ interfaces }, null, 2) }
+    const mismatch = await compareInterfaces(interfaces)
+    return {
+        summary: summary + '\n' + (mismatch ?? 'VID/PID и структура всех отчётов совпали с образцом Simucube 2 Pro.'),
+        json: JSON.stringify({ interfaces }, null, 2),
+        matchedDevice: mismatch ? undefined : devices[0],
+    }
 }

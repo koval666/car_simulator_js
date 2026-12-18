@@ -1,0 +1,21 @@
+#hid-protocol { margin-top: 12px }
+#hid-protocol summary { cursor: pointer; color: #65f1fa }
+#hid-protocol form {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+    gap: 10px;
+    margin-top: 12px;
+}
+#hid-protocol label { display: grid; gap: 4px; min-width: 0 }
+#hid-protocol input, #hid-protocol textarea {
+    padding: 8px;
+    min-width: 0;
+    color: #edf6ff;
+    background: #081423;
+    font: inherit;
+    border: 1px solid #344963;
+    border-radius: 6px;
+    resize: vertical;
+}
+#hid-access { color: #ffbf71 }
+#hid-export, #hid-result .wheel-actions { margin-top: 10px }

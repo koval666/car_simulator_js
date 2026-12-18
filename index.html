@@ -222,10 +222,34 @@
         <div class="hid-panel">
             <div class="wheel-actions">
                 <button id="hid-scan">Диагностика FFB</button>
-                <span>WebHID · Только описание устройства</span>
+                <span>WebHID · Запись отключена</span>
             </div>
             <p id="hid-message">Выберите рулевую базу в окне Chrome. Команды на устройство не отправляются.</p>
+            <details id="hid-protocol">
+                <summary>Окружение и протокол проверки</summary>
+                <form autocomplete="off">
+                    <label>Версия Windows<input name="windows" placeholder="winver"></label>
+                    <label>Версия Chrome<input name="chrome" placeholder="chrome://version"></label>
+                    <label>Прошивка базы<input name="firmware" id="hid-firmware"></label>
+                    <label>Версия ПО Simucube<input name="software"></label>
+                    <label>Профиль и настройки базы<input name="profile" placeholder="Угол, усиление, фильтры"></label>
+                    <label>Подключение P1000<input name="pedals" placeholder="USB или через базу"></label>
+                    <label>Наблюдения до открытия<textarea name="before" rows="2"></textarea></label>
+                    <label>Во время чтения<textarea name="during" rows="2"></textarea></label>
+                    <label>После закрытия<textarea name="after" rows="2"></textarea></label>
+                    <label>После переподключения<textarea name="reconnected" rows="2"></textarea></label>
+                </form>
+                <p>Сверьте центр, направление и крайние положения руля, педали, кнопки и профиль. При потере ввода закройте интерфейс и прекратите проверку.</p>
+                <p>Версия игры · <span id="hid-version"></span></p>
+                <p>Протокол включает заполненные поля, список устройств Gamepad и полученное описание WebHID. Сохраняйте его локально, без серийных номеров и личных данных.</p>
+                <button id="hid-export">Скачать протокол</button>
+            </details>
             <div id="hid-result" hidden>
+                <p id="hid-access"></p>
+                <div class="wheel-actions">
+                    <button id="hid-open" disabled>Открыть без записи</button>
+                    <button id="hid-close" disabled>Закрыть интерфейс</button>
+                </div>
                 <textarea id="hid-report" readonly spellcheck="false" rows="5"></textarea>
                 <div class="wheel-actions">
                     <button id="hid-copy">Скопировать JSON</button>

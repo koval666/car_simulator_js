@@ -15,6 +15,14 @@ const stiffnessY = 55000
 const relaxationX = .16
 const relaxationY = .32
 
+function slipSpeedScale(rim: number, along: number) {
+    return Math.max(.1, Math.abs(rim), Math.abs(along))
+}
+
+export function longitudinalSlipRatio(rim: number, along: number) {
+    return (rim - along) / slipSpeedScale(rim, along)
+}
+
 export class Traction {
     private readonly sample: Sample
     private steeringX = 0
@@ -83,9 +91,7 @@ export class Traction {
         this.steeringY = steeringRate * (sample.offset.z * left.x - sample.offset.x * left.z)
         const along = vx - yaw * this.y + this.steeringX
         const across = vy + yaw * this.x + this.steeringY
-        const speed = Math.max(Math.abs(along), Math.abs(rim))
-        const scale = Math.max(.1, speed)
-        this.slipRatio = (rim - along) / scale
+        this.slipRatio = longitudinalSlipRatio(rim, along)
         this.slipAngle = Math.atan2(across, Math.max(.1, Math.abs(along)))
         if (!this.capacity) return
 
@@ -116,6 +122,7 @@ export class Traction {
         this.staticShare = 1 - rolling
         if (!this.staticShare) return
 
+        const scale = slipSpeedScale(rim, along)
         const lengthX = relaxationX + scale * dt
         const lengthY = relaxationY + scale * dt
         this.steeringTwist = steeringRate * (forward.z * left.x - forward.x * left.z)

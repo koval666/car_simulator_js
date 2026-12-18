@@ -4,7 +4,7 @@ import type { TrackPackage } from './trackPackage'
 import { coupe } from './coupe'
 import { stepsPerSecond } from './clock'
 
-const modelVersion = '18-v4'
+const modelVersion = '20-v1'
 
 export type Run = {
     surface?: 'split' | 'slippery'

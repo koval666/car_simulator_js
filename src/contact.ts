@@ -3,7 +3,7 @@ import { coupe, gravity, hubs, mountHeight, sprungCenter, staticLoad } from './c
 import { addScaled, Constraint, dot, Inertia } from './inertia'
 import { ContactPatch, type SurfaceFriction, type Surface } from './patch'
 import { Tire } from './tire'
-import { Traction } from './traction'
+import { longitudinalSlipRatio, Traction } from './traction'
 import { wheelInertia } from './powertrain'
 
 export function steeringAngle(command: number, index: number) {
@@ -62,6 +62,11 @@ export class Wheel {
     rimSpeed = 0
     rollingWork = 0
     readonly work = { slip: 0, longitudinal: 0, curbSlip: 0, curbShare: 0 }
+
+    get solvedSlipRatio() {
+        if (!this.load || !this.appliedLoad) return 0
+        return longitudinalSlipRatio(this.rimSpeed, this.contactSpeed)
+    }
 
     get utilization() {
         return this.load ? this.appliedUtilization : 0

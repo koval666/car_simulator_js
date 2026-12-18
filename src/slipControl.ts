@@ -27,7 +27,7 @@ export class SlipControl {
         const braking = setup.abs && input.brake > 0 && Math.abs(speed) > 1.5
         for (const wheel of wheels) {
             const i = wheel.index
-            const slip = -Math.sign(speed) * wheel.slipRatio
+            const slip = -Math.sign(speed) * wheel.solvedSlipRatio
             this.brakes[i] = braking ? adjust(this.brakes[i], slip, dt) : 1
             if (this.brakes[i] < 1) this.absActive = true
         }

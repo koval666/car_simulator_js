@@ -266,7 +266,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     new ResizeObserver(resize).observe(canvas)
     const forward = new T.Vector3()
     const target = new T.Vector3()
-    function draw(pose: Pose) {
+    function draw(pose: Pose, alpha: number) {
         car.position.copy(pose.position)
         car.quaternion.copy(pose.orientation)
         grid.position.set(Math.round(car.position.x / 10) * 10, 0, Math.round(car.position.z / 10) * 10)
@@ -287,7 +287,6 @@ export function createStand(canvas: HTMLCanvasElement) {
         }
         points.needsUpdate = true
         target.copy(car.position)
-        target.y += .56
         if (view === 'driver') {
             rim.rotation.z = pose.steering * T.MathUtils.degToRad(steeringLock)
             chase.position.set(-.36,1.11,.19).applyQuaternion(pose.orientation).add(car.position)
@@ -295,10 +294,11 @@ export function createStand(canvas: HTMLCanvasElement) {
             chase.rotateX(-.085)
             renderer.render(scene,chase)
         } else if (view === 'chase') {
-            follow.position(chase.position,target,forward,lot.visible)
+            follow.position(chase.position,target,forward,lot.visible,alpha)
             chase.lookAt(target)
             renderer.render(scene, chase)
         } else {
+            target.y += .56
             camera.position.sub(controls.target).add(target)
             controls.target.copy(target)
             renderer.render(scene, camera)
@@ -306,5 +306,5 @@ export function createStand(canvas: HTMLCanvasElement) {
         }
         return chase
     }
-    return { setView, draw, setDiagnostics, setParking }
+    return { setView, draw, setDiagnostics, setParking, stepChase: follow.step, resetChase: follow.resetMotion }
 }

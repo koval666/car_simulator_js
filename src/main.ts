@@ -137,6 +137,7 @@ const clock = new SimulationClock(dt => {
     torque.sample(car)
     acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(inverse.copy(car.orientation).invert())
     snapshots.push(capture(command.steering))
+    stand.stepChase(sample, car.linear, -acceleration.z, dt)
 })
 const views = ['chase', 'driver', 'orbit', 'plan', 'side']
 let diagnostics = false
@@ -240,6 +241,7 @@ function restart(roll = 0, lift = 0) {
     clock.reset()
     torque.reset()
     snapshots.reset(capture())
+    stand.resetChase()
     if (!replay) recording = new Recording(roll, lift, setup)
 }
 
@@ -359,7 +361,7 @@ function render(nowMs: number) {
     torque.frame(nowMs,polling,diagnostics)
     updateInstruments(car, acceleration, handbrake, diagnostics)
     snapshots.interpolate(displayPose, clock.alpha)
-    const camera = stand.draw(displayPose)
+    const camera = stand.draw(displayPose, clock.alpha)
     sound.view(camera, inside)
     requestAnimationFrame(render)
 }

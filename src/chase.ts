@@ -1,8 +1,10 @@
 import { Box3, Ray, MathUtils, Vector3 } from 'three'
+import type { Pose } from './poses'
 import { bounds, storeBox } from './parking'
 
 const initialDistance = 6.8
 const minimumDistance = 4.6
+const maximumDistance = 14
 const initialPitch = .42
 const clearance = .3
 
@@ -20,7 +22,7 @@ export function createChase(canvas: HTMLCanvasElement) {
     const pointers: PointerEvent[] = []
 
     function zoom(scale: number) {
-        desiredDistance = MathUtils.clamp(desiredDistance * scale, minimumDistance, 14)
+        desiredDistance = MathUtils.clamp(desiredDistance * scale, minimumDistance, maximumDistance)
     }
 
     canvas.addEventListener('wheel', event => {
@@ -63,7 +65,47 @@ export function createChase(canvas: HTMLCanvasElement) {
     canvas.addEventListener('pointercancel', release)
     canvas.addEventListener('lostpointercapture', release)
 
+    const forward = new Vector3()
+    const previous = { heading: 0, height: 0, offset: 0 }
+    const current = { ...previous }
+    let tracking = false
+
+    function resetMotion() {
+        tracking = false
+    }
+
+    function step(pose: Pose,
+        velocity: Vector3,
+        acceleration: number,
+        dt: number) {
+
+        if (!enabled) return
+
+        forward.set(0,0,-1).applyQuaternion(pose.orientation).setY(0).normalize()
+        const heading = Math.atan2(-forward.x, -forward.z)
+        if (!tracking) {
+            current.heading = heading
+            current.height = pose.position.y
+            current.offset = 0
+            tracking = true
+        }
+        Object.assign(previous, current)
+
+        const speed = forward.dot(velocity)
+        const lateral = forward.z * velocity.x - forward.x * velocity.z
+        const slip = Math.atan2(lateral, Math.max(1, speed))
+        const turn = MathUtils.clamp(slip, -.65, .65) * MathUtils.smoothstep(speed, 1, 6)
+        const delta = heading + turn - current.heading
+        const shortest = Math.atan2(Math.sin(delta), Math.cos(delta))
+        current.heading += MathUtils.damp(0, shortest, 12, dt)
+
+        const offset = MathUtils.clamp(acceleration * .05, -.35, .35) * MathUtils.smoothstep(Math.abs(speed), 0, 2)
+        current.offset = MathUtils.damp(current.offset, offset, 6, dt)
+        current.height = MathUtils.damp(current.height, pose.position.y, 8, dt)
+    }
+
     function reset(active: boolean) {
+        resetMotion()
         enabled = active
         yaw = pitch = 0
         distance = desiredDistance = initialDistance
@@ -82,15 +124,22 @@ export function createChase(canvas: HTMLCanvasElement) {
 
     function position(eye: Vector3,
         target: Vector3,
-        forward: Vector3,
-        parking: boolean) {
+        displayForward: Vector3,
+        parking: boolean,
+        alpha: number) {
 
         const now = performance.now()
         distance = MathUtils.damp(distance, desiredDistance, 14, (now - previousTime) / 1000)
         previousTime = now
 
-        back.set(-forward.x,0,-forward.z).applyAxisAngle(up,yaw)
-        const radius = distance * Math.cos(initialPitch + pitch)
+        const heading = tracking ? MathUtils.lerp(previous.heading, current.heading, alpha)
+            : Math.atan2(-displayForward.x, -displayForward.z)
+        const offset = tracking ? MathUtils.lerp(previous.offset, current.offset, alpha) : 0
+        const range = MathUtils.clamp(distance + offset, minimumDistance, maximumDistance)
+        if (tracking) target.y = MathUtils.lerp(previous.height, current.height, alpha)
+        target.y += .56
+        back.set(Math.sin(heading + yaw), 0, Math.cos(heading + yaw))
+        const radius = range * Math.cos(initialPitch + pitch)
         let reach = radius
         if (parking) {
             if (ray.set(target,back).intersectBox(store,hit)) reach = Math.min(reach, hit.distanceTo(target))
@@ -100,14 +149,12 @@ export function createChase(canvas: HTMLCanvasElement) {
         }
 
         eye.copy(target).addScaledVector(back,reach)
-        eye.y += Math.sqrt(distance * distance - reach * reach)
+        eye.y += Math.sqrt(range * range - reach * reach)
 
         const lookAhead = MathUtils.smoothstep(distance, minimumDistance, initialDistance)
-        const horizon = MathUtils.smoothstep(reach / distance, .4, Math.cos(initialPitch))
+        const horizon = MathUtils.smoothstep(reach / range, .4, Math.cos(initialPitch))
         target.addScaledVector(back, -1.4 * horizon * lookAhead)
         target.y -= .56 * (1 - lookAhead)
     }
-    return { position, reset }
+    return { position, reset, step, resetMotion }
 }
-
-const up = new Vector3(0,1,0)

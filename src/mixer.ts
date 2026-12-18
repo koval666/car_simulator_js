@@ -81,34 +81,45 @@ export function createMixer(sound: Sound) {
     }
     apply()
 
-    async function enable() {
-        try {
-            await sound.enable()
-            status.textContent = ''
-        } catch {
-            status.textContent = 'Звук не запустился. Нажмите ещё раз, чтобы повторить.'
-        }
-    }
-
-    if (typeof AudioWorkletNode === 'undefined') {
-        status.textContent = window.isSecureContext
-            ? 'Браузер не поддерживает AudioWorklet. Игра продолжится без звука.'
-            : 'Для звука откройте игру по HTTPS или на localhost.'
+    if (typeof AudioContext === 'undefined') {
+        status.textContent = 'Нет поддержки Web Audio. Откройте игру в обновлённом Chrome.'
     } else {
-        window.addEventListener('pointerdown', enable, true)
-        window.addEventListener('pointerup', enable, true)
-        window.addEventListener('keydown', event => {
-            if (!event.repeat) void enable()
+        window.addEventListener('pointerdown', event => {
+            if (event.pointerType === 'mouse') sound.enable()
         }, true)
+        window.addEventListener('pointerup', () => sound.enable(), true)
+        window.addEventListener('touchend', () => sound.enable(), { capture: true, passive: true })
+        window.addEventListener('keydown', event => {
+            if (!event.repeat) sound.enable()
+        }, true)
+        window.addEventListener('focus', () => sound.resume())
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) sound.resume()
+        })
     }
 
     function showDiagnostics() {
+        if (typeof AudioContext === 'undefined') return
+
+        const { state, initialState, paused, mode, workletError } = sound.playback
         const data = sound.diagnostics
-        if (!data) return
+        if (sound.error) status.textContent = sound.error + '. Коснитесь экрана для повтора или откройте игру по HTTPS.'
+        else if (state !== 'running') status.textContent = 'Браузер остановил звук. Коснитесь экрана для запуска.'
+        else if (!data) status.textContent = 'Звук запускается…'
+        else if (settings.muted) status.textContent = 'Снимите отметку отключения звука.'
+        else if (!settings.levels[0] || !settings.levels.slice(1).some(Boolean)) status.textContent = 'Поднимите громкость в микшере.'
+        else if (paused) status.textContent = 'Звук на паузе вместе с заездом. Продолжите заезд.'
+        else status.textContent = ''
+
+        const chrome = navigator.userAgent.match(/Chrome\/[\d.]+/)?.[0]
         diagnostics.textContent = [
-            `Пик ${data.peak.toFixed(3)} · Моно ${data.monoPeak.toFixed(3)} · Ограничено ${data.limited}`,
-            `Буфер ${data.bufferedMs.toFixed(0)} мс · Опустошений ${data.underruns} · Пропусков ${data.skipped}`
-        ].join('\n')
+            [chrome, location.protocol.slice(0, -1).toUpperCase(), mode].filter(Boolean).join(' · '),
+            workletError,
+            state && `AudioContext ${initialState} → ${state}`,
+            'Вывод по умолчанию · Проверьте громкость медиа и Bluetooth.',
+            data && `Пик ${data.peak.toFixed(3)} · Моно ${data.monoPeak.toFixed(3)} · Ограничено ${data.limited}`,
+            data && `Буфер ${data.bufferedMs.toFixed(0)} мс · Опустошений ${data.underruns} · Пропусков ${data.skipped}`
+        ].filter(Boolean).join('\n')
     }
 
     button.onclick = () => {

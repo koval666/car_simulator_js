@@ -1,14 +1,7 @@
 import { stepsPerSecond } from './clock'
 import type { Frame } from './signals'
 import type { AudioMessage, Path } from './sound'
-import { PowerSound, WheelSound, AirSound, ImpactSound } from './synthesis'
-
-declare const sampleRate: number
-declare const currentFrame: number
-declare class AudioWorkletProcessor {
-    readonly port: MessagePort
-}
-declare function registerProcessor(name: string, processor: typeof AudioWorkletProcessor): void
+import { PowerSound, WheelSound, AirSound, ImpactSound, sampleRate } from './synthesis'
 
 const samplesPerStep = sampleRate / stepsPerSecond
 const slew = 1 - Math.exp(-1 / (.022 * sampleRate))
@@ -150,7 +143,7 @@ class Mixer {
 
 type TimedFrame = { at: number, step: number, frame: Frame }
 
-class CarProcessor extends AudioWorkletProcessor {
+export class CarProcessor {
     private mixer = new Mixer()
     private readonly queue: TimedFrame[] = []
     private generation = 0
@@ -167,15 +160,10 @@ class CarProcessor extends AudioWorkletProcessor {
     private outLeft = 0
     private outRight = 0
     private starved = false
-    private diagnostics = { underruns: 0, skipped: 0, limited: 0, peak: 0, monoPeak: 0, bufferedMs: 0 }
+    readonly diagnostics = { underruns: 0, skipped: 0, limited: 0, peak: 0, monoPeak: 0, bufferedMs: 0 }
     private reportAt = 0
 
-    constructor() {
-        super()
-        this.port.onmessage = ({ data }) => this.receive(data)
-    }
-
-    private receive(message: AudioMessage) {
+    receive(message: AudioMessage, currentFrame: number) {
         if (message.kind === 'settings') {
             this.levels = message.levels
             return
@@ -227,6 +215,10 @@ class CarProcessor extends AudioWorkletProcessor {
         }
     }
 
+    silence() {
+        this.outLeft = this.outRight = 0
+    }
+
     private sample(now: number) {
         if (this.queue.length && this.queue[0].at <= now) {
             while (this.queue.length > 1 && this.queue[1].at <= now) {
@@ -267,7 +259,7 @@ class CarProcessor extends AudioWorkletProcessor {
         this.outRight = right * this.limit
     }
 
-    process(_inputs: Float32Array[][], outputs: Float32Array[][]) {
+    process(currentFrame: number, left: Float32Array, right: Float32Array) {
         if (this.anchorPending && this.origin !== undefined && this.queue.length) {
             // При запуске узла время первой отрисовки блока может опередить приём пакета.
             const shift = Math.max(0, currentFrame + Math.round(this.reserve) - this.queue[0].at)
@@ -277,7 +269,6 @@ class CarProcessor extends AudioWorkletProcessor {
             this.arrival = currentFrame
         }
 
-        const [left, right] = outputs[0]
         for (let i = 0; i < left.length; i++) {
             this.sample(currentFrame + i)
             left[i] = this.outLeft
@@ -287,10 +278,7 @@ class CarProcessor extends AudioWorkletProcessor {
         if (currentFrame >= this.reportAt) {
             this.reportAt = currentFrame + sampleRate
             this.diagnostics.bufferedMs = this.queue.length * 1000 / stepsPerSecond
-            this.port.postMessage(this.diagnostics)
+            return this.diagnostics
         }
-        return true
     }
 }
-
-registerProcessor('car', CarProcessor)

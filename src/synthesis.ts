@@ -1,6 +1,7 @@
 import type { Frame, SoundEvent, WheelSignal } from './signals'
 
-declare const sampleRate: number
+// У Web Worker нет частоты устройства. Половина 48 кГц уменьшает нагрузку при резервном выводе.
+export const sampleRate = (globalThis as { sampleRate?: number }).sampleRate ?? 24000
 
 const tau = 2 * Math.PI
 const attack = 1 - Math.exp(-1 / (.005 * sampleRate))

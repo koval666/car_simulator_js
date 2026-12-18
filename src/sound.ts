@@ -3,7 +3,8 @@ import { sprungCenter } from './coupe'
 import type { Dynamics } from './dynamics'
 import { storeBox } from './parking'
 import { Signals, type Frame } from './signals'
-import processor from './processor.ts?worker&url'
+import { BufferedAudio } from './bufferedAudio'
+import worklet from './worklet.ts?worker&url'
 
 export type Path = {
     left: number
@@ -20,7 +21,7 @@ export type AudioMessage =
     | { kind: 'pause' | 'reset', generation: number }
     | { kind: 'frames', generation: number, first: number, frames: Frame[], inside: boolean, paths: Path[] }
 
-type Diagnostics = {
+export type Diagnostics = {
     underruns: number
     skipped: number
     limited: number
@@ -107,7 +108,10 @@ function acousticPaths(car: Dynamics, camera: Camera, inside: boolean) {
 export class Sound {
     private context?: AudioContext
     private node?: AudioWorkletNode
-    private starting?: Promise<void>
+    private buffered?: BufferedAudio
+    private workletError?: string
+    private initialState?: AudioContextState
+    error?: string
     private signals = new Signals()
     private generation = 0
     private steps = 0
@@ -117,35 +121,121 @@ export class Sound {
     private levels = [1, 1, 1, 1, 1]
     diagnostics?: Diagnostics
 
-    async enable() {
-        if (this.context) {
-            if (this.context.state !== 'running') await this.context.resume()
+    get playback() {
+        const context = this.context
+        return {
+            state: context?.state,
+            initialState: this.initialState,
+            paused: this.paused,
+            mode: this.node ? 'AudioWorklet' : this.buffered ? 'Web Worker' : undefined,
+            workletError: this.workletError
+        }
+    }
+
+    enable() {
+        if (this.context?.state === 'closed') this.disconnect()
+        if (!this.context) {
+            this.error = undefined
+            this.workletError = undefined
+            try {
+                const context = new AudioContext({ latencyHint: 'interactive' })
+                this.context = context
+                this.initialState = context.state
+                context.onstatechange = () => {
+                    if (context.state !== 'running') this.cancel('pause')
+                    else this.error = undefined
+                }
+                void this.start(context)
+            } catch (error) {
+                this.fail('Не удалось открыть аудиоустройство', error)
+                return
+            }
+        }
+        this.resume()
+    }
+
+    resume() {
+        const context = this.context
+        if (!context || context.state === 'running' || context.state === 'closed') return
+        void context.resume().catch(error => {
+            if (this.context === context && context.state !== 'running') {
+                this.fail('Браузер не возобновил звук', error)
+            }
+        })
+    }
+
+    private async start(context: AudioContext) {
+        if (!context.audioWorklet || typeof AudioWorkletNode === 'undefined') {
+            this.startBuffered(context, window.isSecureContext ? 'AudioWorklet недоступен' : 'HTTP без AudioWorklet')
             return
         }
 
-        this.starting ??= this.start().finally(() => { this.starting = undefined })
-        await this.starting
+        try {
+            await context.audioWorklet.addModule(worklet)
+            if (context !== this.context) return
+
+            const node = new AudioWorkletNode(context, 'car', { numberOfInputs: 0, outputChannelCount: [2] })
+            this.node = node
+            node.port.onmessage = ({ data }) => { this.diagnostics = data }
+            node.onprocessorerror = () => this.startBuffered(context, 'Ошибка AudioWorklet')
+            node.connect(context.destination)
+            this.initializeOutput()
+        } catch (error) {
+            const reason = error instanceof Error ? error.name : String(error)
+            this.startBuffered(context, 'Сбой загрузки AudioWorklet · ' + reason)
+        }
     }
 
-    private async start() {
-        const context = new AudioContext({ latencyHint: 'interactive' })
+    private startBuffered(context: AudioContext, reason: string) {
+        if (context !== this.context || this.buffered) return
+        this.disconnectOutput()
+        this.workletError = reason
         try {
-            await Promise.all([context.resume(), context.audioWorklet.addModule(processor)])
-            const node = new AudioWorkletNode(context, 'car', { numberOfInputs: 0, outputChannelCount: [2] })
-            node.port.onmessage = ({ data }) => { this.diagnostics = data }
-            node.connect(context.destination)
-            this.context = context
-            this.node = node
-            this.settings(this.levels)
-            this.send({ kind: 'reset', generation: this.generation })
+            this.buffered = new BufferedAudio(context,
+                data => { this.diagnostics = data },
+                error => this.fail('Не загрузился резервный процессор', error))
+            this.initializeOutput()
         } catch (error) {
-            await context.close()
-            throw error
+            this.fail('Не удалось запустить резервный вывод', error)
         }
+    }
+
+    private initializeOutput() {
+        this.send({ kind: 'settings', levels: this.levels })
+        this.send({ kind: 'reset', generation: this.generation })
+    }
+
+    private disconnectOutput() {
+        if (this.node) {
+            this.node.onprocessorerror = null
+            this.node.port.close()
+            this.node.disconnect()
+            this.node = undefined
+        }
+        this.buffered?.close()
+        this.buffered = undefined
+        this.diagnostics = undefined
+    }
+
+    private disconnect() {
+        const context = this.context
+        if (!context) return
+        context.onstatechange = null
+        this.cancel('pause')
+        this.disconnectOutput()
+        if (context.state !== 'closed') void context.close()
+        this.context = undefined
+    }
+
+    private fail(message: string, error: unknown) {
+        console.warn(message, error)
+        this.error = message
+        this.disconnect()
     }
 
     private send(message: AudioMessage) {
         this.node?.port.postMessage(message)
+        this.buffered?.send(message)
     }
 
     settings(levels: number[]) {
@@ -173,7 +263,7 @@ export class Sound {
 
     step(car: Dynamics, dt: number) {
         this.steps++
-        if (!this.node || !this.diagnostics) return
+        if (!this.diagnostics || this.context?.state !== 'running') return
         const frame = this.signals.step(car, dt)
         if (this.paused) return
         this.frames.push(frame)

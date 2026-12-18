@@ -96,7 +96,12 @@ export function createTouch() {
 
     for (const label of ['R', 'N', '1', '−', '+'] as const) {
         const button = createButton(label)
-        button.onclick = () => { selection = label }
+        button.onpointerdown = event => {
+            if (event.button === 0) selection = label
+        }
+        button.onclick = event => {
+            if (event.detail === 0) selection = label
+        }
         gears.append(button)
     }
 
@@ -120,5 +125,5 @@ export function createTouch() {
             handbrake: handbrake.value, clutch: clutch.value, requested }
     }
 
-    return { panel, sample, clear }
+    return { panel, layout, sample, clear }
 }

@@ -54,6 +54,7 @@ export function createTrials() {
     const lane = dialog.querySelector<HTMLSelectElement>('#lane')!
     const speed = dialog.querySelector<HTMLSelectElement>('#start-speed')!
     const reports = dialog.querySelector('#reports')!
+    const drive = dialog.querySelector<HTMLButtonElement>('button[value="drive"]')!
     const profileTitle = dialog.querySelector('#profile-title')!
     const bars = dialog.querySelector<HTMLElement>('#profile-bars')!
     const maxHeight = Math.max(...lanes.flatMap(item => item.obstacles.map(obstacle => obstacle.height)))
@@ -96,6 +97,7 @@ export function createTrials() {
     speed.onchange = showReports
 
     function open(result?: Measurement) {
+        drive.hidden = !result
         if (result) {
             const trial = result.trial
             lane.value = String(trial.lane)

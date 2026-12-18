@@ -12,11 +12,27 @@
 .touch-layout {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 55%;
-    grid-template-areas: 'gears gears' 'wheel pedals';
+    grid-template-areas: 'options options' 'gears gears' 'wheel pedals';
     gap: 6px;
     align-items: end;
     padding: 6px;
 }
+.touch-layout .options { grid-area: options; gap: 4px }
+.touch-layout .options label {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 42px;
+    border: 1px solid #b6d0e073;
+    border-radius: 10px;
+    background: #081829ad;
+    text-shadow: 0 1px 3px #081829;
+    font: 600 clamp(11px, 3.5cqw, 13px) system-ui;
+}
+.touch-layout .options input { margin: 0; width: 16px; height: 16px }
+.touch-layout .options label:has(:checked) { border-color: #65f1fa; color: #65f1fa }
 .touch-gears, .touch-pedals { display: flex; gap: 4px }
 .touch-gears { grid-area: gears }
 .touch-pedals { grid-area: pedals }
@@ -75,21 +91,23 @@
 .touch-pedals .brake { --accent: #ff846c }
 .touch-pedals .clutch { --accent: #edcc91 }
 
-@container (min-width: 630px) {
+@container (min-width: 540px) {
     .touch-layout {
-        grid-template-areas: 'wheel gears pedals';
-        grid-template-columns: minmax(0, 1fr) min(42%, 324px) minmax(0, 1fr);
+        grid-template-areas: 'wheel options pedals' 'wheel gears pedals';
+        grid-template-columns: minmax(0, 1fr) clamp(254px, 45%, 324px) minmax(0, 1fr);
+        grid-template-rows: 1fr 42px;
         padding: 10px;
-        gap: 10px;
+        gap: 6px 10px;
     }
     .touch-pedals { justify-self: end; width: min(100%, 240px) }
     .touch-layout .steering { width: min(100%, 190px) }
     .touch-layout .handbrake { font-size: 13px }
+    .touch-layout .options label { font-size: clamp(11px, 1.8cqw, 13px) }
 }
 
-@container (max-width: 629px) {
+@container (max-width: 539px) {
     .touch-layout { background: #091321 }
 }
-@media (min-width: 640px) {
-    .touch-gears { transform: translateY(6px) }
+@container (min-width: 540px) and (max-width: 620px) {
+    .touch-pedals button, .touch-layout .handbrake { font-size: 11px }
 }

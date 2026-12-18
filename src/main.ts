@@ -63,6 +63,8 @@ const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
 const useWheel = document.querySelector<HTMLButtonElement>('#use-wheel')!
 let wheelEnabled = false
 const keys = new Keyboard()
+const legend = document.querySelector('.legend')!
+const assistOptions = legend.querySelector('.options')!
 const touch = createTouch()
 document.querySelector('section')!.append(touch.panel)
 let touchEnabled = matchMedia('(pointer: coarse)').matches
@@ -75,6 +77,9 @@ function clearInput() {
 function updateInput() {
     clearInput()
     touch.panel.hidden = !touchEnabled || !!replay
+    const optionsContainer = touchEnabled ? touch.layout : legend
+    if (assistOptions.parentElement !== optionsContainer) optionsContainer.prepend(assistOptions)
+
     document.querySelector('main')!.classList.toggle('touch-mode', touchEnabled)
     element('wheel').classList.toggle('active',wheelEnabled)
     element('touch').classList.toggle('active', touchEnabled)
@@ -268,6 +273,7 @@ element('test-lanes').onclick = () => {
 }
 trials.dialog.onclose = () => {
     if (trials.dialog.returnValue === 'start') play(trials.read())
+    else if (trials.dialog.returnValue === 'drive') reset()
     else if (resumeOnClose && clock.paused && !document.hidden && document.hasFocus() && !dialog.open) clock.togglePause()
 }
 element('setup').onclick = () => {

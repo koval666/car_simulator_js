@@ -52,3 +52,25 @@
 .wheel-actions { align-items: center; flex-wrap: wrap }
 .wheel-actions button:first-child { background: #65f1fa; color: #081423 }
 .wheel-input .wheel-status { color: #ffbf71 }
+.hid-panel {
+    margin-block: 12px;
+    padding: 12px;
+    border: 1px solid #344963;
+    border-radius: 10px;
+    color: #bfd1e3;
+    font-size: 13px;
+}
+.hid-panel .wheel-actions { gap: 10px }
+.hid-panel a { color: #65f1fa }
+.hid-panel p { white-space: pre-line; overflow-wrap: anywhere; margin: 8px 0 0 }
+#hid-report {
+    display: block;
+    width: 100%;
+    margin-block: 10px;
+    padding: 8px;
+    color: #edf6ff;
+    background: #081423;
+    border: 1px solid #344963;
+    border-radius: 6px;
+    resize: vertical;
+}

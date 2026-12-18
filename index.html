@@ -185,6 +185,21 @@
     </dialog>
     <dialog id="calibration">
         <div class="heading"><small>РУЛЬ И ПЕДАЛИ · FFB ОТКЛЮЧЁН</small><button id="close-wheel">Закрыть</button></div>
+        <div class="hid-panel">
+            <div class="wheel-actions">
+                <button id="hid-scan">Диагностика FFB</button>
+                <span>WebHID · Только описание устройства</span>
+            </div>
+            <p id="hid-message">Выберите рулевую базу в окне Chrome. Команды на устройство не отправляются.</p>
+            <div id="hid-result" hidden>
+                <textarea id="hid-report" readonly spellcheck="false" rows="5"></textarea>
+                <div class="wheel-actions">
+                    <button id="hid-copy">Скопировать JSON</button>
+                    <a id="hid-download" download="ffb-webhid.json">Скачать отчёт</a>
+                    <span>Отчёт остаётся на этом ПК.</span>
+                </div>
+            </div>
+        </div>
         <div id="assignments"></div>
         <div class="wheel-actions"><button id="use-wheel" disabled>За руль</button><button id="use-keys">Клавиатура</button></div>
     </dialog>

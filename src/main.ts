@@ -6,6 +6,7 @@ import { createGarage } from './garage'
 import { defaultSetup } from './setup'
 import { createTorqueMonitor } from './torqueMonitor'
 import { createWheelInput } from './wheelInput'
+import { setupHidPanel } from './hidPanel'
 import { Quaternion, Vector3 } from 'three'
 import { createTouch } from './touch'
 import { Keyboard, DriverAssists } from './driver'
@@ -82,6 +83,7 @@ const torque = createTorqueMonitor()
 document.querySelector('aside')!.append(torque.panel)
 const wheel = createWheelInput()
 element('assignments').append(wheel.panel)
+setupHidPanel()
 const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
 const useWheel = document.querySelector<HTMLButtonElement>('#use-wheel')!
 let wheelEnabled = false
@@ -115,6 +117,7 @@ element('touch').onclick = () => {
 element('wheel').onclick = () => {
     pause()
     dialog.showModal()
+    dialog.scrollTop = 0
 }
 element('close-wheel').onclick = () => dialog.close()
 function selectWheel(enabled: boolean) {

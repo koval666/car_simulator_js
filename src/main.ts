@@ -1,3 +1,5 @@
+import { createMixer } from './mixer'
+import { Sound } from './sound'
 import { createTrials, Measurement, Trial } from './trials'
 import { startLane } from './lanes'
 import { createGarage } from './garage'
@@ -19,6 +21,8 @@ import { createStand } from './scene'
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
 const stand = createStand(canvas)
+const sound = new Sound()
+const mixer = createMixer(sound)
 const trials = createTrials()
 let measurement: Measurement | undefined
 const garage = createGarage()
@@ -122,6 +126,7 @@ const clock = new SimulationClock(dt => {
     handbrake = command.handbrake
     acceleration.copy(car.linear)
     car.step(dt, command)
+    sound.step(car, dt)
     measurement?.sample(car, clock.steps)
     torque.sample(car)
     acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(inverse.copy(car.orientation).invert())
@@ -153,7 +158,9 @@ element('diagnostics').onclick = () => {
     stand.setDiagnostics(diagnostics)
 }
 
+let inside = false
 function showView(view: string) {
+    inside = view === 'driver'
     stand.setView(view)
     for (const id of views) element(id).classList.toggle('active', id === view)
 }
@@ -187,6 +194,7 @@ function displayClock() {
 function pause() {
     clearInput()
     clock.pause()
+    sound.pause(true)
     displayClock()
 }
 
@@ -221,6 +229,7 @@ function restart(roll = 0, lift = 0) {
         measurement = new Measurement(run)
         element('size').textContent = run.title
     }
+    sound.reset()
     clock.reset()
     torque.reset()
     snapshots.reset(capture())
@@ -279,13 +288,16 @@ garage.dialog.onclose = () => {
 }
 element('pause').onclick = togglePause
 element('step').onclick = () => {
-    if (!finished()) clock.singleStep()
+    if (!finished()) {
+        sound.pause(true)
+        clock.singleStep()
+    }
 }
 element('reset').onclick = () => reset()
 element('tilt').onclick = () => reset(Math.PI / 60)
 element('drop').onclick = () => reset(0, .15)
 window.addEventListener('keydown', event => {
-    if (dialog.open || trials.dialog.open || garage.dialog.open || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
+    if (mixer.dialog.open || dialog.open || trials.dialog.open || garage.dialog.open || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
     const code = event.code
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
@@ -312,6 +324,7 @@ function render(nowMs: number) {
             if (!dialog.open) dialog.showModal()
         }
     }
+    sound.pause(clock.paused)
     clock.frame(nowMs, replay ? replay.run.steps - clock.steps : Infinity)
     if (finished() && !clock.paused) pause()
     if (measurement && finished() && !dialog.open && !garage.dialog.open && !trials.dialog.open) {
@@ -324,7 +337,8 @@ function render(nowMs: number) {
     torque.frame(nowMs,polling,diagnostics)
     updateInstruments(car, acceleration, handbrake, diagnostics)
     snapshots.interpolate(displayPose, clock.alpha)
-    stand.draw(displayPose)
+    const camera = stand.draw(displayPose)
+    sound.view(camera, inside)
     requestAnimationFrame(render)
 }
 

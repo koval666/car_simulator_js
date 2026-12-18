@@ -47,6 +47,7 @@ export class Wheel {
     deflection = 0
     load = 0
     appliedLoad = 0
+    appliedSlope = false
     rollingTorque = 0
     fx = 0
     fy = 0
@@ -155,6 +156,7 @@ export class Wheel {
         this.stop.prepare(matrix)
         this.driveTorque = 0
         this.appliedLoad = this.load
+        this.appliedSlope = this.patch.hasSlope
         this.rollingTorque = 0
         this.fx = this.fy = this.patchMoment = this.slipAngle = this.slipRatio = 0
         this.impulseLimit = 0

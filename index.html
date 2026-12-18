@@ -20,6 +20,7 @@
                 <button id="test-lanes">Испытания</button>
                 <button id="wheel">Руль</button>
                 <button id="touch">Сенсор</button>
+                <button id="audio">Звук</button>
                 <button id="fullscreen">На весь экран</button>
             </div>
         </header>
@@ -132,6 +133,14 @@
         <div class="heading"><small>РУЛЬ И ПЕДАЛИ · FFB ОТКЛЮЧЁН</small><button id="close-wheel">Закрыть</button></div>
         <div id="assignments"></div>
         <div class="wheel-actions"><button id="use-wheel" disabled>За руль</button><button id="use-keys">Клавиатура</button></div>
+    </dialog>
+    <dialog id="mixer">
+        <form method="dialog" class="heading"><small>ГРОМКОСТЬ</small><button id="close-mixer">Закрыть</button></form>
+        <div id="audio-status"></div>
+        <div id="channels"></div>
+        <label><input type="checkbox" id="mute"> Отключить звук</label>
+        <div id="audio-storage" hidden>Настройки действуют до перезагрузки страницы.</div>
+        <div id="audio-diagnostics"></div>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
 </body>

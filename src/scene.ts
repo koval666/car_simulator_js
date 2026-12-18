@@ -302,7 +302,9 @@ export function createStand(canvas: HTMLCanvasElement) {
             camera.position.sub(controls.target).add(target)
             controls.target.copy(target)
             renderer.render(scene, camera)
+            return camera
         }
+        return chase
     }
     return { setView, draw, setDiagnostics, setParking }
 }

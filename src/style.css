@@ -276,6 +276,20 @@ dialog > .wheel-actions { margin-top: 14px }
 .lane-picker { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px }
 .lane-picker label { color: #9db5cb; font-size: 12px }
 .lane-picker select { display: block; width: 100%; max-width: none; margin-top: 5px; padding: 9px 4px }
+@media (max-width: 460px) {
+    .lane-picker { grid-template-columns: minmax(0,1fr) }
+    .lane-picker select { min-height: 44px }
+}
+@media (min-width: 670px) and (max-height: 540px) {
+    #garage { width: min(760px,96vw); max-height: 96dvh; padding: 10px 14px }
+    #garage form { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px 16px }
+    #garage .heading, #garage form > p, .garage-actions { grid-column: 1 / -1 }
+    #garage fieldset { grid-row: span 3; padding-block: 8px }
+    #garage form > label { display: flex; align-items: center; gap: 4px; min-height: 40px }
+    #garage form > .pressure { display: block }
+    #garage input[type=range] { margin-top: 0; height: 36px }
+    #garage button { min-height: 40px }
+}
 #reports:empty, #reports:empty + p { display: none }
 #reports table { font-variant-numeric: tabular-nums; table-layout: auto }
 #reports caption { text-align: left; color: #65f1fa; font-weight: 600 }

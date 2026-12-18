@@ -4,40 +4,50 @@ export const startX = -27
 export const brakeX = 24
 export const laneEdge = 42
 export const halfWidth = 1.2
+export const edgeRamp = .25
 const firstX = -21
 const spacing = 4
 
 function lane(name: string,
     z: number,
-    heightMm: number,
+    heightsMm: number[],
     ramp: number,
-    sides: number[],
+    placement: 'both' | 'alternating' | 'left',
     curb = false,
     skew = 0) {
     const halfTop = curb ? .12 : 0
     const scale = Math.hypot(1, skew)
     const radius = (halfTop + ramp) * scale
-    const obstacles = sides.map((side, index) => ({
-        x: firstX + index * spacing,
-        z: z + side * halfWidth / 2,
-        halfWidth: side ? halfWidth / 2 : halfWidth
-    }))
+    const obstacles = heightsMm.map((heightMm, index) => {
+        let side = 0
+        if (placement === 'left') side = -1
+        if (placement === 'alternating') side = index % 2 ? 1 : -1
+        return {
+            x: firstX + index * spacing,
+            z: z + side * halfWidth / 2,
+            height: heightMm / 1000,
+            halfWidth: side ? halfWidth / 2 : halfWidth
+        }
+    })
     const last = obstacles[obstacles.length - 1]
     const beginX = firstX - radius - Math.abs(skew) * obstacles[0].halfWidth
     const endX = last.x + radius + Math.abs(skew) * last.halfWidth
-    const labels = [heightMm + ' мм']
-    if (sides.length > 1) labels.push('шаг ' + spacing + ' м')
-    return { name: [name, ...labels].join(' · '), labels, curb, z, height: heightMm / 1000,
+    const labels = heightsMm.length === 1 ? [heightsMm[0] + ' мм']
+        : [heightsMm[0] + '–' + heightsMm.at(-1) + ' мм', 'шаг ' + spacing + ' м']
+    return { name: [name, ...labels].join(' · '), labels, curb, z,
         halfTop: halfTop * scale, ramp: ramp * scale, radius, skew, obstacles, beginX, endX }
 }
 
+const bumps = [20, 26, 32, 38, 44, 50]
+const curbs = [20, 35, 50]
+
 export const lanes = [
-    lane('Кочка', 43.4, 32, .9, [0]),
-    lane('Серия', 46, 32, .9, [0, 0, 0, 0]),
-    lane('Слева и справа', 48.6, 32, .9, [-1, 1, -1, 1]),
-    lane('Поребрик прямо', 51.8, 35, .35, [0], true),
-    lane('Поребрик 30°', 54.4, 35, .35, [0], true, Math.tan(Math.PI / 6)),
-    lane('Поребрик слева', 57, 60, .22, [-1], true)
+    lane('Кочка', 43.4, [32], .9, 'both'),
+    lane('Серия', 46, bumps, .9, 'both'),
+    lane('Слева и справа', 48.6, bumps, .9, 'alternating'),
+    lane('Поребрик прямо', 51.8, curbs, .35, 'both', true),
+    lane('Поребрик 30°', 54.4, curbs, .35, 'both', true, Math.tan(Math.PI / 6)),
+    lane('Поребрик слева', 57, [30, 45, 60], .22, 'left', true)
 ]
 
 export function startLane(car: Dynamics, index: number, speedKmh: number) {

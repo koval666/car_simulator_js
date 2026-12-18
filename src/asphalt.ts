@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { bounds, curbs, heightAt, rows, storeBox } from './parking'
-import { brakeX, halfWidth, laneEdge, lanes, startX } from './lanes'
+import { brakeX, edgeRamp, halfWidth, laneEdge, lanes, startX } from './lanes'
 
 function markLanes(c: CanvasRenderingContext2D) {
     for (const lane of lanes) {
@@ -15,7 +15,7 @@ function markLanes(c: CanvasRenderingContext2D) {
         for (const side of [-1.25, 1.17]) c.fillRect(side, -brakeX, .08, brakeX - entry)
         c.fillRect(-1.25, -startX, 2.5, .18)
 
-        for (const x of [entry + 2, startX + 3, 0, 10, 20]) {
+        for (const x of [entry + 2, startX + 2.5, 3, 10, 20]) {
             c.beginPath()
             c.moveTo(-.7, -x + .6)
             c.lineTo(0, -x - .45)
@@ -36,6 +36,10 @@ function markLanes(c: CanvasRenderingContext2D) {
         c.fillText(lane.curb ? 'ПОРЕБРИК' : 'КОЧКИ', 0, -(entry + 4) / 2, 2.1)
         lane.labels.forEach((label, i) => c.fillText(label, 0, -(entry + 6) / 2 - i, 2.1))
         c.fillText('СТАРТ', 0, -(startX - 1) / 2, 2.1)
+        c.textBaseline = 'middle'
+        for (const obstacle of lane.obstacles) {
+            c.fillText(Math.round(obstacle.height * 1000) + ' мм', 0, -(obstacle.x - 2) / 2, 2.1)
+        }
         c.restore()
 
         for (const obstacle of lane.obstacles) {
@@ -181,7 +185,12 @@ export function buildAsphalt() {
     for (const [index, lane] of lanes.entries()) {
         const next = lanes[index + 1]
         const end = next ? (next.z + lane.z) / 2 : bounds
-        const across = coordinates([[edge, end, 1], [lane.z - halfWidth, lane.z + halfWidth, 120]])
+        const slopes = lane.skew ? [[lane.z - halfWidth, lane.z + halfWidth, 120]]
+            : lane.obstacles.flatMap(({z, halfWidth}) => [
+                [z - halfWidth, z - halfWidth + edgeRamp, 13],
+                [z + halfWidth - edgeRamp, z + halfWidth, 13]
+            ])
+        const across = coordinates([[edge, end, 1], ...slopes])
         const along = coordinates([[-bounds, bounds, 1], ...lane.obstacles.map(({x, halfWidth}) => {
             const extent = lane.radius + Math.abs(lane.skew) * halfWidth
             return [x - extent, x + extent, Math.ceil(extent * 2 / (lane.curb ? .015 : .05))]

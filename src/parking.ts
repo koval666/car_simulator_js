@@ -1,4 +1,4 @@
-import { halfWidth, laneEdge, lanes } from './lanes'
+import { edgeRamp, halfWidth, laneEdge, lanes } from './lanes'
 
 export const bounds = 60
 export const storeBox = { minX: -44, maxX: 44, minZ: -60, maxZ: -44 }
@@ -33,8 +33,8 @@ function laneHeight(x: number, z: number, profiles: typeof lanes) {
             if (dx >= lane.radius) continue
 
             const ramp = Math.max(0, dx - lane.halfTop)
-            const edge = Math.max(0, Math.abs(dz) - obstacle.halfWidth + .25)
-            return lane.height * hump(ramp, lane.ramp) * hump(edge, .25)
+            const edge = Math.max(0, Math.abs(dz) - obstacle.halfWidth + edgeRamp)
+            return obstacle.height * hump(ramp, lane.ramp) * hump(edge, edgeRamp)
         }
     }
     return 0

@@ -9,6 +9,7 @@ import { createWheelInput } from './wheelInput'
 import { setupHidPanel } from './hidPanel'
 import { Quaternion, Vector3 } from 'three'
 import { createTouch } from './touch'
+import { TiltPanel } from './tiltPanel'
 import { Keyboard, DriverAssists } from './driver'
 import { Recording, Replay, type Run } from './recording'
 import { maneuvers } from './maneuvers'
@@ -98,16 +99,25 @@ const legend = document.querySelector('.legend')!
 const assistOptions = legend.querySelector('.options')!
 const touch = createTouch()
 document.querySelector('section')!.append(touch.panel)
+const tilt = new TiltPanel(pauseForInterruption, () => touch.setTilt(tilt.active))
+let tiltSteering = 0
 let touchEnabled = matchMedia('(pointer: coarse)').matches
 function clearInput() {
     wheel.clear()
     keys.clear()
     touch.clear()
+    tilt.reset()
+    tiltSteering = 0
 }
 
 function updateInput() {
     clearInput()
-    touch.panel.hidden = !touchEnabled || !!replay
+    const useTouch = touchEnabled && !replay
+    if (!useTouch) {
+        tilt.disable()
+        touch.setTilt(false)
+    }
+    touch.panel.hidden = !useTouch
     const optionsContainer = touchEnabled ? touch.layout : legend
     if (assistOptions.parentElement !== optionsContainer) optionsContainer.prepend(assistOptions)
 
@@ -139,7 +149,15 @@ element('use-keys').onclick = () => selectWheel(false)
 
 function sampleInput(dt: number) {
     const gear = car.drive.gear
-    if (touchEnabled) return touch.sample(gear)
+    if (touchEnabled) {
+        const input = touch.sample(gear)
+        if (tilt.active) {
+            tiltSteering = tilt.sample(dt)
+            input.steering = tiltSteering
+        }
+        return input
+    }
+
     const keyboard = keys.sample(dt, gear, car.speed)
     if (!wheelEnabled) return keyboard
     return { ...wheel.sample(gear), requested: keyboard.requested, handbrake: keyboard.handbrake }
@@ -280,13 +298,24 @@ function pause() {
     displayClock()
 }
 
+function pauseForInterruption() {
+    resumeOnClose = false
+    pause()
+}
+
+function resume() {
+    if (clock.paused && !document.hidden && document.hasFocus() && !dialog.open && !tilt.opened) {
+        clock.togglePause()
+    }
+}
+
 function finished() {
     return replay && clock.steps >= replay.run.steps
 }
 
 function togglePause() {
     if (finished()) play(replay!.run)
-    else if (clock.paused) clock.togglePause()
+    else if (clock.paused) resume()
     else pause()
 }
 
@@ -331,7 +360,7 @@ function restart(roll = 0, lift = 0) {
 
 function reset(roll = 0, lift = 0) {
     if (roll || lift || replay?.run instanceof Trial) freeTrack = undefined
-    if (replay && clock.paused) clock.togglePause()
+    if (replay) resume()
     replay = undefined
     restart(roll, lift)
 }
@@ -351,7 +380,7 @@ function play(run: Run) {
     replay = new Replay(run)
     if (run instanceof Recording) restart(run.roll, run.lift)
     else restart()
-    if (clock.paused) clock.togglePause()
+    resume()
 }
 
 const replayButton = document.querySelector<HTMLButtonElement>('#replay')!
@@ -373,7 +402,7 @@ element('test-lanes').onclick = () => {
 trials.dialog.onclose = () => {
     if (trials.dialog.returnValue === 'start') play(trials.read())
     else if (trials.dialog.returnValue === 'drive') reset()
-    else if (resumeOnClose && clock.paused && !document.hidden && document.hasFocus() && !dialog.open) clock.togglePause()
+    else if (resumeOnClose) resume()
 }
 element('setup').onclick = () => {
     resumeOnClose = !clock.paused
@@ -389,12 +418,12 @@ garage.dialog.onclose = () => {
         else reset()
         resumeOnClose = true
     }
-    if (resumeOnClose && clock.paused && !document.hidden && document.hasFocus() && !dialog.open) clock.togglePause()
+    if (resumeOnClose) resume()
 }
 element('pause').onclick = togglePause
 element('resume').onclick = () => {
     if (clock.paused && !finished()) {
-        clock.togglePause()
+        resume()
         displayClock()
     }
 }
@@ -412,7 +441,7 @@ function startDriving() {
     mixer.start()
     startScreen.close()
     canvas.after(modelLoading.panel)
-    clock.togglePause()
+    resume()
 }
 
 start.onclick = startDriving
@@ -423,7 +452,7 @@ modelLoading.fallback.onclick = () => {
 }
 
 window.addEventListener('keydown', event => {
-    if (startScreen.open || replayError.open) return
+    if (startScreen.open || replayError.open || tilt.opened) return
     if (mixer.dialog.open || dialog.open || trials.dialog.open || garage.dialog.open || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
     const code = event.code
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
@@ -436,9 +465,14 @@ window.addEventListener('keydown', event => {
     else if (!replay && !touchEnabled) keys.press(code)
 })
 window.addEventListener('keyup', event => keys.release(event.code))
-window.addEventListener('blur', pause)
+function interruptDriving() {
+    pauseForInterruption()
+    tilt.interrupt()
+}
+
+window.addEventListener('blur', interruptDriving)
 document.addEventListener('visibilitychange', () => {
-    if (document.hidden) pause()
+    if (document.hidden) interruptDriving()
 })
 
 function render(nowMs: number) {
@@ -456,6 +490,7 @@ function render(nowMs: number) {
     }
     sound.pause(clock.paused)
     clock.frame(nowMs, replay ? replay.run.steps - clock.steps : Infinity)
+    if (tilt.active) touch.showSteering(tiltSteering)
     if (!replay && freeTrack && car.center.y < freeTrack.surface.minimumHeight - 3) reset()
     if (finished() && !clock.paused) pause()
     if (measurement && finished() && !dialog.open && !garage.dialog.open && !trials.dialog.open) {

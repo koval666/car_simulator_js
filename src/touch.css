@@ -54,13 +54,24 @@
     background-color: #081829eb;
 }
 .touch-layout .handbrake { flex: 1.65; font-size: 12px; --accent: #ffb157 }
-.touch-layout .steering {
+.touch-wheel {
     grid-area: wheel;
-    height: 76px;
+    display: grid;
+    gap: 4px;
+    width: min(100%, 190px);
+}
+#tilt-steering {
+    height: 36px;
+    font-size: clamp(11px, 2cqw, 14px);
+}
+#tilt-steering.active { color: #65f1fa; border-color: currentColor }
+.touch-layout .steering {
+    height: 54px;
     font-size: 14px;
     position: relative;
     padding-bottom: 23px;
 }
+.touch-layout .steering:disabled { opacity: 1; cursor: default }
 .steering::before, .steering::after {
     content: '';
     position: absolute;
@@ -89,6 +100,63 @@
 .touch-pedals .brake { --accent: #ff846c }
 .touch-pedals .clutch { --accent: #edcc91 }
 
+#tilt-panel { width: min(650px, 96vw); padding: 16px; font-size: 13px }
+.tilt-grid, .tilt-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+}
+.tilt-preview { display: flex; flex-direction: column }
+.tilt-preview button { margin-top: auto }
+.tilt-meter {
+    position: relative;
+    height: 6px;
+    background: #405974;
+    margin: 26px 9px 18px;
+    border-radius: 4px;
+}
+.tilt-meter::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: -6px;
+    height: 18px;
+    border-left: 1px solid white;
+}
+.tilt-meter i {
+    position: absolute;
+    left: calc(50% - var(--turn) * 50%);
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #65f1fa;
+}
+.tilt-readings, .tilt-settings label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 2px;
+}
+#tilt-panel b { color: #65f1fa; font-variant-numeric: tabular-nums }
+#tilt-status { color: #c3d5e6; line-height: 1.4; margin: 12px 0 }
+.tilt-settings input { accent-color: #65f1fa }
+.tilt-settings input[type=range] { width: 100%; height: 26px; margin: 0 }
+.tilt-settings label:last-child { justify-content: start; min-height: 32px }
+.tilt-actions { margin-top: 14px }
+#tilt-apply { background: #65f1fa; color: #091321; font-weight: 700 }
+@media (max-width: 550px) {
+    .tilt-grid { grid-template-columns: 1fr; gap: 12px }
+    .tilt-actions { gap: 8px }
+}
+@media (max-height: 360px) {
+    #tilt-panel { padding: 9px; font-size: 12px }
+    .tilt-actions { margin-top: 6px }
+    .tilt-settings input[type=range] { height: 23px }
+}
+
 @container (min-width: 540px) or ((min-width: 420px) and (height < 350px)) {
     .touch-panel { position: absolute; inset: auto 0 0 }
     .touch-layout {
@@ -99,7 +167,6 @@
         gap: 6px 10px;
     }
     .touch-pedals { justify-self: end; width: min(100%, 240px) }
-    .touch-layout .steering { width: min(100%, 190px) }
     .touch-layout .handbrake { font-size: 13px }
     .touch-layout .options label { font-size: clamp(11px, 1.8cqw, 13px) }
 }

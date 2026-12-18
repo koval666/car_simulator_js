@@ -25,8 +25,8 @@ header { grid-area: header; padding: 22px 0 6px }
 h1 { margin: 3px 0 0; font-size: clamp(25px, 3.5vw, 48px); letter-spacing: -.05em; font-weight: 650; line-height: 1.1 }
 h1 span { color: #92abc5; font-weight: 300 }
 small { color: #68e8ef; font: 600 11px monospace; letter-spacing: .13em }
-i, b { display: inline-block; width: 8px; height: 8px; border-radius: 100%; background: #65f1fa; margin-right: 6px }
-b:last-of-type { background: #ffaf44; margin-left: 18px }
+header i, .legend b { display: inline-block; width: 8px; height: 8px; border-radius: 100%; background: #65f1fa; margin-right: 6px }
+.legend b:last-of-type { background: #ffaf44; margin-left: 18px }
 button { background: #101f31; color: inherit; border: 1px solid #344963; border-radius: 7px; padding: 11px 16px; font: 500 14px system-ui; cursor: pointer }
 button:hover, button.active { border-color: #65f1fa; color: #65f1fa }
 #pause { background: #69e1e9; color: #041322; min-width: 120px }

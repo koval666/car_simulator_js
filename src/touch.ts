@@ -37,13 +37,12 @@ function createControl(control: Control, label: string) {
     let value = 0
 
     function display(position: number) {
-        value = position
-        const percent = Math.round(Math.abs(value) * 100) + '%'
+        const percent = Math.round(Math.abs(position) * 100) + '%'
         if (control === 'steering') {
-            const angle = Math.round(Math.abs(value) * steeringLock)
-            const direction = angle ? value > 0 ? '←' : '→' : '↔'
+            const angle = Math.round(Math.abs(position) * steeringLock)
+            const direction = angle ? position > 0 ? '←' : '→' : '↔'
             button.textContent = `${direction} ${angle}° · ${percent}`
-            button.style.setProperty('--position', `${50 - value * 38}%`)
+            button.style.setProperty('--position', `${50 - position * 38}%`)
         } else if (control !== 'handbrake') {
             button.textContent = `${label}\n${percent}`
             button.style.setProperty('--level', percent)
@@ -52,12 +51,14 @@ function createControl(control: Control, label: string) {
 
     function update(event: PointerEvent) {
         if (event.pointerId !== pointer) return
-        display(readPosition(control, event, button.getBoundingClientRect()))
+        value = readPosition(control, event, button.getBoundingClientRect())
+        display(value)
     }
 
     function clear() {
         if (pointer !== undefined && button.hasPointerCapture(pointer)) button.releasePointerCapture(pointer)
         pointer = undefined
+        value = 0
         button.classList.remove('held')
         display(0)
     }
@@ -67,7 +68,7 @@ function createControl(control: Control, label: string) {
     }
 
     button.onpointerdown = event => {
-        if (pointer !== undefined || event.button !== 0) return
+        if (button.disabled || pointer !== undefined || event.button !== 0) return
         event.preventDefault()
         pointer = event.pointerId
         button.setPointerCapture(pointer)
@@ -79,7 +80,7 @@ function createControl(control: Control, label: string) {
     button.onpointercancel = release
     button.onlostpointercapture = release
     display(0)
-    return { button, clear, get value() { return value } }
+    return { button, clear, display, get value() { return value } }
 }
 
 export function createTouch() {
@@ -88,6 +89,10 @@ export function createTouch() {
     const gears = createRow('touch-gears')
     const pedals = createRow('touch-pedals')
     const steering = createControl('steering', 'Руль')
+    const wheel = createRow('touch-wheel')
+    const tilt = createButton('Наклоном')
+    tilt.id = 'tilt-steering'
+    wheel.append(tilt, steering.button)
     const clutch = createControl('clutch', 'Сцепл.')
     const brake = createControl('brake', 'Тормоз')
     const throttle = createControl('throttle', 'Газ')
@@ -107,7 +112,7 @@ export function createTouch() {
 
     gears.append(handbrake.button)
     pedals.append(clutch.button, brake.button, throttle.button)
-    layout.append(steering.button, gears, pedals)
+    layout.append(wheel, gears, pedals)
     panel.append(layout)
     panel.oncontextmenu = event => event.preventDefault()
 
@@ -125,5 +130,12 @@ export function createTouch() {
             handbrake: handbrake.value, clutch: clutch.value, requested }
     }
 
-    return { panel, layout, sample, clear }
+    function setTilt(active: boolean) {
+        steering.clear()
+        steering.button.disabled = active
+        tilt.classList.toggle('active', active)
+        tilt.textContent = active ? 'Наклон ⚙' : 'Наклоном'
+    }
+
+    return { panel, layout, sample, clear, setTilt, showSteering: steering.display }
 }

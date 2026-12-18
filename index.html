@@ -94,6 +94,33 @@
         </footer>
     </main>
     <button id="resume" hidden>Продолжить</button>
+    <dialog id="tilt-panel">
+        <div class="tilt-grid">
+            <div class="tilt-preview">
+                <small>РУЛЕНИЕ НАКЛОНОМ</small>
+                <div class="tilt-meter"><i></i></div>
+                <div class="tilt-readings">
+                    <span>Телефон <b id="tilt-angle"></b></span>
+                    <span>Руль <b id="tilt-command"></b></span>
+                    <b id="tilt-rate"></b>
+                </div>
+                <p id="tilt-status"></p>
+                <button id="tilt-center">Установить центр</button>
+                <button id="tilt-retry" hidden>Повторить запрос</button>
+            </div>
+            <div class="tilt-settings">
+                <label>Полный ход <b></b><input type="range" id="tilt-range" min="15" max="90"></label>
+                <label>Мёртвая зона <b></b><input type="range" id="tilt-deadZone" min="0" max="5" step="0.5"></label>
+                <label>Смягчение у центра <b></b><input type="range" id="tilt-sensitivity" min="0" max="100"></label>
+                <label>Сглаживание <b></b><input type="range" id="tilt-smoothing" min="0" max="150" step="5"></label>
+                <label><input type="checkbox" id="tilt-inverted"> Инверсия руля</label>
+            </div>
+        </div>
+        <div class="tilt-actions">
+            <button id="tilt-finger">Пальцем</button>
+            <button id="tilt-apply" disabled>Наклоном</button>
+        </div>
+    </dialog>
     <dialog id="start-screen">
         <nav id="track-choice" hidden>
             <a href="?">Парковка</a>

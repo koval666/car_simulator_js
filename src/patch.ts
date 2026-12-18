@@ -15,6 +15,7 @@ export class AsphaltRay {
     cast(origin: Vector3,
         up: Vector3,
         extent: number,
+        frictionAt?: SurfaceFriction,
         heightAt?: SurfaceHeight) {
         this.distance = up.y > 0.01 ? origin.y / up.y : Infinity
         if (heightAt && up.y > 0.01) {
@@ -28,12 +29,17 @@ export class AsphaltRay {
         }
         this.hit = this.distance >= 0 && this.distance <= extent
         this.point.copy(origin).addScaledVector(up, this.hit ? -this.distance : -extent)
+        if (frictionAt) this.measureFriction(frictionAt)
 
         if (heightAt && this.hit) {
             this.measureNormal(heightAt)
         } else {
             this.normal.set(0,1,0)
         }
+    }
+
+    measureFriction(frictionAt: SurfaceFriction) {
+        this.friction = this.hit ? Math.max(0, frictionAt(this.point.x, this.point.z)) : 0
     }
 
     measureNormal(heightAt: SurfaceHeight) {
@@ -126,6 +132,7 @@ export class ContactPatch {
     readonly normal = new Vector3()
     hasSlope = false
     private readonly origin = new Vector3()
+    private readonly arcCenter = new Vector3()
     private readonly axis = new Vector3()
     private readonly inverse = new Quaternion()
     private readonly arc = new TreadArc()
@@ -145,21 +152,21 @@ export class ContactPatch {
         restLength: number) {
         const { ray, radius, arcRadius, offset } = part
         this.origin.copy(offset).applyQuaternion(orientation).add(mount)
-        ray.cast(this.origin, up, restLength + coupe.droop + radius, this.heightAt)
+        ray.cast(this.origin, up, restLength + coupe.droop + radius, undefined, this.heightAt)
         const depth = length + radius - ray.distance
-        part.deflection = ray.hit ? Math.max(0, depth * up.dot(ray.normal)) : 0
+        const rayDeflection = ray.hit ? Math.max(0, depth * up.dot(ray.normal)) : 0
+        part.deflection = rayDeflection
         if (this.heightAt && up.y > .01) {
-            const center = this.origin.addScaledVector(up, -length - radius)
+            const center = this.arcCenter.copy(this.origin).addScaledVector(up, -length - radius)
             center.y += arcRadius
             part.deflection = this.arc.findContact(center, this.axis, arcRadius,
-                part.deflection, ray, this.heightAt)
+                rayDeflection, ray, this.heightAt)
         }
-        if (this.frictionAt) {
-            ray.friction = ray.hit ? Math.max(0, this.frictionAt(ray.point.x, ray.point.z)) : 0
-        }
+        if (this.frictionAt) ray.measureFriction(this.frictionAt)
         if (!part.deflection) return
 
-        if (this.heightAt) {
+        if (part.deflection > rayDeflection) {
+            ray.distance = this.origin.distanceTo(ray.point)
             offset.subVectors(ray.point, mount).applyQuaternion(this.inverse)
             offset.y += length + radius
         } else {
@@ -177,7 +184,7 @@ export class ContactPatch {
         steeringRate: number,
         velocity: Float64Array,
         index: number,
-        camber: number) {
+        camber = 0) {
         this.load = 0
         this.hasSlope = false
         this.normal.set(0,0,0)

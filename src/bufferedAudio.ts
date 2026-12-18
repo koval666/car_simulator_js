@@ -1,10 +1,8 @@
 import { stepsPerSecond } from './clock'
-import AudioWorker from './audio-worker?worker'
 import type { AudioBlock } from './audio-worker'
 import type { AudioMessage, Diagnostics } from './sound'
 
 export class BufferedAudio {
-    private readonly worker = new AudioWorker()
     private readonly sources = new Set<AudioBufferSourceNode>()
     private output?: GainNode
     private nextStart = 0
@@ -14,6 +12,7 @@ export class BufferedAudio {
     private skipped = 0
 
     constructor(private readonly context: AudioContext,
+        private readonly worker: Worker,
         report: (data: Diagnostics) => void,
         fail: (error: ErrorEvent) => void) {
 

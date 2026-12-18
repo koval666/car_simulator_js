@@ -20,9 +20,10 @@ import { createStand } from './scene'
 
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
-const stand = createStand(canvas)
 const sound = new Sound()
+const stand = createStand(canvas)
 const mixer = createMixer(sound)
+const startScreen = document.querySelector<HTMLDialogElement>('#start-screen')!
 const trials = createTrials()
 let measurement: Measurement | undefined
 const garage = createGarage()
@@ -302,7 +303,15 @@ element('step').onclick = () => {
 element('reset').onclick = () => reset()
 element('tilt').onclick = () => reset(Math.PI / 60)
 element('drop').onclick = () => reset(0, .15)
+startScreen.oncancel = event => event.preventDefault()
+element('start').onclick = () => {
+    mixer.start()
+    startScreen.close()
+    clock.togglePause()
+}
+
 window.addEventListener('keydown', event => {
+    if (startScreen.open) return
     if (mixer.dialog.open || dialog.open || trials.dialog.open || garage.dialog.open || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
     const code = event.code
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
@@ -348,4 +357,6 @@ function render(nowMs: number) {
     requestAnimationFrame(render)
 }
 
+pause()
+startScreen.showModal()
 requestAnimationFrame(render)

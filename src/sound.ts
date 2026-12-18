@@ -4,6 +4,7 @@ import type { Dynamics } from './dynamics'
 import { storeBox } from './parking'
 import { Signals, type Frame } from './signals'
 import { BufferedAudio } from './bufferedAudio'
+import AudioWorker from './audio-worker?worker'
 import worklet from './worklet.ts?worker&url'
 
 export type Path = {
@@ -105,7 +106,41 @@ function acousticPaths(car: Dynamics, camera: Camera, inside: boolean) {
     return paths
 }
 
+async function preloadWorklet() {
+    if (import.meta.env.DEV) {
+        // В режиме разработки Vite оставляет импорты от корня сайта. У blob-адреса нет такого корня.
+        const link = document.createElement('link')
+        link.rel = 'modulepreload'
+        link.href = worklet
+        document.head.append(link)
+        return
+    }
+
+    try {
+        const response = await fetch(worklet)
+        if (response.ok) return await response.blob()
+    } catch (error) {
+        console.warn('Не удалось заранее загрузить AudioWorklet', error)
+    }
+}
+
+async function registerWorklet(output: AudioWorklet, source?: Blob) {
+    if (!source) return output.addModule(worklet)
+
+    const url = URL.createObjectURL(source)
+    try {
+        await output.addModule(url)
+    } catch {
+        // Политика безопасности сайта может разрешать загрузку только с исходного адреса.
+        await output.addModule(worklet)
+    } finally {
+        URL.revokeObjectURL(url)
+    }
+}
+
 export class Sound {
+    private readonly workletSource?: Promise<Blob | undefined>
+    private preparedWorker?: Worker
     private context?: AudioContext
     private node?: AudioWorkletNode
     private buffered?: BufferedAudio
@@ -120,6 +155,27 @@ export class Sound {
     private car?: Dynamics
     private levels = [1, 1, 1, 1, 1]
     diagnostics?: Diagnostics
+
+    constructor() {
+        if (typeof AudioContext === 'undefined') return
+
+        if (typeof AudioWorkletNode !== 'undefined' && 'audioWorklet' in AudioContext.prototype) {
+            this.workletSource = preloadWorklet()
+            return
+        }
+
+        try {
+            const worker = new AudioWorker()
+            this.preparedWorker = worker
+            worker.onmessage = ({ data }) => { this.diagnostics = data }
+            worker.onerror = () => {
+                worker.terminate()
+                this.preparedWorker = undefined
+            }
+        } catch (error) {
+            console.warn('Не удалось заранее загрузить звуковой процессор', error)
+        }
+    }
 
     get playback() {
         const context = this.context
@@ -165,13 +221,13 @@ export class Sound {
     }
 
     private async start(context: AudioContext) {
-        if (!context.audioWorklet || typeof AudioWorkletNode === 'undefined') {
+        if (!this.workletSource || !context.audioWorklet) {
             this.startBuffered(context, window.isSecureContext ? 'AudioWorklet недоступен' : 'HTTP без AudioWorklet')
             return
         }
 
         try {
-            await context.audioWorklet.addModule(worklet)
+            await registerWorklet(context.audioWorklet, await this.workletSource)
             if (context !== this.context) return
 
             const node = new AudioWorkletNode(context, 'car', { numberOfInputs: 0, outputChannelCount: [2] })
@@ -188,10 +244,13 @@ export class Sound {
 
     private startBuffered(context: AudioContext, reason: string) {
         if (context !== this.context || this.buffered) return
-        this.disconnectOutput()
+        if (this.node) this.disconnectOutput()
         this.workletError = reason
         try {
+            const worker = this.preparedWorker ?? new AudioWorker()
+            this.preparedWorker = undefined
             this.buffered = new BufferedAudio(context,
+                worker,
                 data => { this.diagnostics = data },
                 error => this.fail('Не загрузился резервный процессор', error))
             this.initializeOutput()

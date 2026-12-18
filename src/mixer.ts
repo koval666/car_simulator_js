@@ -83,7 +83,12 @@ export function createMixer(sound: Sound) {
 
     if (typeof AudioContext === 'undefined') {
         status.textContent = 'Нет поддержки Web Audio. Откройте игру в обновлённом Chrome.'
-    } else {
+    }
+
+    function start() {
+        if (typeof AudioContext === 'undefined') return
+
+        sound.enable()
         window.addEventListener('pointerdown', event => {
             if (event.pointerType === 'mouse') sound.enable()
         }, true)
@@ -128,5 +133,5 @@ export function createMixer(sound: Sound) {
         const timer = window.setInterval(showDiagnostics, 250)
         dialog.onclose = () => clearInterval(timer)
     }
-    return { dialog }
+    return { dialog, start }
 }

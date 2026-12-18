@@ -1,7 +1,7 @@
 import { Vector3, type Quaternion } from 'three'
 import { coupe, gravity, hubs, mountHeight, sprungCenter, staticLoad } from './coupe'
 import { addScaled, Constraint, dot, Inertia } from './inertia'
-import { ContactPatch, type SurfaceFriction, type SurfaceHeight, type SurfaceMaterial } from './patch'
+import { ContactPatch, type SurfaceFriction, type Surface } from './patch'
 import { Tire } from './tire'
 import { Traction } from './traction'
 import { wheelInertia } from './powertrain'
@@ -76,11 +76,10 @@ export class Wheel {
 
     constructor(index: number,
         frictionAt?: SurfaceFriction,
-        heightAt?: SurfaceHeight,
-        coldPressure?: number,
-        materialAt?: SurfaceMaterial) {
+        surface?: Surface,
+        coldPressure?: number) {
         this.tire = new Tire(coldPressure)
-        this.patch = new ContactPatch(frictionAt, heightAt, materialAt)
+        this.patch = new ContactPatch(frictionAt, surface)
         this.traction = this.patch.samples.map(sample => new Traction(sample))
         this.index = index
         this.preload = staticLoad(index < 2) - coupe.wheelMass * gravity

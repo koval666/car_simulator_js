@@ -1,4 +1,6 @@
 node_modules/
 dist/
+dist-track/
 /references/
+/public/tracks/tsukuba/
 *.tsbuildinfo

@@ -1,3 +1,4 @@
+import type { Surface } from './patch'
 import { edgeRamp, halfWidth, laneEdge, lanes } from './lanes'
 
 export const bounds = 60
@@ -54,4 +55,17 @@ export function heightAt(x: number, z: number) {
         }
     }
     return h
+}
+
+const normalStep = .005
+const asphalt = { material: 'asphalt', friction: 1 } as const
+const curb = { material: 'curb', friction: 1 } as const
+
+export const parkingSurface: Surface = {
+    heightAt,
+    contactAt(x, z, normal) {
+        normal.set(heightAt(x - normalStep, z) - heightAt(x + normalStep, z),
+            2 * normalStep, heightAt(x, z - normalStep) - heightAt(x, z + normalStep)).normalize()
+        return materialAt(x, z) === 'curb' ? curb : asphalt
+    }
 }

@@ -1,7 +1,7 @@
 import { Vector3, Quaternion } from 'three'
 import { coupe, sprungCenter } from './coupe'
 import { Constraint, dot, type Inertia } from './inertia'
-import { AsphaltRay, type SurfaceHeight } from './patch'
+import { AsphaltRay, type Surface } from './patch'
 import { bounds, storeBox } from './parking'
 
 const halfWidth = coupe.width / 2
@@ -206,15 +206,15 @@ class GroundContact extends ContactNormal {
 export class GroundContacts {
     private readonly contacts: GroundContact[] = []
     private count = 0
-    private readonly surface = new AsphaltRay()
+    private readonly ray = new AsphaltRay()
     private readonly axis = new Vector3()
     private readonly localNormal = new Vector3()
 
-    constructor(private readonly heightAt?: SurfaceHeight) {}
+    constructor(private readonly surface?: Surface) {}
 
     private gap(arm: Vector3, center: Vector3, orientation: Quaternion) {
-        const point = this.surface.point.copy(arm).applyQuaternion(orientation).add(center)
-        return point.y - (this.heightAt ? this.heightAt(point.x, point.z) : 0)
+        const point = this.ray.point.copy(arm).applyQuaternion(orientation).add(center)
+        return point.y - (this.surface ? this.surface.heightAt(point.x, point.z) : 0)
     }
 
     prepare(center: Vector3,
@@ -227,10 +227,10 @@ export class GroundContacts {
             const gap = this.gap(arm, center, orientation)
             if (gap > margin) continue
 
+            const { normal, point } = this.ray
+            if (this.surface && !this.surface.contactAt(point.x, point.z, normal)) continue
             const contact = this.contacts[this.count] ??= new GroundContact()
             this.count++
-            if (this.heightAt) this.surface.measureNormal(this.heightAt)
-            const { normal } = this.surface
             contact.minimumSpeed = -Math.max(0, gap) * normal.y / dt
             contact.setPoint(arm, this.localNormal.copy(normal).applyQuaternion(inverse))
             contact.prepare(inertia)

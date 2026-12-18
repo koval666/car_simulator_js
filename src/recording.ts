@@ -1,5 +1,6 @@
 import { defaultSetup, type VehicleSetup } from './setup'
 import type { Command } from './dynamics'
+import type { TrackPackage } from './trackPackage'
 import { coupe } from './coupe'
 import { stepsPerSecond } from './clock'
 
@@ -10,17 +11,37 @@ export type Run = {
 }
 
 export class Recording implements Run {
-    readonly parameters = { coupe, stepsPerSecond, surface: 'parking', model: '14-v1' }
+    readonly parameters
     readonly setup: Readonly<VehicleSetup>
     readonly roll: number
     readonly lift: number
     steps = 0
     changes: Run['changes'] = []
 
-    constructor(roll = 0, lift = 0, setup: VehicleSetup = defaultSetup) {
+    constructor(roll = 0,
+        lift = 0,
+        setup: VehicleSetup = defaultSetup,
+        track?: TrackPackage['manifest']) {
+
+        const location = track
+            ? { surface: track.id, physicsVersion: track.physicsVersion, start: { ...track.start } }
+            : { surface: 'parking' }
+        this.parameters = { coupe, stepsPerSecond, model: '14-v1', ...location }
         this.setup = Object.freeze({ ...setup })
         this.roll = roll
         this.lift = lift
+    }
+
+    incompatibilityReason(track?: TrackPackage['manifest']) {
+        const { surface, physicsVersion, start } = this.parameters
+        if (surface !== (track?.id ?? 'parking')) return 'Заезд записан на другой площадке.'
+        if (!track) return
+        if (physicsVersion !== track.physicsVersion) return 'Для записи нужна другая версия покрытия трассы.'
+
+        const { x, y, z, yaw } = track.start
+        if (!start || start.x !== x || start.y !== y || start.z !== z || start.yaw !== yaw) {
+            return 'Стартовая позиция трассы изменилась с момента записи.'
+        }
     }
 
     append(command: Command) {

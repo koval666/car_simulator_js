@@ -1,0 +1,111 @@
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
+
+interface TrackFile {
+    path: string
+    bytes: number
+    sha256: string
+}
+
+const parts = ['surface', 'walls', 'scene'] as const
+type Part = typeof parts[number]
+
+interface Manifest {
+    id: 'tsukuba-full'
+    formatVersion: 1
+    physicsVersion: string
+    start: { x: number, y: number, z: number, yaw: number }
+    materials: { key: string, friction: number }[]
+    files: Record<Part, TrackFile>
+}
+
+export interface TrackPackage {
+    manifest: Manifest
+    surface: Float32Array
+    walls: Float32Array
+    scene: Float32Array
+}
+
+function validate(manifest: Manifest) {
+    const start = manifest?.start
+    if (manifest?.id !== 'tsukuba-full' || manifest.formatVersion !== 1 ||
+        typeof manifest.physicsVersion !== 'string' || !manifest.physicsVersion ||
+        !start || ![start.x, start.y, start.z, start.yaw].every(Number.isFinite) ||
+        !Array.isArray(manifest.materials) || !manifest.materials.length ||
+        !manifest.materials.every(m => typeof m?.key === 'string' && Number.isFinite(m.friction))) {
+        throw new Error('Несовместимое описание трассы. Повторите npm run track.')
+    }
+    for (const part of parts) {
+        const file = manifest.files?.[part]
+        if (!file || !/^[\w-]+\.bin$/.test(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256) ||
+            !Number.isSafeInteger(file.bytes) || file.bytes <= 0 || file.bytes % (part === 'walls' ? 36 : 40)) {
+            throw new Error('Некорректное описание файла ' + part)
+        }
+    }
+}
+
+function verified(data: Uint8Array, file: TrackFile) {
+    return data.length === file.bytes && bytesToHex(sha256(data)) === file.sha256
+}
+
+async function download(url: URL, file: TrackFile, progress: (bytes: number) => void) {
+    const response = await fetch(url, { cache: 'no-store' })
+    if (!response.ok || !response.body) throw new Error('Не удалось получить ' + file.path)
+    const stream = response.body.getReader()
+    const data = new Uint8Array(file.bytes)
+    let offset = 0
+    while (true) {
+        const { done, value } = await stream.read()
+        if (done) break
+        if (offset + value.length > file.bytes) {
+            await stream.cancel()
+            throw new Error('Неверный размер файла ' + file.path)
+        }
+        data.set(value, offset)
+        offset += value.length
+        progress(value.length)
+    }
+    if (offset !== file.bytes || !verified(data, file)) throw new Error('Повреждён файл ' + file.path)
+    return data
+}
+
+export async function readTrack(url: URL, progress: (received: number, total: number) => void) {
+    const response = await fetch(url, { cache: 'no-store' })
+    if (!response.ok || !response.headers.get('content-type')?.includes('json')) {
+        throw new Error('Нет локального пакета Tsukuba. Выполните npm run track на компьютере со стендом.')
+    }
+    const manifest: Manifest = await response.json()
+    validate(manifest)
+    let cache: Cache | undefined
+    try {
+        cache = await window.caches?.open('tsukuba-full-v1')
+    } catch {
+        cache = undefined
+    }
+    const result: TrackPackage = { manifest, surface: new Float32Array(), walls: new Float32Array(), scene: new Float32Array() }
+    const missing: Part[] = []
+    let total = 0
+    let received = 0
+    const key = (file: TrackFile) => new URL(file.sha256, url).href
+    for (const part of parts) {
+        const file = manifest.files[part]
+        const stored = await cache?.match(key(file)).then(r => r?.arrayBuffer()).catch(() => undefined)
+        if (stored && verified(new Uint8Array(stored), file)) {
+            result[part] = new Float32Array(stored)
+        } else {
+            missing.push(part)
+            total += file.bytes
+        }
+    }
+    if (total) progress(0, total)
+    for (const part of missing) {
+        const file = manifest.files[part]
+        const data = await download(new URL(file.path, url), file, bytes => {
+            received += bytes
+            progress(received, total)
+        })
+        result[part] = new Float32Array(data.buffer)
+        await cache?.put(key(file), new Response(data)).catch(() => undefined)
+    }
+    return result
+}

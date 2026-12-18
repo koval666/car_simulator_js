@@ -1,8 +1,11 @@
 import { Vector3, Quaternion } from 'three'
 import { coupe, halfPatchLength, halfPatchWidth, shoulderGap } from './coupe'
 
-export type SurfaceMaterial = (x: number, z: number) => 'asphalt' | 'curb'
-export type SurfaceHeight = (x: number, z: number) => number
+export interface Surface {
+    heightAt(x: number, z: number): number
+    contactAt(x: number, z: number, normal: Vector3): { material: 'asphalt' | 'curb', friction: number } | undefined
+}
+
 export type SurfaceFriction = (x: number, z: number) => number
 
 const normalStep = .005
@@ -11,20 +14,21 @@ const deflectionTolerance = 1e-8
 export class AsphaltRay {
     readonly normal = new Vector3(0,1,0)
     readonly point = new Vector3()
-    material: ReturnType<SurfaceMaterial> = 'asphalt'
+    material: 'asphalt' | 'curb' = 'asphalt'
     friction = 1
     distance = Infinity
     hit = false
 
-    cast(origin: Vector3,
-        up: Vector3,
-        extent: number,
-        frictionAt?: SurfaceFriction,
-        heightAt?: SurfaceHeight) {
+    cast(origin: Vector3, up: Vector3, extent: number, surface?: Surface) {
         this.distance = up.y > 0.01 ? origin.y / up.y : Infinity
-        if (heightAt && up.y > 0.01) {
+        if (surface && up.y > 0.01) {
+            this.distance = Math.min(extent, this.distance)
             for (let i = 0; i < 5; i++) {
-                const h = heightAt(origin.x - up.x * this.distance, origin.z - up.z * this.distance)
+                const h = surface.heightAt(origin.x - up.x * this.distance, origin.z - up.z * this.distance)
+                if (!Number.isFinite(h)) {
+                    this.distance = Infinity
+                    break
+                }
                 const next = (origin.y - h) / up.y
                 const change = next - this.distance
                 this.distance = next
@@ -33,23 +37,20 @@ export class AsphaltRay {
         }
         this.hit = this.distance >= 0 && this.distance <= extent
         this.point.copy(origin).addScaledVector(up, this.hit ? -this.distance : -extent)
-        if (frictionAt) this.measureFriction(frictionAt)
-
-        if (heightAt && this.hit) {
-            this.measureNormal(heightAt)
-        } else {
-            this.normal.set(0,1,0)
-        }
+        if (surface && this.hit) this.hit = this.measureContact(surface)
+        else this.normal.set(0,1,0)
     }
 
     measureFriction(frictionAt: SurfaceFriction) {
         this.friction = this.hit ? Math.max(0, frictionAt(this.point.x, this.point.z)) : 0
     }
 
-    measureNormal(heightAt: SurfaceHeight) {
-        const { x, z } = this.point
-        this.normal.set(heightAt(x - normalStep, z) - heightAt(x + normalStep, z),
-            2 * normalStep, heightAt(x, z - normalStep) - heightAt(x, z + normalStep)).normalize()
+    measureContact(surface: Surface) {
+        const contact = surface.contactAt(this.point.x, this.point.z, this.normal)
+        if (!contact) return false
+        this.material = contact.material
+        this.friction = contact.friction
+        return true
     }
 }
 
@@ -60,8 +61,8 @@ class TreadArc {
     private offset = 0
     private height = 0
 
-    private probe(center: Vector3, axis: Vector3, offset: number, heightAt: SurfaceHeight) {
-        const height = heightAt(center.x + axis.x * offset, center.z + axis.z * offset)
+    private probe(center: Vector3, axis: Vector3, offset: number, surface: Surface) {
+        const height = surface.heightAt(center.x + axis.x * offset, center.z + axis.z * offset)
         if (height <= this.minimumHeight) return
 
         const vertical = center.y - height
@@ -78,8 +79,8 @@ class TreadArc {
         radius: number,
         depth: number,
         ray: AsphaltRay,
-        heightAt: SurfaceHeight) {
-        const height = heightAt(center.x, center.z)
+        surface: Surface) {
+        const height = surface.heightAt(center.x, center.z)
         const clearance = center.y - height
         const inside = clearance < 0
         const maxDeflection = inside ? radius - clearance : radius
@@ -92,8 +93,8 @@ class TreadArc {
 
         let step = radius / Math.ceil(radius / .03)
         for (let d = step; d < radius; d += step) {
-            this.probe(center, axis, d, heightAt)
-            this.probe(center, axis, -d, heightAt)
+            this.probe(center, axis, d, surface)
+            this.probe(center, axis, -d, surface)
         }
         if (this.distanceSquared === Infinity) return depth
 
@@ -101,8 +102,8 @@ class TreadArc {
         for (let i = 0; i < refinements; i++) {
             const d = this.offset
             step *= .5
-            this.probe(center, axis, d - step, heightAt)
-            this.probe(center, axis, d + step, heightAt)
+            this.probe(center, axis, d - step, surface)
+            this.probe(center, axis, d + step, surface)
         }
 
         const distance = Math.sqrt(this.distanceSquared)
@@ -111,7 +112,7 @@ class TreadArc {
 
         ray.point.copy(center).addScaledVector(axis, this.offset)
         ray.point.y = this.height
-        ray.measureNormal(heightAt)
+        if (!ray.measureContact(surface)) return depth
         if (!inside && ray.normal.y < .7 && center.y > this.height) {
             this.radial.subVectors(center, ray.point).normalize()
             ray.normal.lerp(this.radial, Math.min(1, distance / normalStep)).normalize()
@@ -142,8 +143,6 @@ export class ContactPatch {
     readonly samples = Array.from({ length: 9 }, (_, i) => sample(i))
     readonly pressureCenter = new Vector3()
     readonly arm = new Vector3()
-    private readonly frictionAt?: SurfaceFriction
-    private readonly heightAt?: SurfaceHeight
     readonly normal = new Vector3()
     hasSlope = false
     private readonly origin = new Vector3()
@@ -154,12 +153,7 @@ export class ContactPatch {
     private readonly pointVelocity = new Vector3()
     load = 0
 
-    constructor(frictionAt?: SurfaceFriction,
-        heightAt?: SurfaceHeight,
-        private readonly materialAt?: SurfaceMaterial) {
-        this.heightAt = heightAt
-        this.frictionAt = frictionAt
-    }
+    constructor(private readonly frictionAt?: SurfaceFriction, private readonly surface?: Surface) {}
 
     private locateSupport(part: ReturnType<typeof sample>,
         mount: Vector3,
@@ -169,18 +163,17 @@ export class ContactPatch {
         restLength: number) {
         const { ray, radius, arcRadius, offset } = part
         this.origin.copy(offset).applyQuaternion(orientation).add(mount)
-        ray.cast(this.origin, up, restLength + coupe.droop + radius, undefined, this.heightAt)
+        ray.cast(this.origin, up, restLength + coupe.droop + radius, this.surface)
         const depth = length + radius - ray.distance
         const rayDeflection = ray.hit ? Math.max(0, depth * up.dot(ray.normal)) : 0
         part.deflection = rayDeflection
-        if (this.heightAt && up.y > .01) {
+        if (this.surface && up.y > .01) {
             const center = this.arcCenter.copy(this.origin).addScaledVector(up, -length - radius)
             center.y += arcRadius
             part.deflection = this.arc.findContact(center, this.axis, arcRadius,
-                rayDeflection, ray, this.heightAt)
+                rayDeflection, ray, this.surface)
         }
         if (this.frictionAt) ray.measureFriction(this.frictionAt)
-        if (this.materialAt && ray.hit) ray.material = this.materialAt(ray.point.x, ray.point.z)
         if (!part.deflection) return
 
         if (part.deflection > rayDeflection) {
@@ -213,7 +206,7 @@ export class ContactPatch {
         const cosCamber = Math.cos(camber)
         const sinCamber = Math.sin(camber)
         const angular = this.pointVelocity.fromArray(velocity, 3)
-        if (this.heightAt) {
+        if (this.surface) {
             this.axis.set(s, 0, c).applyQuaternion(orientation).setY(0).normalize()
             this.inverse.copy(orientation).invert()
         }

@@ -9,7 +9,7 @@
 <body>
     <main>
         <header>
-            <div><small><i></i>ПАРКОВКА · 120 × 120 М</small><h1>GR86 <span>/ 6MT</span></h1></div>
+            <div><small><i></i><span id="site">ПАРКОВКА · 120 × 120 М</span></small><h1>GR86 <span>/ 6MT</span></h1></div>
             <div class="views">
                 <button id="chase" title="Вращайте мышью или пальцем. Меняйте расстояние колёсиком или двумя пальцами. Нажмите ещё раз для сброса ракурса и расстояния">Сзади</button>
                 <button id="driver">Салон</button>
@@ -94,7 +94,28 @@
     </main>
     <button id="resume" hidden>Продолжить</button>
     <dialog id="start-screen">
+        <nav id="track-choice" hidden>
+            <a href="?">Парковка</a>
+            <a href="?track=tsukuba">Tsukuba Full</a>
+        </nav>
         <button id="start" autofocus>Старт</button>
+    </dialog>
+    <dialog id="track-loading">
+        <small>TSUKUBA CIRCUIT · FULL</small>
+        <h2>Читаем описание трассы</h2>
+        <progress></progress>
+        <p></p>
+        <div class="actions">
+            <button id="track-retry" hidden>Повторить</button>
+            <a href="?">На парковку</a>
+        </div>
+    </dialog>
+    <dialog id="replay-error">
+        <form method="dialog">
+            <small>ПОВТОР НЕДОСТУПЕН</small>
+            <p></p>
+            <button>Закрыть</button>
+        </form>
     </dialog>
     <dialog id="trials">
         <form method="dialog">

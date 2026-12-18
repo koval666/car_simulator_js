@@ -9,7 +9,11 @@ import { buildCabin } from './cabin'
 import { createChase } from './chase'
 import { buildAsphalt } from './asphalt'
 import { createMarket } from './market'
-import { heightAt } from './parking'
+import { heightAt as parkingHeight } from './parking'
+import type { TrackScene } from './trackScene'
+
+type HeightAt = (x: number, z: number) => number
+const flatHeight = () => 0
 
 const cyan = 0x58eafa
 const green = 0x80ff9a
@@ -130,7 +134,7 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
         if (!enabled) contact.visible = false
     }
 
-    function update(pose: Pose, state: Pose['wheels'][number], parking: boolean) {
+    function update(pose: Pose, state: Pose['wheels'][number], heightAt: HeightAt) {
         hub.position.y = state.travel
         wheel.position.y = state.travel
         wheel.rotation.set(-state.spin, state.steer, -state.camber, 'YZX')
@@ -139,7 +143,7 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
         const origin = contact.position.set(x, mountHeight, z)
         origin.applyQuaternion(pose.orientation).add(pose.position)
         direction.set(0,-1,0).applyQuaternion(pose.orientation)
-        const surface = state.load > 0 ? state.pressureY : parking ? heightAt(state.pressureX,state.pressureZ) : 0
+        const surface = state.load > 0 ? state.pressureY : heightAt(state.pressureX,state.pressureZ)
         const distance = direction.y < 0 ? (surface-origin.y) / direction.y : Infinity
         const reach = mountHeight - y + coupe.droop + coupe.radius
         const length = T.MathUtils.clamp(distance, 0, reach)
@@ -165,7 +169,6 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
 export function createStand(canvas: HTMLCanvasElement) {
     const renderer = new T.WebGLRenderer({ canvas, antialias: true })
     const scene = new T.Scene()
-    renderer.localClippingEnabled = true
     scene.background = new T.Color(0xb6dcfa)
     scene.fog = new T.Fog(0xdcebf5, 65, 180)
     const sun = new T.DirectionalLight(0xfff3dd, 2.2)
@@ -184,13 +187,21 @@ export function createStand(canvas: HTMLCanvasElement) {
     }))
     slick.rotation.x = -Math.PI / 2
     scene.add(slick)
-    function setParking(active: boolean, surface?: Run['surface']) {
+    let track: TrackScene | undefined
+    let heightAt: HeightAt = flatHeight
+
+    function setArea(area: 'parking' | 'grid' | TrackScene, surface?: Run['surface']) {
+        if (track) scene.remove(track.mesh)
+        track = typeof area === 'object' ? area : undefined
+        if (track) scene.add(track.mesh)
+        renderer.localClippingEnabled = !track
         slick.visible = !!surface
         slick.position.set(surface === 'split' ? -80 : 0,.002,0)
-        lot.visible = active
-        grid.visible = !active
+        lot.visible = area === 'parking'
+        grid.visible = area === 'grid'
+        heightAt = track?.heightAt ?? (lot.visible ? parkingHeight : flatHeight)
     }
-    setParking(true)
+
     const body = buildBody()
     const { cabin, rim } = buildCabin()
     car.add(body,cabin)
@@ -272,18 +283,19 @@ export function createStand(canvas: HTMLCanvasElement) {
         grid.position.set(Math.round(car.position.x / 10) * 10, 0, Math.round(car.position.z / 10) * 10)
         let totalTravel = 0
         for (let i = 0; i < wheels.length; i++) {
-            wheels[i].update(pose, pose.wheels[i], lot.visible)
+            wheels[i].update(pose, pose.wheels[i], heightAt)
             totalTravel += pose.wheels[i].travel
         }
         center.position.y = massCenter[1] + totalTravel * coupe.wheelMass / coupe.mass
         forward.set(0,0,-1).applyQuaternion(pose.orientation).setY(0).normalize()
-        shadow.position.set(car.position.x,.009,car.position.z)
+        shadow.position.copy(car.position)
+        shadow.position.y += .009
         shadow.rotation.y = Math.atan2(-forward.x,-forward.z)
         const points = shadow.geometry.attributes.position
         for (let i = 0; i < points.count; i++) {
             const x = points.getX(i), z = points.getZ(i)
-            points.setY(i,lot.visible ? heightAt(car.position.x-x*forward.z-z*forward.x,
-                car.position.z+x*forward.x-z*forward.z) : 0)
+            const level = heightAt(car.position.x-x*forward.z-z*forward.x, car.position.z+x*forward.x-z*forward.z)
+            points.setY(i, Number.isFinite(level) ? level - car.position.y : -1)
         }
         points.needsUpdate = true
         target.copy(car.position)
@@ -295,6 +307,7 @@ export function createStand(canvas: HTMLCanvasElement) {
             renderer.render(scene,chase)
         } else if (view === 'chase') {
             follow.position(chase.position,target,forward,lot.visible,alpha)
+            track?.limitCamera(chase.position,car.position)
             chase.lookAt(target)
             renderer.render(scene, chase)
         } else {
@@ -306,5 +319,5 @@ export function createStand(canvas: HTMLCanvasElement) {
         }
         return chase
     }
-    return { setView, draw, setDiagnostics, setParking, stepChase: follow.step, resetChase: follow.resetMotion }
+    return { setView, draw, setDiagnostics, setArea, stepChase: follow.step, resetChase: follow.resetMotion }
 }

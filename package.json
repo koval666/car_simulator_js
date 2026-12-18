@@ -5,11 +5,14 @@
   "engines": { "node": ">=22.17" },
   "scripts": {
     "dev": "vite",
+    "track": "node tools/tsukuba.mjs",
     "check": "tsc --noEmit",
     "build": "npm run check && vite build --base=./",
+    "build:track": "npm run check && vite build --mode track --base=./ --outDir dist-track",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@noble/hashes": "^2.5.1",
     "three": "0.180.0"
   },
   "devDependencies": {

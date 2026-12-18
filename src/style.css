@@ -226,6 +226,32 @@ body:has(#start-screen[open]) section > :not(canvas) { display: none }
 body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #start-screen { width: fit-content; background: transparent; border: 0; padding: 8px; transform: translateY(-9dvh) }
 #start-screen::backdrop { background: radial-gradient(ellipse, #06111f45, #030912ae) }
+#track-choice:not([hidden]) {
+    display: flex;
+    padding: 4px;
+    background: #071424ed;
+    border: 1px solid #47617b;
+    border-radius: 12px;
+    margin-bottom: 12px;
+}
+#track-choice a, #track-loading a {
+    flex: 1;
+    white-space: nowrap;
+    text-align: center;
+    color: #c3d6e9;
+    text-decoration: none;
+    font-weight: 600;
+    padding: 12px;
+    border-radius: 8px;
+}
+#track-choice a.active { background: #204256; color: #78f7ff; pointer-events: none }
+#track-choice a:hover, #track-loading a:hover { color: white; background: #243b53 }
+#start { width: 100% }
+#track-loading { width: min(390px, 94vw); padding: 24px }
+#track-loading h2 { margin: 10px 0 16px; font-size: 20px }
+#track-loading progress { width: 100%; accent-color: #65f1fa }
+#track-loading p { color: #c3d6e9; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+#track-loading a { border: 1px solid #344963 }
 #resume {
     position: fixed;
     top: 50%;

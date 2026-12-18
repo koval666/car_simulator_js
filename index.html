@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <title>Купе · Стенд геометрии</title>
+    <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+    <main>
+        <canvas></canvas>
+        <header>
+            <div><small><i></i> СТЕНД ГЕОМЕТРИИ</small><h1>GR86 <span>/ 6MT</span></h1></div>
+            <div class="views">
+                <button id="orbit">3D</button>
+                <button id="plan">Сверху</button>
+                <button id="side">Сбоку</button>
+            </div>
+        </header>
+        <aside>
+            <div id="size"></div>
+            <div class="legend"><b></b>Ступицы <b></b>Центр масс · оценка</div>
+        </aside>
+        <footer>
+            <div class="time">
+                <small id="status"></small>
+                <strong id="timer"></strong>
+                <span id="counter"></span>
+            </div>
+            <div class="controls">
+                <button id="pause">Пауза</button>
+                <button id="step">+1 шаг</button>
+                <button id="reset">Сброс</button>
+            </div>
+            <output></output>
+        </footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

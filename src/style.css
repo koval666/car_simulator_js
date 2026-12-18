@@ -1,0 +1,45 @@
+* { box-sizing: border-box }
+body { margin: 0; background: #091321; color: #edf6ff; font: 14px system-ui, sans-serif }
+main { position: relative; height: 100dvh; overflow: hidden; --gap: clamp(14px, 3.4vw, 52px) }
+canvas { display: block; width: 100%; height: 100%; touch-action: none }
+main::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(#091321b0, transparent 21%, transparent 67%, #091321 94%) }
+header, footer, aside { position: absolute; left: var(--gap); right: var(--gap); pointer-events: none }
+header, footer { display: flex; justify-content: space-between; align-items: center }
+header { top: var(--gap); align-items: flex-start }
+h1 { margin: 5px 0 0; font-size: clamp(25px, 3.8vw, 52px); letter-spacing: -.05em; font-weight: 650 }
+h1 span { color: #92abc5; font-weight: 300 }
+small { color: #68e8ef; font: 600 11px monospace; letter-spacing: .13em }
+i, b { display: inline-block; width: 8px; height: 8px; border-radius: 100%; background: #65f1fa; margin-right: 6px }
+b:last-of-type { background: #ffaf44; margin-left: 18px }
+button { pointer-events: auto; background: #101f31ed; color: inherit; border: 1px solid #344963; border-radius: 7px; padding: 11px 16px; font: 500 14px system-ui; cursor: pointer }
+button:hover, button.active { border-color: #65f1fa; color: #65f1fa }
+#pause { background: #69e1e9; color: #041322; min-width: 120px }
+aside { bottom: 125px; color: #b0c4d9; line-height: 1.9; font-size: 13px }
+footer { bottom: 0; min-height: 105px; border-top: 1px solid #30445a; gap: 10px }
+.time, output { font-family: monospace; font-variant-numeric: tabular-nums }
+.time small { display: block }
+strong { font-size: 24px; font-weight: 500; display: inline-block; min-width: 9ch }
+#counter, output { color: #abc1d9 }
+output { white-space: pre; line-height: 1.5; text-align: right }
+@media (max-width: 760px) {
+    button { padding: 9px 10px; font-size: 12px }
+    header { flex-wrap: wrap; gap: 10px }
+    small { font-size: 9px }
+    footer { flex-wrap: wrap; padding: 10px 0 16px }
+    .controls { order: 2; width: 100%; display: flex; gap: 6px }
+    .controls button { flex: 1 }
+    aside { bottom: 140px; font-size: 11px }
+    #counter { display: block; font-size: 11px }
+    output { font-size: 11px }
+}
+@media (max-height: 520px) and (min-width: 600px) {
+    main { --gap: 10px }
+    h1 { font-size: 20px }
+    aside { bottom: 65px; font-size: 10px; line-height: 1.3 }
+    footer { min-height: 55px; padding: 4px 0; flex-wrap: nowrap }
+    .controls { width: auto; order: 0 }
+    .controls button { min-width: 68px; padding: 7px }
+    #pause { min-width: 98px }
+    output, #counter { font-size: 10px }
+    strong { font-size: 16px }
+}

@@ -196,7 +196,7 @@ class Mixer {
             this.paths[i].sample(source, paths[i], this.cabin)
         }
 
-        const engine = gains[1]
+        const engine = 2 * gains[1]
         this.paths[4].sample(engine * this.power.front, paths[4], this.cabin)
         this.paths[5].sample(engine * this.power.rear, paths[5], this.cabin)
         const environment = gains[3] * this.air.air + (a.scrapedWheel < 0 ? scrape : 0)

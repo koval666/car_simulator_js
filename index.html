@@ -11,12 +11,25 @@
         <header>
             <div><small><i></i>СТЕНД ДИНАМИКИ</small><h1>GR86 <span>/ 6MT</span></h1></div>
             <div class="views">
+                <button id="chase">Сзади</button>
                 <button id="orbit">3D</button>
                 <button id="plan">Сверху</button>
                 <button id="side">Сбоку</button>
+                <button id="diagnostics">Данные</button>
             </div>
         </header>
-        <canvas></canvas>
+        <section>
+            <canvas></canvas>
+            <div class="hud">
+                <span id="gear">N</span>
+                <span><strong id="speed">0</strong> км/ч <span id="direction"></span></span>
+                <span id="rpm"></span><span id="hand"></span>
+            </div>
+            <div class="keys">
+                <span>W S · Газ / тормоз　 A D · Руль　 Пробел · Ручник　 Shift · Сцепление</span>
+                <span>Q E · Передачи −/+　 F N R · Вперёд / нейтраль / назад　 P · Пауза　 Backspace · Сброс</span>
+            </div>
+        </section>
         <aside>
             <div class="heading">
                 <small>ПОДВЕСКА</small>
@@ -42,8 +55,14 @@
                 <button id="tilt">Крен 3°</button>
                 <button id="drop">Падение 15 см</button>
             </div>
+            <div id="body-data"></div>
+            <pre id="wheel-data"></pre>
         </aside>
         <div class="legend">
+            <div class="options">
+                <label><input type="checkbox" id="clutch" checked> Автосцепление</label>
+                <label><input type="checkbox" id="shift" checked> Автопередачи</label>
+            </div>
             <span id="size"></span>
             <span><b></b>Ступицы <b></b>Центр масс · оценка</span>
         </div>
@@ -57,6 +76,8 @@
                 <button id="pause">Пауза</button>
                 <button id="step">+1 шаг</button>
                 <button id="reset">Сброс</button>
+                <button id="replay">Повтор</button>
+                <select id="runs"><option value="">Манёвры</option></select>
             </div>
             <output></output>
         </footer>

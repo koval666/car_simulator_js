@@ -1,4 +1,4 @@
-const stepsPerSecond = 360
+export const stepsPerSecond = 360
 const maxStepsPerFrame = 24
 
 export class SimulationClock {
@@ -29,7 +29,7 @@ export class SimulationClock {
         return Math.min(1, this.pendingSteps)
     }
 
-    frame(nowMs: number) {
+    frame(nowMs: number, remaining = Infinity) {
         if (this.paused) return
 
         if (this.frameOriginMs === undefined) {
@@ -48,7 +48,7 @@ export class SimulationClock {
 
         const elapsedSteps = (nowMs - this.frameOriginMs) * stepsPerSecond / 1000
         const due = this.originSteps + elapsedSteps - this.completedSteps
-        const count = Math.min(Math.floor(due + 1e-8), maxStepsPerFrame)
+        const count = Math.min(Math.floor(due + 1e-8), maxStepsPerFrame, remaining)
         if (count > 0) this.advance(count)
         this.pendingSteps = Math.max(0, this.originSteps + elapsedSteps - this.completedSteps)
     }

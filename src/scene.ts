@@ -45,10 +45,19 @@ function buildEnvelope() {
     })))
     body.add(new T.LineSegments(new T.EdgesGeometry(shell, 5),
         new T.LineBasicMaterial({ color: 0x89d8ff, transparent: true, opacity: .8 })))
+    const rear = front + coupe.length
+    const fascia = new T.Mesh(new T.BoxGeometry(1.54, .145, .04),
+        new T.MeshStandardMaterial({ color: 0x101927 }))
+    fascia.position.set(0, .65, rear)
+    body.add(fascia)
     for (const x of [-.52, .52]) {
         const lamp = new T.Mesh(new T.BoxGeometry(.32, .046, .05), new T.MeshBasicMaterial({ color: 0xeeffff }))
         lamp.position.set(x,.45,front)
         body.add(lamp)
+        const tail = new T.Mesh(new T.BoxGeometry(.42, .049, .02),
+            new T.MeshBasicMaterial({ color: 0xff3254 }))
+        tail.position.set(x, .66, rear + .024)
+        body.add(tail)
     }
     return body
 }
@@ -66,6 +75,10 @@ function buildWheel() {
         const ring = new T.Mesh(new T.TorusGeometry(.22, .012, 8, 48), rim)
         ring.rotation.y = Math.PI / 2
         face.add(ring)
+        const stripe = new T.Mesh(new T.BoxGeometry(.01, .068, .028),
+            new T.MeshBasicMaterial({ color: 0xffb644, clippingPlanes: [road] }))
+        stripe.position.set(sign * .005, .266, 0)
+        face.add(stripe)
         for (let i = 0; i < 5; i++) {
             const spoke = new T.Mesh(new T.BoxGeometry(.015,.435,.026), rim)
             spoke.rotation.x = i * Math.PI / 5
@@ -103,6 +116,37 @@ function sizeArrow(arrow: T.ArrowHelper, force: number) {
     arrow.setLength(length, head, head * .7)
 }
 
+function buildGrid() {
+    const tile = document.createElement('canvas')
+    tile.width = tile.height = 1024
+    const ctx = tile.getContext('2d')!
+    ctx.fillStyle = '#0e1d30'
+    ctx.fillRect(0, 0, tile.width, tile.height)
+    ctx.scale(tile.width / 10, tile.height / 10)
+    for (let i = 0; i <= 10; i++) {
+        const major = i % 5 === 0
+        ctx.fillStyle = major ? '#385772' : '#20364e'
+        const size = major ? .035 : .016
+        ctx.fillRect(i - size / 2, 0, size, 10)
+        ctx.fillRect(0, i - size / 2, 10, size)
+    }
+    ctx.fillStyle = '#75cddb'
+    for (const x of [0,10]) {
+        for (const y of [0,10]) {
+            ctx.fillRect(x - .25, y - .035, .5, .07)
+            ctx.fillRect(x - .035, y - .25, .07, .5)
+        }
+    }
+    const map = new T.CanvasTexture(tile)
+    map.colorSpace = T.SRGBColorSpace
+    map.wrapS = map.wrapT = T.RepeatWrapping
+    map.repeat.set(16,16)
+    map.anisotropy = 4
+    const grid = new T.Mesh(new T.PlaneGeometry(160,160), new T.MeshBasicMaterial({ map }))
+    grid.rotation.x = -Math.PI / 2
+    return grid
+}
+
 function createWheelView([x,y,z]: typeof hubs[number]) {
     const assembly = new T.Group()
     const wheel = buildWheel()
@@ -125,10 +169,16 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
     contact.add(patch, normal, tangent)
 
     const direction = new T.Vector3()
+    function setDiagnostics(enabled: boolean) {
+        hub.visible = ray.visible = enabled
+        if (!enabled) contact.visible = false
+    }
+
     function update(pose: Pose, state: Pose['wheels'][number]) {
         hub.position.y = state.travel
         wheel.position.y = state.travel
         wheel.rotation.set(-state.spin, state.steer, 0, 'YXZ')
+        if (!hub.visible) return
 
         const origin = contact.position.set(x, mountHeight, z)
         origin.applyQuaternion(pose.orientation).add(pose.position)
@@ -149,7 +199,7 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
         sizeArrow(tangent, Math.hypot(state.fx, state.fy))
         if (tangent.visible) tangent.setDirection(direction.set(-state.fy,0,-state.fx).normalize())
     }
-    return { assembly, contact, update }
+    return { assembly, contact, update, setDiagnostics }
 }
 
 export function createStand(canvas: HTMLCanvasElement) {
@@ -157,11 +207,11 @@ export function createStand(canvas: HTMLCanvasElement) {
     const scene = new T.Scene()
     renderer.localClippingEnabled = true
     scene.background = new T.Color(0x091321)
-    scene.fog = new T.FogExp2(0x091321, .088)
+    scene.fog = new T.Fog(0x091321, 12, 65)
     const sun = new T.DirectionalLight(0xffffff, 3)
     sun.position.set(-4,6,-3)
     scene.add(sun, new T.HemisphereLight(0xdeefff, 0x8aa9d2, 2))
-    const grid = new T.GridHelper(48,48,0x498099,0x233952)
+    const grid = buildGrid()
     const axes = new T.AxesHelper(1)
     axes.position.set(1.55, .01, -1.8)
     const car = new T.Group()
@@ -176,27 +226,40 @@ export function createStand(canvas: HTMLCanvasElement) {
     center.position.set(...massCenter)
     car.add(center)
 
+    function setDiagnostics(enabled: boolean) {
+        center.visible = axes.visible = enabled
+        for (const wheel of wheels) wheel.setDiagnostics(enabled)
+    }
+
+    const chase = new T.PerspectiveCamera(53, 1, .1, 80)
     const camera = new T.OrthographicCamera(-1,1,1,-1,.01,80)
     const controls = new OrbitControls(camera, canvas)
     controls.enablePan = false
     controls.maxPolarAngle = Math.PI / 2
-    controls.minZoom = .55
+    controls.minZoom = .12
     controls.maxZoom = 3
     controls.target.set(0,.56,0)
-    function setView(view: string) {
-        if (view === 'plan') camera.position.set(0,7,.0001)
-        else if (view === 'side') camera.position.set(-7,.56,0)
+    let view = 'chase'
+    function setView(next: string) {
+        view = next
+        controls.enabled = view === 'orbit' || view === 'side'
+        controls.target.set(0,.56,0)
+        if (view === 'plan') camera.position.set(0,12,.0001)
+        else if (view === 'side') camera.position.set(-7,1.1,0)
         else camera.position.set(-5,3.6,-4)
-        camera.zoom = 1
+        camera.zoom = view === 'plan' ? .21 : 1
         camera.updateProjectionMatrix()
         controls.update()
     }
+    setView(view)
 
     function resize() {
         const { clientWidth: width, clientHeight: height } = canvas
         renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
         renderer.setSize(width, height, false)
         const aspect = width / height
+        chase.aspect = aspect
+        chase.updateProjectionMatrix()
         const halfHeight = Math.max(2.38, 2.8 / aspect)
         camera.top = halfHeight
         camera.bottom = -halfHeight
@@ -206,16 +269,29 @@ export function createStand(canvas: HTMLCanvasElement) {
     }
     resize()
     new ResizeObserver(resize).observe(canvas)
+    const forward = new T.Vector3()
+    const target = new T.Vector3()
     function draw(pose: Pose) {
         car.position.copy(pose.position)
         car.quaternion.copy(pose.orientation)
+        grid.position.set(Math.round(car.position.x / 10) * 10, 0, Math.round(car.position.z / 10) * 10)
         let totalTravel = 0
         for (let i = 0; i < wheels.length; i++) {
             wheels[i].update(pose, pose.wheels[i])
             totalTravel += pose.wheels[i].travel
         }
         center.position.y = massCenter[1] + totalTravel * coupe.wheelMass / coupe.mass
-        renderer.render(scene, camera)
+        target.copy(car.position).setY(.56)
+        if (view === 'chase') {
+            forward.set(0,0,-1).applyQuaternion(pose.orientation).setY(0).normalize()
+            chase.position.copy(target).addScaledVector(forward, -6.2).setY(3.35)
+            chase.lookAt(target.addScaledVector(forward, 1.4))
+            renderer.render(scene, chase)
+        } else {
+            camera.position.sub(controls.target).add(target)
+            controls.target.copy(target)
+            renderer.render(scene, camera)
+        }
     }
-    return { setView, draw }
+    return { setView, draw, setDiagnostics }
 }

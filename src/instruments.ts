@@ -1,11 +1,14 @@
-type WheelReading = {
-    travel: number
-    deflection: number
-    load: number
-    utilization: number
-    patch: { samples: readonly { load: number }[] }
-}
+import { Euler, type Vector3 } from 'three'
+import type { Dynamics } from './dynamics'
 
+const angles = new Euler()
+const gear = document.getElementById('gear')!
+const speed = document.getElementById('speed')!
+const direction = document.getElementById('direction')!
+const rpm = document.getElementById('rpm')!
+const hand = document.getElementById('hand')!
+const bodyData = document.getElementById('body-data')!
+const wheelData = document.getElementById('wheel-data')!
 const rollDisplay = document.getElementById('roll')!
 const table = document.querySelector('tbody')!
 const rows = ['ПЛ', 'ПП', 'ЗЛ', 'ЗП'].map(name => {
@@ -43,7 +46,30 @@ function decimal(value: number) {
     return (Math.round(value * 10) / 10).toFixed(1).replace('.', ',')
 }
 
-export function updateInstruments(wheels: readonly WheelReading[], roll: number) {
+export function updateInstruments(car: Dynamics,
+    acceleration: Vector3,
+    handbrake: number,
+    diagnostics: boolean) {
+    const { drive, roll, wheels } = car
+    display(gear, drive.gear < 0 ? 'R' : drive.gear === 0 ? 'N' : String(drive.gear))
+    display(speed, String(Math.round(Math.hypot(car.linear.x, car.linear.z) * 3.6)))
+    display(direction, Math.abs(car.speed) < .05 ? '·' : car.speed > 0 ? '↑' : '↓')
+    display(rpm, drive.omega < 350 * Math.PI / 30 ? 'Заглох · сброс' : Math.round(drive.omega * 30 / Math.PI) + ' об/мин')
+    display(hand, handbrake ? 'Ручник' : '')
+    if (!diagnostics) return
+
+    const degrees = 180 / Math.PI
+    angles.setFromQuaternion(car.orientation, 'YXZ')
+    display(bodyData, [
+        'Тангаж ' + decimal(angles.x * degrees) + '° · Рыскание ' + decimal(car.angular.y * degrees) + '°/с',
+        'Вперёд / влево ' + decimal(-acceleration.z) + ' / ' + decimal(-acceleration.x) + ' м/с²',
+        'Скольжение сцепления ' + Math.round(drive.clutchSlip * 30 / Math.PI) + ' об/мин'
+    ].join('\n'))
+    const moments = wheels.map((w, i) => ['ПЛ','ПП','ЗЛ','ЗП'][i] +
+        decimal(w.omega).padStart(8) + String(Math.round(w.driveTorque)).padStart(8) +
+        String(Math.round(w.brakeTorque)).padStart(8))
+    display(wheelData, ['   рад/с   привод   тормоз  Н·м', ...moments].join('\n'))
+
     display(rollDisplay, decimal(roll * 180 / Math.PI) + '°')
     for (const [index, wheel] of wheels.entries()) {
         const row = rows[index]

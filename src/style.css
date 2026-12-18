@@ -124,3 +124,54 @@ output { white-space: pre; line-height: 1.5; text-align: right }
     footer { min-height: 56px }
     strong { font-size: 15px }
 }
+section { position: relative; grid-area: scene; min-height: 0; min-width: 0; overflow: hidden }
+.hud, .keys { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none }
+.hud { top: 3%; display: flex; align-items: center; gap: 14px; font-variant-numeric: tabular-nums; white-space: nowrap;
+    padding: 6px 16px; background: #081423df; border: 1px solid #30445a; border-radius: 12px }
+#gear { font-size: 25px; color: #65f1fa; font-weight: bold }
+#speed { min-width: 2ch; font-size: 28px }
+#hand { color: #ffb157 }
+#hand:empty { display: none }
+.keys { bottom: 1%; color: #c1d8ee; width: 100%; font-size: 12px; line-height: 1.65; text-shadow: 0 1px 3px #000 }
+.keys span { display: block }
+aside { max-height: 100%; overflow: auto; padding-right: 5px }
+#body-data, #wheel-data { font-size: 12px; line-height: 1.55; white-space: pre-wrap; color: #c3daee; margin: 12px 0 0 }
+.options { display: flex; gap: 14px }
+label, select { cursor: pointer }
+input { accent-color: #65f1fa; vertical-align: middle }
+select { color: #edf6ff; background: #101f31; border: 1px solid #344963; border-radius: 7px; max-width: 128px }
+button:disabled { opacity: .45; cursor: default }
+main.clean { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'header' 'scene' 'legend' 'footer' }
+.clean aside, .clean output, .clean .legend > span, .clean #counter { display: none }
+@media (max-width: 1040px) {
+    .legend > span { display: none }
+    .controls { flex-wrap: wrap; justify-content: center }
+    #counter { display: none }
+    #pause { min-width: 0 }
+    .keys { font-size: 11px }
+    .hud { gap: 8px; font-size: 12px }
+}
+@media (max-width: 740px), (max-aspect-ratio: 4/5) {
+    header { flex-wrap: wrap; gap: 6px }
+    main { height: auto; min-height: 100dvh; grid-template-areas: 'header' 'scene' 'legend' 'panel' 'footer';
+        grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(360px, 1fr) auto auto auto }
+    main.clean { grid-template-rows: auto minmax(360px,1fr) auto auto }
+    aside { justify-self: center; width: min(100%, 380px) }
+    .controls { width: 100%; order: 2 }
+    footer { flex-wrap: wrap }
+    .legend { display: flex; justify-content: center }
+}
+@media (max-height: 470px) and (min-width: 741px) {
+    main { min-height: 440px }
+    .legend { display: flex }
+}
+@media (min-width: 741px) and (max-height: 745px) {
+    .heading { padding-bottom: 4px }
+    td { height: 33px }
+    td:nth-child(4)::after { bottom: 3px }
+    .actions, #body-data, #wheel-data { margin-top: 6px }
+    #body-data, #wheel-data { line-height: 1.35 }
+}
+@media (min-width: 741px) and (max-height: 610px) {
+    main { min-height: 540px }
+}

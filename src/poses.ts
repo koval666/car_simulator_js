@@ -1,18 +1,41 @@
-import { Quaternion, Vector3 } from 'three'
+import { MathUtils, Quaternion, Vector3 } from 'three'
 
 export type Pose = {
     position: Vector3
     orientation: Quaternion
+    wheels: {
+        travel: number
+        spin: number
+        steer: number
+        load: number
+        fx: number
+        fy: number
+        pressureX: number
+        pressureZ: number
+    }[]
+}
+
+export function createPose(): Pose {
+    return {
+        position: new Vector3(),
+        orientation: new Quaternion(),
+        wheels: Array.from({ length: 4 }, () => ({
+            travel: 0, spin: 0, steer: 0, load: 0, fx: 0, fy: 0, pressureX: 0, pressureZ: 0
+        }))
+    }
 }
 
 function copyPose(target: Pose, source: Pose) {
     target.position.copy(source.position)
     target.orientation.copy(source.orientation)
+    for (let i = 0; i < source.wheels.length; i++) {
+        Object.assign(target.wheels[i], source.wheels[i])
+    }
 }
 
 export class PoseHistory {
-    private readonly previous = { position: new Vector3(), orientation: new Quaternion() }
-    private readonly current = { position: new Vector3(), orientation: new Quaternion() }
+    private readonly previous = createPose()
+    private readonly current = createPose()
 
     constructor(initial: Pose) {
         this.reset(initial)
@@ -31,5 +54,19 @@ export class PoseHistory {
     interpolate(target: Pose, alpha: number) {
         target.position.lerpVectors(this.previous.position, this.current.position, alpha)
         target.orientation.slerpQuaternions(this.previous.orientation, this.current.orientation, alpha)
+        for (let i = 0; i < target.wheels.length; i++) {
+            const from = this.previous.wheels[i]
+            const to = this.current.wheels[i]
+            const wheel = target.wheels[i]
+            wheel.travel = MathUtils.lerp(from.travel, to.travel, alpha)
+            wheel.spin = MathUtils.lerp(from.spin, to.spin, alpha)
+            wheel.steer = MathUtils.lerp(from.steer, to.steer, alpha)
+            wheel.load = MathUtils.lerp(from.load, to.load, alpha)
+            wheel.fx = MathUtils.lerp(from.fx, to.fx, alpha)
+            wheel.fy = MathUtils.lerp(from.fy, to.fy, alpha)
+            const blend = from.load === 0 ? 1 : to.load === 0 ? 0 : alpha
+            wheel.pressureX = MathUtils.lerp(from.pressureX, to.pressureX, blend)
+            wheel.pressureZ = MathUtils.lerp(from.pressureZ, to.pressureZ, blend)
+        }
     }
 }

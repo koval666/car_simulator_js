@@ -3,24 +3,50 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-    <title>Купе · Стенд геометрии</title>
+    <title>GR86 · Стенд динамики</title>
     <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
     <main>
-        <canvas></canvas>
         <header>
-            <div><small><i></i> СТЕНД ГЕОМЕТРИИ</small><h1>GR86 <span>/ 6MT</span></h1></div>
+            <div><small><i></i>СТЕНД ДИНАМИКИ</small><h1>GR86 <span>/ 6MT</span></h1></div>
             <div class="views">
                 <button id="orbit">3D</button>
                 <button id="plan">Сверху</button>
                 <button id="side">Сбоку</button>
             </div>
         </header>
+        <canvas></canvas>
         <aside>
-            <div id="size"></div>
-            <div class="legend"><b></b>Ступицы <b></b>Центр масс · оценка</div>
+            <div class="heading">
+                <small>ПОДВЕСКА</small>
+                <span>Крен <span id="roll">—</span></span>
+            </div>
+            <table>
+                <thead>
+                    <tr>
+                        <th title="Девять точек пятна контакта. Передний край шины сверху.">3×3 ↑</th>
+                        <th title="Ход подвески">Ход, мм</th>
+                        <th title="Деформация шины">Шина, мм</th>
+                        <th title="Нагрузка, шкала до 8 000 Н">Сила, Н</th>
+                        <th title="Доля использованного сцепления">Сцепл.</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+            <div class="patch-key">
+                <span>↑ Вперёд</span>
+                <span>0 Н</span><span class="ramp"></span><span>900 Н и выше</span>
+            </div>
+            <div class="actions">
+                <button id="tilt">Крен 3°</button>
+                <button id="drop">Падение 15 см</button>
+            </div>
         </aside>
+        <div class="legend">
+            <span id="size"></span>
+            <span><b></b>Ступицы <b></b>Центр масс · оценка</span>
+        </div>
         <footer>
             <div class="time">
                 <small id="status"></small>

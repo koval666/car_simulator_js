@@ -1,16 +1,38 @@
-import { Quaternion, Vector3 } from 'three'
 import { SimulationClock } from './clock'
-import { PoseHistory } from './poses'
-import { coupe } from './coupe'
+import { createPose, PoseHistory } from './poses'
+import { coupe, sprungCenter } from './coupe'
+import { Dynamics } from './dynamics'
+import { updateInstruments } from './instruments'
 import { createStand } from './scene'
 
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
 const stand = createStand(canvas)
-const initialPose = { position: new Vector3(), orientation: new Quaternion() }
-const snapshots = new PoseHistory(initialPose)
-const displayPose = { position: new Vector3(), orientation: new Quaternion() }
-const clock = new SimulationClock(() => snapshots.push(initialPose))
+let car = new Dynamics()
+const sample = createPose()
+const displayPose = createPose()
+function capture() {
+    sample.orientation.copy(car.orientation)
+    sample.position.fromArray(sprungCenter).negate().applyQuaternion(car.orientation).add(car.center)
+    for (const w of car.wheels) {
+        const wheel = sample.wheels[w.index]
+        wheel.travel = w.travel
+        wheel.load = w.load
+        wheel.pressureX = w.patch.pressureCenter.x
+        wheel.pressureZ = w.patch.pressureCenter.z
+        wheel.steer = w.steer
+        wheel.spin = w.spin
+        wheel.fx = w.fx
+        wheel.fy = w.fy
+    }
+    return sample
+}
+
+const snapshots = new PoseHistory(capture())
+const clock = new SimulationClock(dt => {
+    car.step(dt)
+    snapshots.push(capture())
+})
 const views = ['orbit', 'plan', 'side']
 
 function showView(view: string) {
@@ -46,10 +68,14 @@ function pause() {
 
 element('pause').onclick = () => clock.togglePause()
 element('step').onclick = () => clock.singleStep()
-element('reset').onclick = () => {
+function restart(roll = 0, lift = 0) {
+    car = new Dynamics(roll, lift)
     clock.reset()
-    snapshots.reset(initialPose)
+    snapshots.reset(capture())
 }
+element('reset').onclick = () => restart()
+element('tilt').onclick = () => restart(Math.PI / 60)
+element('drop').onclick = () => restart(0, .15)
 window.addEventListener('blur', pause)
 document.addEventListener('visibilitychange', () => {
     if (document.hidden) pause()
@@ -58,6 +84,7 @@ document.addEventListener('visibilitychange', () => {
 function render(nowMs: number) {
     clock.frame(nowMs)
     displayClock()
+    updateInstruments(car.wheels, car.roll)
     snapshots.interpolate(displayPose, clock.alpha)
     stand.draw(displayPose)
     requestAnimationFrame(render)

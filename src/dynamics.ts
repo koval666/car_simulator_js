@@ -1,0 +1,125 @@
+import { Quaternion, Vector3 } from 'three'
+import { steeringAngle, Wheel } from './contact'
+import { coupe, gravity, hubs, sprungCenter, sprungInertia } from './coupe'
+import { addScaled, Inertia } from './inertia'
+import { brakeLimit, Powertrain, wheelInertia, type DriveInput } from './powertrain'
+
+export type Command = DriveInput & { steering: number }
+const neutral: Command = { steering: 0, gear: 0, clutch: 1, throttle: 0, brake: 0, handbrake: 0 }
+
+export class Dynamics {
+    readonly center = new Vector3().fromArray(sprungCenter)
+    readonly orientation = new Quaternion()
+    readonly linear = new Vector3()
+    readonly angular = new Vector3()
+    readonly wheels = hubs.map((_, i) => new Wheel(i))
+    readonly drive = new Powertrain()
+    private readonly inverse = new Quaternion()
+    private readonly up = new Vector3()
+    private readonly normal = new Vector3()
+    private readonly velocity = new Float64Array(10)
+    private readonly forces = new Float64Array(10)
+    private readonly inertia = new Inertia()
+    private readonly scratch = new Vector3()
+    private readonly axis = new Vector3()
+    private readonly rotation = new Quaternion()
+    private reverseOrder = false
+    private readonly rollingResistance: number
+
+    constructor(roll = 0, lift = 0, rollingResistance: number = coupe.rollingResistance) {
+        this.rollingResistance = rollingResistance
+        this.orientation.setFromAxisAngle(this.axis.set(0,0,1), roll)
+        this.center.y += lift
+        if (roll) {
+            for (const wheel of this.wheels) {
+                const [x,y] = hubs[wheel.index]
+                wheel.travel = (y - this.center.y - x * Math.sin(roll)) / Math.cos(roll) - (y - sprungCenter[1])
+            }
+        }
+        this.refresh()
+    }
+
+    get roll() { return Math.atan2(this.normal.x, this.normal.y) }
+    get speed() { return -this.velocity[2] }
+
+    private refresh() {
+        this.inverse.copy(this.orientation).invert()
+        this.normal.set(0,1,0).applyQuaternion(this.inverse)
+        this.up.set(0,1,0).applyQuaternion(this.orientation)
+        this.scratch.copy(this.linear).applyQuaternion(this.inverse).toArray(this.velocity)
+        this.angular.toArray(this.velocity, 3)
+        for (const w of this.wheels) this.velocity[6 + w.index] = w.speed
+        for (const w of this.wheels) {
+            w.locate(this.center, this.orientation, this.up, this.normal, this.velocity)
+            w.measureSuspension()
+        }
+    }
+
+    private predict(dt: number, force?: Vector3, arm?: Vector3) {
+        this.inertia.reset()
+        this.forces.fill(0)
+        const omega = this.angular
+        const torque = this.scratch.set(...sprungInertia).multiply(omega).cross(omega)
+        if (force) {
+            force.toArray(this.forces)
+            if (arm) torque.add(this.axis.crossVectors(arm, force))
+        }
+        torque.toArray(this.forces, 3)
+        for (const w of this.wheels) {
+            const bias = this.scratch.crossVectors(omega, w.arm)
+            bias.y += 2 * w.speed
+            bias.crossVectors(omega, bias)
+            this.inertia.addWheel(w.index, w.arm, bias, this.forces)
+            w.addForces(this.forces)
+        }
+        this.inertia.factor()
+        this.inertia.solve(this.forces, this.forces)
+        this.scratch.fromArray(this.forces).addScaledVector(this.normal, -gravity).toArray(this.forces)
+        addScaled(this.velocity, this.forces, dt)
+    }
+
+    private solveContacts(dt: number, input: Command) {
+        for (const wheel of this.wheels) {
+            wheel.prepare(this.inertia, this.velocity, dt, brakeLimit(input, wheel.index < 2), this.rollingResistance)
+        }
+        const [, , left, right] = this.wheels
+        for (let iteration = 0; iteration < 16; iteration++) {
+            const impulse = this.drive.solveClutch(left.omega, right.omega)
+            left.omega += impulse / wheelInertia
+            right.omega += impulse / wheelInertia
+            left.driveTorque += impulse / dt
+            right.driveTorque = left.driveTorque
+            for (let i = 0; i < 4; i++) {
+                const index = iteration % 2 === 0 ? i : 3 - i
+                this.wheels[this.reverseOrder ? index ^ 1 : index].solve(this.velocity, dt)
+            }
+        }
+        this.reverseOrder = !this.reverseOrder
+    }
+
+    private integrate(dt: number) {
+        this.linear.fromArray(this.velocity).applyQuaternion(this.orientation)
+        this.center.addScaledVector(this.linear, dt)
+        this.angular.fromArray(this.velocity, 3)
+        const angle = this.angular.length() * dt
+        if (angle > 0) {
+            this.rotation.setFromAxisAngle(this.axis.copy(this.angular).normalize(), angle)
+            this.orientation.multiply(this.rotation).normalize()
+        }
+        for (const wheel of this.wheels) {
+            wheel.speed = this.velocity[6 + wheel.index]
+            wheel.travel += wheel.speed * dt
+            wheel.spin += wheel.omega * dt
+        }
+    }
+
+    step(dt: number, input = neutral, bodyForce?: Vector3, bodyArm?: Vector3) {
+        for (const w of this.wheels) w.steer = steeringAngle(input.steering, w.index)
+        this.refresh()
+        this.drive.begin(dt, input, this.speed)
+        this.predict(dt, bodyForce, bodyArm)
+        this.solveContacts(dt, input)
+        this.integrate(dt)
+        this.refresh()
+    }
+}

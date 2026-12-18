@@ -175,7 +175,8 @@ export class PowerSound {
         this.front = body + growl + .38 * combustion + valveNoise * this.block.sample(noise)
             + mechanical * (.52 * crank + .38 * valves)
 
-        this.flow = envelope(this.flow, rotation * gas * (.3 + .7 * speed))
+        const flowScale = .3 + .7 * speed
+        this.flow = envelope(this.flow, rotation * gas * flowScale)
         this.steadyFlow = mix(this.steadyFlow, this.flow, release)
         const opening = Math.max(0, this.flow - this.steadyFlow)
         const intake = (.065 * this.flow + .068 * opening) * (1 + .42 * this.traction)
@@ -183,6 +184,28 @@ export class PowerSound {
         const suction = (.16 + .46 * this.firing) * drivePulse * (1 + imbalance)
         const induction = intake * (suction + .6 * third + 1.42 * breath)
         this.intake = this.manifold.sample(induction) + .75 * this.induction.sample(induction)
+
+        this.balanceEngineLevels(rpm, speed, driveLevel, this.flow / flowScale)
+    }
+
+    private balanceEngineLevels(rpm: number,
+        speed: number,
+        driveLevel: number,
+        airflow: number) {
+
+        const lowSpeed = clamp((2500 - rpm) / 1650)
+        const speedWeight = speed * speed + lowSpeed
+        const block = 1 + .15 * speedWeight + .8 * this.load
+        const growl = 5 * driveLevel + (2.1 - .4 * speedWeight) * this.overrun
+        const frontLevel = Math.hypot(block, growl, 1.3 * airflow)
+        const exhaustLevel = 1 + .5 * this.load + 2.5 * driveLevel
+            + (.3 * this.overrun - .1 - .35 * lowSpeed) * this.overrun
+        const target = .62 + .18 * speed
+        const frontGain = mix(1, 5.5 * target / frontLevel, this.firing)
+
+        this.front *= frontGain
+        this.intake *= frontGain
+        this.rear *= mix(1, 4 * target / exhaustLevel, this.firing)
     }
 
     private transmission(a: Frame, b: Frame, t: number, torque: number) {

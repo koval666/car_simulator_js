@@ -113,6 +113,7 @@ const tilt = new TiltPanel(pauseForInterruption, () => touch.setTilt(tilt.active
 let tiltSteering = 0
 let touchEnabled = matchMedia('(pointer: coarse)').matches
 function clearInput() {
+    assists.cancelEngineStart()
     wheel.clear()
     keys.clear()
     touch.clear()
@@ -311,7 +312,15 @@ canvas.onpointerdown = () => {
 const mm = (value: number) => Math.round(value * 1000)
 const dimensions = `· База ${mm(coupe.wheelbase)} мм · Колея ${mm(coupe.frontTrack)} / ${mm(coupe.rearTrack)} мм`
 
+const starter = document.querySelector<HTMLButtonElement>('#starter')!
+function requestEngineStart() {
+    if (!clock.paused && !replay && car.drive.canStartEngine) assists.requestEngineStart()
+}
+starter.onclick = requestEngineStart
+
 function displayClock() {
+    starter.hidden = clock.paused || !!replay || !car.drive.stalled
+    starter.disabled = !car.drive.canStartEngine
     element('resume').hidden = !clock.paused || !!finished()
     element('pause').textContent = finished() ? 'Ещё раз' : clock.paused ? 'Продолжить' : 'Пауза'
     element('status').textContent = (replay ? 'ПОВТОР' : 'ЗАПИСЬ') + (clock.paused ? ' · ПАУЗА' : ' · 360 ГЦ')
@@ -496,6 +505,7 @@ window.addEventListener('keydown', event => {
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
     if (code === 'KeyP') togglePause()
+    else if (code === 'KeyI') requestEngineStart()
     else if (code === 'KeyC') {
         cancelInteriorView()
         stand.toggleFixedCamera()

@@ -49,6 +49,7 @@ export class Recording implements Run {
     append(command: Command) {
         const last = this.changes.at(-1)?.command
         if (!last || last.steering !== command.steering || last.gear !== command.gear ||
+            last.startEngine !== command.startEngine ||
             last.clutch !== command.clutch || last.throttle !== command.throttle ||
             last.brake !== command.brake || last.handbrake !== command.handbrake) {
             this.changes.push({ step: this.steps, command })

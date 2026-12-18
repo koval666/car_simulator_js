@@ -144,6 +144,27 @@ section > #model-loading {
 #speed { min-width: 2ch; font-size: 28px }
 #hand { color: #ffb157 }
 #hand:empty { display: none }
+#starter {
+    position: absolute;
+    top: clamp(62px, 14cqh, 104px);
+    left: 50%;
+    transform: translateX(-50%);
+    min-height: 46px;
+    padding: 10px 20px;
+    background: #ffb157;
+    color: #111b27;
+    border: 1px solid #ffd49f;
+    border-radius: 12px;
+    font: 700 15px system-ui;
+    white-space: nowrap;
+    touch-action: manipulation;
+}
+#starter:disabled { background: #081423ef; color: #ffbf71; opacity: 1; cursor: default }
+#starter-hint { display: none }
+#starter:disabled #starter-hint { display: block; font: 500 12px system-ui; color: white; margin-top: 2px }
+@container (height < 320px) {
+    #starter { top: 40px; padding: 5px 12px; font-size: 13px }
+}
 .keys { bottom: 0; padding: 25px 0 8px; background: linear-gradient(transparent,#091321ba); color: white; width: 100%; font-size: 12px; line-height: 1.65; text-shadow: 0 1px 3px #000 }
 .keys span { display: block }
 aside { max-height: 100%; overflow: auto; padding-right: 5px }

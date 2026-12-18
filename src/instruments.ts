@@ -68,7 +68,8 @@ export function updateInstruments(car: Dynamics,
     display(gear, drive.gear < 0 ? 'R' : drive.gear === 0 ? 'N' : String(drive.gear))
     display(speed, String(Math.round(Math.hypot(car.linear.x, car.linear.z) * 3.6)))
     display(direction, Math.abs(car.speed) < .05 ? '·' : car.speed > 0 ? '↑' : '↓')
-    display(rpm, drive.omega < 350 * Math.PI / 30 ? 'Заглох · сброс' : Math.round(drive.omega * 30 / Math.PI) + ' об/мин')
+    const engineStatus = drive.cranking ? 'Запуск…' : drive.stalled ? 'Заглох' : Math.round(drive.omega * 30 / Math.PI) + ' об/мин'
+    display(rpm, engineStatus)
     display(hand, handbrake ? 'Ручник' : '')
     if (!diagnostics) return
 

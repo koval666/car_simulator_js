@@ -70,15 +70,24 @@ export class Keyboard {
     }
 }
 
-type Pedals = Omit<Command, 'gear'> & { requested?: number }
+type Pedals = Omit<Command, 'gear' | 'startEngine'> & { requested?: number }
 
 export class DriverAssists {
     autoShift = true
     autoClutch = true
+    private engineStartRequested = false
     private neutralSelected = false
     private cooldown = 0
     private release = 1
     private upshift = false
+
+    requestEngineStart() {
+        this.engineStartRequested = true
+    }
+
+    cancelEngineStart() {
+        this.engineStartRequested = false
+    }
 
     command(dt: number, input: Pedals, car: Dynamics): Command {
         const { requested, steering, brake, throttle, handbrake, clutch } = input
@@ -107,7 +116,9 @@ export class DriverAssists {
 
         const recovery = restoring ? Math.max(0, 1 - this.release / .55) : 1
         const matching = restoring ? Math.max(0, 1 - Math.max(0, car.drive.clutchSlip) / 80) : 1
-        return { gear, steering, throttle: throttle * recovery * matching, brake, handbrake,
+        const startEngine = this.engineStartRequested
+        this.engineStartRequested = false
+        return { gear, steering, startEngine, throttle: throttle * recovery * matching, brake, handbrake,
             clutch: this.autoClutch ? Math.max(clutch, this.release) : clutch }
     }
 }

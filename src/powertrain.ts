@@ -2,6 +2,7 @@ import type { VehicleSetup } from './setup'
 
 export type DriveInput = {
     gear: number
+    startEngine?: boolean
     throttle: number
     clutch: number
     brake: number
@@ -12,6 +13,8 @@ export const wheelInertia = 1.3
 const engineInertia = 0.22
 const radiansPerRpm = Math.PI / 30
 const idleRpm = 850
+const ignitionRpm = 350
+const starterTorque = 45
 const clutchCapacity = 340
 const transmissionEfficiency = .93
 const torsenBiasRatio = 2
@@ -55,6 +58,8 @@ export class Powertrain {
     shifted = false
     throttle = 0
     firing = false
+    cranking = false
+    private starterUnlocked = true
     load = 0
     torque = 0
     drag = 0
@@ -65,6 +70,14 @@ export class Powertrain {
     private lockingImpulse = 0
     private shiftTime = shiftDuration
     private upshift = false
+
+    get stalled() {
+        return !this.cranking && this.omega < ignitionRpm * radiansPerRpm
+    }
+
+    get canStartEngine() {
+        return this.stalled && this.starterUnlocked
+    }
 
     get axleTorque() {
         return this.dt > 0 ? this.axleImpulse / this.dt : 0
@@ -78,15 +91,16 @@ export class Powertrain {
         return this.dt > 0 ? this.impulse / this.dt : 0
     }
 
-    private updateEngineTorque() {
+    private updateEngineTorque(startEngine: boolean) {
         const rpm = this.omega / radiansPerRpm
         if (rpm >= 7400) this.limiting = true
         if (rpm <= 7200) this.limiting = false
 
         this.drag = -12 * Math.max(-1, Math.min(1, rpm / 350)) - 0.006 * rpm
-        this.firing = rpm >= 350 && !this.limiting
+        this.cranking = this.starterUnlocked && rpm < ignitionRpm && (this.cranking || startEngine)
+        this.firing = rpm >= ignitionRpm && !this.limiting
         if (!this.firing) {
-            this.torque = this.drag
+            this.torque = this.drag + (this.cranking ? starterTorque : 0)
             this.load = 0
             return
         }
@@ -114,7 +128,8 @@ export class Powertrain {
         const engagement = phase * phase * (3 - 2 * phase)
         this.shiftTime = Math.min(shiftDuration, this.shiftTime + dt)
         this.throttle = this.upshift ? throttle * engagement : throttle
-        this.updateEngineTorque()
+        this.starterUnlocked = this.gear === 0 || input.clutch >= .95
+        this.updateEngineTorque(!!input.startEngine)
         this.omega += this.torque * dt / engineInertia
         this.dt = dt
         this.maxImpulse = clutchCapacity * Math.min(1 - input.clutch, engagement) * dt

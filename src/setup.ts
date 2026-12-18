@@ -6,5 +6,5 @@ export type VehicleSetup = {
 }
 
 export const defaultSetup: Readonly<VehicleSetup> = Object.freeze({
-    differential: 'open', abs: false, tc: false, pressure: 230
+    differential: 'lsd', abs: true, tc: false, pressure: 230
 })

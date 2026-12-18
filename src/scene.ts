@@ -6,7 +6,7 @@ import type { Pose } from './poses'
 
 import { buildBody } from './body'
 import { buildCabin } from './cabin'
-import { loadGR86, modelFailureReason } from './gr86'
+import { loadGR86, type ModelProgress } from './gr86'
 import { createChase } from './chase'
 import { buildAsphalt } from './asphalt'
 import { createMarket } from './market'
@@ -184,7 +184,7 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
     return { assembly, contact, update, replaceWheel, setDiagnostics }
 }
 
-export function createStand(canvas: HTMLCanvasElement, showModelWarning: (message: string) => void) {
+export function createStand(canvas: HTMLCanvasElement) {
     const renderer = new T.WebGLRenderer({ canvas, antialias: true })
     const scene = new T.Scene()
     scene.background = new T.Color(0xb6dcfa)
@@ -268,7 +268,10 @@ export function createStand(canvas: HTMLCanvasElement, showModelWarning: (messag
 
     let exterior: Exterior | undefined
     let interior: Exterior['low'] | undefined
-    let interiorRequested = false
+
+    function needsInterior() {
+        return !!exterior && !interior
+    }
 
     function showCockpit() {
         const inside = view === 'driver'
@@ -281,33 +284,19 @@ export function createStand(canvas: HTMLCanvasElement, showModelWarning: (messag
         exterior.body.visible = !cabin.visible
         exterior.low.cabin.visible = !inside
         if (interior) interior.cabin.visible = inside
-        if (inside && !interiorRequested) {
-            interiorRequested = true
-            void loadInterior(exterior)
-        }
     }
 
-    async function loadInterior(model: Exterior) {
-        try {
-            interior = await model.loadInterior()
-            car.remove(cabin)
-            car.add(interior.cabin)
-            showCockpit()
-        } catch (error) {
-            console.error('Не удалось загрузить салон GR86', error)
-            showModelWarning(`Упрощённый салон. ${modelFailureReason(error)}`)
-        }
+    async function loadInterior(report: ModelProgress, refresh: boolean) {
+        if (!exterior) throw new Error('Сначала загрузите кузов GR86.')
+        interior = await exterior.loadInterior(report, refresh)
+        interior.cabin.visible = false
+        car.remove(cabin)
+        car.add(interior.cabin)
+        showCockpit()
     }
 
-    async function loadExterior() {
-        try {
-            exterior = await loadGR86(renderer, road)
-        } catch (error) {
-            console.error('Не удалось загрузить GR86', error)
-            showModelWarning(`Упрощённая модель GR86. ${modelFailureReason(error)}`)
-            return
-        }
-
+    async function loadExterior(report: ModelProgress, refresh: boolean) {
+        exterior = await loadGR86(renderer, road, report, refresh)
         car.remove(body)
         car.add(exterior.body, exterior.low.cabin)
         for (let i = 0; i < wheels.length; i++) wheels[i].replaceWheel(exterior.wheels[i])
@@ -338,7 +327,6 @@ export function createStand(canvas: HTMLCanvasElement, showModelWarning: (messag
         controls.update()
     }
     setView(view)
-    void loadExterior()
 
     function toggleFixedCamera() {
         if (view === 'driver') return
@@ -432,5 +420,8 @@ export function createStand(canvas: HTMLCanvasElement, showModelWarning: (messag
         renderer.render(scene, active)
         return { camera: active, inside, fixed }
     }
-    return { setView, toggleFixedCamera, resetCamera, draw, setDiagnostics, setArea, stepChase: follow.step }
+    return {
+        loadExterior, loadInterior, needsInterior, setView, toggleFixedCamera,
+        resetCamera, draw, setDiagnostics, setArea, stepChase: follow.step
+    }
 }

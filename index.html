@@ -27,7 +27,6 @@
         </header>
         <section>
             <canvas></canvas>
-            <div id="model-warning"></div>
             <div class="hud">
                 <span id="gear">N</span>
                 <span><strong id="speed">0</strong> км/ч <span id="direction"></span></span>
@@ -104,7 +103,13 @@
             <button id="start-grid">Стартовая решётка</button>
             <button id="start-hairpin">Первая шпилька</button>
         </div>
-        <button id="start" autofocus>Старт</button>
+        <div id="model-loading">
+            <p>Загружаем GR86…</p>
+            <progress></progress>
+            <button id="model-retry" hidden>Повторить</button>
+            <button id="model-fallback" hidden>Ехать на упрощённой модели</button>
+        </div>
+        <button id="start" hidden>Старт</button>
     </dialog>
     <dialog id="track-loading">
         <small>TSUKUBA CIRCUIT · FULL</small>

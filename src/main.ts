@@ -18,6 +18,8 @@ import { coupe, sprungCenter } from './coupe'
 import { Dynamics } from './dynamics'
 import { updateInstruments } from './instruments'
 import { createStand } from './scene'
+import { modelFailureReason } from './gr86'
+import { createModelLoading, type ModelPart } from './modelLoading'
 import {
     initialPosition, loadTsukuba, preparingScene, setupTrackChoice, tsukubaSelected, type StartPosition
 } from './trackLoader'
@@ -43,9 +45,9 @@ let startPosition: StartPosition = initialPosition
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
 const sound = new Sound()
-const stand = createStand(canvas, message => {
-    element('model-warning').textContent = message
-})
+const stand = createStand(canvas)
+const modelLoading = createModelLoading()
+const start = element('start')
 const mixer = createMixer(sound)
 const startScreen = document.querySelector<HTMLDialogElement>('#start-screen')!
 const replayError = document.querySelector<HTMLDialogElement>('#replay-error')!
@@ -193,13 +195,60 @@ element('diagnostics').onclick = () => {
     stand.setDiagnostics(diagnostics)
 }
 
-function showView(view: string) {
+let activeView = 'chase'
+let waitingForInterior = false
+let loadingModel = false
+
+function cancelInteriorView() {
+    if (!waitingForInterior) return
+    waitingForInterior = false
+    modelLoading.panel.hidden = true
+}
+
+function requestView(view: string) {
+    if (view === 'driver' && stand.needsInterior()) {
+        waitingForInterior = true
+        if (loadingModel) modelLoading.panel.hidden = false
+        else void loadModel('interior')
+        return
+    }
+
+    cancelInteriorView()
+    activeView = view
     stand.setView(view)
     for (const id of views) element(id).classList.toggle('active', id === view)
 }
 
-for (const id of views) element(id).onclick = () => showView(id)
-showView('chase')
+async function loadModel(part: ModelPart, refresh = false) {
+    if (loadingModel) return
+    loadingModel = true
+    const report = modelLoading.start(part)
+    try {
+        if (part === 'exterior') await stand.loadExterior(report, refresh)
+        else await stand.loadInterior(report, refresh)
+    } catch (error) {
+        console.error('Не удалось загрузить GR86', part, error)
+        if (part === 'interior' && !waitingForInterior) return
+        modelLoading.fail(part, modelFailureReason(error), startScreen.open, () => loadModel(part, true))
+        return
+    } finally {
+        loadingModel = false
+    }
+
+    modelLoading.panel.hidden = true
+    if (part === 'interior') {
+        if (waitingForInterior) requestView('driver')
+    } else if (startScreen.open) {
+        render(performance.now())
+        start.hidden = false
+        start.focus()
+    } else if (activeView === 'driver') {
+        requestView('driver')
+    }
+}
+
+for (const id of views) element(id).onclick = () => requestView(id)
+requestView('chase')
 canvas.onpointerdown = () => {
     for (const id of ['side','orbit']) element(id).classList.remove('active')
 }
@@ -241,6 +290,7 @@ function togglePause() {
 }
 
 function restart(roll = 0, lift = 0) {
+    cancelInteriorView()
     updateInput()
     assists = new DriverAssists()
     acceleration.setScalar(0)
@@ -357,10 +407,18 @@ element('reset').onclick = () => reset()
 element('tilt').onclick = () => reset(Math.PI / 60)
 element('drop').onclick = () => reset(0, .15)
 startScreen.oncancel = event => event.preventDefault()
-element('start').onclick = () => {
+function startDriving() {
     mixer.start()
     startScreen.close()
+    canvas.after(modelLoading.panel)
     clock.togglePause()
+}
+
+start.onclick = startDriving
+modelLoading.fallback.onclick = () => {
+    modelLoading.fallback.hidden = true
+    render(performance.now())
+    startDriving()
 }
 
 window.addEventListener('keydown', event => {
@@ -370,8 +428,10 @@ window.addEventListener('keydown', event => {
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
     if (code === 'KeyP') togglePause()
-    else if (code === 'KeyC') stand.toggleFixedCamera()
-    else if (code === 'Backspace') reset()
+    else if (code === 'KeyC') {
+        cancelInteriorView()
+        stand.toggleFixedCamera()
+    } else if (code === 'Backspace') reset()
     else if (!replay && !touchEnabled) keys.press(code)
 })
 window.addEventListener('keyup', event => keys.release(event.code))
@@ -414,9 +474,9 @@ function render(nowMs: number) {
 
 restart()
 pause()
-render(performance.now())
 setupTrackChoice(position => {
     startPosition = position
     restart()
 })
 startScreen.showModal()
+void loadModel('exterior')

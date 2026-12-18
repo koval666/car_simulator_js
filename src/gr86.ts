@@ -5,14 +5,73 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 
 declare const __GR86_PATH__: string
 
-class ModelError extends Error {}
+class ModelError extends Error {
+    constructor(message: string, readonly retryable = false) {
+        super(message)
+    }
+}
+
+export type ModelProgress = (received: number, total: number, retry: boolean) => void
 
 export function modelFailureReason(error: unknown) {
     if (error instanceof ModelError) return error.message
-    if (error instanceof Error && 'response' in error && error.response instanceof Response) {
-        return `Ошибка HTTP ${error.response.status}.`
-    }
     return error instanceof TypeError ? 'Проверьте подключение к сети.' : 'Не удалось прочитать модель.'
+}
+
+async function download(url: string, report: ModelProgress, retry: boolean) {
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    let timeout = window.setTimeout(abort, 15000)
+    try {
+        const cache = retry ? 'reload' : import.meta.env.PROD ? 'force-cache' : 'default'
+        const response = await fetch(url, { cache, signal: controller.signal })
+        if (!response.ok) {
+            const status = response.status
+            throw new ModelError(`Ошибка HTTP ${status}.`, status >= 500 || status === 408 || status === 429)
+        }
+        if (!response.body) throw new ModelError('Пустой ответ сервера.', true)
+
+        const total = response.headers.has('Content-Encoding') ? 0 : Number(response.headers.get('Content-Length'))
+        let received = 0
+        const stream = response.body.pipeThrough(new TransformStream({
+            transform(chunk, output) {
+                clearTimeout(timeout)
+                timeout = window.setTimeout(abort, 15000)
+                received += chunk.byteLength
+                report(received, total, retry)
+                output.enqueue(chunk)
+            }
+        }))
+        return await new Response(stream).arrayBuffer()
+    } catch (error) {
+        if (controller.signal.aborted) throw new ModelError('Сервер не ответил за 15 секунд.', true)
+        throw error
+    } finally {
+        clearTimeout(timeout)
+    }
+}
+
+async function loadPart(file: string, report: ModelProgress, refresh: boolean) {
+    const url = `${import.meta.env.BASE_URL}${__GR86_PATH__}${file}.glb`
+    let retry = refresh
+    while (true) {
+        report(0, 0, retry)
+        try {
+            const data = await download(url, report, retry)
+            report(data.byteLength, data.byteLength, retry)
+            const manager = new T.LoadingManager()
+            let textureFailed = false
+            manager.onError = () => { textureFailed = true }
+            const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder)
+            const { scene } = await loader.parseAsync(data, '')
+            if (textureFailed) throw new ModelError('Не удалось прочитать текстуру.', true)
+            return scene
+        } catch (error) {
+            if (retry || error instanceof ModelError && !error.retryable) throw error
+            retry = true
+            await new Promise(resolve => setTimeout(resolve, 600))
+        }
+    }
 }
 
 function requireNode(parent: T.Object3D, name: string) {
@@ -64,19 +123,12 @@ function configureMaterials(root: T.Object3D, reflections: T.Texture) {
     return brakeLights
 }
 
-export async function loadGR86(renderer: T.WebGLRenderer, road: T.Plane) {
-    const manager = new T.LoadingManager()
-    let textureFailed = false
-    manager.onError = () => { textureFailed = true }
-    const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder)
-    async function load(file: string) {
-        const url = `${import.meta.env.BASE_URL}${__GR86_PATH__}${file}.glb`
-        const { scene } = await loader.loadAsync(url)
-        if (textureFailed) throw new ModelError('Не удалось прочитать текстуру.')
-        return scene
-    }
+export async function loadGR86(renderer: T.WebGLRenderer,
+    road: T.Plane,
+    report: ModelProgress,
+    refresh: boolean) {
 
-    const exterior = await load('exterior')
+    const exterior = await loadPart('exterior', report, refresh)
     const body = requireNode(exterior, 'BODY')
     const low = cockpit(exterior, 'LR')
     const wheels = ['LF', 'RF', 'LR', 'RR'].map(side => {
@@ -90,8 +142,8 @@ export async function loadGR86(renderer: T.WebGLRenderer, road: T.Plane) {
     const brakeLights = configureMaterials(exterior, reflections)
     if (!brakeLights.size) throw new ModelError('В модели отсутствуют стоп-сигналы.')
 
-    async function loadInterior() {
-        const interior = await load('interior')
+    async function loadInterior(report: ModelProgress, refresh: boolean) {
+        const interior = await loadPart('interior', report, refresh)
         const high = cockpit(interior, 'HR')
         configureMaterials(interior, reflections)
         return high

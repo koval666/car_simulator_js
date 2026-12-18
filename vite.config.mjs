@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 
 const track = 'tracks/tsukuba/'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+    server: { allowedHosts: [loadEnv(mode, process.cwd(), 'DEV_ALLOWED_HOST').DEV_ALLOWED_HOST].filter(Boolean) },
     build: { copyPublicDir: false },
     plugins: [{
         name: 'tsukuba-package',
@@ -19,4 +20,4 @@ export default defineConfig({
             }
         }
     }]
-})
+}))

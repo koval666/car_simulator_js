@@ -1,19 +1,14 @@
 import { stepsPerSecond } from './clock'
+import type { WheelTorque } from './steeringTorque'
 
 const signThresholdNm = .01
 const chartSteps = 3 * stepsPerSecond
 const radiusSteps = 12
 const spikeThresholdNm = 1
 
-type FrontContact = {
-    steerRad: number
-    steeringRateRadPerSec: number
+type FrontContact = WheelTorque & {
     loadN: number
-    appliedLoadN: number
-    fxN: number
-    fyN: number
-    patchMomentNm: number
-    contributionNm: number
+    contactAfterStep: boolean
 }
 
 type TorqueSample = {

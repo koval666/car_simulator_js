@@ -93,14 +93,16 @@ export class Traction {
         const rolling = blend * blend * (3 - 2 * blend)
         this.camberSpeed = .08 * camber * Math.abs(along) * rolling
         const lateral = across + this.camberSpeed
-        const angle = Math.atan2(lateral, Math.max(.1, Math.abs(along)))
-        const spin = Math.max(0, Math.abs(rim) - Math.abs(along)) / scale
+        const spinSpeed = speed - Math.abs(along)
+        const lateralScale = Math.max(.1, Math.hypot(along, spinSpeed))
+        const angle = Math.atan2(lateral, lateralScale)
+        const spin = spinSpeed / scale
         const longitudinal = stiffnessX / Math.sqrt(1 + (spin / .16) ** 2)
         const demand = Math.hypot(longitudinal * this.slipRatio, stiffnessY * angle) * tire.stiffness
         const ratio = demand * this.weight / this.capacity
         const saturation = ratio > 1e-6 ? ratio / Math.tanh(ratio) : 1
         const softness = saturation * rolling / (tire.stiffness * dt)
-        const angleScale = Math.abs(lateral) > 1e-8 ? lateral / angle : Math.max(.1, Math.abs(along))
+        const angleScale = angle === 0 ? lateralScale : lateral / angle
 
         const distance = scale * dt
         const lengthX = relaxationX + distance

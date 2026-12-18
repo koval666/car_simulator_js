@@ -28,7 +28,7 @@ export class Recording implements Run {
         const location = track
             ? { surface: track.id, physicsVersion: track.physicsVersion, start: { ...track.start } }
             : { surface: 'parking' }
-        this.parameters = { coupe, stepsPerSecond, model: '18-v2', ...location }
+        this.parameters = { coupe, stepsPerSecond, model: '18-v3', ...location }
         this.setup = Object.freeze(normalizeSetup(setup))
         this.roll = roll
         this.lift = lift

@@ -7,6 +7,7 @@ import { parkingSurface } from './parking'
 import type { Surface, SurfaceFriction } from './patch'
 import { Quaternion, Vector3 } from 'three'
 import { steeringAngle, Wheel } from './contact'
+import { captureSteeringTorque } from './steeringTorque'
 import { coupe, gravity, hubs, sprungCenter, sprungInertia } from './coupe'
 import { addScaled, Inertia } from './inertia'
 import { brakeLimit, Powertrain, wheelInertia, type DriveInput } from './powertrain'
@@ -20,6 +21,7 @@ export class Dynamics {
     readonly linear = new Vector3()
     readonly angular = new Vector3()
     readonly wheels: Wheel[]
+    steeringTorque: ReturnType<typeof captureSteeringTorque>
     readonly drive = new Powertrain()
     private readonly slipControl = new SlipControl()
     private readonly ground: GroundContacts
@@ -47,6 +49,7 @@ export class Dynamics {
         if (ground === true) this.barriers = new ParkingContacts()
         else if (ground && ground.walls) this.barriers = new TrackContacts(ground.walls)
         this.wheels = hubs.map((_, i) => new Wheel(i, frictionAt, surface, setup.pressure))
+        this.steeringTorque = captureSteeringTorque(this.wheels)
         this.rollingResistance = rollingResistance
         this.orientation.setFromAxisAngle(this.axis.set(0,0,1), roll)
         this.center.y += lift
@@ -167,6 +170,7 @@ export class Dynamics {
         this.drive.begin(dt, input, this.speed, throttle)
         this.predict(dt, bodyForce, bodyArm)
         this.solveContacts(dt, input)
+        this.steeringTorque = captureSteeringTorque(this.wheels)
         this.integrate(dt)
         this.barriers?.separate(this.center)
         this.ground.separate(this.center, this.orientation)

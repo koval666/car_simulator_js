@@ -1,17 +1,12 @@
 import { FfbSimulation, simulationLimits } from './ffbSimulation'
 import { TorqueAnalysis } from './torqueAnalysis'
-import type { Wheel } from './contact'
 import type { Dynamics } from './dynamics'
-import { steeringTorqueByWheel } from './steeringTorque'
+import type { WheelTorque } from './steeringTorque'
 
 declare const __GAME_VERSION__: string
 
-function contactSample(wheel: Wheel, contributionNm: number) {
-    return {
-        steerRad: wheel.steer, steeringRateRadPerSec: wheel.steeringRate,
-        loadN: wheel.load, appliedLoadN: wheel.appliedLoad,
-        fxN: wheel.fx, fyN: wheel.fy, patchMomentNm: wheel.patchMoment, contributionNm,
-    }
+function contactSample(torque: WheelTorque, loadN: number) {
+    return { ...torque, loadN, contactAfterStep: loadN > 0 }
 }
 
 function slider(name: string, max: number, initial: number) {
@@ -160,13 +155,13 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
     }
 
     function sample(car: Dynamics, steering: number, rawAxis: number | null, firstInBatch: boolean) {
-        const { leftNm, rightNm, totalNm } = steeringTorqueByWheel(car)
+        const { left, right, totalNm } = car.steeringTorque
         const now = performance.now()
         const { cursor } = analysis
         const step = analysis.sample({
             atMs: now, rawNm: totalNm, rawAxis, steering, firstInBatch,
-            left: contactSample(car.wheels[0],leftNm),
-            right: contactSample(car.wheels[1],rightNm),
+            left: contactSample(left, car.wheels[0].load),
+            right: contactSample(right, car.wheels[1].load),
         })
         simulation.sample(totalNm, now, step)
         const command = simulation.command

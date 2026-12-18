@@ -2,5 +2,9 @@ node_modules/
 dist/
 dist-track/
 /references/
-/public/tracks/tsukuba/
+/public/tracks/tsukuba/*
+!/public/tracks/tsukuba/manifest.json
+!/public/tracks/tsukuba/scene.bin
+!/public/tracks/tsukuba/surface.bin
+!/public/tracks/tsukuba/walls.bin
 *.tsbuildinfo

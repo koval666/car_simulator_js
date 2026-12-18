@@ -1,0 +1,100 @@
+{
+  "id": "tsukuba-full",
+  "formatVersion": 1,
+  "physicsVersion": "cddfd42696c67ed7477dd5a5a23806407021809c5e2dd0ca619fc0b3bd210f0b",
+  "start": {
+    "x": -195,
+    "y": 9.627423136074592,
+    "z": -92.5,
+    "yaw": 1.46
+  },
+  "gridStart": {
+    "x": -155.4041748046875,
+    "y": 10.197437852639851,
+    "z": -168.60324096679688,
+    "yaw": -1.5549792372950206
+  },
+  "materials": [
+    {
+      "key": "PITS",
+      "friction": 0.965
+    },
+    {
+      "key": "KERB",
+      "friction": 0.968
+    },
+    {
+      "key": "CURB",
+      "friction": 0.968
+    },
+    {
+      "key": "CONCRETE",
+      "friction": 0.965
+    },
+    {
+      "key": "DRAIN",
+      "friction": 0.92
+    },
+    {
+      "key": "GRAVEL",
+      "friction": 0.8
+    },
+    {
+      "key": "ASPHNEW",
+      "friction": 0.99
+    },
+    {
+      "key": "RDOLD",
+      "friction": 0.94
+    },
+    {
+      "key": "CNCGREEN",
+      "friction": 0.96
+    },
+    {
+      "key": "CNCPTS",
+      "friction": 0.96
+    },
+    {
+      "key": "PAINT",
+      "friction": 0.96
+    },
+    {
+      "key": "ROAD",
+      "friction": 0.97
+    },
+    {
+      "key": "SAND",
+      "friction": 0.8
+    },
+    {
+      "key": "RCVTP",
+      "friction": 0.94
+    },
+    {
+      "key": "CUTGRV",
+      "friction": 0.75
+    },
+    {
+      "key": "GRASS",
+      "friction": 0.6
+    }
+  ],
+  "files": {
+    "surface": {
+      "path": "surface.bin",
+      "bytes": 1679920,
+      "sha256": "e3ae63342b031e1a66c1911f4bd8cf9285bb4a338780232a07fb8567efbc066c"
+    },
+    "walls": {
+      "path": "walls.bin",
+      "bytes": 92448,
+      "sha256": "475647c9fa5221950d42e9f0f658fcaf74b93e6b2f6a88124a99f1f65595a31e"
+    },
+    "scene": {
+      "path": "scene.bin",
+      "bytes": 8727760,
+      "sha256": "93972d3e032e6dd14271355cfa8d37a6e8114c0140b59824cf0f8c52068e6365"
+    }
+  }
+}

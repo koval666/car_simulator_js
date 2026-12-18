@@ -57,6 +57,53 @@
 
 Таймер имитации запрашивает отправку через 10 мс. Просрочка 50 мс завершает сеанс. Пределы ±1 Н·м и 10 Н·м/с, масштаб 1000 единиц на Н·м служат для проверки алгоритма в памяти. Переносить их в профиль базы нельзя. Вкладка не может обеспечить независимую остановку при собственном зависании.
 
+## Сравнение открытых реализаций
+
+**Область сравнения.** Игра формирует один изменяемый момент через Constant Force. Установка параметров, изменение величины и управление блоком относятся к одному эффекту. Остальные типы в таблице выше нужны для распознавания дескриптора. В этом разделе сопоставлены исходники с [виртуальным блоком](src/ffbReports.ts) и описанием Pro. В протоколе владельца были только входные пакеты. Записи успешных исходящих команд для его прошивки здесь нет.
+
+### Где есть данные именно по Simucube
+
+- [Таблица поддержки рулей Linux](https://github.com/JacKeTUs/linux-steering-wheels/blob/bc701f2b207563ccf5c3ee620903fdc3316b3f81/README.md#L90) указывает для Pro `16d0:0d60` общий `hid-pidff`. [В таблице устройств hid-universal-pidff](https://github.com/gregkh/linux/blob/v7.3.9/drivers/hid/hid-universal-pidff.c#L148-L193) отдельной записи для этой пары нет. [Сообщение об успешной игре под Wine/Proton](https://community.granitedevices.com/t/simucube-2-discussion-thread/2664?page=79) относится к семейству SC2.
+- [Wine 10.0](https://github.com/wine-mirror/wine/blob/wine-10.0/dlls/winebus.sys/main.c#L451-L456) явно предпочитает hidraw для Pro. Это выбор пути доступа. Реализация DirectInput разбирает отчёты устройства самостоятельно. Работа игры через Wine не доказывает, что команды прошли через Linux pidff.
+- [Опубликованный дескриптор 2022 года](https://community.granitedevices.com/t/driving-simulator-for-vehicle-research/5492?page=2) относится к Sport. В образце Pro присутствуют два поля направления и Start Delay. Переносить смещения из Sport нельзя.
+- [Таблица LibreCorsa](https://github.com/librecorsa/librecorsa/blob/0c8c1a1dbcf54fecdc40cc320063a0e1526a0b3b/src/lib/input/wheel-support.ts#L188-L216) отличает проверенный WebHID для MOZA R9 V2 от ожидаемой поддержки Simucube 2. Браузерная реализация полезна для сравнения, проверка на Pro в этой таблице отсутствует.
+- [OpenRacing](https://github.com/EffortlessMetrics/OpenRacing/blob/51c8ab363cffea087d7559bc4ef81968fe6b86e4/crates/hid-simucube-protocol/src/output.rs#L10-L19) отделяет внутренний формат от команд устройства. В [общем кодировщике PID](https://github.com/EffortlessMetrics/OpenRacing/blob/51c8ab363cffea087d7559bc4ef81968fe6b86e4/crates/pidff-common/src/lib.rs#L146-L196) направление записывается иначе, чем в таблице Pro. Одного дополнения нулями недостаточно.
+- [Moonlight Web](https://github.com/linckosz/moonlight-web/blob/c771493d22b4cb4e7f50687c91213ce0ce725ee3/frontend/js/hid/pidFfb.js#L209-L215) ищет именованные коллекции PID. В полученном представлении Chrome у единственной коллекции Joystick нет дочерних коллекций. Поэтому такой поиск не подходит для нашего образца.
+
+### Сверка с моделью в памяти
+
+| Операция | Наша модель | Что показывают исходники |
+| --- | --- | --- |
+| Тип и операции | Constant Force 1, Start 1, Stop 3, статусы 1–3 | [LibreCorsa][lc-select] восстанавливает порядок по образцу PID. На нашем наборе полей значения совпадают. Порядок в прошивке остаётся неподтверждённым. |
+| Выделение блока | Feature 5, затем синтетический Feature 6, до 40 блоков | [Wine][wine-alloc] при управлении памятью устройством проверяет статус и извлекает индекс. Для игры допустим только подтверждённый собственный блок. Число 40 следует из диапазона индекса и не гарантирует 40 свободных эффектов. |
+| Привязка к кнопке | Output 1, байт 9 равен 1 | [Linux][linux-setup] допускает 0, [LibreCorsa][lc-setup] использует 0 в общем случае. Для Pro диапазон 1–8. Кнопку 1 нельзя считать отсутствием триггера, код отключения по этим примерам не установлен. |
+| Направление | Выбран X, Direction Enable сброшен | [Linux][linux-dir], [Wine][wine-dir] и общий путь [LibreCorsa][lc-setup] включают направление. Бит X и флаг направления различаются. Требуют проверки ориентация оси и знак со стороны водителя. |
+| Сила и усиление | Output 5 принимает знаковое число в диапазоне ±10000. Усиление эффекта 255 | [Linux масштабирует уровень](https://github.com/gregkh/linux/blob/v7.3.9/drivers/hid/usbhid/hid-pidff.c#L320-L385) в логический диапазон поля и задаёт максимум усиления эффекта. [Wine при полной загрузке](https://github.com/wine-mirror/wine/blob/wine-10.0/dlls/dinput/joystick_hid.c#L2948-L3040) может записать величину раньше общих параметров. Калибровки Н·м это не даёт. |
+| Длительность | 20 мс и один цикл | [Linux][linux-dir] пересчитывает конечное время в единицы дескриптора и особо обрабатывает бесконечность. [LibreCorsa][lc-play] использует длительно действующий эффект. Успех такого режима ничего не говорит об истечении 20 мс при зависшей вкладке. |
+| Обновление | На каждый свежий образец приходятся Output 5 и новый Start в Output 10 | В [Linux][linux-update] изменение параметров отделено от [запуска][linux-play]. В [LibreCorsa][lc-play] эффект стартует с нулевого значения, затем меняется величина. Повторный Start при ещё активном блоке требует отдельной модели. |
+| Остановка | Stop с числом циклов 0, затем освобождение своего блока | [Wine][wine-stop] передаёт 0 при Stop. [Linux][linux-play] при остановке меняет операцию и может оставить прежнее число циклов. Оба варианта требуют доставки команды, поэтому не решают проблему зависшей страницы. |
+
+**Примеры из симуляторов.** [VDrift через SDL](https://github.com/VDrift/vdrift/blob/b4338c00ae8449385709e928deb873384cfef75f/src/forcefeedback.cpp#L72-L136) обновляет постоянную силу и повторяет Run. [Rigs of Rods через OIS](https://github.com/RigsOfRods/rigs-of-rods/blob/58695e7ca0afa59cd936659671ab85355cbeb607/source/main/utils/ForceFeedback.cpp#L56-L90) изменяет один загруженный эффект. Оба подхода укладываются в выбор одного типа Constant Force. Какие пакеты действительно ушли в USB, зависит от нижележащего драйвера.
+
+**Почему порядок в JSON ненадёжен.** [Chromium для Windows](https://github.com/chromium/chromium/blob/8d7d486ca89324c9dfda4f3a7202c9b7fc6a683f/services/device/hid/hid_service_win.cc#L220-L305) сортирует элементы по номеру отчёта и битовой позиции. При одинаковых ключах исходный порядок не гарантирован. [LibreCorsa описывает случай на MOZA](https://docs.librecorsa.org/porting/wheels/#debugging-hid-pid-wheels), когда выбирался другой эффект. Два одинаковых хеша подтверждают воспроизводимость представления Chrome, но не исходный порядок селекторов. Автоматически обращать любой массив usages нельзя.
+
+**Длина и номер отчёта.** Chromium на Windows дополняет отчёты до общей длины для их типа. Размеры 60 и 4 в таблице относятся к описанию WebHID. В [обработчике LibreCorsa](https://github.com/librecorsa/librecorsa/blob/0c8c1a1dbcf54fecdc40cc320063a0e1526a0b3b/src/lib/input/webhid-ffb.ts#L1063-L1077) проверяются длина и ID. Для Feature 6 четырёхбайтовый ответ может начинаться с номера блока 6. Отбрасывать этот байт только по значению нельзя.
+
+**Контрпример из другого поколения.** У [старого SimuCUBE 1](https://github.com/loryx636/SimuCUBE-OpenSource-Firmware/blob/7595eca76580080e1341ed0f8bf1db191dde7721/Examples/set_steeringangle_to_simucube_demo/main.cpp#L30-L45) другой PID. В [коде расчёта](https://github.com/loryx636/SimuCUBE-OpenSource-Firmware/blob/7595eca76580080e1341ed0f8bf1db191dde7721/Src/FfbEffects.cpp#L39-L72) проверка длительности для прямоугольного сигнала явно присутствует, а в функции постоянной силы её нет. Это основание проверять именно Constant Force. Поведение прошивки Pro по этому примеру установить нельзя.
+
+**Вывод для проекта.** Сохраняем имитацию отдельно от аппаратного адаптера. Не подставляем произвольный номер блока, не сбрасываем все эффекты и не меняем общее усиление. В следующей автономной проверке разделяем изменение величины, запуск и истечение срока. Даже совпадение кодов нескольких драйверов не подтверждает гарантию независимой остановки.
+
+[linux-dir]: https://github.com/gregkh/linux/blob/v7.3.9/drivers/hid/usbhid/hid-pidff.c#L387-L420
+[linux-setup]: https://github.com/gregkh/linux/blob/v7.3.9/drivers/hid/usbhid/hid-pidff.c#L519-L555
+[linux-play]: https://github.com/gregkh/linux/blob/v7.3.9/drivers/hid/usbhid/hid-pidff.c#L831-L877
+[linux-update]: https://github.com/gregkh/linux/blob/v7.3.9/drivers/hid/usbhid/hid-pidff.c#L949-L983
+[wine-alloc]: https://github.com/wine-mirror/wine/blob/wine-10.0/dlls/dinput/joystick_hid.c#L446-L476
+[wine-dir]: https://github.com/wine-mirror/wine/blob/wine-10.0/dlls/dinput/joystick_hid.c#L3000-L3039
+[wine-stop]: https://github.com/wine-mirror/wine/blob/wine-10.0/dlls/dinput/joystick_hid.c#L2764-L2782
+[lc-select]: https://github.com/librecorsa/librecorsa/blob/0c8c1a1dbcf54fecdc40cc320063a0e1526a0b3b/src/lib/input/webhid-ffb.ts#L310-L343
+[lc-setup]: https://github.com/librecorsa/librecorsa/blob/0c8c1a1dbcf54fecdc40cc320063a0e1526a0b3b/src/lib/input/webhid-ffb.ts#L900-L959
+[lc-play]: https://github.com/librecorsa/librecorsa/blob/0c8c1a1dbcf54fecdc40cc320063a0e1526a0b3b/src/lib/input/webhid-ffb.ts#L1257-L1310
+
 ## Проверка аппаратного вывода
 
 **Решение по 11.16–11.19.** Оставляем открытие без записи и имитацию в памяти. Выдача момента заблокирована. Для допуска нужны подтверждение срока действия команды на конкретной прошивке, независимая оценка остаточного момента и проверенная шкала со знаком. Успешное чтение не доказывает ни одного из этих свойств.

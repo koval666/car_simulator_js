@@ -1,7 +1,7 @@
 import { Vector3, type Quaternion } from 'three'
 import { coupe, gravity, hubs, mountHeight, sprungCenter, staticLoad } from './coupe'
 import { addScaled, Constraint, dot, Inertia } from './inertia'
-import { ContactPatch, type SurfaceFriction, type SurfaceHeight } from './patch'
+import { ContactPatch, type SurfaceFriction, type SurfaceHeight, type SurfaceMaterial } from './patch'
 import { Tire } from './tire'
 import { Traction } from './traction'
 import { wheelInertia } from './powertrain'
@@ -57,8 +57,17 @@ export class Wheel {
     slipAngle = 0
     rollingRadius: number = coupe.radius
 
+    contactSpeed = 0
+    rimSpeed = 0
+    rollingWork = 0
+    readonly work = { slip: 0, longitudinal: 0, curbSlip: 0, curbShare: 0 }
+
     get utilization() {
-        if (!this.impulseLimit || !this.load) return 0
+        return this.load ? this.appliedUtilization : 0
+    }
+
+    get appliedUtilization() {
+        if (!this.impulseLimit) return 0
         let used = 0
         for (const part of this.traction) used += Math.hypot(part.impulseX, part.impulseY)
         return used / this.impulseLimit
@@ -67,9 +76,10 @@ export class Wheel {
     constructor(index: number,
         frictionAt?: SurfaceFriction,
         heightAt?: SurfaceHeight,
-        coldPressure?: number) {
+        coldPressure?: number,
+        materialAt?: SurfaceMaterial) {
         this.tire = new Tire(coldPressure)
-        this.patch = new ContactPatch(frictionAt, heightAt)
+        this.patch = new ContactPatch(frictionAt, heightAt, materialAt)
         this.traction = this.patch.samples.map(sample => new Traction(sample))
         this.index = index
         this.preload = staticLoad(index < 2) - coupe.wheelMass * gravity
@@ -109,15 +119,18 @@ export class Wheel {
 
     updateTire(velocity: Float64Array, dt: number) {
         const speed = Math.hypot(velocity[0], velocity[2])
-        let slipWork = 0
-        if (this.impulseLimit > 0) {
-            const slip = dot(this.forward.row, velocity) - this.rollingRadius * this.omega
+        const work = this.work
+        work.slip = work.longitudinal = work.curbSlip = work.curbShare = 0
+        this.contactSpeed = this.appliedLoad ? dot(this.forward.row, velocity) : 0
+        this.rimSpeed = this.rollingRadius * this.omega
+        if (this.appliedLoad) {
+            const slip = this.contactSpeed - this.rimSpeed
             const vy = dot(this.left.row, velocity)
             const yaw = dot(this.twist.row, velocity)
-            for (const part of this.traction) slipWork += part.slipWork(slip, vy, yaw)
+            for (const part of this.traction) part.accumulateWork(work, slip, vy, yaw)
         }
-        const rollingWork = Math.max(0, -this.rollingTorque * this.omega * dt)
-        this.tire.update(slipWork, rollingWork, speed, dt)
+        this.rollingWork = Math.max(0, -this.rollingTorque * this.omega * dt)
+        this.tire.update(work.slip, this.rollingWork, speed, dt)
     }
 
     addForces(force: Float64Array, inverse: Quaternion) {

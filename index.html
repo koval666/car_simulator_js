@@ -17,6 +17,7 @@
                 <button id="plan">Сверху</button>
                 <button id="side">Сбоку</button>
                 <button id="diagnostics">Данные</button>
+                <button id="test-lanes">Испытания</button>
                 <button id="wheel">Руль</button>
                 <button id="touch">Сенсор</button>
                 <button id="fullscreen">На весь экран</button>
@@ -90,6 +91,21 @@
             <output></output>
         </footer>
     </main>
+    <dialog id="trials">
+        <form method="dialog">
+            <div class="heading"><small>ИСПЫТАНИЯ ПОДВЕСКИ</small><button value="cancel">Закрыть</button></div>
+            <div class="lane-picker">
+                <label>Полоса<select id="lane"></select></label>
+                <label>Скорость<select id="start-speed">
+                    <option value="20">20 км/ч</option><option value="30" selected>30 км/ч</option><option value="40">40 км/ч</option>
+                </select></label>
+            </div>
+            <p>Накат на нейтрали с автоматическим торможением. Чтобы проехать самостоятельно, сверните к полосам на дальней от магазина стороне парковки.</p>
+            <div id="reports"></div>
+            <p>Сравнение двух последних проездов на выбранной скорости. Отрыв суммируется до торможения. Затухание отсчитывается после выхода задней оси. Прочерк означает, что колебания ещё не стихли.</p>
+            <button value="start" class="primary">Начать заезд</button>
+        </form>
+    </dialog>
     <dialog id="garage">
         <form method="dialog">
             <div class="heading"><small>НАСТРОЙКА КУПЕ</small><button value="cancel">Закрыть</button></div>

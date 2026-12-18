@@ -14,6 +14,11 @@ const signs = [-1, 1]
 const margin = .25
 
 class WallContact extends Constraint {
+    readonly arm = new Vector3()
+    readonly tangent = new Constraint()
+    face = 0
+    normalSpeed = 0
+    tangentSpeed = 0
     gap = 0
     minimumSpeed = 0
 
@@ -29,9 +34,21 @@ export class ParkingContacts {
     private count = 0
     private readonly arm = new Vector3()
     private readonly axis = new Vector3()
-    private readonly back = new Vector3()
+    private readonly back = new Vector3();
 
-    prepare(center: Vector3, orientation: Quaternion, inertia: Inertia, dt: number) {
+    *activeContacts() {
+        for (let i = 0; i < this.count; i++) {
+            const contact = this.contacts[i]
+            if (contact.impulse > 0) yield contact
+        }
+    }
+
+    prepare(center: Vector3,
+        orientation: Quaternion,
+        inertia: Inertia,
+        velocity: Float64Array,
+        dt: number) {
+
         this.count = 0
         this.inverse.copy(orientation).invert()
         const back = this.back.set(0,0,1).applyQuaternion(orientation).setY(0).normalize()
@@ -64,6 +81,8 @@ export class ParkingContacts {
             const contact = this.contacts[i]
             contact.minimumSpeed = (contact.gap >= 0 ? -contact.gap : -.2 * contact.gap) / dt
             contact.prepare(inertia)
+            contact.normalSpeed = dot(contact.row, velocity)
+            contact.tangentSpeed = dot(contact.tangent.row, velocity)
         }
     }
 
@@ -80,6 +99,9 @@ export class ParkingContacts {
         const contact = this.contacts[this.count] ??= new WallContact()
         this.count++
         contact.gap = gap
+        contact.arm.copy(this.arm)
+        contact.face = Math.abs(nx) > Math.abs(nz) ? (nx > 0 ? 0 : 1) : (nz > 0 ? 2 : 3)
+        contact.tangent.setPoint(this.arm, this.axis.set(-nz,0,nx).applyQuaternion(this.inverse))
         contact.setPoint(this.arm, this.axis.set(nx,0,nz).applyQuaternion(this.inverse))
     }
 

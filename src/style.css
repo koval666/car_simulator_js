@@ -254,3 +254,22 @@ dialog > .wheel-actions { margin-top: 14px }
     #setup { top: 42px; left: 6px; right: auto }
     #tire-data { font-size: 11px }
 }
+#trials { width: min(550px,96vw); padding: clamp(12px,3vw,22px) }
+#trials form, #reports { display: grid; gap: 12px; min-width: 0 }
+#trials .heading { padding: 0 }
+#trials p { color: #b9cbdf; font-size: 13px; line-height: 1.45; margin: 0 }
+.lane-picker { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px }
+.lane-picker label { color: #9db5cb; font-size: 12px }
+.lane-picker select { display: block; width: 100%; max-width: none; margin-top: 5px; padding: 9px 4px }
+#reports:empty, #reports:empty + p { display: none }
+#reports table { font-variant-numeric: tabular-nums; table-layout: auto }
+#reports caption { text-align: left; color: #65f1fa; font-weight: 600 }
+#reports th { width: auto }
+#reports td { height: 26px; padding: 0; font-size: 13px }
+#reports td::after { display: none }
+.primary { background: #69e1e9; color: #041322; font-weight: 600 }
+.primary:hover { background: #abf8ff; color: #041322 }
+@media (min-width:981px) and (max-width:1350px) {
+    .views button { padding-inline: 7px; font-size: 13px }
+    .views { gap: 4px; justify-content: flex-end }
+}

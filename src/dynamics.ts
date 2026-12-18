@@ -2,7 +2,7 @@ import { defaultSetup, type VehicleSetup } from './setup'
 import { measureSuspension } from './suspension'
 import { SlipControl } from './slipControl'
 import { ParkingContacts } from './collision'
-import { heightAt } from './parking'
+import { heightAt, materialAt } from './parking'
 import type { SurfaceFriction } from './patch'
 import { Quaternion, Vector3 } from 'three'
 import { steeringAngle, Wheel } from './contact'
@@ -21,7 +21,7 @@ export class Dynamics {
     readonly wheels: Wheel[]
     readonly drive = new Powertrain()
     private readonly slipControl = new SlipControl()
-    private readonly barriers?: ParkingContacts
+    readonly barriers?: ParkingContacts
     private readonly inverse = new Quaternion()
     private readonly up = new Vector3()
     private readonly normal = new Vector3()
@@ -41,7 +41,8 @@ export class Dynamics {
         parking = false,
         readonly setup: VehicleSetup = defaultSetup) {
         if (parking) this.barriers = new ParkingContacts()
-        this.wheels = hubs.map((_, i) => new Wheel(i, frictionAt, parking ? heightAt : undefined, setup.pressure))
+        this.wheels = hubs.map((_, i) => new Wheel(i, frictionAt, parking ? heightAt : undefined,
+            setup.pressure, parking ? materialAt : undefined))
         this.rollingResistance = rollingResistance
         this.orientation.setFromAxisAngle(this.axis.set(0,0,1), roll)
         this.center.y += lift
@@ -58,6 +59,15 @@ export class Dynamics {
     get tcActive() { return this.slipControl.tcActive }
     get roll() { return Math.atan2(this.normal.x, this.normal.y) }
     get speed() { return -this.velocity[2] }
+
+    startRolling(x: number, z: number, yaw: number, speed: number) {
+        this.center.x = x
+        this.center.z = z
+        this.orientation.setFromAxisAngle(this.axis.set(0,1,0), yaw)
+        this.linear.set(0,0,-speed).applyQuaternion(this.orientation)
+        this.refresh()
+        for (const wheel of this.wheels) wheel.omega = speed / wheel.rollingRadius
+    }
 
     private refresh() {
         this.inverse.copy(this.orientation).invert()
@@ -101,7 +111,7 @@ export class Dynamics {
             const limit = brakeLimit(brake, input.handbrake, wheel.index < 2)
             wheel.prepare(this.inertia, this.velocity, dt, limit, this.rollingResistance)
         }
-        this.barriers?.prepare(this.center, this.orientation, this.inertia, dt)
+        this.barriers?.prepare(this.center, this.orientation, this.inertia, this.velocity, dt)
         const [, , left, right] = this.wheels
         for (let iteration = 0; iteration < 32; iteration++) {
             const impulse = this.drive.solveClutch(left.omega, right.omega)

@@ -1,3 +1,5 @@
+import { createTrials, Measurement, Trial } from './trials'
+import { startLane } from './lanes'
 import { createGarage } from './garage'
 import { defaultSetup } from './setup'
 import { createTorqueMonitor } from './torqueMonitor'
@@ -17,6 +19,8 @@ import { createStand } from './scene'
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
 const stand = createStand(canvas)
+const trials = createTrials()
+let measurement: Measurement | undefined
 const garage = createGarage()
 let setup = defaultSetup
 garage.display(setup)
@@ -118,6 +122,7 @@ const clock = new SimulationClock(dt => {
     handbrake = command.handbrake
     acceleration.copy(car.linear)
     car.step(dt, command)
+    measurement?.sample(car, clock.steps)
     torque.sample(car)
     acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(inverse.copy(car.orientation).invert())
     snapshots.push(capture(command.steering))
@@ -201,14 +206,21 @@ function restart(roll = 0, lift = 0) {
     acceleration.setScalar(0)
     handbrake = 0
     const run = replay?.run
-    const parking = !run || run instanceof Recording
+    const parking = !run || run instanceof Recording || run instanceof Trial
     const active = run instanceof Recording ? run.setup : setup
     garage.display(active)
     const friction = run?.surface === 'split' ? (x: number) => x < 0 ? .25 : 1
         : run?.surface === 'slippery' ? () => .45 : undefined
     stand.setParking(parking,run?.surface)
     element('size').textContent = (parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
-    car = new Dynamics(roll, lift, undefined, friction, parking, active)
+    car = new Dynamics(roll, lift, run instanceof Trial ? 0 : undefined, friction, parking, active)
+    measurement = undefined
+    document.querySelector<HTMLElement>('.keys')!.hidden = run instanceof Trial
+    if (run instanceof Trial) {
+        startLane(car, run.lane, run.speed)
+        measurement = new Measurement(run)
+        element('size').textContent = run.title
+    }
     clock.reset()
     torque.reset()
     snapshots.reset(capture())
@@ -240,6 +252,15 @@ runs.onchange = () => {
 }
 
 let resumeOnClose = false
+element('test-lanes').onclick = () => {
+    resumeOnClose = !clock.paused
+    pause()
+    trials.open()
+}
+trials.dialog.onclose = () => {
+    if (trials.dialog.returnValue === 'start') play(trials.read())
+    else if (resumeOnClose && clock.paused && !document.hidden && document.hasFocus() && !dialog.open) clock.togglePause()
+}
 element('setup').onclick = () => {
     resumeOnClose = !clock.paused
     pause()
@@ -264,7 +285,7 @@ element('reset').onclick = () => reset()
 element('tilt').onclick = () => reset(Math.PI / 60)
 element('drop').onclick = () => reset(0, .15)
 window.addEventListener('keydown', event => {
-    if (dialog.open || garage.dialog.open || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
+    if (dialog.open || trials.dialog.open || garage.dialog.open || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
     const code = event.code
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
@@ -293,6 +314,11 @@ function render(nowMs: number) {
     }
     clock.frame(nowMs, replay ? replay.run.steps - clock.steps : Infinity)
     if (finished() && !clock.paused) pause()
+    if (measurement && finished() && !dialog.open && !garage.dialog.open && !trials.dialog.open) {
+        resumeOnClose = false
+        trials.open(measurement)
+        measurement = undefined
+    }
     displayClock()
     garage.indicate(car.absActive, car.tcActive)
     torque.frame(nowMs,polling,diagnostics)

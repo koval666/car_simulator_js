@@ -1,5 +1,56 @@
 import * as T from 'three'
 import { bounds, curbs, heightAt, rows, storeBox } from './parking'
+import { brakeX, halfWidth, laneEdge, lanes, startX } from './lanes'
+
+function markLanes(c: CanvasRenderingContext2D) {
+    for (const lane of lanes) {
+        const color = lane.curb ? '#ffbf38' : '#6de7e1'
+        const entry = startX - 12
+        c.save()
+        c.translate(0, lane.z)
+        c.rotate(Math.PI / 2)
+        c.fillStyle = '#333c43'
+        c.fillRect(-1.25, -50, 2.5, 50 - entry)
+        c.fillStyle = color
+        for (const side of [-1.25, 1.17]) c.fillRect(side, -brakeX, .08, brakeX - entry)
+        c.fillRect(-1.25, -startX, 2.5, .18)
+
+        for (const x of [entry + 2, startX + 3, 0, 10, 20]) {
+            c.beginPath()
+            c.moveTo(-.7, -x + .6)
+            c.lineTo(0, -x - .45)
+            c.lineTo(.7, -x + .6)
+            c.lineTo(0, -x + .06)
+            c.fill()
+        }
+        c.fillStyle = '#ff9264'
+        c.fillRect(-1.25, -brakeX, 2.5, .25)
+        for (const side of [-1.25, .95]) {
+            for (let x = brakeX; x < 50; x += 1.5) c.fillRect(side, -x - .8, .3, .8)
+        }
+        c.scale(1, 2)
+        c.font = 'bold .55px sans-serif'
+        c.fillText('ТОРМОЗ', 0, -(brakeX + 2) / 2, 2.1)
+        c.fillStyle = '#fff9eb'
+        c.fillText('ВЪЕЗД', 0, -entry / 2, 2.1)
+        c.fillText(lane.curb ? 'ПОРЕБРИК' : 'КОЧКИ', 0, -(entry + 4) / 2, 2.1)
+        lane.labels.forEach((label, i) => c.fillText(label, 0, -(entry + 6) / 2 - i, 2.1))
+        c.fillText('СТАРТ', 0, -(startX - 1) / 2, 2.1)
+        c.restore()
+
+        for (const obstacle of lane.obstacles) {
+            c.save()
+            c.translate(obstacle.x, obstacle.z)
+            c.transform(1, 0, lane.skew, 1, 0, 0)
+            const stripe = obstacle.halfWidth / 2
+            for (let i = -2; i < 2; i++) {
+                c.fillStyle = i % 2 ? color : '#20262a'
+                c.fillRect(-lane.radius, i * stripe, 2 * lane.radius, stripe)
+            }
+            c.restore()
+        }
+    }
+}
 
 function pavement() {
     const tile = document.createElement('canvas')
@@ -18,7 +69,7 @@ function pavement() {
     const gold = '#ffbf38'
     c.lineWidth = .12
     c.strokeStyle = white
-    c.strokeRect(-57,-42,114,99)
+    c.strokeRect(-57,-42,114,101)
     c.font = 'bold 1.1px sans-serif'
     c.textAlign = 'center'
     for (const [row, z] of rows.entries()) {
@@ -80,6 +131,7 @@ function pavement() {
         c.lineTo(x+.8,z+.8)
         c.stroke()
     }
+    markLanes(c)
     const pixels = c.getImageData(0,0,tile.width,tile.height)
     const data = pixels.data
     let seed = 150
@@ -99,16 +151,13 @@ function pavement() {
 
 function coordinates(ranges: number[][]) {
     const values = new Set<number>()
-    for (let i = -bounds; i <= bounds; i++) values.add(i)
     for (const [start,end,count] of ranges) {
-        for (let i = 0; i < count; i++) values.add(start + (end-start)*i/count)
+        for (let i = 0; i <= count; i++) values.add(Math.fround(start + (end-start)*i/count))
     }
     return [...values].sort((a,b) => a-b)
 }
 
-export function buildAsphalt() {
-    const xs = coordinates([[-4,4,80]])
-    const zs = coordinates([[-16,-9,70], ...curbs.map(({z}) => [z-1,z+1,80])])
+function surface(xs: number[], zs: number[], material: T.MeshLambertMaterial) {
     const geometry = new T.PlaneGeometry(1,1,xs.length-1,zs.length-1)
     let i = 0
     for (const z of zs) {
@@ -118,5 +167,27 @@ export function buildAsphalt() {
         }
     }
     geometry.computeVertexNormals()
-    return new T.Mesh(geometry, new T.MeshLambertMaterial({ map: pavement() }))
+    return new T.Mesh(geometry, material)
+}
+
+export function buildAsphalt() {
+    const material = new T.MeshLambertMaterial({ map: pavement() })
+    const asphalt = new T.Group()
+    let edge = laneEdge
+    const xs = coordinates([[-bounds,bounds,2*bounds], [-4,4,80]])
+    const zs = coordinates([[-bounds,edge,bounds+edge], [-16,-9,70], ...curbs.map(({z}) => [z-1,z+1,80])])
+    asphalt.add(surface(xs, zs, material))
+
+    for (const [index, lane] of lanes.entries()) {
+        const next = lanes[index + 1]
+        const end = next ? (next.z + lane.z) / 2 : bounds
+        const across = coordinates([[edge, end, 1], [lane.z - halfWidth, lane.z + halfWidth, 120]])
+        const along = coordinates([[-bounds, bounds, 1], ...lane.obstacles.map(({x, halfWidth}) => {
+            const extent = lane.radius + Math.abs(lane.skew) * halfWidth
+            return [x - extent, x + extent, Math.ceil(extent * 2 / (lane.curb ? .015 : .05))]
+        })])
+        asphalt.add(surface(along, across, material))
+        edge = end
+    }
+    return asphalt
 }

@@ -2,6 +2,13 @@ import type { Vector3 } from 'three'
 import type { ContactPatch } from './patch'
 import type { Tire } from './tire'
 
+export type ContactWork = {
+    slip: number
+    longitudinal: number
+    curbSlip: number
+    curbShare: number
+}
+
 type Sample = ContactPatch['samples'][number]
 const stiffnessX = 70000
 const stiffnessY = 55000
@@ -98,10 +105,17 @@ export class Traction {
         return arm * this.impulseY - this.y * this.impulseX
     }
 
-    slipWork(slip: number, vy: number, yaw: number) {
+    accumulateWork(work: ContactWork, slip: number, vy: number, yaw: number) {
+        const curb = this.sample.ray.material === 'curb'
+        if (curb) work.curbShare += this.weight
         const sx = slip - yaw * this.y + this.steeringX
         const sy = vy + yaw * this.x + this.steeringY
-        return Math.max(0, -this.impulseX * sx - this.impulseY * sy)
+        const energy = Math.max(0, -this.impulseX * sx - this.impulseY * sy)
+        if (!energy) return
+
+        work.slip += energy
+        work.longitudinal += energy * sx ** 2 / (sx ** 2 + sy ** 2)
+        if (curb) work.curbSlip += energy
     }
 
     solve(slip: number, vy: number, yaw: number, along: number, across: number) {

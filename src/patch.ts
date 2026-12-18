@@ -1,13 +1,14 @@
 import { Vector3, Quaternion } from 'three'
 import { coupe, halfPatchLength, halfPatchWidth, shoulderGap } from './coupe'
 
+export type SurfaceMaterial = (x: number, z: number) => 'asphalt' | 'curb'
 export type SurfaceHeight = (x: number, z: number) => number
 export type SurfaceFriction = (x: number, z: number) => number
 
 export class AsphaltRay {
     readonly normal = new Vector3(0,1,0)
     readonly point = new Vector3()
-    readonly material = 'asphalt'
+    material: ReturnType<SurfaceMaterial> = 'asphalt'
     friction = 1
     distance = Infinity
     hit = false
@@ -139,7 +140,9 @@ export class ContactPatch {
     private readonly pointVelocity = new Vector3()
     load = 0
 
-    constructor(frictionAt?: SurfaceFriction, heightAt?: SurfaceHeight) {
+    constructor(frictionAt?: SurfaceFriction,
+        heightAt?: SurfaceHeight,
+        private readonly materialAt?: SurfaceMaterial) {
         this.heightAt = heightAt
         this.frictionAt = frictionAt
     }
@@ -163,6 +166,7 @@ export class ContactPatch {
                 rayDeflection, ray, this.heightAt)
         }
         if (this.frictionAt) ray.measureFriction(this.frictionAt)
+        if (this.materialAt && ray.hit) ray.material = this.materialAt(ray.point.x, ray.point.z)
         if (!part.deflection) return
 
         if (part.deflection > rayDeflection) {

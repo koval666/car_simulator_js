@@ -16,7 +16,7 @@ const clutchCapacity = 340
 const shiftDelay = .045
 const engagementTime = .27
 const shiftDuration = shiftDelay + engagementTime
-const finalDrive = 4.1
+export const finalDrive = 4.1
 const gearRatios = [-3.438, 0, 3.626, 2.189, 1.541, 1.213, 1, 0.767]
 
 const torqueCurve = [
@@ -49,7 +49,13 @@ export class Powertrain {
     omega = idleRpm * radiansPerRpm
     clutchSlip = 0
     private limiting = false
-    private ratio = 0
+    ratio = 0
+    shifted = false
+    throttle = 0
+    firing = false
+    load = 0
+    torque = 0
+    drag = 0
     private dt = 0
     private maxImpulse = 0
     private impulse = 0
@@ -69,16 +75,23 @@ export class Powertrain {
         return this.dt > 0 ? this.impulse / this.dt : 0
     }
 
-    private engineTorque(throttle: number) {
+    private updateEngineTorque() {
         const rpm = this.omega / radiansPerRpm
         if (rpm >= 7400) this.limiting = true
         if (rpm <= 7200) this.limiting = false
 
-        const drag = -12 * Math.max(-1, Math.min(1, rpm / 350)) - 0.006 * rpm
-        if (rpm < 350 || this.limiting) return drag
+        this.drag = -12 * Math.max(-1, Math.min(1, rpm / 350)) - 0.006 * rpm
+        this.firing = rpm >= 350 && !this.limiting
+        if (!this.firing) {
+            this.torque = this.drag
+            this.load = 0
+            return
+        }
 
-        const idleTorque = Math.max(drag, Math.min(80, 0.3 * (idleRpm - rpm)))
-        return idleTorque + throttle * (fullThrottleTorque(rpm) - idleTorque)
+        const full = fullThrottleTorque(rpm)
+        const idleTorque = Math.max(this.drag, Math.min(80, 0.3 * (idleRpm - rpm)))
+        this.torque = idleTorque + this.throttle * (full - idleTorque)
+        this.load = full > this.drag ? Math.max(0, Math.min(1, (this.torque - this.drag) / (full - this.drag))) : 0
     }
 
     begin(dt: number, input: DriveInput, speed: number, throttle: number) {
@@ -86,7 +99,8 @@ export class Powertrain {
         const reverseAllowed = requested !== -1 || Math.abs(speed) <= 0.5
         const forwardAllowed = requested <= 0 || speed >= -0.5
         const validGear = Number.isInteger(requested) && requested >= -1 && requested <= 6
-        if (requested !== this.gear && validGear && reverseAllowed && forwardAllowed) {
+        this.shifted = requested !== this.gear && validGear && reverseAllowed && forwardAllowed
+        if (this.shifted) {
             this.shiftTime = requested > 0 && this.gear > 0 ? 0 : shiftDuration
             this.upshift = requested > this.gear
             this.gear = requested
@@ -96,7 +110,9 @@ export class Powertrain {
         const phase = Math.max(0, (this.shiftTime - shiftDelay) / engagementTime)
         const engagement = phase * phase * (3 - 2 * phase)
         this.shiftTime = Math.min(shiftDuration, this.shiftTime + dt)
-        this.omega += this.engineTorque(this.upshift ? throttle * engagement : throttle) * dt / engineInertia
+        this.throttle = this.upshift ? throttle * engagement : throttle
+        this.updateEngineTorque()
+        this.omega += this.torque * dt / engineInertia
         this.dt = dt
         this.maxImpulse = clutchCapacity * Math.min(1 - input.clutch, engagement) * dt
         this.lockingImpulse = 0

@@ -8,6 +8,8 @@ import processor from './processor.ts?worker&url'
 export type Path = {
     left: number
     right: number
+    shadow: number
+    echoShadow: number
     echoLeft: number
     echoRight: number
     delay: number
@@ -27,57 +29,78 @@ type Diagnostics = {
     bufferedMs: number
 }
 
-function propagation(source: Vector3,
-    listener: Vector3,
-    right: Vector3,
-    parking: boolean,
-    directivity = 1): Path {
-    const ray = source.clone().sub(listener)
+type Listener = {
+    position: Vector3
+    right: Vector3
+    inside: boolean
+}
+
+function stereoGains(ray: Vector3, listener: Listener, facing: number) {
     const distance = ray.length()
-    const pan = ray.normalize().dot(right)
+    const lateral = ray.normalize().dot(listener.right)
+    const pan = listener.inside ? lateral : Math.tanh(3 * lateral)
+    const directivity = 1 + (listener.inside ? .27 : .4) * facing
     const gain = directivity * 2.6 / Math.max(2.6, distance)
-    const path = {
+    return {
         left: gain * Math.sqrt(Math.max(0, .5 - .5 * pan)),
         right: gain * Math.sqrt(Math.max(0, .5 + .5 * pan)),
+        shadow: listener.inside ? 0 : .82 * Math.max(0, -facing),
+        distance
+    }
+}
+
+function propagation(source: Vector3,
+    listener: Listener,
+    parking: boolean,
+    axis?: Vector3): Path {
+    const { position } = listener
+    const facing = axis ? position.clone().sub(source).normalize().dot(axis) : 0
+    const direct = stereoGains(source.clone().sub(position), listener, facing)
+    const path = {
+        left: direct.left,
+        right: direct.right,
+        shadow: direct.shadow,
+        echoShadow: 0,
         echoLeft: 0,
         echoRight: 0,
         delay: 0
     }
 
     const plane = storeBox.maxZ
-    if (!parking || listener.z <= plane || source.z <= plane) return path
+    if (!parking || position.z <= plane || source.z <= plane) return path
     const image = source.clone()
     image.z = 2 * plane - source.z
-    const point = listener.clone().lerp(image, (plane - listener.z) / (image.z - listener.z))
+    const point = position.clone().lerp(image, (plane - position.z) / (image.z - position.z))
     if (point.x < storeBox.minX || point.x > storeBox.maxX || point.y < 0 || point.y > 7.6) return path
 
-    const reflected = image.sub(listener)
-    const length = reflected.length()
-    const echoPan = reflected.normalize().dot(right)
-    const echoGain = .48 * 2.6 / Math.max(2.6, length)
-    path.echoLeft = echoGain * Math.sqrt(Math.max(0, .5 - .5 * echoPan))
-    path.echoRight = echoGain * Math.sqrt(Math.max(0, .5 + .5 * echoPan))
-    path.delay = (length - distance) / 343
+    const towardWall = axis && !listener.inside ? point.sub(source).normalize().dot(axis) : 0
+    const echo = stereoGains(image.sub(position), listener, towardWall)
+    path.echoLeft = .48 * echo.left
+    path.echoRight = .48 * echo.right
+    path.echoShadow = echo.shadow
+    path.delay = (echo.distance - direct.distance) / 343
     return path
 }
 
-function acousticPaths(car: Dynamics, camera: Camera) {
-    const listener = camera.getWorldPosition(new Vector3())
-    const right = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize()
+function acousticPaths(car: Dynamics, camera: Camera, inside: boolean) {
+    const listener = {
+        position: camera.getWorldPosition(new Vector3()),
+        right: new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize(),
+        inside
+    }
     const parking = car.barriers !== undefined
     const paths = car.wheels.map(wheel => {
         const hub = wheel.arm.clone().applyQuaternion(car.orientation).add(car.center)
-        return propagation(hub, listener, right, parking)
+        return propagation(hub, listener, parking)
     })
 
     const source = (height: number, z: number) => new Vector3(0, height, z)
         .sub(new Vector3().fromArray(sprungCenter)).applyQuaternion(car.orientation).add(car.center)
-    const exhaust = source(.24, 2.05)
     const rear = new Vector3(0, 0, 1).applyQuaternion(car.orientation)
-    const direction = listener.clone().sub(exhaust).normalize().dot(rear)
-    paths.push(propagation(source(.6, -1.3), listener, right, parking))
-    paths.push(propagation(exhaust, listener, right, parking, 1 + .27 * direction))
-    paths.push(propagation(car.center, listener, right, parking))
+    const front = inside ? undefined : rear.clone().negate()
+    paths.push(propagation(source(.6, -1.3), listener, parking, front))
+    paths.push(propagation(source(.24, 2.05), listener, parking, rear))
+    paths.push(propagation(car.center, listener, parking))
     return paths
 }
 
@@ -161,7 +184,7 @@ export class Sound {
         if (!this.car) return
         this.send({
             kind: 'frames', generation: this.generation, first: this.steps - this.frames.length,
-            frames: this.frames, inside, paths: acousticPaths(this.car, camera)
+            frames: this.frames, inside, paths: acousticPaths(this.car, camera, inside)
         })
         this.frames = []
         this.car = undefined

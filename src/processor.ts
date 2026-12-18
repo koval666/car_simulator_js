@@ -23,6 +23,8 @@ class SpatialChannel {
     private muffled = 0
     private body = 0
     private reflected = 0
+    private shadow = 0
+    private echoShadow = 0
     private directLeft = 0
     private directRight = 0
     private echoLeft = 0
@@ -42,14 +44,19 @@ class SpatialChannel {
         this.muffled += cabinFilter * (signal - this.muffled)
         this.body += bodyFilter * (signal - this.body)
         const source = signal + inside * (.75 * this.muffled + .58 * this.body - signal)
+        this.shadow += slew * (path.shadow - this.shadow)
+        this.echoShadow += slew * (path.echoShadow - this.echoShadow)
+        const direct = source + this.shadow * (this.body - source)
+        const reflected = source + this.echoShadow * (this.body - source)
+
         this.directLeft += slew * (path.left - this.directLeft)
         this.directRight += slew * (path.right - this.directRight)
         this.echoLeft += slew * (path.echoLeft - this.echoLeft)
         this.echoRight += slew * (path.echoRight - this.echoRight)
-        this.left = source * this.directLeft
-        this.right = source * this.directRight
+        this.left = direct * this.directLeft
+        this.right = direct * this.directRight
 
-        this.reflected += echoFilter * (source - this.reflected)
+        this.reflected += echoFilter * (reflected - this.reflected)
         this.delay[this.cursor] = this.reflected
         const tap = Math.round(path.delay * sampleRate)
         if (tap !== this.tap && this.blend >= 1) {

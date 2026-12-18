@@ -16,6 +16,14 @@ export function requestedGear(key: string | undefined, gear: number) {
     return undefined
 }
 
+function keyboardSteering(current: number, turn: number, speed: number, dt: number) {
+    if (!turn || current * turn < 0) return approach(current, 0, 3.2 * dt)
+
+    const initialRate = 1.6 / (1 + (speed / 8) ** 2)
+    const rate = Math.min(1.6, initialRate + 3 * Math.abs(current))
+    return approach(current, turn, rate * dt)
+}
+
 export class Keyboard {
     private readonly held = new Set<string>()
     private steering = 0
@@ -41,7 +49,7 @@ export class Keyboard {
         this.steering = this.throttle = this.brake = this.clutch = 0
     }
 
-    sample(dt: number, gear: number) {
+    sample(dt: number, gear: number, speed: number) {
         const held = this.held
         const left = held.has('KeyA') || held.has('ArrowLeft')
         const right = held.has('KeyD') || held.has('ArrowRight')
@@ -49,7 +57,7 @@ export class Keyboard {
         const brake = held.has('KeyS') || held.has('ArrowDown')
         const clutch = held.has('ShiftLeft') || held.has('ShiftRight')
         const turn = Number(left) - Number(right)
-        this.steering = approach(this.steering, turn, dt * (turn ? 1.6 : 3.2))
+        this.steering = keyboardSteering(this.steering, turn, speed, dt)
         this.throttle = approach(this.throttle, Number(gas), dt * (gas ? 1.2 : 4))
         this.brake = approach(this.brake, Number(brake), dt * (brake ? 2 : 5))
         this.clutch = approach(this.clutch, Number(clutch), dt * (clutch ? 12 : 1.4))

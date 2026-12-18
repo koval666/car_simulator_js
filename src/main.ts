@@ -131,7 +131,7 @@ element('use-keys').onclick = () => selectWheel(false)
 function sampleInput(dt: number) {
     const gear = car.drive.gear
     if (touchEnabled) return touch.sample(gear)
-    const keyboard = keys.sample(dt,gear)
+    const keyboard = keys.sample(dt, gear, car.speed)
     if (!wheelEnabled) return keyboard
     return { ...wheel.sample(gear), requested: keyboard.requested, handbrake: keyboard.handbrake }
 }
@@ -245,7 +245,7 @@ function restart(roll = 0, lift = 0) {
     const free = !run || run instanceof Recording
     const track = free ? freeTrack : undefined
     const parking = !track && (free || run instanceof Trial)
-    const active = run instanceof Recording ? run.setup : setup
+    const active = replay?.setup ?? setup
     garage.display(active)
     const friction = run?.surface === 'split' ? (x: number) => x < 0 ? .25 : 1
         : run?.surface === 'slippery' ? () => .45 : undefined
@@ -325,7 +325,7 @@ element('setup').onclick = () => {
     pause()
     const preset = replay && !(replay.run instanceof Recording)
     element('apply-setup').textContent = preset ? 'Повторить манёвр' : 'Применить и начать заново'
-    garage.open(replay?.run instanceof Recording ? replay.run.setup : setup)
+    garage.open(replay?.setup ?? setup)
 }
 garage.dialog.onclose = () => {
     if (garage.dialog.returnValue === 'apply') {

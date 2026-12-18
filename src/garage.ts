@@ -2,37 +2,61 @@ import { defaultSetup, type VehicleSetup } from './setup'
 
 const descriptions = {
     open: 'Одинаковый момент на обеих полуосях. Если одно колесо буксует, тяга второго ограничена.',
-    lsd: 'Самоблокирующийся дифференциал частично сдерживает разницу скоростей под тягой.',
+    torsen: 'Передаёт больше момента колесу с лучшим зацепом. При вывешивании одного колеса тяга резко падает.',
+    lsd: 'Фрикционы сдерживают разницу скоростей задних колёс.',
     locked: 'Колёса вращаются с одинаковой скоростью. В повороте одно или оба будут проскальзывать.'
 }
-const names = { open: 'Свободный', lsd: 'LSD', locked: 'Заварка' }
+const names = { open: 'Свободный', torsen: 'Torsen', lsd: 'LSD', locked: 'Заварка' }
 
 export function createGarage() {
     const dialog = document.querySelector<HTMLDialogElement>('#garage')!
     const form = dialog.querySelector('form')!
     const diff = form.elements.namedItem('diff') as RadioNodeList
-    const pressure = form.querySelector<HTMLInputElement>('[name=pressure]')!
+    function range(name: string, unit: string) {
+        const input = form.elements.namedItem(name) as HTMLInputElement
+        const output = document.getElementById(name + '-value')!
+        return {
+            get value() { return input.valueAsNumber },
+            set value(value: number) { input.valueAsNumber = value },
+            display() { output.textContent = input.value + unit }
+        }
+    }
+
+    const pressure = range('pressure', ' кПа')
+    const preload = range('preload', ' Н·м')
+    const drive = range('drive', '%')
+    const coast = range('coast', '%')
+    const strength = range('strength', '%')
+    const lsdSettings = document.getElementById('lsd-settings')!
+    const tcSettings = document.getElementById('tc-settings')!
     const abs = form.querySelector<HTMLInputElement>('[name=abs]')!
     const tc = form.querySelector<HTMLInputElement>('[name=tc]')!
     const info = document.getElementById('diff-info')!
-    const value = document.getElementById('pressure-value')!
     const name = document.getElementById('diff-name')!
     const absState = document.getElementById('abs-state')!
     const tcState = document.getElementById('tc-state')!
 
     function read(): VehicleSetup {
         return { differential: diff.value as VehicleSetup['differential'],
-            pressure: pressure.valueAsNumber, abs: abs.checked, tc: tc.checked }
+            lsdPreload: preload.value, lsdDrive: drive.value / 100, lsdCoast: coast.value / 100,
+            pressure: pressure.value, abs: abs.checked, tc: tc.checked, tcStrength: strength.value / 100 }
     }
 
     function describe() {
-        info.textContent = descriptions[read().differential]
-        value.textContent = pressure.value + ' кПа'
+        const mode = diff.value as VehicleSetup['differential']
+        info.textContent = descriptions[mode]
+        lsdSettings.hidden = mode !== 'lsd'
+        tcSettings.hidden = !tc.checked
+        for (const control of [pressure, preload, drive, coast, strength]) control.display()
     }
 
     function fill(setup: VehicleSetup) {
         diff.value = setup.differential
-        pressure.valueAsNumber = setup.pressure
+        preload.value = setup.lsdPreload
+        drive.value = Math.round(setup.lsdDrive * 100)
+        coast.value = Math.round(setup.lsdCoast * 100)
+        pressure.value = setup.pressure
+        strength.value = Math.round(setup.tcStrength * 100)
         abs.checked = setup.abs
         tc.checked = setup.tc
         describe()
@@ -42,6 +66,7 @@ export function createGarage() {
         fill(setup)
         dialog.returnValue = ''
         dialog.showModal()
+        dialog.scrollTop = 0
     }
 
     function display(setup: VehicleSetup) {

@@ -128,7 +128,7 @@ export class Dynamics {
                 const index = iteration % 2 === 0 ? i : 3 - i
                 this.wheels[this.reverseOrder ? index ^ 1 : index].solve(this.velocity, dt)
             }
-            const transfer = this.drive.solveDifferential(this.setup.differential, left.omega, right.omega)
+            const transfer = this.drive.solveDifferential(this.setup, left.omega, right.omega)
             left.omega += transfer / wheelInertia
             right.omega -= transfer / wheelInertia
             this.barriers?.solve(this.velocity)

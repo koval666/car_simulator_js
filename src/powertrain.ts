@@ -13,6 +13,7 @@ const engineInertia = 0.22
 const radiansPerRpm = Math.PI / 30
 const idleRpm = 850
 const clutchCapacity = 340
+const torsenBiasRatio = 2
 const shiftDelay = .045
 const engagementTime = .27
 const shiftDuration = shiftDelay + engagementTime
@@ -120,11 +121,22 @@ export class Powertrain {
         this.clutchSlip = 0
     }
 
-    solveDifferential(mode: VehicleSetup['differential'], leftOmega: number, rightOmega: number) {
-        if (mode === 'open') return 0
+    private lockingImpulseLimit(setup: VehicleSetup) {
+        const axleImpulse = Math.abs(this.impulse * this.ratio)
+        switch (setup.differential) {
+            case 'open': return 0
+            case 'locked': return Infinity
+            case 'torsen': return axleImpulse * (torsenBiasRatio - 1) / (2 * (torsenBiasRatio + 1))
+            case 'lsd': {
+                const factor = this.impulse >= 0 ? setup.lsdDrive : setup.lsdCoast
+                return setup.lsdPreload * this.dt + factor * axleImpulse
+            }
+        }
+    }
+
+    solveDifferential(setup: VehicleSetup, leftOmega: number, rightOmega: number) {
         const target = this.lockingImpulse + (rightOmega - leftOmega) * wheelInertia / 2
-        const factor = this.impulse >= 0 ? .22 : .07
-        const limit = mode === 'locked' ? Infinity : 15 * this.dt + factor * Math.abs(this.impulse * this.ratio)
+        const limit = this.lockingImpulseLimit(setup)
         const total = Math.max(-limit, Math.min(limit, target))
         const delta = total - this.lockingImpulse
         this.lockingImpulse = total

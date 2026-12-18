@@ -32,10 +32,10 @@ export class SlipControl {
             if (this.brakes[i] < 1) this.absActive = true
         }
 
-        if (setup.tc && input.throttle > 0 && input.gear && input.clutch < 1) {
+        if (setup.tc && setup.tcStrength > 0 && input.throttle > 0 && input.gear && input.clutch < 1) {
             const direction = Math.sign(input.gear)
             const slip = Math.max(drivenSlip(wheels[2], direction), drivenSlip(wheels[3], direction))
-            this.throttle = adjust(this.throttle, slip, dt)
+            this.throttle = Math.max(1 - setup.tcStrength, adjust(this.throttle, slip, dt))
         } else {
             this.throttle = 1
         }

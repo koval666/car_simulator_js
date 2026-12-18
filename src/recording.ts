@@ -1,4 +1,4 @@
-import { defaultSetup, type VehicleSetup } from './setup'
+import { defaultSetup, normalizeSetup, type VehicleSetup } from './setup'
 import type { Command } from './dynamics'
 import type { TrackPackage } from './trackPackage'
 import { coupe } from './coupe'
@@ -22,14 +22,14 @@ export class Recording implements Run {
 
     constructor(roll = 0,
         lift = 0,
-        setup: VehicleSetup = defaultSetup,
+        setup: Partial<VehicleSetup> = defaultSetup,
         track?: TrackStart) {
 
         const location = track
             ? { surface: track.id, physicsVersion: track.physicsVersion, start: { ...track.start } }
             : { surface: 'parking' }
-        this.parameters = { coupe, stepsPerSecond, model: '14-v1', ...location }
-        this.setup = Object.freeze({ ...setup })
+        this.parameters = { coupe, stepsPerSecond, model: '18-v1', ...location }
+        this.setup = Object.freeze(normalizeSetup(setup))
         this.roll = roll
         this.lift = lift
     }
@@ -60,9 +60,11 @@ export class Recording implements Run {
 export class Replay {
     private index = 0
     readonly run: Run
+    readonly setup?: Readonly<VehicleSetup>
 
     constructor(run: Run) {
         this.run = run
+        if (run instanceof Recording) this.setup = Object.freeze(normalizeSetup(run.setup))
     }
 
     command(step: number) {

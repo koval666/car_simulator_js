@@ -334,11 +334,15 @@ dialog > .wheel-actions { margin-top: 14px }
 #garage form { display: grid; gap: 15px }
 #garage .heading { padding: 0 }
 #garage fieldset { margin: 0; min-width: 0; padding: 14px 10px; border: 1px solid #344963; border-radius: 8px }
-#garage legend, #pressure-value { color: #65f1fa }
+#garage legend, #garage bdi { color: #65f1fa }
 #garage fieldset label { white-space: nowrap; display: inline-block; padding-block: 5px }
 #garage p { color: #b9cbdf; font-size: 13px; line-height: 1.5; margin: 0 }
 #garage #diff-info { margin-top: 6px; min-height: 3em }
-#pressure-value { float: right; font-variant-numeric: tabular-nums }
+#garage bdi { float: right; font-variant-numeric: tabular-nums }
+.garage-controls { display: grid; gap: 12px; align-content: start }
+#garage #lsd-settings { border-top: 1px solid #344963; padding-top: 8px }
+#garage #lsd-settings label { display: block; white-space: normal }
+#garage #lsd-settings input { margin-top: 4px }
 #garage input[type=range] { width: 100%; margin: 12px 0 0 }
 .garage-actions { display: flex; justify-content: space-between; gap: 8px }
 #apply-setup { background: #65f1fa; color: #081423 }
@@ -365,13 +369,12 @@ dialog > .wheel-actions { margin-top: 14px }
     .lane-picker { grid-template-columns: minmax(0,1fr) }
     .lane-picker select { min-height: 44px }
 }
-@media (min-width: 670px) and (max-height: 540px) {
+@media (min-width: 640px) and (max-height: 540px), (min-width: 820px) {
     #garage { width: min(760px,96vw); padding: 10px 14px }
     #garage form { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px 16px }
     #garage .heading, #garage form > p, .garage-actions { grid-column: 1 / -1 }
-    #garage fieldset { grid-row: span 3; padding-block: 8px }
-    #garage form > label { display: flex; align-items: center; gap: 4px; min-height: 40px }
-    #garage form > .pressure { display: block }
+    #garage fieldset { padding-block: 8px }
+    .garage-controls { gap: 8px; padding-top: 10px }
     #garage input[type=range] { margin-top: 0; height: 36px }
     #garage button { min-height: 40px }
 }

@@ -1,3 +1,5 @@
+import { createTorqueMonitor } from './torqueMonitor'
+import { createWheelInput } from './wheelInput'
 import { Quaternion, Vector3 } from 'three'
 import { createTouch } from './touch'
 import { Keyboard, DriverAssists } from './driver'
@@ -39,11 +41,19 @@ function capture(steering = 0) {
 }
 
 const snapshots = new PoseHistory(capture())
+const torque = createTorqueMonitor()
+document.querySelector('aside')!.append(torque.panel)
+const wheel = createWheelInput()
+element('assignments').append(wheel.panel)
+const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
+const useWheel = document.querySelector<HTMLButtonElement>('#use-wheel')!
+let wheelEnabled = false
 const keys = new Keyboard()
 const touch = createTouch()
 document.querySelector('section')!.append(touch.panel)
 let touchEnabled = matchMedia('(pointer: coarse)').matches
 function clearInput() {
+    wheel.clear()
     keys.clear()
     touch.clear()
 }
@@ -52,12 +62,38 @@ function updateInput() {
     clearInput()
     touch.panel.hidden = !touchEnabled || !!replay
     document.querySelector('main')!.classList.toggle('touch-mode', touchEnabled)
+    element('wheel').classList.toggle('active',wheelEnabled)
     element('touch').classList.toggle('active', touchEnabled)
 }
 element('touch').onclick = () => {
+    wheelEnabled = false
     touchEnabled = !touchEnabled
     updateInput()
 }
+element('wheel').onclick = () => {
+    pause()
+    dialog.showModal()
+}
+element('close-wheel').onclick = () => dialog.close()
+function selectWheel(enabled: boolean) {
+    wheelEnabled = enabled
+    touchEnabled = false
+    updateInput()
+    dialog.close()
+}
+useWheel.onclick = () => {
+    if (wheel.connected) selectWheel(true)
+}
+element('use-keys').onclick = () => selectWheel(false)
+
+function sampleInput(dt: number) {
+    const gear = car.drive.gear
+    if (touchEnabled) return touch.sample(gear)
+    const keyboard = keys.sample(dt,gear)
+    if (!wheelEnabled) return keyboard
+    return { ...wheel.sample(gear), requested: keyboard.requested, handbrake: keyboard.handbrake }
+}
+
 let assists = new DriverAssists()
 let recording = new Recording()
 let replay: Replay | undefined
@@ -71,11 +107,12 @@ const clock = new SimulationClock(dt => {
     assists.autoClutch = autoClutch.checked
     assists.autoShift = autoShift.checked
     const command = replay ? replay.command(clock.steps)
-        : assists.command(dt, touchEnabled ? touch.sample(car.drive.gear) : keys.sample(dt, car.drive.gear), car)
+        : assists.command(dt, sampleInput(dt), car)
     if (!replay) recording.append(command)
     handbrake = command.handbrake
     acceleration.copy(car.linear)
     car.step(dt, command)
+    torque.sample(car)
     acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(inverse.copy(car.orientation).invert())
     snapshots.push(capture(command.steering))
 })
@@ -162,6 +199,7 @@ function restart(roll = 0, lift = 0) {
     element('size').textContent = (parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
     car = new Dynamics(roll, lift, undefined, undefined, parking)
     clock.reset()
+    torque.reset()
     snapshots.reset(capture())
     if (!replay) recording = new Recording(roll, lift)
 }
@@ -198,7 +236,7 @@ element('reset').onclick = () => reset()
 element('tilt').onclick = () => reset(Math.PI / 60)
 element('drop').onclick = () => reset(0, .15)
 window.addEventListener('keydown', event => {
-    if (event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
+    if (dialog.open || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
     const code = event.code
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
@@ -213,9 +251,21 @@ document.addEventListener('visibilitychange', () => {
 })
 
 function render(nowMs: number) {
+    const polling = dialog.open || wheelEnabled
+    if (polling) {
+        wheel.poll()
+        useWheel.disabled = !wheel.connected
+        if (wheelEnabled && !wheel.connected) {
+            wheelEnabled = false
+            pause()
+            updateInput()
+            if (!dialog.open) dialog.showModal()
+        }
+    }
     clock.frame(nowMs, replay ? replay.run.steps - clock.steps : Infinity)
     if (finished() && !clock.paused) pause()
     displayClock()
+    torque.frame(nowMs,polling,diagnostics)
     updateInstruments(car, acceleration, handbrake, diagnostics)
     snapshots.interpolate(displayPose, clock.alpha)
     stand.draw(displayPose)

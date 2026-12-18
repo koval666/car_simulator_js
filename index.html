@@ -17,6 +17,7 @@
                 <button id="plan">Сверху</button>
                 <button id="side">Сбоку</button>
                 <button id="diagnostics">Данные</button>
+                <button id="wheel">Руль</button>
                 <button id="touch">Сенсор</button>
                 <button id="fullscreen">На весь экран</button>
             </div>
@@ -85,6 +86,11 @@
             <output></output>
         </footer>
     </main>
+    <dialog id="calibration">
+        <div class="heading"><small>РУЛЬ И ПЕДАЛИ · FFB ОТКЛЮЧЁН</small><button id="close-wheel">Закрыть</button></div>
+        <div id="assignments"></div>
+        <div class="wheel-actions"><button id="use-wheel" disabled>За руль</button><button id="use-keys">Клавиатура</button></div>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

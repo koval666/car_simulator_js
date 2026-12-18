@@ -42,8 +42,8 @@ function markLanes(c: CanvasRenderingContext2D) {
         for (const [i, obstacle] of lane.obstacles.entries()) {
             const previous = lane.obstacles[i - 1]
             const x = previous ? (previous.x + obstacle.x) / 2 : obstacle.x - 2
-            const offset = .2 * Math.sign(obstacle.skew)
-            c.fillText(Math.round(obstacle.height * 1000) + ' мм', offset, -x / 2, obstacle.skew ? 1.7 : 2.1)
+            const offset = .35 * Math.sign(obstacle.skew)
+            c.fillText(Math.round(obstacle.height * 1000) + ' мм', offset, -x / 2, obstacle.skew ? 1.55 : 2.1)
         }
         c.restore()
 
@@ -184,6 +184,10 @@ function surface(columns: { x: number, skew?: number }[],
     return new T.Mesh(geometry, material)
 }
 
+function rampSegments(height: number) {
+    return Math.ceil(Math.sqrt(height / .0001))
+}
+
 export function buildAsphalt() {
     const material = new T.MeshLambertMaterial({ map: pavement() })
     const asphalt = new T.Group()
@@ -195,13 +199,14 @@ export function buildAsphalt() {
     for (const [index, lane] of lanes.entries()) {
         const next = lanes[index + 1]
         const end = next ? (next.z + lane.z) / 2 : bounds
+        const edgeSegments = rampSegments(Math.max(...lane.obstacles.map(obstacle => obstacle.height)))
         const slopes = lane.obstacles.flatMap(({z, halfWidth}) => [
-            [z - halfWidth, z - halfWidth + edgeRamp, 32],
-            [z + halfWidth - edgeRamp, z + halfWidth, 32]
+            [z - halfWidth, z - halfWidth + edgeRamp, edgeSegments],
+            [z + halfWidth - edgeRamp, z + halfWidth, edgeSegments]
         ])
         const across = coordinates([[edge, end, 1], ...slopes])
         const profiles = lane.obstacles.flatMap(({x, height, skew}) => {
-            const segments = Math.ceil(Math.sqrt(height / .0001))
+            const segments = rampSegments(height)
             const xs = coordinates([
                 [x - lane.radius, x - lane.halfTop, segments],
                 [x + lane.halfTop, x + lane.radius, segments]

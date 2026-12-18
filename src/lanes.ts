@@ -1,12 +1,11 @@
 import type { Dynamics } from './dynamics'
 
-export const startX = -27
+export const startX = -39
 export const brakeX = 24
 export const laneEdge = 42
 export const halfWidth = 1.2
 export const edgeRamp = .25
-const firstX = -21
-const spacing = 3.2
+const firstX = startX + 6
 
 function lane(name: string,
     z: number,
@@ -14,6 +13,7 @@ function lane(name: string,
     ramp: number,
     placement: 'both' | 'alternating' | 'left',
     curb = false,
+    spacing = 2.9,
     skew = 0) {
     const halfTop = curb ? .12 : 0
     const scale = Math.hypot(1, skew)
@@ -39,16 +39,16 @@ function lane(name: string,
         halfTop: halfTop * scale, ramp: ramp * scale, radius, obstacles, beginX, endX }
 }
 
-const bumps = [20, 30, 40, 50, 60, 70, 80, 90, 100]
-const curbs = [30, 40, 50, 60, 70, 80, 90, 100]
+const curbs = [30, 40, 50, 60, 70, 80, 90, 100, 110, 140, 170]
+const bumps = [20, ...curbs]
 
 export const lanes = [
     lane('Кочка', 43.4, [32], .9, 'both'),
     lane('Серия', 46, bumps, .9, 'both'),
     lane('Слева и справа', 48.6, bumps, .9, 'alternating'),
     lane('Поребрик прямо', 51.8, curbs, .6, 'both', true),
-    lane('Поребрик ±30°', 54.4, curbs, .5, 'both', true, Math.tan(Math.PI / 6)),
-    lane('Поребрик слева', 57, curbs, .5, 'left', true)
+    lane('Поребрик ±30°', 54.4, curbs, .6, 'both', true, 3.1, Math.tan(Math.PI / 6)),
+    lane('Поребрик слева', 57, curbs, .6, 'left', true, 3.4)
 ]
 
 export function startLane(car: Dynamics, index: number, speedKmh: number) {

@@ -256,6 +256,8 @@ export function createStand(canvas: HTMLCanvasElement) {
     const follow = createChase(canvas)
     const chase = new T.PerspectiveCamera(53, 1, .05, 200)
     const camera = new T.OrthographicCamera(-1,1,1,-1,.01,80)
+    const sideCamera = new T.OrthographicCamera()
+    const viewport = new T.Vector4()
     const controls = new OrbitControls(camera, canvas)
     controls.enablePan = false
     controls.maxPolarAngle = Math.PI / 2
@@ -362,6 +364,70 @@ export function createStand(canvas: HTMLCanvasElement) {
     }
     resize()
     new ResizeObserver(resize).observe(canvas)
+
+    function renderSideView() {
+        renderer.getViewport(viewport)
+        const ratio = renderer.getPixelRatio()
+        const rows = Math.max(1, Math.round(viewport.w * ratio))
+        const lowerRows = Math.ceil(rows / 2)
+        const right = camera.right / camera.zoom
+        const bottom = camera.bottom / camera.zoom
+        const top = bottom * (1 - 2 * lowerRows / rows)
+
+        sideCamera.copy(camera)
+        if (track) {
+            // За ближней плоскостью нужен ближайший к срезу участок покрытия, иначе его закроют дальние ограждения.
+            sideCamera.projectionMatrix.makeOrthographic(-right, right, top, bottom, camera.near, -camera.far)
+        } else {
+            const angle = controls.getPolarAngle()
+            const drop = -bottom * Math.sin(angle)
+            const height = camera.position.y - car.position.y
+            const setback = (drop - height + .3) / Math.cos(angle)
+            if (setback <= 0) {
+                renderer.render(scene, camera)
+                return
+            }
+
+            // На парковке под асфальтом лежит сплошной газон, поэтому глубину считаем со стороны асфальта.
+            const offset = Math.min(setback, camera.far)
+            sideCamera.projectionMatrix.makeOrthographic(-right, right, -bottom, bottom, -offset, camera.far)
+            sideCamera.projectionMatrixInverse.copy(sideCamera.projectionMatrix).invert()
+            const floor = (height - .1) / Math.sin(angle)
+            const overlapRows = Math.ceil(lowerRows * (1 + floor / bottom))
+            renderer.render(scene, camera)
+            renderer.getScissor(viewport)
+            renderer.setScissor(0, 0, canvas.clientWidth, Math.max(0, overlapRows) / ratio)
+            renderer.setScissorTest(true)
+            try {
+                renderer.render(scene, sideCamera)
+            } finally {
+                renderer.setScissorTest(false)
+                renderer.setScissor(viewport)
+            }
+            return
+        }
+        sideCamera.projectionMatrixInverse.copy(sideCamera.projectionMatrix).invert()
+
+        renderer.setViewport(0, 0, viewport.z, lowerRows / ratio)
+        try {
+            renderer.render(scene, sideCamera)
+        } finally {
+            renderer.setViewport(viewport)
+        }
+
+        const background = scene.background
+        const autoClear = renderer.autoClear
+        renderer.clearDepth()
+        scene.background = null
+        renderer.autoClear = false
+        try {
+            renderer.render(scene, camera)
+        } finally {
+            renderer.autoClear = autoClear
+            scene.background = background
+        }
+    }
+
     const forward = new T.Vector3()
     const target = new T.Vector3()
     function draw(pose: Pose, alpha: number) {
@@ -419,7 +485,8 @@ export function createStand(canvas: HTMLCanvasElement) {
             controls.target.copy(target)
             active = camera
         }
-        renderer.render(scene, active)
+        if (!fixed && view === 'side') renderSideView()
+        else renderer.render(scene, active)
         return { camera: active, inside, fixed }
     }
     return {

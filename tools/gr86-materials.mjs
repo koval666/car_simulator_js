@@ -5,6 +5,8 @@ import jpeg from 'jpeg-js'
 import { PNG } from 'pngjs'
 import { Color } from 'three'
 
+export const tachometerMaterial = 'int_dash_digitial_rev'
+
 function decodeTexture(name, bytes) {
     if (!bytes) throw new Error(`Не найдена текстура GR86: ${name}`)
     if (bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return PNG.sync.read(bytes)
@@ -194,6 +196,13 @@ export function createMaterials({textures, skin, addTexture, interior}) {
     return function exportMaterial(material, meshName) {
         const name = materialName(material, meshName)
         if (name === 'ext_body') return bodyPaint(material)
+        if (name === tachometerMaterial) {
+            return {
+                name,
+                pbrMetallicRoughness: {baseColorTexture: texture(material.textures.txDiffuse)},
+                extensions: {KHR_materials_unlit: {}},
+            }
+        }
 
         const finish = name.replace(/_skinned$/, '')
         const {txDiffuse, txDetail, txMaps} = material.textures

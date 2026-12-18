@@ -62,6 +62,7 @@ const displayPose = createPose()
 function capture(steering = 0, brake = 0) {
     sample.steering = steering
     sample.brake = brake
+    sample.rpm = car.drive.omega * 30 / Math.PI
     sample.orientation.copy(car.orientation)
     sample.position.fromArray(sprungCenter).negate().applyQuaternion(car.orientation).add(car.center)
     for (const w of car.wheels) {

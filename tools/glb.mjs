@@ -76,7 +76,8 @@ export class Glb {
         return node
     }
 
-    addMesh(parent, material, {positions, normals, tangents, uv, indices}) {
+    addMesh(parent, material, geometry, name = `${parent.name}_${this.#meshes.length}`, extras = {}) {
+        const {positions, normals, tangents, uv, indices} = geometry
         const count = positions.length / 3
         const {min, max} = new Box3().setFromArray(positions)
         const attributes = {
@@ -92,7 +93,7 @@ export class Glb {
         const index = this.#accessor(indices, indices.length, format, 'TRIANGLES')
         const primitive = {attributes, indices: index, material}
         const mesh = this.#meshes.push({primitives: [primitive]}) - 1
-        this.addNode(`${parent.name}_${mesh}`, parent, {mesh})
+        this.addNode(name, parent, {mesh, extras: Object.keys(extras).length ? extras : undefined})
     }
 
     serialize() {

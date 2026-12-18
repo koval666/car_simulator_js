@@ -267,7 +267,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     let mirrored = false
 
     let exterior: Exterior | undefined
-    let interior: Exterior['low'] | undefined
+    let interior: Awaited<ReturnType<Exterior['loadInterior']>> | undefined
 
     function needsInterior() {
         return !!exterior && !interior
@@ -393,8 +393,10 @@ export function createStand(canvas: HTMLCanvasElement) {
             if (!inside) exterior.low.steer(steering)
         }
         if (inside) {
-            if (interior) interior.steer(steering)
-            else rim.rotation.z = steering
+            if (interior) {
+                interior.steer(steering)
+                interior.setRpm(pose.rpm)
+            } else rim.rotation.z = steering
         }
 
         let active: T.Camera = chase

@@ -4,7 +4,7 @@ import { Box3, Matrix3, Matrix4, Quaternion, Vector3 } from 'three'
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer'
 import { readKn5 } from './kn5.mjs'
 import { Glb } from './glb.mjs'
-import { createMaterials, materialName } from './gr86-materials.mjs'
+import { createMaterials, materialName, tachometerMaterial } from './gr86-materials.mjs'
 
 const source = resolve('references/tbb_toyota_gr86_premium')
 const skin = resolve(source, 'skins/Neptune 2.0')
@@ -12,16 +12,36 @@ const target = resolve('public/cars/gr86')
 const sides = ['LF', 'RF', 'LR', 'RR']
 const turn = new Matrix4().makeRotationY(Math.PI)
 const toCar = new Matrix4().makeTranslation(0, -.012, .0129).multiply(turn)
-const hidden = new Set(['int_windshield', 'int_dash_digitial_rev', 'int_dash_lights'])
+const hidden = new Set(['int_windshield', 'int_dash_lights'])
+
+function readRpmThresholds() {
+    const ini = readFileSync(resolve(source, 'extension/digital.ini'), 'utf8')
+    const thresholds = new Map()
+    for (const block of ini.split(/^\[EMISSIVE_\.\.\.\]/m)) {
+        if (!/^BIND_TO\s*=\s*RPM\s*$/m.test(block)) continue
+        const name = block.match(/^NAME\s*=\s*(\S+)/m)?.[1]
+        const rpm = Number(block.match(/^INPUT_THRESHOLD\s*=\s*(\d+)\s*$/m)?.[1])
+        if (!name || !(rpm > 0) || thresholds.has(name)) {
+            throw new Error('Неверные пороги тахометра GR86')
+        }
+        thresholds.set(name, rpm)
+    }
+    if (thresholds.size !== 54) throw new Error('Неполная шкала оборотов GR86')
+    return thresholds
+}
 
 function readCar() {
     const data = readFileSync(resolve(source, 'toyota_gr86_premium.kn5'))
     const meshes = new Array()
+    const thresholds = readRpmThresholds()
     const skipped = new Map()
     function select(mesh) {
         const enabled = mesh.enabled && mesh.parents.every(p => p.enabled || p.name === 'COCKPIT_LR')
         const material = mesh.material.name
-        if (enabled && mesh.visible && mesh.renderable && !hidden.has(material)) meshes.push(mesh)
+        const included = material === tachometerMaterial
+            ? thresholds.has(mesh.name) && groupName(mesh) === 'COCKPIT_HR'
+            : !hidden.has(material)
+        if (enabled && mesh.visible && mesh.renderable && included) meshes.push(mesh)
         else skipped.set(material, (skipped.get(material) ?? 0) + 1)
     }
 
@@ -35,7 +55,7 @@ function readCar() {
         throw new Error('Неожиданные габариты GR86')
     }
     console.log('Размеры окрашенных панелей, м', size.toArray().map(x => x.toFixed(4)))
-    return {meshes, textures: textureData, transforms}
+    return {meshes, textures: textureData, transforms, thresholds}
 }
 
 function createGroups(glb, transforms, detail) {
@@ -139,15 +159,15 @@ function merge(meshes, fromWorld, normalMap) {
         for (const i of mesh.indices) indices[index++] = start + i
         start += mesh.vertices.length / 3
     }
+    for (const array of [positions, normals, tangents, uv]) {
+        if (array && !array.every(Number.isFinite)) throw new Error('Нечисловые данные геометрии')
+    }
     return {positions, normals, tangents, uv, indices}
 }
 
 function optimize(geometry, interior) {
     const {positions, normals, tangents, uv} = geometry
     let {indices} = geometry
-    for (const array of [positions, normals, tangents, uv]) {
-        if (array && !array.every(Number.isFinite)) throw new Error('Нечисловые данные геометрии')
-    }
     if (interior && indices.length > 12000) {
         const target = Math.floor(indices.length * .25 / 3) * 3
         const [simplified] = MeshoptSimplifier.simplifyWithAttributes(
@@ -179,7 +199,29 @@ function optimize(geometry, interior) {
     }
 }
 
-function exportModel({meshes, textures, transforms}, interior) {
+function exportTachometer(glb, group, index, parts, thresholds) {
+    if (new Set(parts.map(part => part.name)).size !== thresholds.size || parts.length !== thresholds.size) {
+        throw new Error('Неполный комплект сегментов тахометра GR86')
+    }
+
+    parts.sort((a, b) => thresholds.get(a.name) - thresholds.get(b.name))
+    const rpmSteps = new Array()
+    let count = 0
+    for (const part of parts) {
+        const rpm = thresholds.get(part.name)
+        count += part.indices.length
+        const previous = rpmSteps.at(-1)
+        if (previous?.rpm === rpm) previous.count = count
+        else rpmSteps.push({rpm, count})
+    }
+
+    // Перестановка треугольников оптимизатором нарушила бы порядок включения сегментов.
+    const geometry = merge(parts, group.fromWorld, false)
+    glb.addMesh(group.node, index, geometry, 'TACHOMETER', {rpmSteps})
+    return count / 3
+}
+
+function exportModel({meshes, textures, transforms, thresholds}, interior) {
     const glb = new Glb()
     const groups = createGroups(glb, transforms, interior ? 'HR' : 'LR')
     const convertMaterial = createMaterials({textures, skin, addTexture: glb.addTexture.bind(glb), interior})
@@ -198,6 +240,7 @@ function exportModel({meshes, textures, transforms}, interior) {
         group.batches.get(key).parts.push(mesh)
     }
 
+    if (interior && !materials.has(tachometerMaterial)) throw new Error('Отсутствует тахометр GR86')
     let triangles = 0
     let calls = 0
     for (const [name, group] of groups) {
@@ -209,10 +252,14 @@ function exportModel({meshes, textures, transforms}, interior) {
             throw new Error(`Нет суппорта ${name}`)
         }
         for (const {index, parts} of group.batches.values()) {
-            const merged = merge(parts, group.fromWorld, glb.materials[index].normalTexture)
-            const geometry = optimize(merged, interior)
-            glb.addMesh(group.node, index, geometry)
-            triangles += geometry.indices.length / 3
+            if (index === materials.get(tachometerMaterial)) {
+                triangles += exportTachometer(glb, group, index, parts, thresholds)
+            } else {
+                const merged = merge(parts, group.fromWorld, glb.materials[index].normalTexture)
+                const geometry = optimize(merged, interior)
+                glb.addMesh(group.node, index, geometry)
+                triangles += geometry.indices.length / 3
+            }
             calls++
         }
     }

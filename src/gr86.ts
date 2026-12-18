@@ -93,6 +93,59 @@ function cockpit(root: T.Object3D, detail: 'LR' | 'HR') {
     return { cabin, steer }
 }
 
+function createRpmDisplay() {
+    const canvas = document.createElement('canvas')
+    canvas.width = 176
+    canvas.height = 72
+    const context = canvas.getContext('2d')!
+    context.font = 'bold 72px Arial'
+    context.textAlign = 'center'
+    context.fillStyle = '#ffffff'
+    context.strokeStyle = '#10151a'
+    context.lineWidth = 9
+    context.lineJoin = 'round'
+    const texture = new T.CanvasTexture(canvas)
+    texture.colorSpace = T.SRGBColorSpace
+    const display = new T.Mesh(new T.PlaneGeometry(.048, .0215),
+        new T.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false }))
+    display.position.set(-.354, .815, -.4778)
+    display.rotation.x = -.20944
+
+    let shown = -1
+    function update(rpm: number) {
+        const value = T.MathUtils.clamp(Math.round(rpm), 0, 9999)
+        if (shown === value) return
+        shown = value
+        const digits = String(value)
+        context.clearRect(0, 0, canvas.width, canvas.height)
+        context.strokeText(digits, 88, 61)
+        context.fillText(digits, 88, 61)
+        texture.needsUpdate = true
+    }
+
+    return { display, update }
+}
+
+function createTachometer(cabin: T.Object3D) {
+    const scale = requireNode(cabin, 'TACHOMETER')
+    const steps: { rpm: number, count: number }[] = scale.userData.rpmSteps
+    if (!(scale instanceof T.Mesh) || !Array.isArray(steps) || !steps.length) {
+        throw new ModelError('Нет шкалы тахометра GR86.')
+    }
+    const digits = createRpmDisplay()
+    cabin.add(digits.display)
+
+    return (rpm: number) => {
+        let count = 0
+        for (const step of steps) {
+            if (step.rpm > rpm) break
+            count = step.count
+        }
+        scale.geometry.setDrawRange(0, count)
+        digits.update(rpm)
+    }
+}
+
 function createReflections(renderer: T.WebGLRenderer) {
     const room = new RoomEnvironment()
     const generator = new T.PMREMGenerator(renderer)
@@ -146,7 +199,7 @@ export async function loadGR86(renderer: T.WebGLRenderer,
         const interior = await loadPart('interior', report, refresh)
         const high = cockpit(interior, 'HR')
         configureMaterials(interior, reflections)
-        return high
+        return { ...high, setRpm: createTachometer(high.cabin) }
     }
 
     function setBraking(braking: boolean) {

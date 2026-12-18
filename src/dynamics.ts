@@ -1,7 +1,7 @@
 import { defaultSetup, type VehicleSetup } from './setup'
 import { measureSuspension } from './suspension'
 import { SlipControl } from './slipControl'
-import { ParkingContacts } from './collision'
+import { GroundContacts, ParkingContacts } from './collision'
 import { heightAt, materialAt } from './parking'
 import type { SurfaceFriction } from './patch'
 import { Quaternion, Vector3 } from 'three'
@@ -21,6 +21,7 @@ export class Dynamics {
     readonly wheels: Wheel[]
     readonly drive = new Powertrain()
     private readonly slipControl = new SlipControl()
+    private readonly ground: GroundContacts
     readonly barriers?: ParkingContacts
     private readonly inverse = new Quaternion()
     private readonly up = new Vector3()
@@ -40,6 +41,7 @@ export class Dynamics {
         frictionAt?: SurfaceFriction,
         parking = false,
         readonly setup: VehicleSetup = defaultSetup) {
+        this.ground = new GroundContacts(parking ? heightAt : undefined)
         if (parking) this.barriers = new ParkingContacts()
         this.wheels = hubs.map((_, i) => new Wheel(i, frictionAt, parking ? heightAt : undefined,
             setup.pressure, parking ? materialAt : undefined))
@@ -47,9 +49,11 @@ export class Dynamics {
         this.orientation.setFromAxisAngle(this.axis.set(0,0,1), roll)
         this.center.y += lift
         if (roll) {
+            this.ground.separate(this.center, this.orientation)
             for (const wheel of this.wheels) {
                 const [x,y] = hubs[wheel.index]
-                wheel.travel = (y - this.center.y - x * Math.sin(roll)) / Math.cos(roll) - (y - sprungCenter[1])
+                const travel = (y - this.center.y - x * Math.sin(roll)) / Math.cos(roll) - (y - sprungCenter[1])
+                wheel.travel = Math.max(-coupe.droop, Math.min(coupe.bump, travel))
             }
         }
         this.refresh()
@@ -111,6 +115,7 @@ export class Dynamics {
             const limit = brakeLimit(brake, input.handbrake, wheel.index < 2)
             wheel.prepare(this.inertia, this.velocity, dt, limit, this.rollingResistance)
         }
+        this.ground.prepare(this.center, this.orientation, this.inverse, this.inertia, dt)
         this.barriers?.prepare(this.center, this.orientation, this.inertia, this.velocity, dt)
         const [, , left, right] = this.wheels
         for (let iteration = 0; iteration < 32; iteration++) {
@@ -125,6 +130,7 @@ export class Dynamics {
             left.omega += transfer / wheelInertia
             right.omega -= transfer / wheelInertia
             this.barriers?.solve(this.velocity)
+            this.ground.solve(this.velocity)
         }
         left.driveTorque = this.drive.axleTorque / 2 + this.drive.lockingTorque
         right.driveTorque = this.drive.axleTorque / 2 - this.drive.lockingTorque
@@ -160,6 +166,8 @@ export class Dynamics {
         this.predict(dt, bodyForce, bodyArm)
         this.solveContacts(dt, input)
         this.integrate(dt)
+        this.barriers?.separate(this.center)
+        this.ground.separate(this.center, this.orientation)
         this.refresh()
     }
 }

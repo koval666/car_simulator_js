@@ -7,6 +7,15 @@ function approach(value: number, target: number, delta: number) {
 const controls = new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight',
     'ShiftLeft','ShiftRight','Space','KeyQ','KeyE','KeyR','KeyN','KeyF'])
 
+export function requestedGear(key: string | undefined, gear: number) {
+    if (key === 'KeyQ') return Math.max(0, gear - 1)
+    if (key === 'KeyE') return Math.min(6, gear + 1)
+    if (key === 'KeyN') return 0
+    if (key === 'KeyR') return -1
+    if (key === 'KeyF') return 1
+    return undefined
+}
+
 export class Keyboard {
     private readonly held = new Set<string>()
     private steering = 0
@@ -47,12 +56,7 @@ export class Keyboard {
 
         const key = this.selection
         this.selection = undefined
-        let requested: number | undefined
-        if (key === 'KeyQ') requested = Math.max(0, gear - 1)
-        if (key === 'KeyE') requested = Math.min(6, gear + 1)
-        if (key === 'KeyN') requested = 0
-        if (key === 'KeyR') requested = -1
-        if (key === 'KeyF') requested = 1
+        const requested = requestedGear(key, gear)
         return { steering: this.steering, throttle: this.throttle, brake: this.brake,
             handbrake: Number(held.has('Space')), clutch: this.clutch, requested }
     }

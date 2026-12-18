@@ -8,7 +8,7 @@ export type Run = {
 }
 
 export class Recording implements Run {
-    readonly parameters = { coupe, stepsPerSecond, surface: 'flat', model: '04.8-3x3-v1' }
+    readonly parameters = { coupe, stepsPerSecond, surface: 'parking', model: '07.9-3x3-v1' }
     readonly roll: number
     readonly lift: number
     steps = 0

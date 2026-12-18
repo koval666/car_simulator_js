@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from 'three'
+import { createTouch } from './touch'
 import { Keyboard, DriverAssists } from './driver'
 import { Recording, Replay, type Run } from './recording'
 import { maneuvers } from './maneuvers'
@@ -39,9 +40,28 @@ function capture(steering = 0) {
 
 const snapshots = new PoseHistory(capture())
 const keys = new Keyboard()
+const touch = createTouch()
+document.querySelector('section')!.append(touch.panel)
+let touchEnabled = matchMedia('(pointer: coarse)').matches
+function clearInput() {
+    keys.clear()
+    touch.clear()
+}
+
+function updateInput() {
+    clearInput()
+    touch.panel.hidden = !touchEnabled || !!replay
+    document.querySelector('main')!.classList.toggle('touch-mode', touchEnabled)
+    element('touch').classList.toggle('active', touchEnabled)
+}
+element('touch').onclick = () => {
+    touchEnabled = !touchEnabled
+    updateInput()
+}
 let assists = new DriverAssists()
 let recording = new Recording()
 let replay: Replay | undefined
+updateInput()
 const acceleration = new Vector3()
 const inverse = new Quaternion()
 let handbrake = 0
@@ -51,7 +71,7 @@ const clock = new SimulationClock(dt => {
     assists.autoClutch = autoClutch.checked
     assists.autoShift = autoShift.checked
     const command = replay ? replay.command(clock.steps)
-        : assists.command(dt, keys.sample(dt, car.drive.gear), car)
+        : assists.command(dt, touchEnabled ? touch.sample(car.drive.gear) : keys.sample(dt, car.drive.gear), car)
     if (!replay) recording.append(command)
     handbrake = command.handbrake
     acceleration.copy(car.linear)
@@ -117,7 +137,7 @@ function displayClock() {
 }
 
 function pause() {
-    keys.clear()
+    clearInput()
     clock.pause()
     displayClock()
 }
@@ -133,7 +153,7 @@ function togglePause() {
 }
 
 function restart(roll = 0, lift = 0) {
-    keys.clear()
+    updateInput()
     assists = new DriverAssists()
     acceleration.setScalar(0)
     handbrake = 0
@@ -184,7 +204,7 @@ window.addEventListener('keydown', event => {
     if (event.repeat) return
     if (code === 'KeyP') togglePause()
     else if (code === 'Backspace') reset()
-    else if (!replay) keys.press(code)
+    else if (!replay && !touchEnabled) keys.press(code)
 })
 window.addEventListener('keyup', event => keys.release(event.code))
 window.addEventListener('blur', pause)

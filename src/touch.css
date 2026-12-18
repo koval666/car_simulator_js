@@ -1,0 +1,95 @@
+.touch-panel {
+    position: absolute;
+    inset: auto 0 0;
+    container-type: inline-size;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+}
+.touch-panel[hidden] { display: none }
+.touch-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 55%;
+    grid-template-areas: 'gears gears' 'wheel pedals';
+    gap: 6px;
+    align-items: end;
+    padding: 6px;
+}
+.touch-gears, .touch-pedals { display: flex; gap: 4px }
+.touch-gears { grid-area: gears }
+.touch-pedals { grid-area: pedals }
+.touch-layout button {
+    --accent: #65f1fa;
+    flex: 1;
+    min-width: 0;
+    height: 42px;
+    padding: 0;
+    border: 1px solid #b6d0e073;
+    border-radius: 10px;
+    color: #f1f8ff;
+    background: #081829cf;
+    font: 600 16px system-ui;
+    font-variant-numeric: tabular-nums;
+    touch-action: none;
+}
+.touch-layout button:active, .touch-layout button.held {
+    border-color: var(--accent);
+    color: var(--accent);
+    background-color: #081829eb;
+}
+.touch-layout .handbrake { flex: 1.65; font-size: 12px; --accent: #ffb157 }
+.touch-layout .steering {
+    grid-area: wheel;
+    height: 76px;
+    font-size: 14px;
+    position: relative;
+    padding-bottom: 23px;
+}
+.steering::before, .steering::after {
+    content: '';
+    position: absolute;
+    bottom: 15px;
+    border-radius: 6px;
+    left: 12%;
+    width: 76%;
+    height: 5px;
+    background: #99aebb;
+}
+.steering::after {
+    left: var(--position);
+    transform: translateX(-50%);
+    bottom: 9px;
+    width: 18px;
+    height: 18px;
+    background: var(--accent);
+}
+.touch-pedals button {
+    height: clamp(90px, 26dvh, 122px);
+    font-size: 12px;
+    line-height: 1.8;
+    white-space: pre-line;
+    background-image: linear-gradient(to top, color-mix(in srgb, var(--accent) 44%, transparent) var(--level), transparent var(--level));
+}
+.touch-pedals .brake { --accent: #ff846c }
+.touch-pedals .clutch { --accent: #edcc91 }
+
+@container (min-width: 630px) {
+    .touch-layout {
+        grid-template-areas: 'wheel gears pedals';
+        grid-template-columns: minmax(0, 1fr) min(42%, 324px) minmax(0, 1fr);
+        padding: 10px;
+        gap: 10px;
+    }
+    .touch-pedals { justify-self: end; width: min(100%, 240px) }
+    .touch-layout .steering { width: min(100%, 190px) }
+    .touch-layout .handbrake { font-size: 13px }
+}
+
+@container (max-width: 629px) {
+    .touch-layout { background: #091321 }
+}
+@media (min-width: 640px) {
+    .touch-gears { transform: translateY(6px) }
+}

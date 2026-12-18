@@ -6,12 +6,14 @@ import type { Pose } from './poses'
 
 import { buildBody } from './body'
 import { buildCabin } from './cabin'
+import { loadGR86, modelFailureReason } from './gr86'
 import { createChase } from './chase'
 import { buildAsphalt } from './asphalt'
 import { createMarket } from './market'
 import { heightAt as parkingHeight, storeBox } from './parking'
 import type { TrackScene } from './trackScene'
 
+type Exterior = Awaited<ReturnType<typeof loadGR86>>
 type HeightAt = (x: number, z: number) => number
 const flatHeight = () => 0
 
@@ -32,10 +34,6 @@ function buildWheel() {
         const ring = new T.Mesh(new T.TorusGeometry(.22, .012, 8, 48), rim)
         ring.rotation.y = Math.PI / 2
         face.add(ring)
-        const stripe = new T.Mesh(new T.BoxGeometry(.01, .068, .028),
-            new T.MeshBasicMaterial({ color: 0xffb644, clippingPlanes: [road] }))
-        stripe.position.set(sign * .005, .266, 0)
-        face.add(stripe)
         for (let i = 0; i < 5; i++) {
             const spoke = new T.Mesh(new T.BoxGeometry(.015,.435,.026), rim)
             spoke.rotation.x = i * Math.PI / 5
@@ -106,12 +104,18 @@ function buildGrid() {
 
 function createWheelView([x,y,z]: typeof hubs[number]) {
     const assembly = new T.Group()
-    const wheel = buildWheel()
+    let carrier: T.Object3D = new T.Group()
+    let wheel: T.Object3D = buildWheel()
+    const stripe = new T.Mesh(new T.BoxGeometry(coupe.tireWidth + .02, .063, .028),
+        new T.MeshBasicMaterial({ color: 0xffb644, clippingPlanes: [road] }))
+    stripe.position.y = .266
+    wheel.add(stripe)
     const hub = marker(.045, cyan)
     const ray = new T.Mesh(new T.CylinderGeometry(.007,.007,1,8),
         new T.MeshBasicMaterial({ color: cyan, transparent: true, depthTest: false, fog: false }))
     ray.renderOrder = 3
-    assembly.add(wheel, hub, ray)
+    carrier.add(wheel, hub)
+    assembly.add(carrier, ray)
     assembly.position.set(x, y, z)
 
     const contact = new T.Group()
@@ -129,15 +133,29 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
     const up = new T.Vector3()
     const right = new T.Vector3()
     const basis = new T.Matrix4()
+    let detailed = false
+    function replaceWheel(model: Exterior['wheels'][number]) {
+        assembly.remove(carrier)
+        carrier = model.hub
+        carrier.position.set(0, 0, 0)
+        wheel = model.wheel
+        carrier.add(hub)
+        wheel.add(stripe)
+        assembly.add(carrier)
+        detailed = true
+        stripe.visible = hub.visible
+    }
+
     function setDiagnostics(enabled: boolean) {
         hub.visible = ray.visible = enabled
+        stripe.visible = !detailed || enabled
         if (!enabled) contact.visible = false
     }
 
     function update(pose: Pose, state: Pose['wheels'][number], heightAt: HeightAt) {
-        hub.position.y = state.travel
-        wheel.position.y = state.travel
-        wheel.rotation.set(-state.spin, state.steer, -state.camber, 'YZX')
+        carrier.position.y = state.travel
+        carrier.rotation.set(0, state.steer, -state.camber, 'YZX')
+        wheel.rotation.x = -state.spin
         if (!hub.visible) return
 
         const origin = contact.position.set(x, mountHeight, z)
@@ -163,10 +181,10 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
         sizeArrow(tangent, Math.hypot(state.fx, state.fy))
         if (tangent.visible) tangent.setDirection(direction.set(-state.fy,0,-state.fx).normalize())
     }
-    return { assembly, contact, update, setDiagnostics }
+    return { assembly, contact, update, replaceWheel, setDiagnostics }
 }
 
-export function createStand(canvas: HTMLCanvasElement) {
+export function createStand(canvas: HTMLCanvasElement, showModelWarning: (message: string) => void) {
     const renderer = new T.WebGLRenderer({ canvas, antialias: true })
     const scene = new T.Scene()
     scene.background = new T.Color(0xb6dcfa)
@@ -248,15 +266,60 @@ export function createStand(canvas: HTMLCanvasElement) {
     let fixed = false
     let mirrored = false
 
+    let exterior: Exterior | undefined
+    let interior: Exterior['low'] | undefined
+    let interiorRequested = false
+
+    function showCockpit() {
+        const inside = view === 'driver'
+        cabin.visible = inside && !interior
+        body.visible = !inside && !exterior
+        chase.fov = inside ? (interior ? 65 : 72) : 53
+        chase.updateProjectionMatrix()
+
+        if (!exterior) return
+        exterior.body.visible = !cabin.visible
+        exterior.low.cabin.visible = !inside
+        if (interior) interior.cabin.visible = inside
+        if (inside && !interiorRequested) {
+            interiorRequested = true
+            void loadInterior(exterior)
+        }
+    }
+
+    async function loadInterior(model: Exterior) {
+        try {
+            interior = await model.loadInterior()
+            car.remove(cabin)
+            car.add(interior.cabin)
+            showCockpit()
+        } catch (error) {
+            console.error('Не удалось загрузить салон GR86', error)
+            showModelWarning(`Упрощённый салон. ${modelFailureReason(error)}`)
+        }
+    }
+
+    async function loadExterior() {
+        try {
+            exterior = await loadGR86(renderer, road)
+        } catch (error) {
+            console.error('Не удалось загрузить GR86', error)
+            showModelWarning(`Упрощённая модель GR86. ${modelFailureReason(error)}`)
+            return
+        }
+
+        car.remove(body)
+        car.add(exterior.body, exterior.low.cabin)
+        for (let i = 0; i < wheels.length; i++) wheels[i].replaceWheel(exterior.wheels[i])
+        showCockpit()
+    }
+
     function setView(next: string, origin = car.position) {
         view = next
         fixed = false
         mirrored = false
         follow.reset(view === 'chase')
-        cabin.visible = view === 'driver'
-        body.visible = !cabin.visible
-        chase.fov = cabin.visible ? 72 : 53
-        chase.updateProjectionMatrix()
+        showCockpit()
         controls.enabled = view === 'orbit' || view === 'side'
         controls.target.set(0,.56,0)
         if (view === 'plan') camera.position.set(0,12,.0001)
@@ -275,6 +338,7 @@ export function createStand(canvas: HTMLCanvasElement) {
         controls.update()
     }
     setView(view)
+    void loadExterior()
 
     function toggleFixedCamera() {
         if (view === 'driver') return
@@ -335,15 +399,26 @@ export function createStand(canvas: HTMLCanvasElement) {
         points.needsUpdate = true
         target.copy(car.position)
         const inside = view === 'driver'
+        const steering = pose.steering * T.MathUtils.degToRad(steeringLock)
+        if (exterior) {
+            exterior.setBraking(pose.brake > 0)
+            if (!inside) exterior.low.steer(steering)
+        }
+        if (inside) {
+            if (interior) interior.steer(steering)
+            else rim.rotation.z = steering
+        }
+
         let active: T.Camera = chase
         if (fixed) {
             target.y += .56
             chase.lookAt(target)
         } else if (inside) {
-            rim.rotation.z = pose.steering * T.MathUtils.degToRad(steeringLock)
-            chase.position.set(-.36,1.11,.19).applyQuaternion(pose.orientation).add(car.position)
+            if (interior) chase.position.set(-.36, 1.02, .255)
+            else chase.position.set(-.36, 1.11, .19)
+            chase.position.applyQuaternion(pose.orientation).add(car.position)
             chase.quaternion.copy(pose.orientation)
-            chase.rotateX(-.085)
+            chase.rotateX(interior ? -.145 : -.085)
         } else if (view === 'chase') {
             follow.position(chase.position,target,forward,lot.visible,alpha)
             track?.limitCamera(chase.position,car.position)

@@ -2,6 +2,7 @@ import { MathUtils, Quaternion, Vector3 } from 'three'
 
 export type Pose = {
     steering: number
+    brake: number
     position: Vector3
     orientation: Quaternion
     wheels: {
@@ -24,6 +25,7 @@ export type Pose = {
 export function createPose(): Pose {
     return {
         steering: 0,
+        brake: 0,
         position: new Vector3(),
         orientation: new Quaternion(),
         wheels: Array.from({ length: 4 }, () => ({
@@ -35,6 +37,7 @@ export function createPose(): Pose {
 
 function copyPose(target: Pose, source: Pose) {
     target.steering = source.steering
+    target.brake = source.brake
     target.position.copy(source.position)
     target.orientation.copy(source.orientation)
     for (let i = 0; i < source.wheels.length; i++) {
@@ -62,6 +65,7 @@ export class PoseHistory {
 
     interpolate(target: Pose, alpha: number) {
         target.steering = MathUtils.lerp(this.previous.steering, this.current.steering, alpha)
+        target.brake = MathUtils.lerp(this.previous.brake, this.current.brake, alpha)
         target.position.lerpVectors(this.previous.position, this.current.position, alpha)
         target.orientation.slerpQuaternions(this.previous.orientation, this.current.orientation, alpha)
         for (let i = 0; i < target.wheels.length; i++) {

@@ -43,7 +43,9 @@ let startPosition: StartPosition = initialPosition
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
 const sound = new Sound()
-const stand = createStand(canvas)
+const stand = createStand(canvas, message => {
+    element('model-warning').textContent = message
+})
 const mixer = createMixer(sound)
 const startScreen = document.querySelector<HTMLDialogElement>('#start-screen')!
 const replayError = document.querySelector<HTMLDialogElement>('#replay-error')!
@@ -55,8 +57,9 @@ garage.display(setup)
 let car: Dynamics
 const sample = createPose()
 const displayPose = createPose()
-function capture(steering = 0) {
+function capture(steering = 0, brake = 0) {
     sample.steering = steering
+    sample.brake = brake
     sample.orientation.copy(car.orientation)
     sample.position.fromArray(sprungCenter).negate().applyQuaternion(car.orientation).add(car.center)
     for (const w of car.wheels) {
@@ -161,7 +164,7 @@ const clock = new SimulationClock(dt => {
     measurement?.sample(car, clock.steps)
     torque.sample(car)
     acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(inverse.copy(car.orientation).invert())
-    snapshots.push(capture(command.steering))
+    snapshots.push(capture(command.steering, command.brake))
     stand.stepChase(sample, car.linear, -acceleration.z, dt)
 })
 const views = ['chase', 'driver', 'orbit', 'plan', 'side']

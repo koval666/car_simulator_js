@@ -126,6 +126,10 @@ output { white-space: pre; line-height: 1.5; text-align: right }
     strong { font-size: 15px }
 }
 section { position: relative; grid-area: scene; min-height: 0; min-width: 0; overflow: hidden }
+#model-warning:not(:empty) {
+    position: absolute; top: 78px; left: 12px; max-width: calc(100% - 24px); pointer-events: none;
+    color: #ffd297; background: #081423df; font-size: 12px; padding: 6px 10px; border-radius: 7px;
+}
 .hud, .keys { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none }
 .hud { top: 12px; left: 12px; transform: none; display: flex; align-items: center; gap: 14px; font-variant-numeric: tabular-nums; white-space: nowrap;
     padding: 6px 16px; background: #081423df; border: 1px solid #30445a; border-radius: 12px }

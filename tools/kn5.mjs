@@ -1,6 +1,6 @@
 import { Matrix4, Vector3 } from 'three'
 
-export function readKn5(data, visitMesh) {
+export function readKn5(data, visitMesh, {details = false} = {}) {
     let offset = 6
 
     function uint() {
@@ -25,33 +25,54 @@ export function readKn5(data, visitMesh) {
     function material() {
         const name = string()
         const shader = string()
-        offset += 6
+        const blend = data.readUInt8(offset++)
+        const alphaTest = data.readUInt8(offset++) !== 0
+        const depth = uint()
+        const properties = {}
+        const textures = {}
         for (let i = uint(); i > 0; i--) {
-            string()
-            offset += 40
+            properties[string()] = vector(10)
         }
         for (let i = uint(); i > 0; i--) {
-            string()
+            const slot = string()
             uint()
-            string()
+            textures[slot] = string()
         }
-        return {name, shader}
+        return details ? {name, shader, blend, alphaTest, depth, properties, textures} : {name, shader}
     }
 
-    function mesh(name, active, transform) {
+    function mesh(name, active, transform, parents, enabled, skinned) {
         offset++
         const visible = data.readUInt8(offset++) !== 0
         offset++
+        const stride = skinned ? 76 : 44
+        if (skinned) {
+            for (let i = uint(); i > 0; i--) {
+                string()
+                offset += 64
+            }
+        }
         const count = uint()
-        if (offset + count * 44 > data.length) throw new Error(`Неполный массив вершин ${name}`)
+        if (offset + count * stride > data.length) throw new Error(`Неполный массив вершин ${name}`)
         const vertices = new Float64Array(count * 3)
         const u = new Float32Array(vertices.length / 3)
         const position = new Vector3()
+        const normals = details && new Float32Array(vertices.length)
+        const tangents = details && new Float32Array(vertices.length)
+        const uv = details && new Float32Array(count * 2)
         for (let i = 0; i < vertices.length; i += 3) {
             position.set(data.readFloatLE(offset), data.readFloatLE(offset + 4), data.readFloatLE(offset + 8))
             position.applyMatrix4(transform).toArray(vertices, i)
             u[i / 3] = data.readFloatLE(offset + 24)
-            offset += 44
+            if (details) {
+                for (let j = 0; j < 3; j++) {
+                    normals[i + j] = data.readFloatLE(offset + 12 + j * 4)
+                    tangents[i + j] = data.readFloatLE(offset + 32 + j * 4)
+                }
+                uv[i / 3 * 2] = u[i / 3]
+                uv[i / 3 * 2 + 1] = data.readFloatLE(offset + 28)
+            }
+            offset += stride
         }
 
         const length = uint()
@@ -64,26 +85,31 @@ export function readKn5(data, visitMesh) {
         }
         const material = materials[uint()]
         if (!material || indices.length % 3) throw new Error(`Некорректная сетка ${name}`)
-        offset += 28
-        const renderable = data.readUInt8(offset++) !== 0
-        visitMesh({name, active, visible, renderable, vertices, u, indices, material})
+        offset += skinned ? 12 : 28
+        const renderable = skinned || data.readUInt8(offset++) !== 0
+        const mesh = {name, active, visible, renderable, vertices, u, indices, material}
+        if (details) Object.assign(mesh, {parents, enabled, skinned, transform, normals, tangents, uv})
+        visitMesh(mesh)
     }
 
-    function node(parent, enabled) {
+    function node(parent, parentActive, parents) {
         const type = uint()
         const name = string()
         const children = uint()
-        const active = data.readUInt8(offset++) !== 0 && enabled
+        const enabled = data.readUInt8(offset++) !== 0
+        const active = parentActive && enabled
         let transform = parent
         if (type === 1) {
             transform = new Matrix4().fromArray(vector(16)).premultiply(parent)
-            transforms.push({name, active, world: transform.elements})
-        } else if (type === 2) {
-            mesh(name, active, transform)
+            const group = {name, active, world: transform.elements}
+            transforms.push(group)
+            if (details) parents = [...parents, {...group, enabled}]
+        } else if (type === 2 || type === 3) {
+            mesh(name, active, transform, parents, enabled, type === 3)
         } else {
             throw new Error(`Неизвестный тип узла ${type} у ${name}`)
         }
-        for (let i = 0; i < children; i++) node(transform, active)
+        for (let i = 0; i < children; i++) node(transform, active, parents)
     }
 
     const version = uint()
@@ -92,15 +118,18 @@ export function readKn5(data, visitMesh) {
     }
     if (version === 6) uint()
     const textures = uint()
+    const textureData = new Map()
     for (let i = 0; i < textures; i++) {
         uint()
-        string()
+        const name = string()
         const length = uint()
+        if (details) textureData.set(name, data.subarray(offset, offset + length))
         offset += length
     }
     const materials = Array.from({length: uint()}, material)
-    const transforms = []
-    node(new Matrix4(), true)
+    const transforms = new Array()
+    node(new Matrix4(), true, [])
     if (offset !== data.length) throw new Error(`Неожиданный размер KN5, прочитано ${offset} из ${data.length}`)
-    return {version, textures, materials, transforms}
+    const result = {version, textures, materials, transforms}
+    return details ? {...result, textureData} : result
 }

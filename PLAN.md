@@ -249,6 +249,21 @@ Chrome 159 на Windows, эмуляция касаний в 800 × 360, 740 × 3
 - [ ] 11.18 Подтвердить по документации и предусмотренной производителем безопасной процедуре для этой базы, что устаревшее усилие прекратится в пределах 11.17 даже при полном зависании браузера. Исключить бесконечный эффект, повторный запуск из очереди и возобновление после переподключения. Внести доказательства в 11.5. Если безопасной проверки нет, зафиксировать блокировку и продолжить только работу без усилия.
 - [ ] 11.19 Установить связь между расчётным моментом на руле в Н·м, логическим значением HID, направлением оси и ограничениями активного профиля Simucube. Проверить влияние общего усиления и диапазона базы. Не приравнивать максимум HID к паспортному моменту. Если профиль или масштаб не подтверждены, включение недоступно.
 
+**Статус 11.16–11.19.** [Руководство по силе FFB](https://docs.simucube.com/Simucube%202/Setting%20up%20FFB%20strength.html) описывает влияние настроек игры и профиля базы. [Ответ представителя Granite Devices](https://community.granitedevices.com/t/simucube-2-discussion-thread/2664?page=58) касается потери USB. При зависшей вкладке USB может оставаться подключённым. Ни в этих материалах, ни в присланном дескрипторе не найдено верхней границы времени до снятия момента на валу для конкретной прошивки. Версия прошивки неизвестна. До подтверждения этой границы и масштаба команды аппаратный вывод заблокирован.
+
+<details>
+<summary>Черновик обращения в Simucube после получения версий из 11.11</summary>
+
+We are evaluating USB HID PID Constant Force on a Simucube 2 Pro (firmware ___, software ___, Windows ___, Chrome ___). We have only enumerated the descriptor. No force reports have been sent.
+
+1. Does this firmware support direct WebHID access alongside Gamepad input? Which PID reports and block allocation sequence are supported?
+2. For a single finite effect, where is Duration enforced? Which units and loop count mean exactly one run? Can an update restart, extend or replay it?
+3. If the browser freezes with USB connected, what is the guaranteed worst-case time from the last accepted command to removal of motor torque, including firmware filters? Can queued or late commands restart force after expiry, tab closure, USB loss or reconnection?
+4. How do signed Constant Force values map to shaft direction and torque under the active profile, gain and filters? Which independent limits apply?
+5. Is there a manufacturer-approved way to validate expiry and measure this bound independently of the browser? Please provide applicable firmware versions and documentation.
+
+</details>
+
 ### Реализация и проверка без физического вывода
 
 - [ ] 11.20 Согласовать границы компонентов. Физика выдаёт момент передних колёс на шаге 360 Гц. Модуль FFB проверяет условия включения, ограничивает команду и управляет остановкой. Адаптер WebHID отвечает за выбранный интерфейс, кодирование, обмен и освобождение своего эффекта. Панель показывает статус, причину блокировки и измерения. Обновить [архитектуру](ARCHITECTURE.md) при реализации.

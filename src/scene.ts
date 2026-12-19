@@ -189,10 +189,11 @@ export function createStand(canvas: HTMLCanvasElement) {
     const scene = new T.Scene()
     scene.background = new T.Color(0xb6dcfa)
     const parkingFog = new T.Fog(0xdcebf5, 65, 180)
-    const trackFog = new T.Fog(scene.background, 120, 450)
+    const trackFog = new T.Fog(0xdbeaf5, 120, 450)
     const sun = new T.DirectionalLight(0xfff3dd, 2.2)
     sun.position.set(-40,65,30)
-    scene.add(sun, new T.HemisphereLight(0xdeefff, 0x989393, 1.65))
+    const ambient = new T.HemisphereLight(0xdeefff, 0x989393, 1.65)
+    scene.add(sun, ambient)
     const grid = buildGrid()
     const axes = new T.AxesHelper(1)
     axes.position.set(1.55, .01, -1.8)
@@ -213,6 +214,8 @@ export function createStand(canvas: HTMLCanvasElement) {
         if (track) scene.remove(track.mesh)
         track = typeof area === 'object' ? area : undefined
         if (track) scene.add(track.mesh)
+        renderer.shadowMap.enabled = !!track
+        sun.visible = ambient.visible = !track
         resize()
         scene.fog = track ? trackFog : parkingFog
         chase.far = scene.fog.far + 20

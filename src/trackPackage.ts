@@ -8,7 +8,7 @@ interface TrackFile {
     sha256: string
 }
 
-const common = ['surface', 'walls', 'scene', 'wear', 'grain', 'normal'] as const
+const common = ['surface', 'walls', 'scene', 'wear', 'grain', 'normal', 'grass', 'gravel'] as const
 export type Quality = 'high' | 'compact'
 type Part = typeof common[number] | Quality
 type Progress = (received: number, total: number) => void | Promise<void>
@@ -17,7 +17,8 @@ type StartPose = { x: number, y: number, z: number, yaw: number }
 
 interface Manifest {
     id: 'tsukuba-full'
-    formatVersion: 6
+    formatVersion: 7
+    foliageStart: number
     course: Course
     physicsVersion: string
     start: StartPose
@@ -31,7 +32,7 @@ export interface TrackPackage {
     surface: Float32Array
     walls: Float32Array
     scene: ArrayBuffer
-    asphalt: ArrayBuffer[]
+    textures: ArrayBuffer[]
     scenery: ArrayBuffer
 }
 
@@ -40,7 +41,8 @@ function validPose(start: StartPose) {
 }
 
 function validate(manifest: Manifest) {
-    if (manifest?.id !== 'tsukuba-full' || manifest.formatVersion !== 6 ||
+    if (manifest?.id !== 'tsukuba-full' || manifest.formatVersion !== 7 ||
+        !Number.isInteger(manifest.foliageStart) || manifest.foliageStart < 0 || manifest.foliageStart > 256 ||
         ![manifest.course?.left, manifest.course?.right].every(side =>
             Array.isArray(side) && side.length >= 6 && side.length % 2 === 0 && side.every(Number.isFinite)) ||
         !Array.isArray(manifest.course?.gates) || manifest.course.gates.length !== 3 ||
@@ -101,10 +103,10 @@ export async function readTrack(url: URL,
     }
     const manifest: Manifest = await response.json()
     validate(manifest)
-    const [surface, walls, scene, wear, grain, normal, scenery] = await readFiles(url, manifest,
+    const [surface, walls, scene, wear, grain, normal, grass, gravel, scenery] = await readFiles(url, manifest,
         [...common, quality], progress, signal)
     return { manifest, surface: new Float32Array(surface), walls: new Float32Array(walls),
-        scene, asphalt: [wear, grain, normal], scenery }
+        scene, textures: [wear, grain, normal, grass, gravel], scenery }
 }
 
 export async function readScenery(url: URL,

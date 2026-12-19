@@ -59,10 +59,9 @@ async function inspect() {
     const camera = new T.PerspectiveCamera(62, 1, .1, 550)
     const scene = new T.Scene()
     scene.background = new T.Color(0xb6dcfa)
-    scene.fog = new T.Fog(scene.background, 120, 450)
-    const sun = new T.DirectionalLight(0xfff3dd, 2.2)
-    sun.position.set(-40,65,30)
-    scene.add(track.mesh, sun, new T.HemisphereLight(0xdeefff, 0x989393, 1.65))
+    scene.fog = new T.Fog(0xdbeaf5, 120, 450)
+    renderer.shadowMap.enabled = true
+    scene.add(track.mesh)
     const guides = new T.Group()
     scene.add(guides)
 

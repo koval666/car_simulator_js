@@ -1,6 +1,7 @@
 {
   "id": "tsukuba-full",
-  "formatVersion": 6,
+  "formatVersion": 7,
+  "foliageStart": 58,
   "physicsVersion": "cddfd42696c67ed7477dd5a5a23806407021809c5e2dd0ca619fc0b3bd210f0b",
   "start": {
     "x": -195,
@@ -110,6 +111,16 @@
       "path": "normal.jpg",
       "bytes": 1316157,
       "sha256": "dbeba5caafa8bd274e280fcaf86393b1fe50d1a7e034bdf09af8b7508c9eaee5"
+    },
+    "grass": {
+      "path": "grass.jpg",
+      "bytes": 608695,
+      "sha256": "4ee74106dcc46b4b31b353a15623027c46a2162c80a5483576266766d03e41bf"
+    },
+    "gravel": {
+      "path": "gravel.jpg",
+      "bytes": 533702,
+      "sha256": "5846f40a335d01f6c4b08ca682c199ea3ba94a087cbddecb7ef7f4a26f7a9595"
     },
     "high": {
       "path": "high.ktx2",

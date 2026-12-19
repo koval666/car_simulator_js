@@ -6,51 +6,62 @@ import wasm from 'three/examples/jsm/libs/basis/basis_transcoder.wasm?url'
 import type { TrackPackage, Quality } from './trackPackage'
 import type { TrackSurface } from './trackSurface'
 
-function buildTrackMesh(triangles: Float32Array) {
+function buildTrackMesh(triangles: Float32Array, grass: T.Texture, gravel: T.Texture) {
     const positions = new Float32Array(triangles.length / 10 * 9)
     const colors = new Float32Array(positions.length)
-    const uv = new Float32Array(triangles.length / 10 * 6)
+    const terrain = new Float32Array(positions.length / 3)
     const color = new T.Color()
-    const groundColors = new Set([0x62656a, 0x81954d, 0xb8a381, 0x797a76])
+    const groundTypes = new Map([[0x81954d, 1], [0xb8a381, 2], [0x62656a, 3], [0x797a76, 3]])
     for (let i = 0, offset = 0; i < triangles.length; i += 10, offset += 9) {
         positions.set(triangles.subarray(i, i + 9), offset)
         color.setHex(triangles[i + 9])
-        const ground = groundColors.has(triangles[i + 9])
-        const scale = triangles[i + 9] === 0x62656a ? .33 : .14
-        for (let vertex = 0; vertex < 3; vertex++) {
-            const j = offset + 3 * vertex
+        const kind = groundTypes.get(triangles[i + 9]) ?? 0
+        for (let j = offset; j < offset + 9; j += 3) {
             color.toArray(colors, j)
-            if (ground) {
-                uv[j / 3 * 2] = positions[j] * scale
-                uv[j / 3 * 2 + 1] = positions[j + 2] * scale
-            }
+            terrain[j / 3] = kind
         }
     }
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position', new T.BufferAttribute(positions, 3))
     geometry.setAttribute('color', new T.BufferAttribute(colors, 3))
-    geometry.setAttribute('uv', new T.BufferAttribute(uv, 2))
+    geometry.setAttribute('terrain', new T.BufferAttribute(terrain, 1))
     geometry.computeVertexNormals()
-    const grain = new Uint8Array(256 * 256 * 4)
-    let seed = 12345
-    for (let i = 0; i < grain.length; i += 4) {
-        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-        grain.fill(160 + (seed >>> 26), i, i + 3)
-        grain[i + 3] = 255
+    const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })
+    material.onBeforeCompile = shader => {
+        shader.uniforms.grassDetail = { value: grass }
+        shader.uniforms.gravelDetail = { value: gravel }
+        shader.vertexShader = 'attribute float terrain; varying vec3 ground;\n' +
+            shader.vertexShader.replace('#include <begin_vertex>', `
+                #include <begin_vertex>
+                ground = vec3(position.xz, terrain);
+            `)
+        shader.fragmentShader = `
+            varying vec3 ground;
+            uniform sampler2D grassDetail;
+            uniform sampler2D gravelDetail;
+        ` + shader.fragmentShader.replace('#include <color_fragment>', `
+            #include <color_fragment>
+            vec2 p = ground.xy;
+            vec2 rotated = mat2(.8, -.6, .6, .8) * p;
+            if (ground.z > .5 && ground.z < 1.5) {
+                vec3 blades = texture2D(grassDetail, p / 5.0).rgb;
+                float patchTone = texture2D(grassDetail, rotated / 38.0).g;
+                float dry = smoothstep(.12, .26, patchTone);
+                vec3 tint = mix(vec3(.57, .68, .77), vec3(.94, .83, .80), dry);
+                diffuseColor.rgb *= tint * mix(vec3(1.), clamp(blades / vec3(.162, .19, .076), .35, 1.85), .67);
+            } else if (ground.z > 1.5 && ground.z < 2.5) {
+                vec3 stones = texture2D(gravelDetail, p / 6.0).rgb;
+                float dust = texture2D(gravelDetail, rotated / 27.0).r;
+                diffuseColor.rgb *= clamp(stones / vec3(.34, .32, .255), .28, 1.9) * (.64 + dust);
+            } else if (ground.z > 2.5) {
+                diffuseColor.rgb *= .72 + texture2D(gravelDetail, p / 3.0).r * .8;
+            }
+        `)
     }
-    const map = new T.DataTexture(grain, 256, 256)
-    map.wrapS = map.wrapT = T.RepeatWrapping
-    map.generateMipmaps = true
-    map.minFilter = T.LinearMipmapLinearFilter
-    map.magFilter = T.LinearFilter
-    map.anisotropy = 4
-    map.needsUpdate = true
-    const material = new T.MeshLambertMaterial({ map, vertexColors: true, side: T.DoubleSide })
-    material.color.setScalar(1.33)
     return new T.Mesh(geometry, material)
 }
 
-function asphaltTexture(bitmap: ImageBitmap, detail: boolean) {
+function trackTexture(bitmap: ImageBitmap, detail: boolean) {
     const texture = new T.Texture(bitmap)
     texture.flipY = false
     texture.anisotropy = 8
@@ -66,7 +77,7 @@ function asphaltTexture(bitmap: ImageBitmap, detail: boolean) {
 
 function buildAsphalt(data: Float32Array,
     indices: Uint32Array,
-    maps: ImageBitmap[]) {
+    maps: T.Texture[]) {
 
     const geometry = new T.BufferGeometry()
     const vertices = new T.InterleavedBuffer(data, 8)
@@ -82,7 +93,7 @@ function buildAsphalt(data: Float32Array,
     }
     geometry.setAttribute('uv1', new T.BufferAttribute(detailUv, 2))
 
-    const [map, roughnessMap, normalMap] = maps.map((image, i) => asphaltTexture(image, i > 0))
+    const [map, roughnessMap, normalMap] = maps
     const material = new T.MeshStandardMaterial({
         map, roughnessMap, normalMap, normalScale: new T.Vector2(.65, -.65), roughness: .79
     })
@@ -153,7 +164,7 @@ export async function decodeScenery(buffer: ArrayBuffer, renderer: T.WebGLRender
     }
 }
 
-function buildScenery(data: Float32Array, maps: T.CompressedArrayTexture) {
+function buildScenery(data: Float32Array, maps: T.CompressedArrayTexture, foliageStart: number) {
     const sampler = { value: maps }
     const vertices = new T.InterleavedBuffer(data, 6)
     const geometry = new T.BufferGeometry()
@@ -161,15 +172,80 @@ function buildScenery(data: Float32Array, maps: T.CompressedArrayTexture) {
     geometry.setAttribute('layerUv', new T.InterleavedBufferAttribute(vertices, 3, 3))
     geometry.computeVertexNormals()
     const material = new T.MeshLambertMaterial({ side: T.DoubleSide, alphaTest: .4, alphaToCoverage: true })
-    material.onBeforeCompile = shader => {
+    const depth = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.DoubleSide })
+    const bindLayers: T.MeshLambertMaterial['onBeforeCompile'] = shader => {
         shader.uniforms.trackMaps = sampler
         shader.vertexShader = 'attribute vec3 layerUv; varying vec3 trackUv;\n' +
             shader.vertexShader.replace('#include <uv_vertex>', 'trackUv = layerUv;')
         shader.fragmentShader = 'uniform highp sampler2DArray trackMaps; varying vec3 trackUv;\n' +
-            shader.fragmentShader.replace('#include <map_fragment>', 'diffuseColor *= texture(trackMaps, trackUv);')
+            shader.fragmentShader.replace('#include <map_fragment>', `
+                vec4 texel = texture(trackMaps, trackUv);
+                if (texel.a < .36) discard;
+                diffuseColor *= texel;
+            `)
     }
 
-    return { mesh: new T.Mesh(geometry, material), sampler }
+    depth.onBeforeCompile = bindLayers
+    material.onBeforeCompile = (shader, renderer) => {
+        bindLayers(shader, renderer)
+        shader.uniforms.firstTree = { value: foliageStart }
+        shader.fragmentShader = 'uniform float firstTree;\n' +
+            shader.fragmentShader.replace('#include <normal_fragment_begin>', `
+                #include <normal_fragment_begin>
+                if (trackUv.z >= firstTree) {
+                    normal = normalize(mat3(viewMatrix) * vec3(0., 1., 0.) + .18 * normal);
+                    diffuseColor.rgb *= vec3(.92, 1.05, .90) * mix(.66, 1.04, smoothstep(.0, .78, trackUv.y));
+                }
+            `)
+    }
+    const mesh = new T.Mesh(geometry, material)
+    mesh.customDepthMaterial = depth
+    return { mesh, sampler }
+}
+
+function addDaylight(group: T.Group, road: Float32Array) {
+    const bounds = new T.Box3()
+    const point = new T.Vector3()
+    for (let i = 0; i < road.length; i += 8) bounds.expandByPoint(point.fromArray(road, i))
+    const sun = new T.DirectionalLight(0xffebce, 2.45)
+    const radius = bounds.getBoundingSphere(new T.Sphere()).radius + 35
+    bounds.getCenter(sun.target.position)
+    sun.position.set(-.62, .83, .55).normalize().multiplyScalar(radius * 1.5).add(sun.target.position)
+    sun.castShadow = true
+    const shadow = sun.shadow
+    shadow.camera = new T.OrthographicCamera(-radius, radius, radius, -radius, 1, radius * 3)
+    shadow.mapSize.set(2048, 2048)
+    shadow.bias = -.00032
+    shadow.normalBias = .12
+    shadow.autoUpdate = false
+    shadow.needsUpdate = true
+    shadow.intensity = .72
+    group.add(sun, sun.target, new T.HemisphereLight(0xd7ebff, 0xa69c83, 1.6))
+
+    const sky = new T.Mesh(new T.SphereGeometry(1, 32, 16), new T.ShaderMaterial({
+        side: T.BackSide, depthWrite: false,
+        vertexShader: `
+            varying vec3 direction;
+            void main() {
+                direction = position;
+                gl_Position = (projectionMatrix * vec4(mat3(viewMatrix) * position, 1.)).xyww;
+            }
+        `,
+        fragmentShader: `
+            varying vec3 direction;
+            void main() {
+                vec3 ray = normalize(direction);
+                vec3 color = mix(vec3(.71, .82, .91), vec3(.105, .355, .71), smoothstep(-.06, .52, ray.y));
+                float glow = max(dot(ray, normalize(vec3(-.62, .83, .55))), 0.);
+                gl_FragColor = vec4(color + vec3(1., .83, .56) * pow(glow, 12.) * .48, 1.);
+                #include <colorspace_fragment>
+            }
+        `
+    }))
+    sky.frustumCulled = false
+    sky.renderOrder = 100
+    group.add(sky)
+    return shadow
 }
 
 export async function createTrackScene(data: TrackPackage,
@@ -180,16 +256,17 @@ export async function createTrackScene(data: TrackPackage,
     const { plain, road, indices, scenery } = await decodeGeometry(data.scene)
     signal.throwIfAborted()
     const maps = await decodeScenery(data.scenery, renderer)
-    const images: ImageBitmap[] = []
+    const textures: T.Texture[] = []
     const mesh = new T.Group()
     function dispose() {
-        for (const image of images) image.close()
+        for (const texture of textures) {
+            texture.image.close()
+            texture.dispose()
+        }
         for (const child of mesh.children) {
             if (!(child instanceof T.Mesh)) continue
             child.geometry.dispose()
-            child.material.map?.dispose()
-            child.material.normalMap?.dispose()
-            child.material.roughnessMap?.dispose()
+            child.customDepthMaterial?.dispose()
             child.material.dispose()
         }
     }
@@ -197,21 +274,26 @@ export async function createTrackScene(data: TrackPackage,
     let surroundings: ReturnType<typeof buildScenery>
     try {
         signal.throwIfAborted()
-        surroundings = buildScenery(scenery, maps)
+        surroundings = buildScenery(scenery, maps, data.manifest.foliageStart)
         mesh.add(surroundings.mesh)
-        for (const buffer of data.asphalt) {
+        for (const buffer of data.textures) {
             signal.throwIfAborted()
-            images.push(await createImageBitmap(new Blob([buffer], { type: 'image/jpeg' }), { colorSpaceConversion: 'none' }))
+            const image = await createImageBitmap(new Blob([buffer], { type: 'image/jpeg' }), { colorSpaceConversion: 'none' })
+            textures.push(trackTexture(image, textures.length > 0))
         }
         signal.throwIfAborted()
-        mesh.add(buildTrackMesh(plain))
-        mesh.add(buildAsphalt(road, indices, images))
+        const ground = buildTrackMesh(plain, textures[3], textures[4])
+        const asphalt = buildAsphalt(road, indices, textures)
+        ground.castShadow = surroundings.mesh.castShadow = true
+        ground.receiveShadow = surroundings.mesh.receiveShadow = asphalt.receiveShadow = true
+        mesh.add(ground, asphalt)
     } catch (error) {
         maps.dispose()
         dispose()
         throw error
     }
 
+    const shadow = addDaylight(mesh, road)
     const walls = data.walls
     const barriers = new T.BufferGeometry()
     barriers.setAttribute('position', new T.BufferAttribute(walls, 3))
@@ -242,10 +324,12 @@ export async function createTrackScene(data: TrackPackage,
         replaceScenery(next: T.CompressedArrayTexture, level: Quality) {
             surroundings.sampler.value.dispose()
             surroundings.sampler.value = next
+            shadow.needsUpdate = true
             this.quality = level
         },
         dispose() {
             surroundings.sampler.value.dispose()
+            shadow.dispose()
             barriers.dispose()
             fence.material.dispose()
             dispose()

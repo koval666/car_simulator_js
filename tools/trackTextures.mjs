@@ -24,6 +24,8 @@ export class TrackTextures {
     asphaltIndices = []
     asphaltNames = []
     asphaltMaps = []
+    groundNames = []
+    groundMaps = []
 
     addAsphalt(mesh) {
         const { txDiffuse, txDetailR, txDetailNM } = mesh.material.textures
@@ -44,6 +46,11 @@ export class TrackTextures {
         for (const index of mesh.indices) this.asphaltIndices.push(base + index)
     }
 
+    setGroundMaterial(mesh) {
+        const { txDetailR, txDetailB } = mesh.material.textures
+        this.groundNames = [txDetailR, txDetailB]
+    }
+
     register(file, mesh, foliage) {
         const name = mesh.material.textures.txDiffuse
         const key = file + '/' + name
@@ -57,6 +64,14 @@ export class TrackTextures {
                 const bytes = textures.get(name)
                 if (!bytes) throw new Error('Нет карты асфальта ' + name)
                 return jpeg.encode(decode(bytes), [94, 85, 92][i]).data
+            })
+        }
+
+        if (!this.groundMaps.length) {
+            this.groundMaps = this.groundNames.map(name => {
+                const bytes = textures.get(name)
+                if (!bytes) throw new Error('Нет карты обочины ' + name)
+                return jpeg.encode(decode(bytes), 87).data
             })
         }
 

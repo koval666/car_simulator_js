@@ -137,6 +137,7 @@ function collectMesh(mesh, materials, output, file) {
     const color = name === '1ROAD_green' ? 0x458e71 : colors[key] ?? decor
     const asphalt = active && visible && renderable && lodIn === 0 && (name === '1ROAD_asp' || name === '1PITS_asp001')
     if (asphalt) output.textures.addAsphalt(mesh)
+    if (name === '2GRASS_gras') output.textures.setGroundMaterial(mesh)
     const foliage = file === 'trees.kn5'
     const mapped = active && visible && renderable && lodIn === 0 && (foliage || textured.has(name))
     const layer = mapped ? output.textures.register(file, mesh, foliage) : undefined
@@ -267,6 +268,9 @@ function convert() {
     mkdirSync(target, {recursive: true})
     const scenery = output.textures.encodeScenery()
     const [wear, grain, normal] = output.textures.asphaltMaps
+    const [grass, gravel] = output.textures.groundMaps
+    const foliageStart = Array.from(output.textures.layers.values()).findIndex(layer => layer.foliage)
+    if (!grass || !gravel || foliageStart < 0) throw new Error('Нет текстур обочин или деревьев')
     const files = {
         surface: writeBinary('surface.bin', output.surface),
         walls: writeBinary('walls.bin', output.walls),
@@ -274,6 +278,8 @@ function convert() {
         wear: writeBinary('wear.jpg', wear),
         grain: writeBinary('grain.jpg', grain),
         normal: writeBinary('normal.jpg', normal),
+        grass: writeBinary('grass.jpg', grass),
+        gravel: writeBinary('gravel.jpg', gravel),
         high: writeBinary('high.ktx2', scenery.high),
         compact: writeBinary('compact.ktx2', scenery.compact)
     }
@@ -281,7 +287,7 @@ function convert() {
     const hairpin = measureHairpin(target, output.surface, materials, line.points)
     const {start} = hairpin
     writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, layers: output.textures.layers.size, summary})
-    const manifest = {id: 'tsukuba-full', formatVersion: 6, physicsVersion, start, gridStart, materials, files, course}
+    const manifest = {id: 'tsukuba-full', formatVersion: 7, foliageStart, physicsVersion, start, gridStart, materials, files, course}
     const json = JSON.stringify(manifest, null, 2).replace(/"(corridor|left|right)": \[[^\]]*\]/g,
         (_, key) => '"' + key + '": ' + JSON.stringify(course[key]))
     writeFileSync(join(target, 'manifest.json'), json + '\n')

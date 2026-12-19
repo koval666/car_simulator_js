@@ -62,7 +62,7 @@ export class LapTimer {
     private readonly previous: Point
     private readonly hub = new Vector3()
     private readonly limits: TrackLimits
-    private start?: number
+    private start = 0
     private last?: number
     private best?: number
     private split = 0
@@ -73,7 +73,8 @@ export class LapTimer {
 
     constructor(course: Course,
         private readonly surface: TrackSurface,
-        position: Point) {
+        position: Point,
+        private readonly fromGrid: boolean) {
 
         this.gates = course.gates
         this.limits = new TrackLimits(course)
@@ -95,40 +96,43 @@ export class LapTimer {
     }
 
     private passGate(index: number, time: number, car: Dynamics) {
-        if (index === 0) {
-            const reason = this.checkCourse(car)
-            if (reason) {
-                this.invalid = reason
-                return
-            }
-
-            if (this.start !== undefined && !this.invalid && this.sectors.length === 2) {
-                this.last = time - this.start
-                this.best = Math.min(this.best ?? Infinity, this.last)
-                this.previousSectors = [...this.sectors, time - this.split]
-            }
-            this.start = this.split = time
-            this.sectors = []
-            this.invalid = ''
-            this.lap++
-        } else if (this.start !== undefined && !this.invalid) {
+        if (index !== 0) {
+            if (this.invalid || (!this.lap && !this.fromGrid)) return
             if (index !== this.sectors.length + 1) {
-                this.invalid = 'Пропуск сектора'
+                if (this.lap) this.invalid = 'Пропуск сектора'
                 return
             }
             this.sectors.push(time - this.split)
             this.split = time
+            return
         }
+
+        if (!this.lap && this.fromGrid && this.sectors.length < 2) return
+        const reason = this.checkCourse(car)
+        if (reason) {
+            this.invalid = reason
+            return
+        }
+
+        if (this.lap > 0 && !this.invalid && this.sectors.length === 2) {
+            this.last = time - this.start
+            this.best = Math.min(this.best ?? Infinity, this.last)
+            this.previousSectors = [...this.sectors, time - this.split]
+        }
+        this.start = this.split = time
+        this.sectors = []
+        this.invalid = ''
+        this.lap++
     }
 
     step(car: Dynamics, elapsed: number, dt: number) {
         const position = car.center
-        if (this.start !== undefined && !this.invalid) this.invalid = this.checkCourse(car)
+        if (this.lap > 0 && !this.invalid) this.invalid = this.checkCourse(car)
         for (let i = 0; i < this.gates.length; i++) {
             const hit = crossing(this.gates[i], this.previous, position)
             if (!hit) continue
             if (hit.forward) this.passGate(i, elapsed + hit.t * dt, car)
-            else if (this.start !== undefined) this.invalid = 'Против хода'
+            else if (this.lap > 0) this.invalid = 'Против хода'
         }
         this.previous.x = position.x
         this.previous.z = position.z
@@ -136,7 +140,7 @@ export class LapTimer {
 
     snapshot(elapsed: number) {
         return {
-            lap: this.lap, current: this.start === undefined ? 0 : elapsed - this.start,
+            lap: this.lap, current: elapsed - this.start, fromGrid: this.fromGrid,
             last: this.last, best: this.best, invalid: this.invalid,
             sectors: this.sectors.slice(), previousSectors: this.previousSectors
         }

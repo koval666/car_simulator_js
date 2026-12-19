@@ -7,7 +7,7 @@ import type { TorqueRequest, TorqueResponse } from './torqueWorker'
 import type { PoseData, Instruments, captureForceContact } from './telemetry'
 
 export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials' | 'course'>
-export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start'>
+export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start'> & { fromGrid: boolean }
 
 export type Mode =
     | { kind: 'drive', roll?: number, lift?: number }

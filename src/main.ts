@@ -344,13 +344,13 @@ function displayLap(timing: Display['timing']) {
 
     const { lap, current, sectors, previousSectors, invalid, last, best } = timing
     element('lap-panel').classList.toggle('invalid', !!invalid)
-    element('lap-number').textContent = lap ? 'КРУГ ' + lap : 'СТАРТ'
+    element('lap-number').textContent = lap ? 'КРУГ ' + lap : 'ВЫЕЗД'
     element('lap-clock').textContent = lapTime(current)
-    element('lap-state').textContent = invalid || (lap ? 'Сектор ' + (sectors.length + 1) : 'До линии')
+    element('lap-state').textContent = invalid || (lap || timing.fromGrid ? 'Сектор ' + (sectors.length + 1) : 'До линии')
     element('lap-last').textContent = 'Пред. ' + lapTime(last)
     element('lap-best').textContent = 'Лучший ' + lapTime(best)
     splits.forEach((cell, i) => {
-        const active = lap && !invalid && i === sectors.length
+        const active = (lap || timing.fromGrid) && !invalid && i === sectors.length
         const time = sectors[i] ?? previousSectors[i]
         cell.className = invalid ? '' : active ? 'active' : i < sectors.length ? 'done' : ''
         cell.textContent = 'S' + (i + 1) + ' ' + (time === undefined ? '––.–––' : time.toFixed(3))

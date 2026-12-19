@@ -143,7 +143,7 @@ export class Simulation {
         this.car = new Dynamics(roll, start?.y ?? lift, run instanceof Trial ? 0 : undefined, friction,
             this.surface ?? (mode.kind !== 'maneuver'), setup)
         if (start) this.car.startRolling(start.x, start.z, start.yaw, 0)
-        if (circuit) this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center)
+        if (circuit && track) this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center, track.fromGrid)
         if (run instanceof Trial) {
             startLane(this.car, run.lane, run.speed)
             this.measurement = new Measurement(run)

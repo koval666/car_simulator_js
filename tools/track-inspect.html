@@ -77,14 +77,16 @@ async function inspect() {
         guides.add(line)
     }
 
-    const left = [], right = [], centers = []
+    const centers = []
     const c = course.corridor
     for (let i = 0; i < c.length; i += 4) {
-        left.push(point(c[i], c[i + 1]))
-        right.push(point(c[i + 2], c[i + 3]))
         centers.push(point((c[i] + c[i + 2]) / 2, (c[i + 1] + c[i + 3]) / 2))
     }
-    for (const edge of [left, right]) guide([...edge, edge[0]], 0x00ffdb)
+    for (const side of [course.left, course.right]) {
+        const edge = []
+        for (let i = 0; i < side.length; i += 2) edge.push(point(side[i], side[i + 1]))
+        guide([...edge, edge[0]], 0x00ffdb)
+    }
     for (const [x, z, u, v] of course.gates) {
         const mid = point((x + u) / 2, (z + v) / 2)
         const a = new T.Vector3(x, mid.y, z), b = new T.Vector3(u, mid.y, v)

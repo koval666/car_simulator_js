@@ -168,7 +168,7 @@ export class Simulation {
         this.handbrake = command.handbrake
         this.acceleration.copy(car.linear)
         car.step(dt, command)
-        this.timer?.step(car.center, clock.steps * dt, dt)
+        this.timer?.step(car, clock.steps * dt, dt)
         this.frames.push(this.audio.step(car, dt))
         this.measurement?.sample(car, clock.steps)
         this.acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(this.inverse.copy(car.orientation).invert())

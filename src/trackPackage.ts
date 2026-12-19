@@ -15,7 +15,7 @@ type StartPose = { x: number, y: number, z: number, yaw: number }
 
 interface Manifest {
     id: 'tsukuba-full'
-    formatVersion: 3
+    formatVersion: 4
     course: Course
     physicsVersion: string
     start: StartPose
@@ -36,7 +36,9 @@ function validPose(start: StartPose) {
 }
 
 function validate(manifest: Manifest) {
-    if (manifest?.id !== 'tsukuba-full' || manifest.formatVersion !== 3 ||
+    if (manifest?.id !== 'tsukuba-full' || manifest.formatVersion !== 4 ||
+        ![manifest.course?.left, manifest.course?.right].every(side =>
+            Array.isArray(side) && side.length >= 6 && side.length % 2 === 0 && side.every(Number.isFinite)) ||
         !Array.isArray(manifest.course?.gates) || manifest.course.gates.length !== 3 ||
         !manifest.course.gates.every(gate => Array.isArray(gate) && gate.length === 4 && gate.every(Number.isFinite)) ||
         !Array.isArray(manifest.course.corridor) || manifest.course.corridor.length < 16 ||

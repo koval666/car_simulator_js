@@ -1,8 +1,10 @@
+import { Vector3 } from 'three'
+import type { Dynamics } from './dynamics'
 import type { TrackSurface } from './trackSurface'
 
 type Point = { x: number, z: number }
 type Gate = [number, number, number, number]
-export type Course = { gates: Gate[], corridor: number[] }
+export type Course = { gates: Gate[], corridor: number[], left: number[], right: number[] }
 
 function crossing([x, z, endX, endZ]: Gate, a: Point, b: Point) {
     const dx = endX - x
@@ -16,19 +18,50 @@ function crossing([x, z, endX, endZ]: Gate, a: Point, b: Point) {
     if (along >= 0 && along <= dx * dx + dz * dz) return { t, forward: after > before }
 }
 
-function onSection(data: number[], index: number, point: Point) {
-    const next = (index + 4) % data.length
-    const edge = (a: number, b: number) =>
-        (data[b] - data[a]) * (point.z - data[a + 1]) - (data[b + 1] - data[a + 1]) * (point.x - data[a])
-    const right = index + 2
-    const end = next + 2
-    if (edge(index, end) <= 0) return edge(index, next) >= 0 && edge(next, end) >= 0
-    return edge(end, right) >= 0 && edge(right, index) >= 0
+type Edge = { x: number, z: number, endX: number, endZ: number }
+
+class TrackLimits {
+    private readonly rows = new Map<number, Edge[]>()
+
+    constructor(course: Course) {
+        for (const side of [course.left, course.right]) {
+            for (let i = 0; i < side.length; i += 2) {
+                const next = (i + 2) % side.length
+                const edge = { x: side[i], z: side[i + 1], endX: side[next], endZ: side[next + 1] }
+                const last = Math.floor(Math.max(edge.z, edge.endZ))
+                for (let row = Math.floor(Math.min(edge.z, edge.endZ)); row <= last; row++) {
+                    const edges = this.rows.get(row)
+                    if (edges) edges.push(edge)
+                    else this.rows.set(row, [edge])
+                }
+            }
+        }
+    }
+
+    contains(point: Point) {
+        const edges = this.rows.get(Math.floor(point.z))
+        if (!edges) return false
+
+        let inside = false
+        for (const { x, z, endX, endZ } of edges) {
+            if (point.z < Math.min(z, endZ) || point.z > Math.max(z, endZ)) continue
+            if (z === endZ) {
+                if (point.x >= Math.min(x, endX) && point.x <= Math.max(x, endX)) return true
+                continue
+            }
+            const at = x + (point.z - z) * (endX - x) / (endZ - z)
+            if (Math.abs(at - point.x) < 1e-8) return true
+            if ((z > point.z) !== (endZ > point.z) && at > point.x) inside = !inside
+        }
+        return inside
+    }
 }
 
 export class LapTimer {
+    private readonly gates: Gate[]
     private readonly previous: Point
-    private section = -1
+    private readonly hub = new Vector3()
+    private readonly limits: TrackLimits
     private start?: number
     private last?: number
     private best?: number
@@ -38,42 +71,32 @@ export class LapTimer {
     private lap = 0
     private invalid = ''
 
-    constructor(private readonly course: Course,
+    constructor(course: Course,
         private readonly surface: TrackSurface,
         position: Point) {
 
+        this.gates = course.gates
+        this.limits = new TrackLimits(course)
         this.previous = { x: position.x, z: position.z }
     }
 
-    private checkCourse(point: Point) {
-        const key = this.surface.materialAt(point.x, point.z)
-        if (key === 'PITS') return 'Пит-лейн'
-        if (key !== 'ROAD' && key !== 'KERB' && key !== 'CURB') return 'Вне трассы'
-
-        const { corridor } = this.course
-        if (this.section < 0) {
-            for (let i = 0; i < corridor.length; i += 4) {
-                if (onSection(corridor, i, point)) {
-                    this.section = i
-                    return ''
-                }
-            }
-        } else {
-            for (let offset = -12; offset <= 12; offset += 4) {
-                const i = (this.section + offset + corridor.length) % corridor.length
-                if (onSection(corridor, i, point)) {
-                    this.section = i
-                    return ''
-                }
-            }
+    private checkCourse(car: Dynamics) {
+        let outside = 0
+        let pits = 0
+        for (const wheel of car.wheels) {
+            const point = wheel.patch.load > 0 ? wheel.patch.pressureCenter
+                : this.hub.copy(wheel.arm).applyQuaternion(car.orientation).add(car.center)
+            if (this.limits.contains(point)) continue
+            outside++
+            if (this.surface.materialAt(point.x, point.z) === 'PITS') pits++
         }
-        return 'Срезка'
+        if (pits >= 3) return 'Пит-лейн'
+        return outside >= 3 ? 'Срезка' : ''
     }
 
-    private passGate(index: number, time: number, point: Point) {
+    private passGate(index: number, time: number, car: Dynamics) {
         if (index === 0) {
-            this.section = -1
-            const reason = this.checkCourse(point)
+            const reason = this.checkCourse(car)
             if (reason) {
                 this.invalid = reason
                 return
@@ -98,12 +121,13 @@ export class LapTimer {
         }
     }
 
-    step(position: Point, elapsed: number, dt: number) {
-        if (this.start !== undefined && !this.invalid) this.invalid = this.checkCourse(position)
-        for (let i = 0; i < this.course.gates.length; i++) {
-            const hit = crossing(this.course.gates[i], this.previous, position)
+    step(car: Dynamics, elapsed: number, dt: number) {
+        const position = car.center
+        if (this.start !== undefined && !this.invalid) this.invalid = this.checkCourse(car)
+        for (let i = 0; i < this.gates.length; i++) {
+            const hit = crossing(this.gates[i], this.previous, position)
             if (!hit) continue
-            if (hit.forward) this.passGate(i, elapsed + hit.t * dt, position)
+            if (hit.forward) this.passGate(i, elapsed + hit.t * dt, car)
             else if (this.start !== undefined) this.invalid = 'Против хода'
         }
         this.previous.x = position.x

@@ -30,6 +30,20 @@ function sections(path) {
     return entries
 }
 
+function readLimit(side) {
+    const path = 'full/data/side_' + side + '.csv'
+    const points = readSource(path).toString('utf8').trim().split(/\r?\n/).map(line => line.split(',').map(Number))
+    if (points.length < 3) throw new Error('Неполная граница ' + path)
+    return points.flatMap(([x, y, z, progress], i) => {
+        const next = points[(i + 1) % points.length]
+        if (![x, y, z, progress].every(Number.isFinite) || Math.hypot(x - next[0], z - next[2]) > 3 ||
+            (i > 0 && progress < points[i - 1][3])) {
+            throw new Error('Проверьте границу ' + path + ', строка ' + (i + 1))
+        }
+        return [x, -z]
+    })
+}
+
 function readLine() {
     const data = readSource('full/ai/fast_lane.ai')
     const count = data.readUInt32LE(4)
@@ -227,7 +241,9 @@ function convert() {
     const pit = Array.from({length: pitLine.readUInt32LE(4)}, (_, i) => ({
         x: pitLine.readFloatLE(16 + 20 * i), z: pitLine.readFloatLE(24 + 20 * i)
     }))
-    const {gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pit)
+    const left = readLimit('l')
+    const right = readLimit('r')
+    const {gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pit, left, right)
     removeDuplicateFaces(output.scene)
     mkdirSync(target, {recursive: true})
     const files = {
@@ -239,9 +255,9 @@ function convert() {
     const hairpin = measureHairpin(target, output.surface, materials, line.points)
     const {start} = hairpin
     writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, layers: output.textures.layers.size, summary})
-    const manifest = {id: 'tsukuba-full', formatVersion: 3, physicsVersion, start, gridStart, materials, files, course}
-    const json = JSON.stringify(manifest, null, 2).replace(/"corridor": \[[^\]]*\]/,
-        '"corridor": ' + JSON.stringify(course.corridor))
+    const manifest = {id: 'tsukuba-full', formatVersion: 4, physicsVersion, start, gridStart, materials, files, course}
+    const json = JSON.stringify(manifest, null, 2).replace(/"(corridor|left|right)": \[[^\]]*\]/g,
+        (_, key) => '"' + key + '": ' + JSON.stringify(course[key]))
     writeFileSync(join(target, 'manifest.json'), json + '\n')
     console.log('Готово — ' + target)
     console.table(files)

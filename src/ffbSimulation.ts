@@ -149,6 +149,7 @@ export class FfbSimulation {
         this.originMs = originMs
         const now = nowMs()
         this.statistics = new FfbMetrics(now)
+        this.windows.captureOutputOpposite(null, null)
         this.transition('Включено')
         session.nextMs = originMs + (Math.floor((now - originMs) / periodMs) + 1) * periodMs
         void this.dispatch(session, {
@@ -167,7 +168,7 @@ export class FfbSimulation {
         const now = nowMs()
         const outputNm = session?.effect ? session.effect.state(now).output / unitsPerNm : null
         this.windows.sample(timing, session?.effect ? session.id : null, session?.effect ? this.settings : null,
-            now, outputNm, session?.pending ?? session?.previous)
+            now, outputNm, rawNm, groundSpeedMps, session?.pending ?? session?.previous)
         this.captureWindows(centers)
         if (!session?.effect || outputNm === null) return outputNm
 
@@ -179,7 +180,10 @@ export class FfbSimulation {
             return null
         }
 
-        this.statistics!.sample(timing, rawNm, outputNm)
+        const statistics = this.statistics!
+        statistics.sample(timing, rawNm, outputNm)
+        this.windows.captureOutputOpposite(statistics.longestOutputOppositeStep, statistics.currentOutputOppositeStep)
+
         const settings = this.settings!
         const scaledNm = scaleTorque(rawNm, settings.gainPercent)
         const factor = lowSpeedFactor(groundSpeedMps, settings)

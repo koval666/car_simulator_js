@@ -125,6 +125,9 @@ class OutputOpposite {
 
     constructor(private readonly thresholdNm: number) {}
 
+    get currentStep() { return this.currentStart?.step ?? null }
+    get longestStep() { return this.longest?.start.step ?? null }
+
     record(step: number, rawNm: number, outputNm: number) {
         if (rawNm * outputNm >= 0 || Math.abs(rawNm) < this.thresholdNm || Math.abs(outputNm) < this.thresholdNm) {
             this.currentStart = undefined
@@ -228,6 +231,9 @@ export class FfbMetrics {
         this.issued++
         this.consecutive = 0
     }
+
+    get currentOutputOppositeStep() { return this.opposite.currentStep }
+    get longestOutputOppositeStep() { return this.opposite.longestStep }
 
     outputOpposite() {
         return { ...this.opposite.summary(), strict: this.strictOpposite.summary() }

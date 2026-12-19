@@ -20,6 +20,8 @@ type OutputSample = {
     settings: SimulationSettings | null
     outputMs: number
     outputNm: number | null
+    rawNm: number
+    groundSpeedMps: number
     previous?: IssuedCommand
     issued?: IssuedCommand
     skips?: Missed[]
@@ -30,15 +32,21 @@ export class CommandWindows {
     private readonly windows = new Map<number, OutputSample[]>()
     private centers: CommandCenters = { peak: null, jump: null, curb: null, opposite: null, currentOpposite: null }
     private latest?: OutputSample
+    private outputOpposite: number | null = null
+    private currentOutputOpposite: number | null = null
 
     sample(timing: StepTiming,
         session: number | null,
         settings: SimulationSettings | null,
         outputMs: number,
         outputNm: number | null,
+        rawNm: number,
+        groundSpeedMps: number,
         previous?: IssuedCommand) {
         const { step, dueMs, completedMs } = timing
-        const sample = { step, dueMs, atMs: completedMs, session, settings, outputMs, outputNm, previous }
+        const sample = {
+            step, dueMs, atMs: completedMs, session, settings, outputMs, outputNm, rawNm, groundSpeedMps, previous,
+        }
         this.recent[step % chartSteps] = this.latest = sample
         for (const [center, rows] of this.windows) {
             if (step <= center + radiusSteps) rows.push(sample)
@@ -51,7 +59,19 @@ export class CommandWindows {
             old.opposite === centers.opposite && old.currentOpposite === centers.currentOpposite) return
 
         this.centers = centers
-        const selected = new Set(Object.values(centers))
+        this.retainWindows()
+    }
+
+    captureOutputOpposite(longest: number | null, current: number | null) {
+        if (this.outputOpposite === longest && this.currentOutputOpposite === current) return
+
+        this.outputOpposite = longest
+        this.currentOutputOpposite = current
+        this.retainWindows()
+    }
+
+    private retainWindows() {
+        const selected = new Set([...Object.values(this.centers), this.outputOpposite, this.currentOutputOpposite])
         for (const center of selected) {
             if (!center || this.windows.has(center)) continue
             const rows: OutputSample[] = []
@@ -96,9 +116,10 @@ export class CommandWindows {
         }
     }
 
-    private window(centerStep: number | null) {
-        const rows = centerStep ? this.windows.get(centerStep) ?? [] : []
-        const center = rows.find(row => row.step === centerStep)
+    private window(centerStep: number | null, sameSession = false) {
+        const retained = centerStep ? this.windows.get(centerStep) ?? [] : []
+        const center = retained.find(row => row.step === centerStep)
+        const rows = sameSession ? retained.filter(row => row.session === center?.session) : retained
         const commands = new Set<IssuedCommand>()
         const skips = new Set<Missed>()
         const settingsBySession: Record<number, SimulationSettings> = {}
@@ -123,6 +144,7 @@ export class CommandWindows {
         return {
             radiusSteps, peak: this.window(this.centers.peak), jump: this.window(this.centers.jump),
             curb: this.window(this.centers.curb), opposite: this.window(this.centers.opposite),
+            outputOpposite: this.window(this.outputOpposite, true),
         }
     }
 }

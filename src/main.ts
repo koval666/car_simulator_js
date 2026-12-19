@@ -444,7 +444,7 @@ function acceptDisplay(data: Display) {
     current = restorePose(data.current.pose)
     snapshots.reset(restorePose(data.previous.pose))
     snapshots.push(current)
-    stand.updateSmoke(data.current.step * dt, current, data.instruments.absActive, data.signals.at(-1))
+    stand.updateSmoke(data.current.step * dt, current, data.signals.at(-1))
     for (const step of data.chase) stand.stepChase(step, dt)
     const parking = mode.kind === 'trial' || (freeDrive(mode) && !area.track)
     sound.append(data.first, data.signals, data.instruments, current.orientation, parking, freeDrive(mode) ? area.track?.view.walls : undefined)

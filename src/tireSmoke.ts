@@ -94,7 +94,7 @@ export function createTireSmoke() {
         mesh.visible = false
     }
 
-    function update(seconds: number, pose: Pose, absActive: boolean, frame?: Frame) {
+    function update(seconds: number, pose: Pose, frame?: Frame) {
         const elapsed = Math.min(seconds - time.value, 1 / rate)
         if (elapsed <= 0) return
         time.value = seconds
@@ -102,7 +102,7 @@ export function createTireSmoke() {
             mesh.visible = false
             next = geometry.instanceCount = 0
         }
-        if (absActive || !frame) {
+        if (!frame) {
             slipDuration.fill(0)
             emission.fill(0)
             return

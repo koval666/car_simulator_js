@@ -1,4 +1,7 @@
 import { virtualWheelScenarios, type VirtualWheelScenario } from './virtualWheelScenarios'
+import { simulationLimits } from './ffbSimulation'
+import { chartSeconds } from './torqueAnalysis'
+import { defaultSimulationSettings, scaleTorque, smoothTorque, type TorqueSettings } from './torqueSignal'
 import './ffbLab.css'
 
 declare const __GAME_VERSION__: string
@@ -84,8 +87,68 @@ function displayScenario({ points, assumptions, result, metrics }: VirtualWheelS
     ].join('\n')
 }
 
-export function setupFfbLab() {
+type Signal = { raw: Float64Array, cursor: number }
+
+function measureSignal({ raw, cursor }: Signal, settings: TorqueSettings, invert: boolean) {
+    let samples = 0
+    let clipped = 0
+    let peakNm = 0
+    let filtered = 0
+    for (let i = 0; i < raw.length; i++) {
+        const value = raw[(cursor + i) % raw.length]
+        if (!Number.isFinite(value)) {
+            filtered = 0
+            continue
+        }
+
+        const scaled = scaleTorque(value, settings.gainPercent)
+        filtered = smoothTorque(scaled, filtered, settings.smoothingPercent)
+        samples++
+        if (Math.abs(filtered) > simulationLimits.maxNm) clipped++
+        if (Math.abs(filtered) > Math.abs(peakNm)) peakNm = filtered
+    }
+    return { samples, clipped, peakNm: invert ? -peakNm : peakNm }
+}
+
+function setupOutputPreview(readSignal: () => Signal | undefined) {
+    const gain = document.querySelector<HTMLInputElement>('#ffb-gain')!
+    const smoothing = document.querySelector<HTMLInputElement>('#ffb-smoothing')!
+    const invert = document.querySelector<HTMLInputElement>('#ffb-invert')!
+    gain.valueAsNumber = defaultSimulationSettings.gainPercent
+    smoothing.valueAsNumber = defaultSimulationSettings.smoothingPercent
+    element('ffb-window').textContent = String(chartSeconds)
+
+    function update() {
+        const gainPercent = gain.valueAsNumber
+        const smoothingPercent = smoothing.valueAsNumber
+        element('ffb-gain-value').textContent = gainPercent + '%'
+        element('ffb-smoothing-value').textContent = smoothingPercent + '%'
+
+        const signal = readSignal()
+        const metrics = signal && measureSignal(signal, { gainPercent, smoothingPercent }, invert.checked)
+        const peak = element('ffb-peak')
+        const clipping = element('ffb-clipping')
+        clipping.classList.toggle('active', !!metrics?.clipped)
+        if (!metrics?.samples) {
+            peak.textContent = 'Начните заезд и снова откройте виртуальную базу.'
+            clipping.textContent = 'Клиппинг · нет данных'
+            return
+        }
+
+        const { samples, clipped, peakNm } = metrics
+        const limit = simulationLimits.maxNm
+        const limited = Math.max(-limit, Math.min(limit, peakNm))
+        peak.textContent = `Пик до ограничения · ${peakNm.toFixed(3)} Н·м · после · ${limited.toFixed(3)} Н·м`
+        clipping.textContent = `Клиппинг за пределами ±${limit} Н·м · ${(100 * clipped / samples).toFixed(2)}% (${clipped} из ${samples})`
+    }
+
+    element('ffb-settings').oninput = update
+    return update
+}
+
+export function setupFfbLab(readSignal: () => Signal | undefined) {
     const dialog = document.querySelector<HTMLDialogElement>('#ffb-lab')!
+    const refreshSignal = setupOutputPreview(readSignal)
     const select = document.querySelector<HTMLSelectElement>('#ffb-case')!
     for (const scenario of virtualWheelScenarios) select.add(new Option(scenario.title, scenario.id))
     const display = () => displayScenario(virtualWheelScenarios[select.selectedIndex])
@@ -101,8 +164,10 @@ export function setupFfbLab() {
 
     function open() {
         display()
+        refreshSignal()
         dialog.showModal()
         dialog.scrollTop = 0
     }
-    return { dialog, open }
+
+    return { dialog, open, refreshSignal }
 }

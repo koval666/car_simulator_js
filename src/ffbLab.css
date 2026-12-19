@@ -53,6 +53,20 @@
 #ffb-reading, #ffb-times { font: 13px/1.6 monospace; white-space: pre-line; color: #bbccdc }
 #ffb-times { margin-top: 8px }
 #ffb-lab summary { color: #65f1fa; cursor: pointer }
+#ffb-settings {
+    background: #081423;
+    border: 1px solid #233b50;
+    border-radius: 10px;
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    font-variant-numeric: tabular-nums;
+}
+#ffb-settings summary, #ffb-clipping.active { color: #ffbf71 }
+.ffb-adjustments { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px }
+.ffb-adjustments input { display: block; margin: 0; width: 100%; height: 32px }
+#ffb-invert { width: 16px; height: 16px; margin: 6px 4px 6px 0 }
+#ffb-settings #ffb-peak { color: #edf6ff; margin-bottom: 2px }
+#ffb-clipping { color: #65f1fa }
 @media (max-width: 520px) {
     #ffb-grid { font-size: 17px }
     .ffb-key span:last-child { margin-left: 0 }

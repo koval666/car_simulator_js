@@ -391,5 +391,5 @@ export function createTorqueMonitor(restriction: () => string | undefined,
         context.setLineDash([])
     }
 
-    return { panel, keyboardDemo, frame, reset, stop, receive }
+    return { panel, keyboardDemo, frame, reset, stop, receive, readSignal: () => latest }
 }

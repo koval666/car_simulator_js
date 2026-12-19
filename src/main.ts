@@ -81,7 +81,7 @@ function ffbRestriction(): string | undefined {
 }
 
 const torque = createTorqueMonitor(ffbRestriction, data => send({ type: 'torque', data }))
-const ffbLab = setupFfbLab()
+const ffbLab = setupFfbLab(torque.readSignal)
 element('audio').addEventListener('click', () => torque.stop('Настройки звука'))
 document.querySelector('aside')!.append(torque.panel)
 const wheel = createWheelInput(() => {
@@ -495,6 +495,7 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
             break
         case 'torque':
             torque.receive(message.data)
+            if (message.data.type === 'frame' && ffbLab.dialog.open) ffbLab.refreshSignal()
             break
     }
 }
@@ -530,6 +531,7 @@ element('open-ffb-lab').onclick = () => {
     resumeOnClose = !paused
     pause()
     ffbLab.open()
+    send({ type: 'torque', data: { type: 'frame' } })
 }
 ffbLab.dialog.onclose = () => {
     if (resumeOnClose) resume()

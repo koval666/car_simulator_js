@@ -134,6 +134,8 @@ function collectMesh(mesh, materials, output, file) {
 
     const decor = lodIn === 0 ? scenery.get(name) : undefined
     const color = name === '1ROAD_green' ? 0x458e71 : colors[key] ?? decor
+    const asphalt = active && visible && renderable && lodIn === 0 && (name === '1ROAD_asp' || name === '1PITS_asp001')
+    if (asphalt) output.textures.addAsphalt(mesh)
     const foliage = file === 'trees.kn5'
     const mapped = active && visible && renderable && lodIn === 0 && (foliage || textured.has(name))
     const layer = mapped ? output.textures.register(file, mesh, foliage) : undefined
@@ -145,6 +147,7 @@ function collectMesh(mesh, materials, output, file) {
             for (const v of [a, b, c]) xyz.push(vertices[v * 3], vertices[v * 3 + 1], vertices[v * 3 + 2])
             if (wall) output.walls.push(...xyz)
             else if (key) output.surface.push(...xyz, index)
+            if (asphalt) continue
             if (mapped) {
                 for (const v of [a, b, c]) {
                     output.textures.vertices.push(vertices[v * 3], vertices[v * 3 + 1], vertices[v * 3 + 2],
@@ -188,11 +191,26 @@ function writeBinary(path, numbers) {
     return {path, bytes: data.byteLength, sha256: createHash('sha256').update(data).digest('hex')}
 }
 
-function removeDuplicateFaces(scene) {
+function groundFaceKey(a, b, c) {
+    return [a, b, c].map(point => point.map(value => Math.round(value * 10000)).join(',')).sort().join('/')
+}
+
+function removeDuplicateFaces(scene, textures) {
+    const road = new Set()
+    const { asphaltVertices, asphaltIndices } = textures
+    const vertex = i => asphaltVertices.slice(i * 8, i * 8 + 3)
+    for (let i = 0; i < asphaltIndices.length; i += 3) {
+        road.add(groundFaceKey(vertex(asphaltIndices[i]), vertex(asphaltIndices[i + 1]), vertex(asphaltIndices[i + 2])))
+    }
+
     const vertices = new Map()
     const faces = new Map()
     let end = 0
     for (let i = 0; i < scene.length; i += 10) {
+        if (scene[i + 9] === colors.GRASS || scene[i + 9] === colors.ROAD || scene[i + 9] === colors.PITS) {
+            const key = groundFaceKey(scene.slice(i, i + 3), scene.slice(i + 3, i + 6), scene.slice(i + 6, i + 9))
+            if (road.has(key)) continue
+        }
         const ids = []
         for (let j = i; j < i + 9; j += 3) {
             const key = scene[j] + ',' + scene[j + 1] + ',' + scene[j + 2]
@@ -244,7 +262,7 @@ function convert() {
     const left = readLimit('l')
     const right = readLimit('r')
     const {gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pit, left, right)
-    removeDuplicateFaces(output.scene)
+    removeDuplicateFaces(output.scene, output.textures)
     mkdirSync(target, {recursive: true})
     const files = {
         surface: writeBinary('surface.bin', output.surface),
@@ -255,7 +273,7 @@ function convert() {
     const hairpin = measureHairpin(target, output.surface, materials, line.points)
     const {start} = hairpin
     writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, layers: output.textures.layers.size, summary})
-    const manifest = {id: 'tsukuba-full', formatVersion: 4, physicsVersion, start, gridStart, materials, files, course}
+    const manifest = {id: 'tsukuba-full', formatVersion: 5, physicsVersion, start, gridStart, materials, files, course}
     const json = JSON.stringify(manifest, null, 2).replace(/"(corridor|left|right)": \[[^\]]*\]/g,
         (_, key) => '"' + key + '": ' + JSON.stringify(course[key]))
     writeFileSync(join(target, 'manifest.json'), json + '\n')

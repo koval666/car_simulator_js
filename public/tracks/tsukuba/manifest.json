@@ -1,6 +1,6 @@
 {
   "id": "tsukuba-full",
-  "formatVersion": 4,
+  "formatVersion": 5,
   "physicsVersion": "cddfd42696c67ed7477dd5a5a23806407021809c5e2dd0ca619fc0b3bd210f0b",
   "start": {
     "x": -195,
@@ -93,8 +93,8 @@
     },
     "scene": {
       "path": "scene.bin",
-      "bytes": 18944796,
-      "sha256": "140c7e897d48630fecc6d271dc2770b9f2c5884e007cedb7f2b3d3fccf3cf8e6"
+      "bytes": 21083208,
+      "sha256": "865f0b8934de8f550bd5a8f1fadce864458b84ce5e3f40565fe2f342d436aed3"
     }
   },
   "course": {

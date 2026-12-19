@@ -45,14 +45,80 @@ function buildTrackMesh(triangles: Float32Array) {
     return new T.Mesh(geometry, material)
 }
 
+async function asphaltTexture(bytes: Uint8Array, detail: boolean) {
+    const bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }),
+        { colorSpaceConversion: 'none' })
+    const texture = new T.Texture(bitmap)
+    texture.flipY = false
+    texture.anisotropy = 8
+    if (detail) {
+        texture.wrapS = texture.wrapT = T.RepeatWrapping
+        texture.channel = 1
+    } else {
+        texture.colorSpace = T.SRGBColorSpace
+    }
+    texture.needsUpdate = true
+    return texture
+}
+
+async function buildAsphalt(data: Float32Array,
+    indices: Uint32Array,
+    maps: Uint8Array[]) {
+
+    const geometry = new T.BufferGeometry()
+    const vertices = new T.InterleavedBuffer(data, 8)
+    geometry.setIndex(new T.BufferAttribute(indices, 1))
+    geometry.setAttribute('position', new T.InterleavedBufferAttribute(vertices, 3, 0))
+    geometry.setAttribute('normal', new T.InterleavedBufferAttribute(vertices, 3, 3))
+    geometry.setAttribute('uv', new T.InterleavedBufferAttribute(vertices, 2, 6))
+
+    const detailUv = new Float32Array(vertices.count * 2)
+    for (let i = 0; i < vertices.count; i++) {
+        detailUv[2 * i] = data[8 * i] / 5
+        detailUv[2 * i + 1] = -data[8 * i + 2] / 5
+    }
+    geometry.setAttribute('uv1', new T.BufferAttribute(detailUv, 2))
+
+    const [map, roughnessMap, normalMap] = await Promise.all(maps.map((bytes, i) => asphaltTexture(bytes, i > 0)))
+    const material = new T.MeshStandardMaterial({
+        map, roughnessMap, normalMap, normalScale: new T.Vector2(.65, -.65), roughness: .79
+    })
+    material.color.setRGB(2.42, 2.57, 2.94)
+    material.onBeforeCompile = shader => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+            vec3 stone = texture2D(roughnessMap, vRoughnessMapUv).rgb;
+            float rubber = 1.0 - smoothstep(0.05, 0.11, diffuseColor.g);
+            diffuseColor.rgb *= mix(vec3(1.0), stone * 3.65, 0.7);
+            float roughnessFactor = clamp(roughness - 0.14 * rubber + (stone.g - 0.27) * 0.42, 0.56, 0.96);
+        `)
+    }
+    return new T.Mesh(geometry, material)
+}
+
 async function buildScenery(data: Float32Array) {
-    const [plain, count, layers, size] = new Uint32Array(data.buffer, 0, 4)
-    const end = 4 + plain + count
-    if (plain % 10 || count % 18 || end >= data.length || size !== 256 || !layers || layers > 256) {
+    if (data.length < 9) throw new Error('Отсутствует заголовок сцены трассы')
+    const header = new Uint32Array(data.buffer, data.byteOffset, 9)
+    const [plain, count, layers, size, road, indices, ...lengths] = header
+    const end = header.length + plain + count
+    const indexStart = end + road
+    let offset = (indexStart + indices) * 4
+    if (plain % 10 || count % 18 || !road || road % 8 || !indices || indices % 3 ||
+        lengths.some(length => !length) || offset + lengths.reduce((sum, n) => sum + n) >= data.byteLength ||
+        size !== 256 || !layers || layers > 256) {
         throw new Error('Повреждена сцена трассы')
     }
 
-    const image = await createImageBitmap(new Blob([data.buffer.slice(end * 4) as ArrayBuffer], { type: 'image/png' }))
+    const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+    const roadMaps = lengths.map(length => {
+        const start = offset
+        offset += length
+        return bytes.subarray(start, offset)
+    })
+    const roadIndices = new Uint32Array(data.buffer, data.byteOffset + indexStart * 4, indices)
+    const [asphalt, image] = await Promise.all([
+        buildAsphalt(data.subarray(end, indexStart), roadIndices, roadMaps),
+        createImageBitmap(new Blob([bytes.subarray(offset) as Uint8Array<ArrayBuffer>], { type: 'image/png' }))
+    ])
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = size
     const context = canvas.getContext('2d', { willReadFrequently: true })!
@@ -74,7 +140,7 @@ async function buildScenery(data: Float32Array) {
     maps.anisotropy = 4
     maps.needsUpdate = true
 
-    const vertices = new T.InterleavedBuffer(data.subarray(4 + plain, end), 6)
+    const vertices = new T.InterleavedBuffer(data.subarray(header.length + plain, end), 6)
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position', new T.InterleavedBufferAttribute(vertices, 3, 0))
     geometry.setAttribute('layerUv', new T.InterleavedBufferAttribute(vertices, 3, 3))
@@ -89,7 +155,7 @@ async function buildScenery(data: Float32Array) {
     }
 
     const scene = new T.Group()
-    scene.add(buildTrackMesh(data.subarray(4, 4 + plain)), new T.Mesh(geometry, material))
+    scene.add(buildTrackMesh(data.subarray(header.length, header.length + plain)), asphalt, new T.Mesh(geometry, material))
     return scene
 }
 

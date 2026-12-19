@@ -16,7 +16,7 @@ type Progress = (received: number, total: number) => void | Promise<void>
 type StartPose = { x: number, y: number, z: number, yaw: number }
 
 interface Manifest {
-    id: 'tsukuba-full'
+    id: string
     formatVersion: 7
     foliageStart: number
     course: Course
@@ -40,8 +40,8 @@ function validPose(start: StartPose) {
     return start && [start.x, start.y, start.z, start.yaw].every(Number.isFinite)
 }
 
-function validate(manifest: Manifest) {
-    if (manifest?.id !== 'tsukuba-full' || manifest.formatVersion !== 7 ||
+function validate(manifest: Manifest, expectedId: string) {
+    if (manifest?.id !== expectedId || manifest.formatVersion !== 7 ||
         !Number.isInteger(manifest.foliageStart) || manifest.foliageStart < 0 || manifest.foliageStart > 256 ||
         ![manifest.course?.left, manifest.course?.right].every(side =>
             Array.isArray(side) && side.length >= 6 && side.length % 2 === 0 && side.every(Number.isFinite)) ||
@@ -53,7 +53,7 @@ function validate(manifest: Manifest) {
         !validPose(manifest.start) || !validPose(manifest.gridStart) ||
         !Array.isArray(manifest.materials) || !manifest.materials.length ||
         !manifest.materials.every(m => typeof m?.key === 'string' && Number.isFinite(m.friction))) {
-        throw new Error('Несовместимое описание трассы. Повторите npm run track.')
+        throw new Error('Несовместимая версия или идентификатор трассы. Обновите страницу.')
     }
     for (const part of [...common, 'high', 'compact'] as const) {
         const file = manifest.files?.[part]
@@ -94,15 +94,16 @@ async function download(url: URL,
 }
 
 export async function readTrack(url: URL,
+    expectedId: string,
     progress: Progress,
     signal: AbortSignal,
     quality: Quality): Promise<TrackPackage> {
     const response = await fetch(url, { cache: 'no-store', signal })
     if (!response.ok || !response.headers.get('content-type')?.includes('json')) {
-        throw new Error('Нет локального пакета Tsukuba. Выполните npm run track на компьютере со стендом.')
+        throw new Error('Пакет трассы недоступен. Проверьте подключение и наличие манифеста.')
     }
     const manifest: Manifest = await response.json()
-    validate(manifest)
+    validate(manifest, expectedId)
     const [surface, walls, scene, wear, grain, normal, grass, gravel, scenery] = await readFiles(url, manifest,
         [...common, quality], progress, signal)
     return { manifest, surface: new Float32Array(surface), walls: new Float32Array(walls),
@@ -126,7 +127,7 @@ async function readFiles(url: URL,
     signal.throwIfAborted()
     let cache: Cache | undefined
     try {
-        cache = await window.caches?.open('tsukuba-full-v1')
+        cache = await window.caches?.open('track-files-v1')
     } catch {
         cache = undefined
     }
@@ -134,7 +135,7 @@ async function readFiles(url: URL,
     const missing: Part[] = []
     let total = 0
     let received = 0
-    const key = (file: TrackFile) => new URL(file.sha256, url).href
+    const key = (file: TrackFile) => new URL('../' + file.sha256, url).href
     for (const part of parts) {
         const file = manifest.files[part]
         const stored = await cache?.match(key(file)).then(r => r?.arrayBuffer()).catch(() => undefined)

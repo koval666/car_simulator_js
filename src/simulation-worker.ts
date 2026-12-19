@@ -22,8 +22,9 @@ let wake = 0
 let generation = 0
 let seq = 0
 let request = 0
-let prepared: { generation: number, selection: Selection } | undefined
-let track: { version: string, surface: TrackSurface, course: Course } | undefined
+type Circuit = { id: string, version: string, surface: TrackSurface, course: Course }
+let prepared: { generation: number, selection: Selection, circuit?: Circuit } | undefined
+let track: Circuit | undefined
 let simulation: Simulation | undefined
 let lastInputMs = 0
 let diagnostics = false
@@ -181,24 +182,26 @@ function prepare(message: Extract<ToSimulation, { type: 'prepare' }>) {
         const reason = recording?.steps ? recording.incompatibilityReason(selection.track) : 'Нет записи для повтора.'
         if (reason) return send({ type: 'error', reason }, target)
     }
+    let circuit: Circuit | undefined
     if (selection.track) {
-        const version = selection.track.physicsVersion
-        if (geometry && track?.version !== version) {
+        const { id, physicsVersion: version } = selection.track
+        if (track?.id === id && track.version === version) circuit = track
+        else if (geometry) {
             const surface = new TrackSurface(geometry.surface, geometry.materials, geometry.walls)
-            track = { version, surface, course: geometry.course }
-        }
-        if (track?.version !== version) return send({ type: 'error', reason: 'Нет данных трассы.' }, target)
+            circuit = { id, version, surface, course: geometry.course }
+        } else return send({ type: 'error', reason: 'Нет данных трассы.' }, target)
     }
-    prepared = { generation: target, selection }
+    prepared = { generation: target, selection, circuit }
     send({ type: 'prepared' }, target)
 }
 
 function commit(target: number) {
     if (prepared?.generation !== target) return
-    const { selection } = prepared
+    const { selection, circuit } = prepared
     prepared = undefined
     cancelWake()
-    const run = new Simulation(selection, simulation?.recording, selection.track ? track : undefined)
+    const run = new Simulation(selection, simulation?.recording, circuit)
+    if (circuit) track = circuit
     generation = target
     simulation = run
     waitingForDisplay = false

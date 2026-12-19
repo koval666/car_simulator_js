@@ -194,11 +194,10 @@
         </div>
     </dialog>
     <dialog id="start-screen">
-        <nav id="track-choice" hidden>
-            <button id="choose-parking">Парковка</button>
-            <button id="choose-tsukuba">Tsukuba Full</button>
-        </nav>
-        <label class="track-quality">Графика Tsukuba
+        <label id="track-choice" hidden>Площадка
+            <select><option value="">Парковка</option></select>
+        </label>
+        <label class="track-quality">Графика трассы
             <select>
                 <option value="high">Высокая</option>
                 <option value="compact">Облегчённая</option>
@@ -221,10 +220,8 @@
             <h2>Трассы</h2>
             <button id="close-tracks">Закрыть</button>
         </div>
-        <button data-track="parking"><strong>Парковка</strong><span>120 × 120 м · Испытательные полосы</span></button>
-        <button data-track="grid"><strong>Tsukuba Full</strong><span>Стартовая решётка</span></button>
-        <button data-track="hairpin"><strong>Tsukuba Full</strong><span>Первая шпилька</span></button>
-        <label class="track-quality">Графика Tsukuba
+        <div class="track-list"></div>
+        <label class="track-quality">Графика трассы
             <select>
                 <option value="high">Высокая</option>
                 <option value="compact">Облегчённая</option>
@@ -233,7 +230,7 @@
         <p>При смене трассы или точки старта начнётся новый заезд.</p>
     </dialog>
     <dialog id="track-loading">
-        <small>TSUKUBA CIRCUIT · FULL</small>
+        <small></small>
         <h2>Читаем описание трассы</h2>
         <progress></progress>
         <p></p>

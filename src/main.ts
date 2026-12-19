@@ -48,7 +48,7 @@ type Area = typeof area
 let generation = 0
 let nextGeneration = 0
 let pending: { generation: number, area: Area, mode: Mode, resume: boolean, committed: boolean } | undefined
-let cachedTrack: string | undefined
+let cachedTrack: { id: string, physicsVersion: string } | undefined
 let seq = 0
 let receivedSeq = 0
 let stateRequest = 0
@@ -433,7 +433,8 @@ function restart(next: Mode, location: Area, continueDriving: boolean) {
     const track = freeDrive(next) ? location.track : undefined
     send({
         type: 'prepare', selection: { mode: next, setup, track: track?.start },
-        geometry: track && cachedTrack !== track.start.physicsVersion ? track.geometry : undefined
+        geometry: track && (cachedTrack?.id !== track.start.id || cachedTrack.physicsVersion !== track.start.physicsVersion)
+            ? track.geometry : undefined
     }, pending.generation)
 }
 
@@ -464,17 +465,17 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     updateInput()
     const free = freeDrive(mode)
     const track = free ? area.track : undefined
-    if (track) cachedTrack = track.start.physicsVersion
+    if (track) cachedTrack = track.start
     const parking = !track && (free || mode.kind === 'trial')
     activeSetup = message.setup
     garage.display(activeSetup)
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
     if (oldView && oldView !== area.track?.view) oldView.dispose()
     displayTrack(free ? area.position : 'parking', mode.kind === 'drive')
-    const title = area.position === 'grid' ? 'TSUKUBA · ПОЛНЫЙ КРУГ' : 'TSUKUBA · ПЕРВАЯ ШПИЛЬКА'
-    element('site').textContent = track ? title : parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М'
+    const title = track && (track.entry.name + ' · ' + (track.start.fromGrid ? 'Стартовая решётка' : track.entry.alternate))
+    element('site').textContent = title?.toUpperCase() ?? (parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М')
     element('size').textContent = mode.kind === 'trial' ? message.title
-        : (track ? 'Tsukuba ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
+        : (track ? track.entry.name + ' ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
     document.querySelector<HTMLElement>('.keys')!.hidden = mode.kind === 'trial'
     sound.reset()
     sound.pause(true)
@@ -527,6 +528,7 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
                 return
             }
             if (pending.area.track && pending.area.track.view !== area.track?.view) pending.area.track.view.dispose()
+            displayTrack(freeDrive(mode) ? area.position : 'parking', mode.kind === 'drive')
             const replay = pending.mode.kind === 'replay'
             pending = undefined
             start.disabled = modelLoading.fallback.disabled = false
@@ -585,6 +587,7 @@ async function changeTrack(position?: Choice) {
     }
     const next = selected && await prepareArea(selected, stand.renderer, !startScreen.open, area.track)
     if (!next) {
+        displayTrack(freeDrive(mode) ? area.position : 'parking', mode.kind === 'drive')
         if (resumeOnClose) resume()
         return
     }

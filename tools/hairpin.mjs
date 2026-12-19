@@ -114,7 +114,7 @@ function chart({name, axis, plane, samples}, index) {
     return elements.join('')
 }
 
-export function measureHairpin(target, source, materials, points) {
+export function measureHairpin(target, source, materials, points, name) {
     const data = readFileSync(join(target, 'surface.bin'))
     const surface = new Float32Array(data.buffer, data.byteOffset, data.length / 4)
     const profiles = sections.map(section => profile(section, source, surface, materials))
@@ -129,7 +129,7 @@ export function measureHairpin(target, source, materials, points) {
     const svg = [
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1270 730" fill="#172336" font-family="Arial,sans-serif">',
         '<rect width="1270" height="730" fill="#fff"/>',
-        label(30, 42, 'Tsukuba Full · первая шпилька', 26),
+        label(30, 42, name + ' · первая шпилька', 26),
         label(30, 72, 'X вправо, Z вниз · жёлтым показана траектория ИИ, белым — линии сечений'),
         label(690, 72, 'Высота Y, м · линии по исходной сетке, точки по surface.bin'),
         map(surface, materials, points, profiles),

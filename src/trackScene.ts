@@ -11,7 +11,7 @@ function buildTrackMesh(triangles: Float32Array, grass: T.Texture, gravel: T.Tex
     const colors = new Float32Array(positions.length)
     const terrain = new Float32Array(positions.length / 3)
     const color = new T.Color()
-    const groundTypes = new Map([[0x81954d, 1], [0xb8a381, 2], [0x62656a, 3], [0x797a76, 3]])
+    const groundTypes = new Map([[0x81954d, 1], [0xb8a381, 2], [0x62656a, 3], [0x797a76, 3], [0x458e71, 3]])
     for (let i = 0, offset = 0; i < triangles.length; i += 10, offset += 9) {
         positions.set(triangles.subarray(i, i + 9), offset)
         color.setHex(triangles[i + 9])

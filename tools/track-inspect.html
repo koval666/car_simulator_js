@@ -2,7 +2,8 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Осмотр трассы · Tsukuba Full</title>
+<title>Осмотр трассы</title>
+<link rel="icon" href="data:,">
 <style>
     * { box-sizing: border-box }
     body { margin: 0; background: #0c1320; color: #e4eef5; font: 14px system-ui }
@@ -23,7 +24,7 @@
 <main>
     <canvas></canvas>
     <footer>
-        <header><strong>Tsukuba · Full</strong><output>Подготовка трассы…</output></header>
+        <header><strong>Объезд</strong><output>Подготовка трассы…</output></header>
         <input id="distance" type="range" min="0" step=".01" value="0">
         <nav hidden>
             <button id="play">Объезд</button>
@@ -37,6 +38,7 @@
 </main>
 <script type="module">
 import * as T from 'three'
+import catalog from '../src/tracks.json'
 import { readTrack } from '../src/trackPackage.ts'
 import { TrackSurface } from '../src/trackSurface.ts'
 import { createTrackScene } from '../src/trackScene.ts'
@@ -47,9 +49,14 @@ const slider = get('distance')
 const canvas = document.querySelector('canvas')
 
 async function inspect() {
-    const url = new URL('../tracks/tsukuba/manifest.json', location.href)
+    const slug = new URLSearchParams(location.search).get('track') ?? catalog[0].slug
+    const entry = catalog.find(item => item.slug === slug)
+    if (!entry) throw new Error('Неизвестная трасса')
+    document.querySelector('strong').textContent = entry.name
+    document.title = 'Осмотр трассы · ' + entry.name
+    const url = new URL('../tracks/' + slug + '/manifest.json', location.href)
     const quality = new URLSearchParams(location.search).get('quality') === 'compact' ? 'compact' : 'high'
-    const data = await readTrack(url, (bytes, total) => {
+    const data = await readTrack(url, entry.id, (bytes, total) => {
         status.textContent = 'Загрузка ' + Math.round(bytes / total * 100) + '%'
     }, new AbortController().signal, quality)
     const { materials, course } = data.manifest

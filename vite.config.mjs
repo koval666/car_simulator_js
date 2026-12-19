@@ -2,7 +2,16 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { defineConfig, loadEnv } from 'vite'
 
-const track = 'tracks/tsukuba/'
+const catalog = JSON.parse(readFileSync('src/tracks.json', 'utf8'))
+const ids = new Set()
+const slugs = new Set()
+for (const { id, slug, name } of catalog) {
+    if (!/^[a-z0-9-]+$/.test(slug) || !id || !name || ids.has(id) || slugs.has(slug)) {
+        throw new Error('Некорректная запись каталога трасс ' + slug)
+    }
+    ids.add(id)
+    slugs.add(slug)
+}
 const car = 'cars/gr86/'
 
 function gr86Package(build) {
@@ -22,7 +31,7 @@ export default defineConfig(({ mode, command }) => {
     const resources = {
         name: 'simulator-resources',
         transformIndexHtml(html) {
-            return existsSync('public/' + track + 'manifest.json')
+            return catalog.some(({ slug }) => existsSync('public/tracks/' + slug + '/manifest.json'))
                 ? html.replace('id="track-choice" hidden', 'id="track-choice"')
                 : html
         },
@@ -31,10 +40,22 @@ export default defineConfig(({ mode, command }) => {
                 this.emitFile({ type: 'asset', fileName: model.directory + name, source })
             }
 
-            const manifest = JSON.parse(readFileSync('public/' + track + 'manifest.json', 'utf8'))
-            for (const name of ['manifest.json', ...Object.values(manifest.files).map(file => file.path)]) {
-                const fileName = track + name
-                this.emitFile({ type: 'asset', fileName, source: readFileSync('public/' + fileName) })
+            for (const { id, slug } of catalog) {
+                const directory = 'tracks/' + slug + '/'
+                const manifestPath = directory + 'manifest.json'
+                const data = readFileSync('public/' + manifestPath)
+                const manifest = JSON.parse(data.toString('utf8'))
+                if (manifest.id !== id) throw new Error('Неверный пакет для ' + slug)
+                this.emitFile({ type: 'asset', fileName: manifestPath, source: data })
+                for (const { path: name, bytes, sha256 } of Object.values(manifest.files)) {
+                    if (!/^[\w-]+\.(bin|jpg|ktx2)$/.test(name)) throw new Error('Недопустимое имя файла ' + name)
+                    const fileName = directory + name
+                    const source = readFileSync('public/' + fileName)
+                    if (source.length !== bytes || createHash('sha256').update(source).digest('hex') !== sha256) {
+                        throw new Error('Файл не соответствует манифесту ' + fileName)
+                    }
+                    this.emitFile({ type: 'asset', fileName, source })
+                }
             }
         }
     }

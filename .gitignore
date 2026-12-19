@@ -16,4 +16,9 @@ dist-track/
 !/public/tracks/tsukuba/compact.ktx2
 !/public/tracks/tsukuba/surface.bin
 !/public/tracks/tsukuba/walls.bin
+/public/tracks/tsukuba-short/*
+!/public/tracks/tsukuba-short/manifest.json
+!/public/tracks/tsukuba-short/*.bin
+!/public/tracks/tsukuba-short/*.jpg
+!/public/tracks/tsukuba-short/*.ktx2
 *.tsbuildinfo

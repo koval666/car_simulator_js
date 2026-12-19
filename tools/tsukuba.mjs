@@ -9,13 +9,26 @@ import { TrackTextures } from './trackTextures.mjs'
 import { prepareLap } from './lap.mjs'
 
 const root = 'references/ddm_gts_tsukuba'
-const target = 'public/tracks/tsukuba'
+const layouts = {
+    full: {id: 'tsukuba-full', min: 2000, max: 2100},
+    short: {id: 'tsukuba-short', min: 1500, max: 1600}
+}
+const layout = process.argv[2] ?? 'full'
+if (!Object.hasOwn(layouts, layout) || process.argv.length > 3) throw new Error('Укажите full или short')
+const settings = layouts[layout]
+const catalog = JSON.parse(readFileSync('src/tracks.json', 'utf8'))
+const entry = catalog.find(item => item.id === settings.id)
+if (!entry || !/^[a-z0-9-]+$/.test(entry.slug) || catalog.some(other =>
+    other !== entry && (other.id === entry.id || other.slug === entry.slug))) {
+    throw new Error('Проверьте идентификатор и каталог ' + settings.id)
+}
+const target = join('public/tracks', entry.slug)
 
 function readSource(path) {
     try {
         return readFileSync(join(root, path))
     } catch (error) {
-        throw new Error('Не удалось прочитать ' + join(root, path) + '. Проверьте комплект Tsukuba Full. ' + error.code)
+        throw new Error('Не удалось прочитать ' + join(root, path) + '. Проверьте комплект ' + entry.name + '. ' + error.code)
     }
 }
 
@@ -32,7 +45,7 @@ function sections(path) {
 }
 
 function readLimit(side) {
-    const path = 'full/data/side_' + side + '.csv'
+    const path = layout + '/data/side_' + side + '.csv'
     const points = readSource(path).toString('utf8').trim().split(/\r?\n/).map(line => line.split(',').map(Number))
     if (points.length < 3) throw new Error('Неполная граница ' + path)
     return points.flatMap(([x, y, z, progress], i) => {
@@ -46,7 +59,7 @@ function readLimit(side) {
 }
 
 function readLine() {
-    const data = readSource('full/ai/fast_lane.ai')
+    const data = readSource(layout + '/ai/fast_lane.ai')
     const count = data.readUInt32LE(4)
     const extra = 20 + count * 20
     if (data.readUInt32LE() !== 7 || extra + count * 72 > data.length || data.readUInt32LE(extra - 4) !== count) {
@@ -69,7 +82,7 @@ function readLine() {
         area += a.x * b.z - b.x * a.z
         meters += Math.hypot(b.x - a.x, b.z - a.z)
     }
-    if (!(area > 0 && meters > 2000 && meters < 2100)) throw new Error('Проверьте масштаб и направление Tsukuba Full')
+    if (!(area > 0 && meters > settings.min && meters < settings.max)) throw new Error('Проверьте масштаб и направление ' + entry.name)
     return {points, meters}
 }
 
@@ -122,6 +135,11 @@ const textured = new Set([
     'sm_2493', 'sm_2432', 'sm_2445', 'sm_2464', 'sm_2399', 'sm_2395', 'sm_2460',
     '4KERB_kerrb'
 ])
+
+if (layout === 'short') {
+    textured.add('Object001')
+    textured.add('Object002')
+}
 
 function collectMesh(mesh, materials, output, file) {
     const {name, vertices, indices, active, visible, renderable, lodIn, lodOut, u} = mesh
@@ -237,13 +255,19 @@ function writeJson(path, value) {
 }
 
 function convert() {
-    const track = JSON.parse(readSource('ui/full/ui_track.json'))
-    const models = sections('models_full.ini')
-    const expected = ['ddm_gts_tsukuba.kn5', 'full.kn5', 'trees.kn5']
-    if (models.length !== expected.length || !expected.every(file => models.some(m => m.FILE === file))) {
-        throw new Error('Ожидались модели Full в models_full.ini — ' + expected.join(', '))
+    const track = JSON.parse(readSource('ui/' + layout + '/ui_track.json'))
+    const models = sections('models_' + layout + '.ini')
+    const expected = ['ddm_gts_tsukuba.kn5', layout + '.kn5', 'trees.kn5']
+    if (models.length !== expected.length || !expected.every((file, i) => models[i].FILE === file)) {
+        throw new Error('Ожидались модели ' + entry.name + ' — ' + expected.join(', '))
     }
-    const materials = sections('full/data/surfaces.ini').map(({KEY, FRICTION}) => ({key: KEY, friction: Number(FRICTION)}))
+    const surfaces = sections(layout + '/data/surfaces.ini')
+    if (layout === 'short' && !surfaces.some(s => s.KEY === 'GRASS')) {
+        const grass = sections('full/data/surfaces.ini').find(s => s.KEY === 'GRASS')
+        if (!grass) throw new Error('Не задан материал общей сетки травы Tsukuba')
+        surfaces.push(grass)
+    }
+    const materials = surfaces.map(({KEY, FRICTION}) => ({key: KEY, friction: Number(FRICTION)}))
     if (materials.some(m => !m.key || !(m.friction > 0))) throw new Error('Неверные KEY или FRICTION в surfaces.ini')
     const line = readLine()
     const output = {surface: [], walls: [], scene: [], textures: new TrackTextures()}
@@ -257,7 +281,7 @@ function convert() {
     const direction = new Vector3(line.points[1].x - line.points[0].x, 0, line.points[1].z - line.points[0].z).normalize()
     if (track.run !== 'clockwise' || forward.dot(direction) < .99) throw new Error('Стартовая решётка не согласуется с траекторией ИИ')
 
-    const pitLine = readSource('full/ai/pit_lane.ai')
+    const pitLine = readSource(layout + '/ai/pit_lane.ai')
     const pit = Array.from({length: pitLine.readUInt32LE(4)}, (_, i) => ({
         x: pitLine.readFloatLE(16 + 20 * i), z: pitLine.readFloatLE(24 + 20 * i)
     }))
@@ -284,10 +308,10 @@ function convert() {
         compact: writeBinary('compact.ktx2', scenery.compact)
     }
     const physicsVersion = createHash('sha256').update(JSON.stringify([files.surface, files.walls, materials])).digest('hex')
-    const hairpin = measureHairpin(target, output.surface, materials, line.points)
+    const hairpin = measureHairpin(target, output.surface, materials, line.points, entry.name)
     const {start} = hairpin
     writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, layers: output.textures.layers.size, summary})
-    const manifest = {id: 'tsukuba-full', formatVersion: 7, foliageStart, physicsVersion, start, gridStart, materials, files, course}
+    const manifest = {id: entry.id, formatVersion: 7, foliageStart, physicsVersion, start, gridStart, materials, files, course}
     const json = JSON.stringify(manifest, null, 2).replace(/"(corridor|left|right)": \[[^\]]*\]/g,
         (_, key) => '"' + key + '": ' + JSON.stringify(course[key]))
     writeFileSync(join(target, 'manifest.json'), json + '\n')
@@ -299,6 +323,6 @@ try {
     await MeshoptEncoder.ready
     convert()
 } catch (error) {
-    console.error('Ошибка конвертации Tsukuba Full. ' + error.message)
+    console.error('Ошибка конвертации ' + entry.name + '. ' + error.message)
     process.exitCode = 1
 }

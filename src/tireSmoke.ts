@@ -5,8 +5,8 @@ import type { Frame } from './signals'
 const lifetime = 1.15
 const rate = 18
 const capacity = 4 * Math.ceil(lifetime * rate)
-const onsetPower = 18000
-const fullPower = 60000
+const onsetPowerPerNewton = 4.5
+const maxFullPower = 40000
 const onsetDelay = .15
 
 function smokeTexture() {
@@ -112,6 +112,7 @@ export function createTireSmoke() {
             const wheel = pose.wheels[i]
             const signal = frame.wheels[i]
             const power = signal.slip - signal.looseSlip - signal.roughSlip
+            const onsetPower = T.MathUtils.clamp(wheel.load * onsetPowerPerNewton, 10000, 23000)
             if (!signal.contact || wheel.load <= 0 || power <= onsetPower) {
                 slipDuration[i] = 0
                 emission[i] = 0
@@ -120,8 +121,9 @@ export function createTireSmoke() {
             slipDuration[i] += elapsed
             if (slipDuration[i] < onsetDelay) continue
 
-            const strength = T.MathUtils.smoothstep(power, onsetPower, fullPower)
-            emission[i] += elapsed * rate * strength
+            const fullPower = Math.min(maxFullPower, 2 * onsetPower)
+            const strength = Math.min(1, (power - onsetPower) / (fullPower - onsetPower))
+            emission[i] += elapsed * rate * (.25 + .75 * strength)
             if (emission[i] < 1) continue
             emission[i]--
             origins.setXYZW(next, wheel.pressureX, wheel.pressureY, wheel.pressureZ, seconds)

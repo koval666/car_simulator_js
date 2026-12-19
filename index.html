@@ -62,8 +62,9 @@
                         </select>
                     </label>
                     <label>Сила в заезде · <span id="force-level">2%</span> шкалы HID
-                        <input type="range" min="1" max="10" value="2" step="1" autocomplete="off" id="force-strength">
+                        <input type="range" min="0" max="100" value="2" step="1" autocomplete="off" id="force-strength">
                     </label>
+                    <p id="force-warning" hidden></p>
                     <button id="force-drive">Включить в заезде</button>
                 </fieldset>
                 <button id="force-stop" hidden>Стоп FFB · Esc</button>

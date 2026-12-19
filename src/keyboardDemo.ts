@@ -8,7 +8,7 @@ export function createKeyboardDemo(stop: (reason: string) => void) {
     const selection = document.createElement('label')
     selection.append(mode, 'Клавиатура → руль')
     const description = document.createElement('div')
-    description.textContent = 'Только в памяти. Клавиатура управляет машиной. Модель получает момент, углы могут различаться.'
+    description.textContent = 'Машиной управляют клавиши. Для отдачи на базе откройте «Реальный FFB». Угол руля может отличаться от игрового.'
 
     const connection = document.createElement('label')
     const base = document.createElement('input')
@@ -23,13 +23,12 @@ export function createKeyboardDemo(stop: (reason: string) => void) {
     let held = false
 
     function refresh() {
-        connection.hidden = stopButton.hidden = !mode.checked
+        description.hidden = connection.hidden = stopButton.hidden = !mode.checked
         if (!mode.checked && stopButton.parentElement !== document.body) document.body.append(stopButton)
         hint.textContent = mode.disabled ? 'Нужен свободный заезд с клавиатурой.'
             : !mode.checked ? ''
-            : !base.checked ? 'Виртуальная база отключена.'
             : held ? 'G нажата. Для остановки отпустите G или нажмите Esc.'
-            : 'Удерживайте G при проверке, запуске и в заезде. Отпустите G или нажмите Esc для остановки.'
+            : 'Удерживайте G при запуске и в заезде. Отпустите G или нажмите Esc для остановки.'
     }
 
     function setAvailable(available: boolean) {
@@ -40,13 +39,16 @@ export function createKeyboardDemo(stop: (reason: string) => void) {
     }
 
     function restriction() {
-        if (mode.disabled) return 'Нужен свободный заезд с клавиатурой'
-        if (!base.checked) return 'Виртуальная база отключена'
+        if (mode.disabled || !mode.checked) return 'Нужен режим «Клавиатура → руль»'
         if (!held) return 'Удерживайте G'
     }
 
+    function simulationRestriction() {
+        return base.checked ? restriction() : 'Виртуальная база отключена'
+    }
+
     function hold() {
-        if (!mode.checked || !base.checked || mode.disabled) return
+        if (!mode.checked || mode.disabled) return
         held = true
         refresh()
     }
@@ -58,7 +60,7 @@ export function createKeyboardDemo(stop: (reason: string) => void) {
     }
 
     mode.onchange = () => {
-        stop('Смена режима имитации')
+        stop('Смена режима управления')
         refresh()
     }
     base.onchange = () => {
@@ -85,5 +87,5 @@ export function createKeyboardDemo(stop: (reason: string) => void) {
     }
 
     refresh()
-    return { panel, setAvailable, hold, clearPermission, restriction, get selected() { return mode.checked } }
+    return { panel, setAvailable, hold, clearPermission, restriction, simulationRestriction, get selected() { return mode.checked } }
 }

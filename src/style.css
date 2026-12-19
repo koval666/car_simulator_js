@@ -170,7 +170,7 @@ section > #model-loading {
 aside { max-height: 100%; overflow: auto; padding-right: 5px }
 .torque-monitor { font: 12px/1.5 monospace; margin-top: 12px; white-space: pre-line }
 .torque-monitor canvas { height: auto; grid-area: auto; touch-action: auto; background: #060e19; margin: 8px 0 }
-.torque-monitor fieldset {
+.torque-monitor fieldset, .keyboard-demo {
     min-width: 0; margin: 8px 0; padding: 6px 10px 4px;
     border: 1px solid #344963; border-radius: 7px; background: #101f31;
     font: 13px/1.45 system-ui, sans-serif; font-variant-numeric: tabular-nums;
@@ -178,7 +178,7 @@ aside { max-height: 100%; overflow: auto; padding-right: 5px }
 }
 .torque-monitor fieldset.simulation { --signal: #87ee99 }
 .torque-monitor legend { color: var(--signal); font-weight: 600; padding: 0 5px }
-.torque-monitor fieldset div { color: #b0c4d9; font-size: 12px; margin-bottom: 6px }
+.torque-monitor fieldset div, .keyboard-demo div { color: #b0c4d9; font-size: 12px; margin-bottom: 6px }
 .torque-monitor input[type=range] { display: block; width: 100%; height: 24px; margin: 0 0 4px; accent-color: var(--signal) }
 .keyboard-demo label:not([hidden]) { display: flex; align-items: center; gap: 7px; margin-bottom: 6px }
 .keyboard-demo label:first-child { color: #65f1fa; font-weight: 600 }
@@ -189,6 +189,7 @@ aside { max-height: 100%; overflow: auto; padding-right: 5px }
     box-shadow: 0 3px 12px #03091280
 }
 #stop-ffb:hover { background: #b22e48 }
+body:has(#force-stop:not([hidden])) > #stop-ffb { display: none }
 dialog > #stop-ffb { position: sticky; top: 0; margin-bottom: 10px }
 @media (max-width: 740px), (max-aspect-ratio: 4/5) {
     body > #stop-ffb { top: max(6px, env(safe-area-inset-top)); right: 6px }

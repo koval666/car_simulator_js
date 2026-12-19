@@ -1,7 +1,7 @@
 import type { HidDevice } from './hidReport'
 
 type Phase = 'idle' | 'requested' | 'received' | 'allocated' | 'live' | 'releaseOnly' | 'closed'
-export const maxForcePercent = 10
+export const maxForcePercent = 100
 export type ProbeMode = 'allocationOnly' | 'writeZero'
 
 export function describeBlockLoad(bytes: number[]) {

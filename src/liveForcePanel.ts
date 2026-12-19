@@ -1,22 +1,23 @@
 import { requestHidReport, type HidDevice, type HidNavigator } from './hidReport'
-import { runLiveForce, type ForceMode } from './liveForce'
+import { isPulse, runLiveForce, type ForceMode } from './liveForce'
 import type { Display } from './simulationProtocol'
 import { maxForcePercent } from './simucubeConstantForce'
 
 declare const __GAME_VERSION__: string
 
 export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | undefined,
+    keyboardSelected: () => boolean,
     readFrame: () => Display | undefined) {
 
     const panel = document.querySelector<HTMLDetailsElement>('#live-force')!
     const select = panel.querySelector<HTMLButtonElement>('#force-select')!
     const controls = panel.querySelector('fieldset')!
-    const ready = panel.querySelector('input')!
+    const ready = panel.querySelector<HTMLInputElement>('#force-ready')!
     const sign = panel.querySelector('select')!
     const strength = panel.querySelector<HTMLInputElement>('#force-strength')!
     const level = panel.querySelector('#force-level')!
     strength.max = String(maxForcePercent)
-    strength.oninput = () => { level.textContent = strength.value + '%' }
+    const warning = panel.querySelector<HTMLElement>('#force-warning')!
     const drive = panel.querySelector<HTMLButtonElement>('#force-drive')!
     const stopButton = panel.querySelector<HTMLButtonElement>('#force-stop')!
     const status = panel.querySelector('#force-status')!
@@ -34,7 +35,13 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         select.disabled = !hid || !navigator.locks || !!session
         controls.disabled = !device || !!session
         sign.disabled = pulses.size !== 2
-        drive.disabled = sign.disabled || !sign.value
+        const percent = strength.valueAsNumber
+        level.textContent = percent + '%'
+        warning.hidden = percent > 0 && percent <= 10
+        warning.textContent = percent === 0 ? 'Выход в заезде выключен. Импульсы остаются на 2%.'
+            : 'Возможен резкий поворот. 100% открывает полный диапазон команды базы.'
+        drive.disabled = sign.disabled || !sign.value || percent === 0
+        drive.textContent = keyboardSelected() ? 'Включить с клавиатурой · держите G' : 'Включить в заезде'
         stopButton.hidden = !session
     }
 
@@ -42,7 +49,6 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         ready.checked = false
         pulses.clear()
         strength.value = strength.defaultValue
-        level.textContent = strength.value + '%'
         sign.value = ''
         update()
     }
@@ -72,7 +78,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     async function start(event: Event, mode: ForceMode) {
         if (!event.isTrusted || session || !device || !panel.open) return
         if (!ready.checked) return show('Подтвердите готовность базы.')
-        if (mode === 'drive' && (sign.disabled || !sign.value)) return
+        if (!isPulse(mode) && drive.disabled) return
         const reason = restriction(mode)
         if (reason) return show(reason)
         session = new AbortController()
@@ -103,10 +109,10 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
             link.click()
             window.setTimeout(() => URL.revokeObjectURL(link.href), 1000)
         }
-        if (log.success && mode !== 'drive') {
+        if (log.success && isPulse(mode)) {
             pulses.add(mode)
             sign.value = ''
-        } else if (mode !== 'drive' || log.cleanup.length !== 3) {
+        } else if (isPulse(mode) || log.cleanup.length !== 3) {
             clear()
         } else {
             ready.checked = false
@@ -116,7 +122,8 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
 
     panel.querySelector<HTMLButtonElement>('#force-plus')!.onclick = event => start(event, 'positive')
     panel.querySelector<HTMLButtonElement>('#force-minus')!.onclick = event => start(event, 'negative')
-    drive.onclick = event => start(event, 'drive')
+    drive.onclick = event => start(event, keyboardSelected() ? 'keyboard' : 'drive')
+    strength.oninput = update
     sign.onchange = update
     stopButton.onclick = () => stop('Ручная остановка')
     panel.ontoggle = () => { if (!panel.open) stop('Панель закрыта') }
@@ -131,5 +138,5 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     })
     clear()
     if (select.disabled) show('Нужны WebHID и Web Locks · Chrome на HTTPS или localhost')
-    return { stop }
+    return { stop, update }
 }

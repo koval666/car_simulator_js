@@ -4,7 +4,11 @@ import type { HidDevice } from './hidReport'
 import { maxForcePercent, SimucubeConstantForce } from './simucubeConstantForce'
 import type { Display } from './simulationProtocol'
 
-export type ForceMode = 'drive' | 'positive' | 'negative'
+export type ForceMode = 'drive' | 'keyboard' | 'positive' | 'negative'
+
+export function isPulse(mode: ForceMode) {
+    return mode === 'positive' || mode === 'negative'
+}
 
 function wait(ms: number, signal: AbortSignal) {
     return new Promise<void>(resolve => {
@@ -27,7 +31,7 @@ export async function runLiveForce(device: HidDevice,
     readFrame: () => Display | undefined,
     show: (message: string) => void) {
 
-    const driving = mode === 'drive'
+    const driving = !isPulse(mode)
     const limitPercent = driving ? drivePercent : 2
     const limit = limitPercent * 100
     const access = new HidAccess(device, () => {})
@@ -130,7 +134,8 @@ export async function runLiveForce(device: HidDevice,
     }
 
     try {
-        if (!Number.isInteger(limitPercent) || limitPercent < 1 || limitPercent > maxForcePercent) {
+        if (limitPercent === 0) throw new Error('FFB в заезде выключен')
+        if (!Number.isInteger(limitPercent) || limitPercent < 0 || limitPercent > maxForcePercent) {
             throw new Error('Недопустимый уровень FFB')
         }
         await navigator.locks.request('car-simulator-ffb', { ifAvailable: true }, async lock => {

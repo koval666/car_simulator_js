@@ -1,4 +1,4 @@
-import { createKeyboardDemo } from './keyboardDemo'
+import type { createKeyboardDemo } from './keyboardDemo'
 import { simulationLimits } from './ffbSimulation'
 import { chartSeconds, type TorqueAnalysis } from './torqueAnalysis'
 import {
@@ -143,6 +143,7 @@ function formatReport(source: string, summary: ReturnType<TorqueAnalysis['summar
 }
 
 export function createTorqueMonitor(restriction: () => string | undefined,
+    keyboardDemo: ReturnType<typeof createKeyboardDemo>,
     send: (request: TorqueRequest) => void) {
 
     let latest: TorqueFrame | undefined
@@ -167,7 +168,6 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     const context = chart.getContext('2d')!
     const rates = document.createElement('div')
     panel.className = 'torque-monitor'
-    const keyboardDemo = createKeyboardDemo(stop)
     const previewControls = signalControls('preview',defaultPreviewSettings)
     const simulationControls = createSimulationControls()
     const peakLimit = slider('peakLimit',25,0)
@@ -200,7 +200,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     const statisticsHeading = document.createElement('summary')
     statisticsHeading.textContent = 'Частоты и задержки'
     statistics.append(statisticsHeading,rates)
-    panel.append(label,chart,previewControls.group,details,simulationControls.group,keyboardDemo.panel,status,controls,statistics)
+    panel.append(label,chart,previewControls.group,details,simulationControls.group,status,controls,statistics)
 
     function labelLimit() {
         const limit = peakLimit.input.valueAsNumber
@@ -391,5 +391,5 @@ export function createTorqueMonitor(restriction: () => string | undefined,
         context.setLineDash([])
     }
 
-    return { panel, keyboardDemo, frame, reset, stop, receive, readSignal: () => latest }
+    return { panel, frame, reset, stop, receive, readSignal: () => latest }
 }

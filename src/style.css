@@ -140,6 +140,31 @@ section > #model-loading {
 .hud, .keys { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none }
 .hud { top: 12px; left: 12px; transform: none; display: flex; align-items: center; gap: 14px; font-variant-numeric: tabular-nums; white-space: nowrap;
     padding: 6px 16px; background: #081423df; border: 1px solid #30445a; border-radius: 12px }
+#lap-panel {
+    position: absolute; pointer-events: none; top: 70px; left: 12px;
+    background: #081423e8; border: 1px solid #30445a; border-radius: 12px; padding: 6px 12px;
+    font: 600 12px/1.4 monospace; white-space: nowrap; color: #c9d5e5;
+}
+#lap-panel > div { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+#lap-panel strong { font-size: 18px; color: white }
+#lap-number, #lap-best { color: #80efed }
+#lap-state { color: #ffcc80 }
+#lap-panel.invalid #lap-clock, #lap-panel.invalid #lap-state { color: #ff9696 }
+#lap-splits span { border-top: 2px solid #435567; margin-top: 3px; padding-top: 2px }
+#lap-splits .done { border-color: #75efac; color: #a3efc1 }
+#lap-splits .active { border-color: #65f1fa; color: white }
+#lap-results { margin-top: 3px; font-size: .91em }
+@container (max-width: 875px) {
+    #lap-panel { top: 66px; font-size: 10px; padding: 4px 7px }
+    #lap-panel strong { font-size: 13px }
+    #lap-panel > div { gap: 6px }
+}
+@container (max-width: 590px) {
+    #lap-panel { top: 42px; left: 6px }
+}
+@container (max-width: 405px) {
+    #lap-panel { top: 79px }
+}
 #gear { font-size: 25px; color: #65f1fa; font-weight: bold }
 #speed { min-width: 2ch; font-size: 28px }
 #hand { color: #ffb157 }

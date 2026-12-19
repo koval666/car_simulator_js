@@ -330,11 +330,39 @@ function requestEngineStart() {
 }
 starter.onclick = requestEngineStart
 
+const splits = document.querySelectorAll<HTMLElement>('#lap-splits span')
+
+function lapTime(seconds?: number) {
+    if (seconds === undefined) return '–:––.–––'
+    const ms = Math.round(seconds * 1000)
+    return Math.floor(ms / 60000) + ':' + ((ms % 60000) / 1000).toFixed(3).padStart(6, '0')
+}
+
+function displayLap(timing: Display['timing']) {
+    element('lap-panel').hidden = !timing
+    if (!timing) return
+
+    const { lap, current, sectors, previousSectors, invalid, last, best } = timing
+    element('lap-panel').classList.toggle('invalid', !!invalid)
+    element('lap-number').textContent = lap ? 'КРУГ ' + lap : 'СТАРТ'
+    element('lap-clock').textContent = lapTime(current)
+    element('lap-state').textContent = invalid || (lap ? 'Сектор ' + (sectors.length + 1) : 'До линии')
+    element('lap-last').textContent = 'Пред. ' + lapTime(last)
+    element('lap-best').textContent = 'Лучший ' + lapTime(best)
+    splits.forEach((cell, i) => {
+        const active = lap && !invalid && i === sectors.length
+        const time = sectors[i] ?? previousSectors[i]
+        cell.className = invalid ? '' : active ? 'active' : i < sectors.length ? 'done' : ''
+        cell.textContent = 'S' + (i + 1) + ' ' + (time === undefined ? '––.–––' : time.toFixed(3))
+    })
+}
+
 function displayClock() {
     if (!frame) return
     const replay = mode.kind !== 'drive'
     const { drive } = frame.instruments
     const steps = frame.current.step
+    displayLap(frame.timing)
     starter.hidden = paused || replay || !drive.stalled
     starter.disabled = !drive.canStartEngine
     element('resume').hidden = !paused || finished || failed

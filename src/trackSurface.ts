@@ -125,6 +125,10 @@ export class TrackSurface implements Surface {
         return top
     }
 
+    materialAt(x: number, z: number) {
+        return this.faceAt(x, z)?.material.key
+    }
+
     heightAt(x: number, z: number) {
         const face = this.faceAt(x, z)
         return face ? height(face, x, z) : -Infinity

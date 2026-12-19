@@ -70,7 +70,31 @@ function measureLap(points, height) {
     return {meters, minY, maxY, elevationRange: maxY - minY, sections: path.length, samples}
 }
 
-function paintGrid(scene, transforms, height) {
+function timingCourse(points, transforms) {
+    const gates = [0, 1, 2].map(index => ['L', 'R'].flatMap(side => {
+        const name = 'AC_TIME_' + index + '_' + side
+        const node = transforms.find(t => t.name === name && t.active)
+        if (!node) throw new Error('Нет отсечки ' + name)
+        return [node.world[12], node.world[14]]
+    }))
+    let previous = -1
+    for (const [x, z, endX, endZ] of gates) {
+        const dx = endX - x, dz = endZ - z
+        const distance = p => (p.x - (x + endX) / 2) ** 2 + (p.z - (z + endZ) / 2) ** 2
+        const nearest = points.reduce((best, point, i) => distance(point) < distance(points[best]) ? i : best, 0)
+        const point = points[nearest]
+        if (nearest <= previous || distance(point) > (dx * dx + dz * dz) / 4 || point.dx * dz <= point.dz * dx) {
+            throw new Error('Проверьте расположение и направление AC_TIME относительно линии ИИ')
+        }
+        previous = nearest
+    }
+
+    const corridor = points.flatMap(({x, z, dx, dz, left, right}) =>
+        [x + dz * left, z - dx * left, x - dz * right, z + dx * right].map(value => Math.round(value * 1000) / 1000))
+    return {gates, corridor}
+}
+
+function paintGrid(scene, transforms, height, gates) {
     function corner(x, z) {
         return [x, height(x, z) + .015, z]
     }
@@ -89,9 +113,8 @@ function paintGrid(scene, transforms, height) {
         }
     }
 
-    const endpoints = ['AC_TIME_0_L', 'AC_TIME_0_R'].map(id => transforms.find(t => t.name === id).world)
-    const [l, r] = endpoints
-    const line = (z, s) => corner(l[12] + (r[12] - l[12]) * (z - l[14]) / (r[14] - l[14]) + s, z)
+    const [x, startZ, endX, endZ] = gates[0]
+    const line = (z, s) => corner(x + (endX - x) * (z - startZ) / (endZ - startZ) + s, z)
     for (let i = 0; i < 32; i++) {
         const z = -180 + i * .5
         for (const s of [0, .5]) {
@@ -109,6 +132,7 @@ export function prepareLap(output, points, transforms, grid, pit) {
     lap.pitSamples = pit.length
     const x = grid.world[12], z = grid.world[14]
     const gridStart = {x, y: height(x, z), z, yaw: Math.atan2(-grid.world[8], -grid.world[10])}
-    paintGrid(output.scene, transforms, height)
-    return {gridStart, lap}
+    const course = timingCourse(points, transforms)
+    paintGrid(output.scene, transforms, height, course.gates)
+    return {gridStart, lap, course}
 }

@@ -1,3 +1,4 @@
+import type { Course } from './lapTimer'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 
@@ -14,7 +15,8 @@ type StartPose = { x: number, y: number, z: number, yaw: number }
 
 interface Manifest {
     id: 'tsukuba-full'
-    formatVersion: 2
+    formatVersion: 3
+    course: Course
     physicsVersion: string
     start: StartPose
     gridStart: StartPose
@@ -34,7 +36,11 @@ function validPose(start: StartPose) {
 }
 
 function validate(manifest: Manifest) {
-    if (manifest?.id !== 'tsukuba-full' || manifest.formatVersion !== 2 ||
+    if (manifest?.id !== 'tsukuba-full' || manifest.formatVersion !== 3 ||
+        !Array.isArray(manifest.course?.gates) || manifest.course.gates.length !== 3 ||
+        !manifest.course.gates.every(gate => Array.isArray(gate) && gate.length === 4 && gate.every(Number.isFinite)) ||
+        !Array.isArray(manifest.course.corridor) || manifest.course.corridor.length < 16 ||
+        manifest.course.corridor.length % 4 || !manifest.course.corridor.every(Number.isFinite) ||
         typeof manifest.physicsVersion !== 'string' || !manifest.physicsVersion ||
         !validPose(manifest.start) || !validPose(manifest.gridStart) ||
         !Array.isArray(manifest.materials) || !manifest.materials.length ||

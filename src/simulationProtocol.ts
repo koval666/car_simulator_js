@@ -1,11 +1,12 @@
 import type { VehicleSetup } from './setup'
 import type { Frame } from './signals'
+import type { LapTimer } from './lapTimer'
 import type { TrackPackage } from './trackPackage'
 import type { TrialReport } from './trials'
 import type { TorqueRequest, TorqueResponse } from './torqueWorker'
 import type { PoseData, Instruments, captureForceContact } from './telemetry'
 
-export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials'>
+export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials' | 'course'>
 export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start'>
 
 export type Mode =
@@ -35,6 +36,7 @@ export type Button = { code: string, pressed: boolean }
 export type Snapshot = { pose: PoseData, step: number, dueMs: number }
 export type ChaseStep = { orientation: number[], height: number, velocity: number[], acceleration: number }
 export type Display = {
+    timing?: ReturnType<LapTimer['snapshot']>
     forceTiming?: {
         completedMs: number
         previousAckMs?: number

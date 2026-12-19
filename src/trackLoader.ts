@@ -93,7 +93,7 @@ async function prepareTsukuba(signal: AbortSignal) {
         grid: { id, physicsVersion, start: gridStart },
         hairpin: { id, physicsVersion, start },
     }
-    const geometry = { surface: data.surface, walls: data.walls, materials: data.manifest.materials }
+    const geometry = { surface: data.surface, walls: data.walls, materials: data.manifest.materials, course: data.manifest.course }
     return { starts, geometry, view }
 }
 

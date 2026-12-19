@@ -227,7 +227,7 @@ function convert() {
     const pit = Array.from({length: pitLine.readUInt32LE(4)}, (_, i) => ({
         x: pitLine.readFloatLE(16 + 20 * i), z: pitLine.readFloatLE(24 + 20 * i)
     }))
-    const {gridStart, lap} = prepareLap(output, line.points, transforms, grid, pit)
+    const {gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pit)
     removeDuplicateFaces(output.scene)
     mkdirSync(target, {recursive: true})
     const files = {
@@ -239,7 +239,10 @@ function convert() {
     const hairpin = measureHairpin(target, output.surface, materials, line.points)
     const {start} = hairpin
     writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, layers: output.textures.layers.size, summary})
-    writeJson('manifest.json', {id: 'tsukuba-full', formatVersion: 2, physicsVersion, start, gridStart, materials, files})
+    const manifest = {id: 'tsukuba-full', formatVersion: 3, physicsVersion, start, gridStart, materials, files, course}
+    const json = JSON.stringify(manifest, null, 2).replace(/"corridor": \[[^\]]*\]/,
+        '"corridor": ' + JSON.stringify(course.corridor))
+    writeFileSync(join(target, 'manifest.json'), json + '\n')
     console.log('Готово — ' + target)
     console.table(files)
 }

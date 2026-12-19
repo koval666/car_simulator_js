@@ -1,6 +1,7 @@
 import { Simulation } from './simulation'
 import { forceHz, nowMs } from './clock'
 import { maneuvers } from './maneuvers'
+import type { Course } from './lapTimer'
 import { TrackSurface } from './trackSurface'
 import { createTorqueWorker } from './torqueWorker'
 import type { FromSimulation, Response, Selection, ToSimulation } from './simulationProtocol'
@@ -22,7 +23,7 @@ let generation = 0
 let seq = 0
 let request = 0
 let prepared: { generation: number, selection: Selection } | undefined
-let track: { version: string, surface: TrackSurface } | undefined
+let track: { version: string, surface: TrackSurface, course: Course } | undefined
 let simulation: Simulation | undefined
 let lastInputMs = 0
 let diagnostics = false
@@ -184,7 +185,7 @@ function prepare(message: Extract<ToSimulation, { type: 'prepare' }>) {
         const version = selection.track.physicsVersion
         if (geometry && track?.version !== version) {
             const surface = new TrackSurface(geometry.surface, geometry.materials, geometry.walls)
-            track = { version, surface }
+            track = { version, surface, course: geometry.course }
         }
         if (track?.version !== version) return send({ type: 'error', reason: 'Нет данных трассы.' }, target)
     }
@@ -197,7 +198,7 @@ function commit(target: number) {
     const { selection } = prepared
     prepared = undefined
     cancelWake()
-    const run = new Simulation(selection, simulation?.recording, selection.track ? track?.surface : undefined)
+    const run = new Simulation(selection, simulation?.recording, selection.track ? track : undefined)
     generation = target
     simulation = run
     waitingForDisplay = false

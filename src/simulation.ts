@@ -10,6 +10,7 @@ import { Measurement, Trial } from './trials'
 import { Signals, type Frame } from './signals'
 import { captureForceContact, captureInstruments, capturePose } from './telemetry'
 import { SimulationClock, dt, nowMs } from './clock'
+import { LapTimer, type Course } from './lapTimer'
 import type { TrackSurface } from './trackSurface'
 import type { ChaseStep, Display, Input, Selection, Snapshot, ToSimulation } from './simulationProtocol'
 
@@ -108,6 +109,8 @@ export class Simulation {
     readonly recording: Recording
     readonly replay?: Replay
     readonly title: string
+    private readonly timer?: LapTimer
+    private readonly surface?: TrackSurface
     private readonly measurement?: Measurement
     private readonly audio = new Signals()
     private readonly acceleration = new Vector3()
@@ -120,7 +123,9 @@ export class Simulation {
 
     constructor(selection: Selection,
         previousRecording?: Recording,
-        private readonly surface?: TrackSurface) {
+        circuit?: { surface: TrackSurface, course: Course }) {
+
+        this.surface = circuit?.surface
 
         const { mode, track } = selection
         const run: Run | undefined = mode.kind === 'replay' ? previousRecording
@@ -136,8 +141,9 @@ export class Simulation {
             : run?.surface === 'slippery' ? () => .45 : undefined
         const start = track?.start
         this.car = new Dynamics(roll, start?.y ?? lift, run instanceof Trial ? 0 : undefined, friction,
-            surface ?? (mode.kind !== 'maneuver'), setup)
+            this.surface ?? (mode.kind !== 'maneuver'), setup)
         if (start) this.car.startRolling(start.x, start.z, start.yaw, 0)
+        if (circuit) this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center)
         if (run instanceof Trial) {
             startLane(this.car, run.lane, run.speed)
             this.measurement = new Measurement(run)
@@ -162,6 +168,7 @@ export class Simulation {
         this.handbrake = command.handbrake
         this.acceleration.copy(car.linear)
         car.step(dt, command)
+        this.timer?.step(car.center, clock.steps * dt, dt)
         this.frames.push(this.audio.step(car, dt))
         this.measurement?.sample(car, clock.steps)
         this.acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(this.inverse.copy(car.orientation).invert())
@@ -178,6 +185,7 @@ export class Simulation {
         const { clock, car } = this
         const data = {
             previous: this.previous, current: this.current,
+            timing: this.timer?.snapshot(clock.steps * dt),
             steeringNm: car.steeringTorque.totalNm, steeringInputMs: this.controls.timeMs,
             forceDetails: this.controls.liveForce ? {
                 left: captureForceContact(car.wheels[0], car.steeringTorque.left),

@@ -1,5 +1,5 @@
 import { requestHidReport, type HidDevice, type HidNavigator } from './hidReport'
-import { isPulse, runLiveForce, type ForceMode } from './liveForce'
+import { isPulse, LiveFrames, runLiveForce, type ForceMode } from './liveForce'
 import type { Display } from './simulationProtocol'
 import { setupLiveForceChart } from './liveForceChart'
 import { LiveForceMetrics } from './liveForceMetrics'
@@ -7,8 +7,8 @@ import { nowMs } from './clock'
 
 declare const __GAME_VERSION__: string
 
-export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | undefined,
-    readFrame: () => Display | undefined) {
+export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | undefined) {
+    let activeFrames: LiveFrames | undefined
 
     const panel = document.querySelector<HTMLDetailsElement>('#live-force')!
     const select = panel.querySelector<HTMLButtonElement>('#force-select')!
@@ -33,7 +33,6 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     const hid = (navigator as HidNavigator).hid
     let device: HidDevice | undefined
     let session: AbortController | undefined
-    let activeMetrics: LiveForceMetrics | undefined
     const pulses = new Set<ForceMode>()
 
     function show(message: string) {
@@ -116,9 +115,10 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
             smoothingMs: smoothing.valueAsNumber,
         }
         const metrics = new LiveForceMetrics()
-        if (!isPulse(mode)) activeMetrics = metrics
+        const frames = new LiveFrames(metrics)
+        if (!isPulse(mode)) activeFrames = frames
         const log = await runLiveForce(device, settings, session.signal,
-            () => restriction(mode), readFrame, message => {
+            () => restriction(mode), frames, message => {
                 window.clearTimeout(timeout)
                 window.clearTimeout(watchdog)
                 watchdog = window.setTimeout(() => {
@@ -130,10 +130,9 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
                 const before = nowMs()
                 const visible = !panel.closest('main.clean')
                 chart.record(at, requested, units, visible)
-                const cost = visible ? metrics.chartVisible : metrics.chartHidden
-                cost.record(nowMs() - before)
-            }, metrics)
-        activeMetrics = undefined
+                metrics.recordChart(at, visible, nowMs() - before)
+            })
+        activeFrames = undefined
         chart.draw()
         window.clearTimeout(timeout)
         window.clearTimeout(watchdog)
@@ -146,6 +145,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
                 `Физика ${number(physicsHz)} · опрос ${number(polls.hz)} · Start ${number(output.hz)} Гц`,
                 'Медиана / p95 / p99 / макс. в мс',
                 'Интервал Start · ' + times(output.intervals),
+                'Получено снимков · ' + number(log.metrics.snapshots.hz) + ' Гц · заменено до выдачи ' + log.metrics.superseded,
                 'Возраст ввода · ' + times(inputAge),
                 `Ограничено ${clipped} из ${output.count} · пропущено периодов ${missedPeriods} · поздних ответов Start ${late}`,
             ].join('\n')
@@ -198,7 +198,10 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     if (select.disabled) show('Нужны WebHID и Web Locks · Chrome на HTTPS или localhost')
     return {
         stop, redraw: chart.draw,
-        get driving() { return !!activeMetrics },
-        poll() { activeMetrics?.polls.record(nowMs()) },
+        get driving() { return !!activeFrames },
+        accept(frame: Display, publishedMs: number, receivedMs: number) {
+            activeFrames?.accept(frame, publishedMs, receivedMs)
+        },
+        poll() { activeFrames?.metrics.polls.record(nowMs()) },
     }
 }

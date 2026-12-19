@@ -29,6 +29,9 @@ let diagnostics = false
 let requestContacts = false
 let waitingForDisplay = false
 let lastPublishedStep = 0
+let lastCompletedMs = 0
+let previousAckMs: number | undefined
+let blockedStep: number | undefined
 
 function send(response: Response, target = generation) {
     const message: FromSimulation = { ...response, generation: target, seq: ++seq, request, timeMs: nowMs() }
@@ -46,7 +49,10 @@ const torque = createTorqueWorker(data => send({ type: 'torque', data }), restri
 function publish(run: Simulation) {
     lastPublishedStep = run.clock.steps
     waitingForDisplay = true
-    send({ type: 'snapshots', data: run.takeDisplay(diagnostics && (requestContacts || run.clock.paused)) })
+    const data = run.takeDisplay(diagnostics && (requestContacts || run.clock.paused))
+    if (run.controls.liveForce) data.forceTiming = { completedMs: lastCompletedMs, previousAckMs, blockedStep }
+    blockedStep = undefined
+    send({ type: 'snapshots', data, paused: run.clock.paused })
     requestContacts = false
 }
 
@@ -88,6 +94,7 @@ function step(run: Simulation, dueMs: number, first: boolean) {
     const startedMs = nowMs()
     run.step(dueMs)
     const completedMs = nowMs()
+    lastCompletedMs = completedMs
     const { clock, controls } = run
     clock.stepMs = completedMs - startedMs
     torque.sample(run.car, run.steering, controls.axis, {
@@ -136,7 +143,11 @@ function tick() {
         // Повторное планирование из таймера ограничивает минимальную задержку браузера четырьмя миллисекундами.
         timer = setTimeout(() => channel.port2.postMessage(token), Math.floor(delay))
     }
-    if (!waitingForDisplay && clock.steps - lastPublishedStep >= 2) {
+    if (clock.steps - lastPublishedStep >= 2) {
+        if (waitingForDisplay) {
+            blockedStep ??= clock.steps
+            return
+        }
         // Даём подтверждению величины запустить виртуальный эффект до упаковки кадра.
         if (torque.active) queueMicrotask(() => publish(run))
         else publish(run)
@@ -191,6 +202,8 @@ function commit(target: number) {
     simulation = run
     waitingForDisplay = false
     lastPublishedStep = 0
+    previousAckMs = blockedStep = undefined
+    lastCompletedMs = 0
     lastInputMs = 0
     send({
         type: 'ready', title: run.title, setup: run.car.setup, surface: run.replay?.run.surface,
@@ -219,6 +232,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
     if (!run || message.generation !== generation) return
     switch (message.type) {
         case 'received':
+            previousAckMs = nowMs()
             waitingForDisplay = false
             break
         case 'input': {

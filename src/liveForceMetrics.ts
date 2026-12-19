@@ -1,7 +1,12 @@
 import { Distribution } from './ffbMetrics'
 import type { Display } from './simulationProtocol'
 
-export type LiveCommand = {
+export type LiveCommand = Partial<NonNullable<Display['forceTiming']>> & {
+    publishedMs?: number
+    receivedMs?: number
+    ackSentMs?: number
+    selectedMs?: number
+    chartVisible?: boolean
     step?: number
     inputMs?: number
     steeringNm?: number
@@ -71,10 +76,21 @@ export class LiveForceMetrics {
     readonly start = new Rate()
     readonly chartVisible = new Distribution()
     readonly chartHidden = new Distribution()
+    private readonly visibleIntervals = new Distribution()
+    private readonly hiddenIntervals = new Distribution()
     private readonly magnitudeTime = new Distribution()
     private readonly startTime = new Distribution()
     private readonly inputAge = new Distribution()
     private readonly stepAge = new Distribution()
+    private readonly snapshots = new Rate()
+    private readonly completionLag = new Distribution()
+    private readonly packaging = new Distribution()
+    private readonly delivery = new Distribution()
+    private readonly roundTrip = new Distribution()
+    private readonly selection = new Distribution()
+    private previousPublication?: number
+    private blocked = 0
+    superseded = 0
     private readonly largestGap = new EventWindow()
     private readonly largestDrop = new EventWindow()
     private readonly largestExcess = new EventWindow()
@@ -88,7 +104,37 @@ export class LiveForceMetrics {
     unchanged = 0
     pending?: LiveCommand
 
+    recordChart(at: number, visible: boolean, costMs: number) {
+        const cost = visible ? this.chartVisible : this.chartHidden
+        cost.record(costMs)
+        const current = this.commands.at(-1)
+        if (!current || current.startMs !== at || current.chartVisible !== undefined) return
+        current.chartVisible = visible
+        const previous = this.commands.at(-2)
+        if (previous?.chartVisible !== visible) return
+        const intervals = visible ? this.visibleIntervals : this.hiddenIntervals
+        intervals.record(at - previous.startMs!)
+    }
+
+    receive(frame: Display, publishedMs: number, receivedMs: number) {
+        this.snapshots.record(receivedMs)
+        this.delivery.record(receivedMs - publishedMs)
+        const timing = frame.forceTiming
+        if (timing) {
+            this.completionLag.record(timing.completedMs - frame.current.dueMs)
+            this.packaging.record(publishedMs - timing.completedMs)
+            if (timing.blockedStep !== undefined) this.blocked++
+            if (this.previousPublication !== undefined && timing.previousAckMs !== undefined) {
+                this.roundTrip.record(timing.previousAckMs - this.previousPublication)
+            }
+        }
+        this.previousPublication = publishedMs
+    }
+
     begin(command: LiveCommand) {
+        if (command.selectedMs !== undefined && command.receivedMs !== undefined) {
+            this.selection.record(command.selectedMs - command.receivedMs)
+        }
         this.pending = command
         this.magnitude.record(command.sentMs)
     }
@@ -148,8 +194,12 @@ export class LiveForceMetrics {
         return {
             physicsHz: span > 0 && first?.step !== undefined && last?.step !== undefined
                 ? (last.step - first.step) * 1000 / span : null,
+            snapshots: this.snapshots.summary(), blocked: this.blocked, superseded: this.superseded,
+            completionLag: this.completionLag.summary(), packaging: this.packaging.summary(),
+            delivery: this.delivery.summary(), roundTrip: this.roundTrip.summary(), selection: this.selection.summary(),
             polls: this.polls.summary(), magnitude: this.magnitude.summary(), start: this.start.summary(), output,
             chartVisible: this.chartVisible.summary(), chartHidden: this.chartHidden.summary(),
+            visibleIntervals: this.visibleIntervals.summary(), hiddenIntervals: this.hiddenIntervals.summary(),
             magnitudeTime: this.magnitudeTime.summary(), startTime: this.startTime.summary(),
             inputAge: this.inputAge.summary(), stepAge: this.stepAge.summary(),
             missedPeriods: this.missedPeriods, unchanged: this.unchanged, late: this.late,

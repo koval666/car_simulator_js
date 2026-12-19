@@ -1,4 +1,4 @@
-import { forceHz, nowMs } from './clock'
+import { forceHz, nowMs, stepsPerSecond } from './clock'
 import { LiveForceMetrics } from './liveForceMetrics'
 import { filterTorque } from './torqueSignal'
 import { HidAccess } from './hidAccess'
@@ -8,7 +8,7 @@ import type { Display } from './simulationProtocol'
 
 export type ForceMode = 'drive' | 'positive' | 'negative'
 type LiveSettings = { mode: ForceMode, invert: boolean, gainPercent: number, peakPercent: number, smoothingMs: number }
-const periodMs = 1000 / forceHz
+const stepsPerPeriod = stepsPerSecond / forceHz
 const referenceNm = 5
 const pulseUnits = 200
 
@@ -16,27 +16,72 @@ export function isPulse(mode: ForceMode) {
     return mode === 'positive' || mode === 'negative'
 }
 
-function wait(ms: number, signal: AbortSignal) {
+function wait(ms: number, signal: AbortSignal, frames?: LiveFrames) {
     return new Promise<void>(resolve => {
         const timer = window.setTimeout(done, ms)
         function done() {
+            if (frames) frames.wake = undefined
             window.clearTimeout(timer)
             signal.removeEventListener('abort', done)
             resolve()
         }
         signal.addEventListener('abort', done, { once: true })
+        if (frames) frames.wake = done
     })
+}
+
+export class LiveFrames {
+    wake?: () => void
+    private streaming = false
+    private latest?: { frame: Display, publishedMs: number, receivedMs: number, ackSentMs: number }
+    private lastStep?: number
+
+    constructor(readonly metrics: LiveForceMetrics) {}
+
+    start() {
+        this.streaming = true
+    }
+
+    stop() {
+        this.streaming = false
+        this.latest = undefined
+    }
+
+    accept(frame: Display, publishedMs: number, receivedMs: number) {
+        if (!this.streaming) return
+        const ackSentMs = nowMs()
+        this.metrics.receive(frame, publishedMs, receivedMs)
+        if (this.latest) this.metrics.superseded++
+        this.latest = { frame, publishedMs, receivedMs, ackSentMs }
+        this.wake?.()
+    }
+
+    take(lastDueMs: number) {
+        const sample = this.latest
+        if (!sample) return
+        this.latest = undefined
+        const { step, dueMs } = sample.frame.current
+        if (dueMs <= lastDueMs || (this.lastStep !== undefined && step - this.lastStep < stepsPerPeriod)) {
+            this.metrics.unchanged++
+            return
+        }
+        if (this.lastStep !== undefined) {
+            this.metrics.missedPeriods += Math.floor(step / stepsPerPeriod) - Math.floor(this.lastStep / stepsPerPeriod) - 1
+        }
+        this.lastStep = step
+        return { ...sample, selectedMs: nowMs() }
+    }
 }
 
 export async function runLiveForce(device: HidDevice,
     settings: LiveSettings,
     signal: AbortSignal,
     restriction: () => string | undefined,
-    readFrame: () => Display | undefined,
+    frames: LiveFrames,
     show: (message: string) => void,
-    record: (at: number, requestedUnits: number, units: number) => void,
-    metrics: LiveForceMetrics) {
+    record: (at: number, requestedUnits: number, units: number) => void) {
 
+    const { metrics } = frames
     const { mode, invert, gainPercent, peakPercent, smoothingMs } = settings
     const driving = mode === 'drive'
     const limit = Math.round(hidFullScale * peakPercent / 100)
@@ -63,12 +108,18 @@ export async function runLiveForce(device: HidDevice,
         if (nowMs() >= deadline) throw new Error('Истекло время ожидания')
     }
 
-    async function play(requestedUnits: number, scaledUnits: number, dueMs: number, frame?: Display) {
+    async function play(requestedUnits: number,
+        scaledUnits: number,
+        dueMs: number,
+        sample?: ReturnType<LiveFrames['take']>) {
         check()
         if (!Number.isFinite(requestedUnits)) throw new Error('Некорректный расчёт момента')
         const units = Math.max(-limit, Math.min(limit, requestedUnits))
         stage = 'Output 5 · ' + units
+        const frame = sample?.frame
         metrics.begin({
+            ...frame?.forceTiming, publishedMs: sample?.publishedMs, receivedMs: sample?.receivedMs,
+            ackSentMs: sample?.ackSentMs, selectedMs: sample?.selectedMs,
             step: frame?.current.step, inputMs: frame?.steeringInputMs, steeringNm: frame?.steeringNm,
             steering: frame?.current.pose.steering, forceDetails: frame?.forceDetails,
             dueMs, deadlineMs: deadline, scaledUnits, requestedUnits, units, sentMs: nowMs(),
@@ -95,34 +146,27 @@ export async function runLiveForce(device: HidDevice,
     }
 
     async function stream() {
-        const startedMs = nowMs()
-        let nextMs = startedMs + periodMs
-        let lastDueMs = startedMs
+        frames.start()
+        let lastDueMs = nowMs()
+        deadline = lastDueMs + 50
         let filteredNm = 0
         while (true) {
             stage = 'Ожидание кадра'
             check()
-            const now = nowMs()
-            if (now < nextMs) {
-                await wait(Math.ceil(nextMs - now), signal)
+            const sample = frames.take(lastDueMs)
+            if (!sample) {
+                await wait(Math.ceil(deadline - nowMs()), signal, frames)
                 continue
             }
-            const missed = Math.floor((now - nextMs) / periodMs)
-            metrics.missedPeriods += missed
-            nextMs += (missed + 1) * periodMs
-            const frame = readFrame()
-            if (!frame || !Number.isFinite(frame.steeringNm)) throw new Error('Нет расчёта момента')
+            const { frame } = sample
+            if (!Number.isFinite(frame.steeringNm)) throw new Error('Нет расчёта момента')
             const { dueMs } = frame.current
             const expires = Math.min(dueMs, frame.steeringInputMs) + 50
             if (!Number.isFinite(expires) || expires <= nowMs()) throw new Error('Устарел расчёт или ввод руля')
-            if (dueMs <= lastDueMs) {
-                metrics.unchanged++
-                continue
-            }
             deadline = expires
             filteredNm = filterTorque(frame.steeringNm, filteredNm, smoothingMs, dueMs - lastDueMs)
             lastDueMs = dueMs
-            await play(Math.round(filteredNm * unitsPerNm), frame.steeringNm * unitsPerNm, dueMs, frame)
+            await play(Math.round(filteredNm * unitsPerNm), frame.steeringNm * unitsPerNm, dueMs, sample)
         }
     }
 
@@ -147,6 +191,7 @@ export async function runLiveForce(device: HidDevice,
             if (metrics.pending) metrics.pending.failedMs = nowMs()
             throw error
         } finally {
+            frames.stop()
             show('Остановка · ноль, Stop и освобождение блока')
             const errors: string[] = []
             for (const [name, send] of [

@@ -100,7 +100,7 @@ const liveForce = setupLiveForcePanel(forceMode => {
     if (paused) return 'Продолжите заезд'
     if (!wheelEnabled || !wheel.simucubeSteering) return 'Назначьте A0 Simucube 2 Pro и включите руль'
     return ffbRestriction()
-}, () => frame)
+})
 element('assignments').append(wheel.panel)
 setupHidPanel(wheel.startProfileObservation)
 const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
@@ -501,10 +501,13 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
     }
     if (message.generation !== generation || pending?.committed) return
     switch (message.type) {
-        case 'snapshots':
+        case 'snapshots': {
+            const receivedMs = nowMs()
             acceptDisplay(message.data)
             send({ type: 'received' })
+            if (!message.paused) liveForce.accept(message.data, message.timeMs, receivedMs)
             break
+        }
         case 'state':
             if (message.request < stateRequest) break
             if (message.paused) liveForce.stop('Симуляция остановлена')

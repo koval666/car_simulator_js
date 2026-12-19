@@ -35,6 +35,11 @@ export type Button = { code: string, pressed: boolean }
 export type Snapshot = { pose: PoseData, step: number, dueMs: number }
 export type ChaseStep = { orientation: number[], height: number, velocity: number[], acceleration: number }
 export type Display = {
+    forceTiming?: {
+        completedMs: number
+        previousAckMs?: number
+        blockedStep?: number
+    }
     steeringNm: number
     steeringInputMs: number
     forceDetails?: {
@@ -69,7 +74,7 @@ export type Request =
 export type Response =
     | { type: 'prepared' }
     | { type: 'ready', title: string, setup: VehicleSetup, surface?: 'split' | 'slippery', names: string[], data: Display }
-    | { type: 'snapshots', data: Display }
+    | { type: 'snapshots', data: Display, paused: boolean }
     | { type: 'state', paused: boolean, reason?: string }
     | { type: 'finished', result?: TrialReport }
     | { type: 'reset' }

@@ -78,6 +78,9 @@ export class LiveForceMetrics {
     private readonly largestGap = new EventWindow()
     private readonly largestDrop = new EventWindow()
     private readonly largestExcess = new EventWindow()
+    private readonly highestTorque = new EventWindow()
+    private readonly timeline: LiveCommand[] = []
+    private nextSampleMs = 0
     private first?: LiveCommand
     private clipped = 0
     private late = 0
@@ -121,6 +124,12 @@ export class LiveForceMetrics {
         this.largestExcess.observe(this.commands, excess)
         this.largestGap.observe(this.commands, previous ? ms - previous.startMs! : 0)
         if (command.steeringNm !== undefined) {
+            if (command.dueMs >= this.nextSampleMs) {
+                this.timeline.push(command)
+                if (this.timeline.length > 3600) this.timeline.shift()
+                this.nextSampleMs = command.dueMs + 50
+            }
+            this.highestTorque.observe(this.commands, Math.abs(command.steeringNm))
             let drop = 0
             for (let i = this.commands.length - 2; i >= 0; i--) {
                 const before = this.commands[i]
@@ -147,6 +156,7 @@ export class LiveForceMetrics {
             clipped: this.clipped, clippedFraction: output.count ? this.clipped / output.count : null,
             incomplete: this.pending, largestGapMs: this.largestGap.summary(),
             largestDropNm40ms: this.largestDrop.summary(), largestExcessUnits: this.largestExcess.summary(),
+            highestTorqueNm: this.highestTorque.summary(), timeline: this.timeline,
         }
     }
 }

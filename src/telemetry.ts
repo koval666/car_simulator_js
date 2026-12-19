@@ -1,8 +1,24 @@
 import { Quaternion, Vector3 } from 'three'
 import { sprungCenter } from './coupe'
-import { stepsPerSecond } from './clock'
+import { dt, stepsPerSecond } from './clock'
 import type { Command, Dynamics } from './dynamics'
 import type { Pose } from './poses'
+import type { Wheel } from './contact'
+import type { WheelTorque } from './steeringTorque'
+
+export function captureForceContact(wheel: Wheel, torque: WheelTorque) {
+    let longitudinalNm = 0
+    let lateralNm = 0
+    for (const part of wheel.traction) {
+        longitudinalNm -= part.y * part.impulseX / dt
+        lateralNm += part.x * part.impulseY / dt
+    }
+    return {
+        ...torque, slipRad: wheel.slipAngle, slipRatio: wheel.slipRatio,
+        utilization: wheel.appliedUtilization, rimMps: wheel.rimSpeed,
+        longitudinalNm, lateralNm, pneumaticNm: torque.patchMomentNm - longitudinalNm - lateralNm,
+    }
+}
 
 export function capturePose(car: Dynamics, command?: Command) {
     const position = new Vector3().fromArray(sprungCenter).negate().applyQuaternion(car.orientation).add(car.center)

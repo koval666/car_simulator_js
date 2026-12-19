@@ -9,6 +9,8 @@ export const coupe = Object.freeze({
     frontOverhang: 0.86,
     frontTrack: 1.52,
     rearTrack: 1.55,
+    caster: (5 + 55 / 60) * Math.PI / 180,
+    steeringTorqueShare: .446,
     tireWidth: 0.215,
     radius: 0.3146,
     frontWeightShare: 0.53,

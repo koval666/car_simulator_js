@@ -29,6 +29,8 @@ export class Traction {
     private steeringY = 0
     private steeringTwist = 0
     private staticShare = 0
+    private twistShareX = 0
+    private twistShareY = 0
     private twistMemoryX = 0
     private twistMemoryY = 0
     private twistResponseX = 0
@@ -121,16 +123,20 @@ export class Traction {
         this.camberSpeed = .08 * camber * Math.abs(along) * rolling * adhesion * stiffnessY / responseY
 
         const distance = transport * dt
-        const retainX = rolling * relaxationX * adhesionLength / (relaxationX * adhesionLength + distance)
-        const retainY = rolling * relaxationY * adhesionLength / (relaxationY * adhesionLength + distance)
-        this.softnessX = rolling / (dt * responseX * (1 - retainX))
-        this.softnessY = rolling / (dt * responseY * (1 - retainY))
-        this.memoryX = retainX * oldX * this.softnessX
-        this.memoryY = retainY * oldY * this.softnessY
+        const retentionX = relaxationX * adhesionLength / (relaxationX * adhesionLength + distance)
+        const retentionY = relaxationY * adhesionLength / (relaxationY * adhesionLength + distance)
+        const responseShareX = 1 - rolling * retentionX
+        const responseShareY = 1 - rolling * retentionY
+        this.softnessX = rolling / (dt * responseX * responseShareX)
+        this.softnessY = rolling / (dt * responseY * responseShareY)
 
         this.staticShare = 1 - rolling
+        this.memoryX = retentionX * (oldX - this.staticShare * oldWeight * previousX) * this.softnessX
+        this.memoryY = retentionY * (oldY - this.staticShare * oldWeight * previousY) * this.softnessY
         if (!this.staticShare) return
 
+        this.twistShareX = this.staticShare / responseShareX
+        this.twistShareY = this.staticShare / responseShareY
         const scale = slipSpeedScale(rim, along)
         const lengthX = relaxationX + scale * dt
         const lengthY = relaxationY + scale * dt
@@ -179,8 +185,8 @@ export class Traction {
             const relativeY = twist * this.x
             const elasticX = this.weight * totalX + this.twistMemoryX - this.twistResponseX * relativeX
             const elasticY = this.weight * totalY + this.twistMemoryY - this.twistResponseY * relativeY
-            bx += this.staticShare * (along * (elasticX - this.impulseX) + this.weight * relativeX)
-            by += this.staticShare * (across * (elasticY - this.impulseY) + this.weight * relativeY)
+            bx += this.staticShare * along * (elasticX - this.impulseX) + this.twistShareX * this.weight * relativeX
+            by += this.staticShare * across * (elasticY - this.impulseY) + this.twistShareY * this.weight * relativeY
         }
 
         const dx = along + this.softnessX

@@ -3,8 +3,7 @@ import type { Frame } from './signals'
 import type { TrackPackage } from './trackPackage'
 import type { TrialReport } from './trials'
 import type { TorqueRequest, TorqueResponse } from './torqueWorker'
-import type { PoseData, Instruments } from './telemetry'
-import type { WheelTorque } from './steeringTorque'
+import type { PoseData, Instruments, captureForceContact } from './telemetry'
 
 export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials'>
 export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start'>
@@ -39,8 +38,10 @@ export type Display = {
     steeringNm: number
     steeringInputMs: number
     forceDetails?: {
-        left: WheelTorque & { slipRad: number }
-        right: WheelTorque & { slipRad: number }
+        left: ReturnType<typeof captureForceContact>
+        right: ReturnType<typeof captureForceContact>
+        rearSlipRad: number[]
+        rearUtilization: number[]
         speedMps: number
         yawRadPerSec: number
         lateralMps2: number

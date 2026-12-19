@@ -8,7 +8,7 @@ import { Recording, Replay, type Run } from './recording'
 import { maneuvers } from './maneuvers'
 import { Measurement, Trial } from './trials'
 import { Signals, type Frame } from './signals'
-import { captureInstruments, capturePose } from './telemetry'
+import { captureForceContact, captureInstruments, capturePose } from './telemetry'
 import { SimulationClock, dt, nowMs } from './clock'
 import type { TrackSurface } from './trackSurface'
 import type { ChaseStep, Display, Input, Selection, Snapshot, ToSimulation } from './simulationProtocol'
@@ -180,8 +180,10 @@ export class Simulation {
             previous: this.previous, current: this.current,
             steeringNm: car.steeringTorque.totalNm, steeringInputMs: this.controls.timeMs,
             forceDetails: this.controls.liveForce ? {
-                left: { ...car.steeringTorque.left, slipRad: car.wheels[0].slipAngle },
-                right: { ...car.steeringTorque.right, slipRad: car.wheels[1].slipAngle },
+                left: captureForceContact(car.wheels[0], car.steeringTorque.left),
+                right: captureForceContact(car.wheels[1], car.steeringTorque.right),
+                rearSlipRad: [car.wheels[2].slipAngle, car.wheels[3].slipAngle],
+                rearUtilization: [car.wheels[2].appliedUtilization, car.wheels[3].appliedUtilization],
                 speedMps: car.speed, yawRadPerSec: car.angular.y, lateralMps2: this.acceleration.x,
                 axis: this.controls.axis,
             } : undefined,

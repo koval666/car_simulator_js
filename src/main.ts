@@ -1,4 +1,5 @@
 import { createMixer } from './mixer'
+import { recordDrivingInterval, recordGameEvent } from './analytics'
 import { Sound } from './sound'
 import { createTrials, type TrialReport } from './trials'
 import { createGarage } from './garage'
@@ -168,6 +169,10 @@ function sendCurrentInput() {
     if (data) send({ type: 'input', data })
 }
 
+function steeringSource() {
+    return wheelEnabled ? 'wheel' : !touchEnabled ? 'keyboard' : tilt.active ? 'tilt' : 'touch'
+}
+
 function sampleInput(): Input | undefined {
     const polled = dialog.open || wheelEnabled
     if (polled) {
@@ -194,7 +199,7 @@ function sampleInput(): Input | undefined {
     if (axes && tilt.active) axes.steering = tilt.target
     return {
         axes, rawAxis: wheelEnabled ? wheel.steering : null,
-        steeringSource: wheelEnabled ? 'wheel' : !touchEnabled ? 'keyboard' : tilt.active ? 'tilt' : 'touch',
+        steeringSource: steeringSource(),
         steeringAssist: !wheelEnabled && steeringAssist.checked,
         steeringGyro: !wheelEnabled && steeringGyro.checked,
         smoothingMs: tilt.active ? tilt.smoothingMs : 0,
@@ -295,6 +300,7 @@ async function loadModel(part: ModelPart, refresh = false) {
         if (part === 'exterior') await stand.loadExterior(report, refresh)
         else await stand.loadInterior(report, refresh)
     } catch (error) {
+        recordGameEvent('model_load_error', { part })
         console.error('Не удалось загрузить GR86', part, error)
         if (part === 'interior' && !waitingForInterior) return
         modelLoading.fail(part, modelFailureReason(error), startScreen.open, () => loadModel(part, true))
@@ -406,6 +412,8 @@ function resume() {
     const data = sampleInput()
     if (!data) return
     paused = false
+    frames = 0
+    fpsStart = performance.now()
     stateRequest = send({ type: 'resume', data })
     sound.pause(false)
 }
@@ -466,6 +474,9 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     updateInput()
     const free = freeDrive(mode)
     const track = free ? area.track : undefined
+    if (mode.kind === 'drive' && oldView !== track?.view) {
+        recordGameEvent('track_loaded', { track: track?.entry.slug ?? 'parking' })
+    }
     if (track) cachedTrack = track.start
     const parking = !track && (free || mode.kind === 'trial')
     activeSetup = message.setup
@@ -522,6 +533,9 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
             send({ type: 'commit' }, pending.generation)
         } else if (message.type === 'ready') ready(message)
         else if (message.type === 'error') {
+            if (pending.mode.kind === 'drive' && pending.area.track) {
+                recordGameEvent('track_load_error', { track: pending.area.track.entry.slug, stage: 'simulation' })
+            }
             if (!generation) {
                 if (pending.area.track) restart({ kind: 'drive' }, parkingArea, false)
                 else return failWorker()
@@ -541,6 +555,10 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
     switch (message.type) {
         case 'snapshots': {
             const receivedMs = nowMs()
+            const timing = message.data.timing
+            if (mode.kind === 'drive' && area.track && timing?.last !== undefined && timing.last !== frame?.timing?.last) {
+                recordGameEvent('lap_completed', { track: area.track.entry.slug })
+            }
             acceptDisplay(message.data)
             send({ type: 'received' })
             if (!message.paused) liveForce.accept(message.data, message.timeMs, receivedMs)
@@ -676,18 +694,24 @@ element('reset').onclick = () => reset()
 element('tilt').onclick = () => reset(Math.PI / 60)
 element('drop').onclick = () => reset(0, .15)
 startScreen.oncancel = event => event.preventDefault()
-function startDriving() {
+function startDriving(model: 'full' | 'fallback') {
     mixer.start()
     startScreen.close()
     canvas.after(modelLoading.panel)
     resume()
+    recordGameEvent('game_start', {
+        track: area.track?.entry.slug ?? 'parking',
+        quality: area.track?.view.quality ?? 'default',
+        input: steeringSource(),
+        model,
+    })
 }
 
-start.onclick = startDriving
+start.onclick = () => startDriving('full')
 modelLoading.fallback.onclick = () => {
     modelLoading.fallback.hidden = true
     render(performance.now())
-    startDriving()
+    startDriving('fallback')
 }
 
 window.addEventListener('keydown', event => {
@@ -725,6 +749,7 @@ function render(time: number) {
     if (!frame || failed) return
     frames++
     if (time - fpsStart >= 500) {
+        if (!paused && mode.kind === 'drive') recordDrivingInterval((time - fpsStart) / 1000, frames)
         fps = frames * 1000 / (time - fpsStart)
         fpsStart = time
         frames = 0

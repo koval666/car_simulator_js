@@ -1,4 +1,5 @@
 import type { WebGLRenderer } from 'three'
+import { recordGameEvent } from './analytics'
 import type { Quality } from './trackPackage'
 import catalog from './tracks.json'
 
@@ -177,6 +178,7 @@ async function loadTrack<T>(entry: Entry,
                 return await Promise.race([prepare(signal), cancelled])
             } catch (error) {
                 if (signal.aborted) return
+                recordGameEvent('track_load_error', { track: entry.slug, stage: 'resources' })
                 bar.hidden = true
                 stage.textContent = 'Трасса не загружена'
                 details.textContent = error instanceof Error && !(error instanceof TypeError)

@@ -39,7 +39,7 @@ export type IssuedCommand = {
 
 export type TorqueCommand = IssuedCommand & { acknowledgedMs: number }
 
-class Distribution {
+export class Distribution {
     private readonly counts = new Map<number, number>()
     private count = 0
     private maxMs = 0

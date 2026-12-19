@@ -94,12 +94,12 @@ export function setupLiveForceChart(panel: HTMLElement) {
         context.lineCap = 'butt'
     }
 
-    function record(at: number, requestedUnits: number, units: number) {
+    function record(at: number, requestedUnits: number, units: number, visible: boolean) {
         samples.push({ at, requestedUnits, units })
         while (samples[0].at < at - windowMs) samples.shift()
         requestedPeakUnits = Math.max(requestedPeakUnits, Math.abs(requestedUnits))
         peakUnits = Math.max(peakUnits, Math.abs(units))
-        if (at - lastDraw >= 75) draw()
+        if (visible && at - lastDraw >= 75) draw()
     }
 
     function setScale(percent: number, driverMaxNm?: number) {

@@ -65,6 +65,9 @@
                         <input type="range" min="0" max="100" value="10" step="1" autocomplete="off" id="force-strength">
                     </label>
                     <p id="force-warning" hidden></p>
+                    <label>Сглаживание в заезде · <span id="force-response">выкл.</span>
+                        <input type="range" min="0" max="10" value="0" step="1" autocomplete="off" id="force-smoothing">
+                    </label>
                     <button id="force-drive">Включить в заезде</button>
                 </fieldset>
                 <div class="force-trace">
@@ -83,6 +86,7 @@
                     <small>Сверьте максимум с Tuner. Н·м рассчитаны по команде, измерений на валу нет.</small>
                 </div>
                 <p id="force-status"></p>
+                <p id="force-metrics" hidden></p>
                 <button id="force-log" hidden>Скачать журнал FFB</button>
             </details>
             <button id="open-ffb-lab">Виртуальная база FFB</button>

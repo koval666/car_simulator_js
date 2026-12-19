@@ -38,6 +38,7 @@ class Controls {
     }
 
     get axis() { return this.input?.rawAxis ?? null }
+    get liveForce() { return this.input?.liveForce }
 
     private wheelAt(timeMs: number, target: number) {
         const elapsedMs = timeMs - this.timeMs
@@ -174,10 +175,16 @@ export class Simulation {
     }
 
     takeDisplay(diagnostics: boolean): Display {
-        const { clock } = this
+        const { clock, car } = this
         const data = {
             previous: this.previous, current: this.current,
-            steeringNm: this.car.steeringTorque.totalNm, steeringInputMs: this.controls.timeMs,
+            steeringNm: car.steeringTorque.totalNm, steeringInputMs: this.controls.timeMs,
+            forceDetails: this.controls.liveForce ? {
+                left: { ...car.steeringTorque.left, slipRad: car.wheels[0].slipAngle },
+                right: { ...car.steeringTorque.right, slipRad: car.wheels[1].slipAngle },
+                speedMps: car.speed, yawRadPerSec: car.angular.y, lateralMps2: this.acceleration.x,
+                axis: this.controls.axis,
+            } : undefined,
             acceleration: this.acceleration.toArray(), stepMs: clock.stepMs, lagMs: clock.lag(nowMs()),
             recordedSteps: this.recording.steps,
             instruments: captureInstruments(this.car, this.handbrake, diagnostics),

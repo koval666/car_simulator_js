@@ -1,11 +1,14 @@
-import { nowMs } from './clock'
+import { forceHz, nowMs } from './clock'
+import { LiveForceMetrics } from './liveForceMetrics'
+import { filterTorque } from './torqueSignal'
 import { HidAccess } from './hidAccess'
 import type { HidDevice } from './hidReport'
 import { hidFullScale, SimucubeConstantForce } from './simucubeConstantForce'
 import type { Display } from './simulationProtocol'
 
 export type ForceMode = 'drive' | 'positive' | 'negative'
-type LiveSettings = { mode: ForceMode, invert: boolean, gainPercent: number, peakPercent: number }
+type LiveSettings = { mode: ForceMode, invert: boolean, gainPercent: number, peakPercent: number, smoothingMs: number }
+const periodMs = 1000 / forceHz
 const referenceNm = 5
 const pulseUnits = 200
 
@@ -31,9 +34,10 @@ export async function runLiveForce(device: HidDevice,
     restriction: () => string | undefined,
     readFrame: () => Display | undefined,
     show: (message: string) => void,
-    record: (at: number, requestedUnits: number, units: number) => void) {
+    record: (at: number, requestedUnits: number, units: number) => void,
+    metrics: LiveForceMetrics) {
 
-    const { mode, invert, gainPercent, peakPercent } = settings
+    const { mode, invert, gainPercent, peakPercent, smoothingMs } = settings
     const driving = mode === 'drive'
     const limit = Math.round(hidFullScale * peakPercent / 100)
     const unitsPerNm = hidFullScale / referenceNm * (gainPercent / 100) * (invert ? -1 : 1)
@@ -45,8 +49,11 @@ export async function runLiveForce(device: HidDevice,
     let peak = 0
     let lastStatus = 0
     let requestedPeak = 0
-    const commands: { dueMs: number, requestedUnits: number, units: number, sentMs: number, startMs: number }[] = []
+    const { commands } = metrics
     const cleanup: string[] = []
+    const cleanupLog: { name: string, sentMs: number, doneMs: number, error?: string }[] = []
+    let stopReason: string | undefined
+    let cleanupFailed = false
     let result = ''
 
     function check() {
@@ -56,48 +63,66 @@ export async function runLiveForce(device: HidDevice,
         if (nowMs() >= deadline) throw new Error('Истекло время ожидания')
     }
 
-    async function play(requestedUnits: number, dueMs: number) {
+    async function play(requestedUnits: number, scaledUnits: number, dueMs: number, frame?: Display) {
         check()
         if (!Number.isFinite(requestedUnits)) throw new Error('Некорректный расчёт момента')
         const units = Math.max(-limit, Math.min(limit, requestedUnits))
         stage = 'Output 5 · ' + units
-        const sentMs = nowMs()
+        metrics.begin({
+            step: frame?.current.step, inputMs: frame?.steeringInputMs, steeringNm: frame?.steeringNm,
+            steering: frame?.current.pose.steering, forceDetails: frame?.forceDetails,
+            dueMs, deadlineMs: deadline, scaledUnits, requestedUnits, units, sentMs: nowMs(),
+        })
         await effect.setMagnitude(units)
+        metrics.magnitudeDone(nowMs())
         check()
         stage = 'Output 10 · Start'
+        metrics.starting(nowMs())
         await effect.start()
         const startMs = nowMs()
-        commands.push({ dueMs, requestedUnits, units, sentMs, startMs })
-        if (commands.length > 500) commands.shift()
+        metrics.complete(startMs)
         starts++
         peak = Math.max(peak, Math.abs(units))
         requestedPeak = Math.max(requestedPeak, Math.abs(requestedUnits))
         record(startMs, requestedUnits, units)
         check()
         if (nowMs() - lastStatus > 150) {
-            show('Start × ' + starts + ' · команда ' + units + ' из ±' + hidFullScale)
+            const rate = metrics.output.hz
+            show('Start × ' + starts + ' · команда ' + units + ' из ±' + hidFullScale +
+                (rate ? ' · ' + rate.toFixed(1) + ' Гц' : ''))
             lastStatus = nowMs()
         }
     }
 
     async function stream() {
         const startedMs = nowMs()
-        let lastStep = -1
+        let nextMs = startedMs + periodMs
+        let lastDueMs = startedMs
+        let filteredNm = 0
         while (true) {
             stage = 'Ожидание кадра'
             check()
+            const now = nowMs()
+            if (now < nextMs) {
+                await wait(Math.ceil(nextMs - now), signal)
+                continue
+            }
+            const missed = Math.floor((now - nextMs) / periodMs)
+            metrics.missedPeriods += missed
+            nextMs += (missed + 1) * periodMs
             const frame = readFrame()
             if (!frame || !Number.isFinite(frame.steeringNm)) throw new Error('Нет расчёта момента')
-            const { step, dueMs } = frame.current
+            const { dueMs } = frame.current
             const expires = Math.min(dueMs, frame.steeringInputMs) + 50
             if (!Number.isFinite(expires) || expires <= nowMs()) throw new Error('Устарел расчёт или ввод руля')
-            if (step !== lastStep && dueMs > startedMs) {
-                deadline = expires
-                const scaled = Math.round(frame.steeringNm * unitsPerNm)
-                await play(scaled, dueMs)
-                lastStep = step
+            if (dueMs <= lastDueMs) {
+                metrics.unchanged++
+                continue
             }
-            await wait(4, signal)
+            deadline = expires
+            filteredNm = filterTorque(frame.steeringNm, filteredNm, smoothingMs, dueMs - lastDueMs)
+            lastDueMs = dueMs
+            await play(Math.round(filteredNm * unitsPerNm), frame.steeringNm * unitsPerNm, dueMs, frame)
         }
     }
 
@@ -111,10 +136,16 @@ export async function runLiveForce(device: HidDevice,
             await effect.configure(driving ? 50 : 100)
             check()
             if (!access.canProbe) throw new Error('Обнаружено воспроизведение или ошибка PID')
+            show('Блок настроен · ожидание Start')
             if (driving) return await stream()
             deadline = nowMs() + 50
-            await play(mode === 'positive' ? pulseUnits : -pulseUnits, nowMs())
+            const pulse = mode === 'positive' ? pulseUnits : -pulseUnits
+            await play(pulse, pulse, nowMs())
             await wait(100, signal)
+        } catch (error) {
+            stopReason = String(error)
+            if (metrics.pending) metrics.pending.failedMs = nowMs()
+            throw error
         } finally {
             show('Остановка · ноль, Stop и освобождение блока')
             const errors: string[] = []
@@ -123,19 +154,28 @@ export async function runLiveForce(device: HidDevice,
                 ['Stop', () => effect.stop()],
                 ['освобождение', () => effect.release()],
             ] as const) {
+                const sentMs = nowMs()
                 try {
                     await send()
+                    cleanupLog.push({ name, sentMs, doneMs: nowMs() })
                     cleanup.push(name)
                     if (name === 'ноль') record(nowMs(), 0, 0)
-                } catch {
+                } catch (error) {
+                    cleanupLog.push({ name, sentMs, doneMs: nowMs(), error: String(error) })
                     errors.push(name)
                 }
             }
-            if (errors.length) throw new Error('Torque Off! Ошибка остановки · ' + errors.join(', '))
+            if (errors.length) {
+                cleanupFailed = true
+                throw new Error('Torque Off! Ошибка остановки · ' + errors.join(', '))
+            }
         }
     }
 
     try {
+        if (driving && (!Number.isInteger(smoothingMs) || smoothingMs < 0 || smoothingMs > 10)) {
+            throw new Error('Недопустимое сглаживание FFB')
+        }
         if (!Number.isInteger(peakPercent) || peakPercent <= 0 || peakPercent > 100) {
             throw new Error('Для запуска укажите предел пика от 1 до 100%')
         }
@@ -148,6 +188,7 @@ export async function runLiveForce(device: HidDevice,
             check()
             stage = 'Открытие WebHID'
             await access.open()
+            const opened = device.opened
             try {
                 check()
                 if (!access.canReadPool) throw new Error(access.summary())
@@ -162,8 +203,17 @@ export async function runLiveForce(device: HidDevice,
                 effect.acceptBlock()
                 await useBlock()
             } finally {
+                const sentMs = nowMs()
                 await access.close('user')
-                if (device.opened) throw new Error('Torque Off! Интерфейс остался открыт')
+                const doneMs = nowMs()
+                cleanupLog.push({ name: 'close', sentMs, doneMs })
+                const closeFailed = device.opened || (opened && !access.closedByUser)
+                const delayed = doneMs - cleanupLog[0].sentMs >= 500
+                cleanupFailed ||= closeFailed || delayed
+                if (closeFailed) {
+                    throw new Error('Torque Off! Ошибка закрытия WebHID')
+                }
+                if (delayed) throw new Error('Torque Off! Задержка остановки WebHID')
             }
         })
         signal.throwIfAborted()
@@ -180,6 +230,8 @@ export async function runLiveForce(device: HidDevice,
     function snapshot(success: boolean) {
         return {
             success, mode, invert, gainPercent: driving ? gainPercent : null, peakPercent, requestedPeak,
+            smoothingMs: driving ? smoothingMs : null, metrics: metrics.summary(), cleanupLog, cleanupFailed,
+            stopReason: stopReason ?? (signal.aborted ? String(signal.reason) : success ? null : result),
             unitsPerNm: driving ? unitsPerNm : null, result, starts, peak, commands, cleanup,
             ...effect.snapshot(), access: access.snapshot(),
         }

@@ -2,6 +2,8 @@ import { requestHidReport, type HidDevice, type HidNavigator } from './hidReport
 import { isPulse, runLiveForce, type ForceMode } from './liveForce'
 import type { Display } from './simulationProtocol'
 import { setupLiveForceChart } from './liveForceChart'
+import { LiveForceMetrics } from './liveForceMetrics'
+import { nowMs } from './clock'
 
 declare const __GAME_VERSION__: string
 
@@ -17,6 +19,9 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     const negative = panel.querySelector<HTMLButtonElement>('#force-minus')!
     const strength = panel.querySelector<HTMLInputElement>('#force-strength')!
     const level = panel.querySelector('#force-level')!
+    const smoothing = panel.querySelector<HTMLInputElement>('#force-smoothing')!
+    const response = panel.querySelector('#force-response')!
+    const summary = panel.querySelector<HTMLElement>('#force-metrics')!
     const limit = panel.querySelector<HTMLInputElement>('#force-limit')!
     const driver = panel.querySelector<HTMLInputElement>('#force-driver')!
     const chart = setupLiveForceChart(panel)
@@ -28,6 +33,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     const hid = (navigator as HidNavigator).hid
     let device: HidDevice | undefined
     let session: AbortController | undefined
+    let activeMetrics: LiveForceMetrics | undefined
     const pulses = new Set<ForceMode>()
 
     function show(message: string) {
@@ -44,6 +50,8 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         const muted = limit.valueAsNumber === 0
         positive.disabled = negative.disabled = muted
         level.textContent = percent + '% · ×' + (percent / 100).toFixed(2)
+        response.textContent = smoothing.valueAsNumber ? smoothing.value + ' мс' : 'выкл.'
+        warning.hidden = false
         warning.textContent = muted ? 'Предел пика 0% · все команды усилия выключены.'
             : percent === 0 ? 'Выход в заезде выключен. Доступны только импульсы.'
             : 'Множитель не ограничивает пик. Возможен резкий поворот.'
@@ -55,6 +63,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         ready.checked = false
         pulses.clear()
         strength.value = strength.defaultValue
+        smoothing.value = smoothing.defaultValue
         sign.value = ''
         update()
     }
@@ -99,9 +108,15 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         update()
         show('Подключение к базе…')
         download.hidden = true
+        summary.hidden = true
         const timeout = window.setTimeout(() => stop('WebHID не отвечает'), 3500)
         let watchdog: number | undefined
-        const settings = { mode, invert: sign.value === 'right', gainPercent: strength.valueAsNumber, peakPercent }
+        const settings = {
+            mode, invert: sign.value === 'right', gainPercent: strength.valueAsNumber, peakPercent,
+            smoothingMs: smoothing.valueAsNumber,
+        }
+        const metrics = new LiveForceMetrics()
+        if (!isPulse(mode)) activeMetrics = metrics
         const log = await runLiveForce(device, settings, session.signal,
             () => restriction(mode), readFrame, message => {
                 window.clearTimeout(timeout)
@@ -111,11 +126,31 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
                     show('WebHID не отвечает. Нажмите Torque Off.')
                 }, 500)
                 show(message)
-            }, chart.record)
+            }, (at, requested, units) => {
+                const before = nowMs()
+                const visible = !panel.closest('main.clean')
+                chart.record(at, requested, units, visible)
+                const cost = visible ? metrics.chartVisible : metrics.chartHidden
+                cost.record(nowMs() - before)
+            }, metrics)
+        activeMetrics = undefined
         chart.draw()
         window.clearTimeout(timeout)
         window.clearTimeout(watchdog)
         session = undefined
+        if (!isPulse(mode)) {
+            const { physicsHz, polls, output, inputAge, clipped, missedPeriods, late } = log.metrics
+            const number = (value: number | null) => value === null ? '—' : value.toFixed(1)
+            const times = (d: typeof inputAge) => [d.p50Ms, d.p95Ms, d.p99Ms, d.maxMs].map(number).join(' / ')
+            summary.textContent = [
+                `Физика ${number(physicsHz)} · опрос ${number(polls.hz)} · Start ${number(output.hz)} Гц`,
+                'Медиана / p95 / p99 / макс. в мс',
+                'Интервал Start · ' + times(output.intervals),
+                'Возраст ввода · ' + times(inputAge),
+                `Ограничено ${clipped} из ${output.count} · пропущено периодов ${missedPeriods} · поздних ответов Start ${late}`,
+            ].join('\n')
+            summary.hidden = false
+        }
         download.hidden = false
         download.onclick = () => {
             const link = document.createElement('a')
@@ -128,7 +163,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         if (log.success && isPulse(mode)) {
             pulses.add(mode)
             sign.value = ''
-        } else if (isPulse(mode) || log.cleanup.length !== 3) {
+        } else if (isPulse(mode) || log.cleanupFailed || log.cleanup.length !== 3) {
             clear()
         } else {
             ready.checked = false
@@ -144,7 +179,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     positive.onclick = event => start(event, 'positive')
     negative.onclick = event => start(event, 'negative')
     drive.onclick = event => start(event, 'drive')
-    strength.oninput = update
+    strength.oninput = smoothing.oninput = update
     driver.oninput = limit.oninput = updateScale
     sign.onchange = update
     stopButton.onclick = () => stop('Ручная остановка')
@@ -161,5 +196,9 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     clear()
     chart.setScale(limit.valueAsNumber, driverMaximum())
     if (select.disabled) show('Нужны WebHID и Web Locks · Chrome на HTTPS или localhost')
-    return { stop }
+    return {
+        stop, redraw: chart.draw,
+        get driving() { return !!activeMetrics },
+        poll() { activeMetrics?.polls.record(nowMs()) },
+    }
 }

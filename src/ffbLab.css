@@ -11,7 +11,8 @@
 #live-force fieldset { margin: 10px 0 0; padding: 0; border: 0; min-width: 0 }
 #live-force label, #live-force select { display: block; margin: 8px 0; width: 100% }
 #live-force select { max-width: none; padding: 6px }
-#force-strength { display: block; width: 100%; margin: 6px 0 }
+#force-strength, #force-smoothing { display: block; width: 100%; margin: 6px 0 }
+#force-metrics { font-size: 12px; white-space: pre-line; color: #b0c4d9 }
 #force-level { font-weight: 700; color: #ffcc81 }
 #live-force button { font-size: 13px; padding: 8px }
 #live-force p { margin: 8px 0 }

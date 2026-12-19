@@ -172,6 +172,7 @@ function sampleInput(): Input | undefined {
     const polled = dialog.open || wheelEnabled
     if (polled) {
         wheel.poll(!paused && mode.kind === 'drive')
+        liveForce.poll()
         useWheel.disabled = !wheel.connected
         if (wheelEnabled && !wheel.connected) {
             torque.stop('Руль отключён')
@@ -198,7 +199,7 @@ function sampleInput(): Input | undefined {
         steeringGyro: !wheelEnabled && steeringGyro.checked,
         smoothingMs: tilt.active ? tilt.smoothingMs : 0,
         autoClutch: autoClutch.checked, autoShift: autoShift.checked,
-        restriction: ffbRestriction(), polled, diagnostics
+        restriction: ffbRestriction(), polled, diagnostics, liveForce: liveForce.driving
     }
 }
 
@@ -259,6 +260,7 @@ element('diagnostics').onclick = () => {
     document.querySelector('main')!.classList.toggle('clean', !diagnostics)
     element('diagnostics').classList.toggle('active', diagnostics)
     stand.setDiagnostics(diagnostics)
+    if (diagnostics) liveForce.redraw()
 }
 
 let activeView = 'chase'

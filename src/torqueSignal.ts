@@ -46,7 +46,11 @@ export function lowSpeedFactor(groundSpeedMps: number, settings: SimulationSetti
 }
 
 export function smoothTorque(targetNm: number, previousNm: number, smoothingPercent: number) {
-    if (!smoothingPercent) return targetNm
-    const weight = -Math.expm1(-1000 / stepsPerSecond / responseMs(smoothingPercent))
+    return filterTorque(targetNm, previousNm, responseMs(smoothingPercent), 1000 / stepsPerSecond)
+}
+
+export function filterTorque(targetNm: number, previousNm: number, timeConstantMs: number, elapsedMs: number) {
+    if (!timeConstantMs) return targetNm
+    const weight = -Math.expm1(-elapsedMs / timeConstantMs)
     return previousNm + (targetNm - previousNm) * weight
 }

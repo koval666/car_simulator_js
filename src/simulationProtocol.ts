@@ -4,6 +4,7 @@ import type { TrackPackage } from './trackPackage'
 import type { TrialReport } from './trials'
 import type { TorqueRequest, TorqueResponse } from './torqueWorker'
 import type { PoseData, Instruments } from './telemetry'
+import type { WheelTorque } from './steeringTorque'
 
 export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials'>
 export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start'>
@@ -27,6 +28,7 @@ export type Input = {
     autoShift: boolean
     restriction?: string
     polled: boolean
+    liveForce?: boolean
     diagnostics: boolean
 }
 
@@ -36,6 +38,14 @@ export type ChaseStep = { orientation: number[], height: number, velocity: numbe
 export type Display = {
     steeringNm: number
     steeringInputMs: number
+    forceDetails?: {
+        left: WheelTorque & { slipRad: number }
+        right: WheelTorque & { slipRad: number }
+        speedMps: number
+        yawRadPerSec: number
+        lateralMps2: number
+        axis: number | null
+    }
     previous: Snapshot
     current: Snapshot
     instruments: Instruments

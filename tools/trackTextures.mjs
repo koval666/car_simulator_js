@@ -1,10 +1,15 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { MeshoptEncoder } from 'meshoptimizer/encoder'
 import { decodeImage, parseDDSHeader } from 'dds-ktx-parser'
 import jpeg from 'jpeg-js'
 import { Matrix3, Vector3 } from 'three'
 import { PNG } from 'pngjs'
 
 const size = 256
-const columns = 8
 
 function decode(bytes) {
     if (bytes[0] === 137) return PNG.sync.read(bytes)
@@ -75,20 +80,57 @@ export class TrackTextures {
     }
 
     pack(scene) {
-        const atlas = new PNG({width: columns * size, height: Math.ceil(this.layers.size / columns) * size})
-        for (const {index, image} of this.layers.values()) {
-            PNG.bitblt(image, atlas, 0, 0, size, size, index % columns * size, Math.floor(index / columns) * size)
+        const vertices = Buffer.from(new Float32Array(this.vertices).buffer)
+        const unique = new Map()
+        const order = new Uint32Array(vertices.length / 24)
+        let length = 0
+        for (let i = 0; i < order.length; i++) {
+            const key = vertices.toString('hex', i * 24, i * 24 + 24)
+            if (!unique.has(key)) {
+                unique.set(key, unique.size)
+                vertices.copy(vertices, length, i * 24, i * 24 + 24)
+                length += 24
+            }
+            order[i] = unique.get(key)
         }
-        if (this.asphaltMaps.length !== 3) throw new Error('Проверьте состав сеток асфальта')
-        const header = new Uint32Array([scene.length, this.vertices.length, this.layers.size, size,
-            this.asphaltVertices.length, this.asphaltIndices.length, ...this.asphaltMaps.map(map => map.length)])
-        const bytes = Buffer.concat([
-            Buffer.from(header.buffer), Buffer.from(new Float32Array(scene).buffer),
-            Buffer.from(new Float32Array(this.vertices).buffer),
-            Buffer.from(new Float32Array(this.asphaltVertices).buffer),
-            Buffer.from(new Uint32Array(this.asphaltIndices).buffer),
-            ...this.asphaltMaps, PNG.sync.write(atlas)
-        ])
-        return Buffer.concat([bytes, Buffer.alloc((4 - bytes.length % 4) % 4)])
+        const blocks = [
+            [new Float32Array(scene), 40],
+            [vertices.subarray(0, length), 24],
+            [order, 4],
+            [new Float32Array(this.asphaltVertices), 32],
+            [new Uint32Array(this.asphaltIndices), 4]
+        ]
+        const header = []
+        const buffers = blocks.map(([data, stride]) => {
+            const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+            const count = bytes.length / stride
+            const encoded = MeshoptEncoder.encodeGltfBuffer(bytes, count, stride, stride === 4 ? 'INDICES' : 'ATTRIBUTES')
+            header.push(count, encoded.length)
+            return encoded
+        })
+        return Buffer.concat([Buffer.from(new Uint32Array(header).buffer), ...buffers])
+    }
+
+    encodeScenery() {
+        if (this.layers.size < 2 || this.layers.size > 256) throw new Error('Ожидается от 2 до 256 слоёв окружения')
+        const binary = 'basisu' + (process.platform === 'win32' ? '.exe' : '')
+        const encoder = import.meta.resolve('@gpu-tex-enc/basis/bin/' + process.platform + '-' + process.arch + '/' + binary)
+        const cwd = mkdtempSync(join(tmpdir(), 'tsukuba-'))
+        try {
+            const sources = Array.from(this.layers.values(), ({index, image}) => {
+                const name = index + '.png'
+                writeFileSync(join(cwd, name), PNG.sync.write(image))
+                return name
+            })
+            function encode(side) {
+                const output = 'maps.ktx2'
+                execFileSync(fileURLToPath(encoder), ['-ktx2', '-tex_type', '2darray', '-mipmap', '-q', '200',
+                    '-resample', String(side), String(side), '-output_file', output, ...sources], {cwd, windowsHide: true})
+                return readFileSync(join(cwd, output))
+            }
+            return {high: encode(size), compact: encode(size / 2)}
+        } finally {
+            rmSync(cwd, {recursive: true, force: true})
+        }
     }
 }

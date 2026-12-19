@@ -31,7 +31,8 @@ export default defineConfig(({ mode, command }) => {
                 this.emitFile({ type: 'asset', fileName: model.directory + name, source })
             }
 
-            for (const name of ['manifest.json', 'scene.bin', 'surface.bin', 'walls.bin']) {
+            const manifest = JSON.parse(readFileSync('public/' + track + 'manifest.json', 'utf8'))
+            for (const name of ['manifest.json', ...Object.values(manifest.files).map(file => file.path)]) {
                 const fileName = track + name
                 this.emitFile({ type: 'asset', fileName, source: readFileSync('public/' + fileName) })
             }

@@ -7,6 +7,11 @@ dist-track/
 /public/tracks/tsukuba/*
 !/public/tracks/tsukuba/manifest.json
 !/public/tracks/tsukuba/scene.bin
+!/public/tracks/tsukuba/wear.jpg
+!/public/tracks/tsukuba/grain.jpg
+!/public/tracks/tsukuba/normal.jpg
+!/public/tracks/tsukuba/high.ktx2
+!/public/tracks/tsukuba/compact.ktx2
 !/public/tracks/tsukuba/surface.bin
 !/public/tracks/tsukuba/walls.bin
 *.tsbuildinfo

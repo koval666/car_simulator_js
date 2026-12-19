@@ -213,6 +213,7 @@ export function createStand(canvas: HTMLCanvasElement) {
         if (track) scene.remove(track.mesh)
         track = typeof area === 'object' ? area : undefined
         if (track) scene.add(track.mesh)
+        resize()
         scene.fog = track ? trackFog : parkingFog
         chase.far = scene.fog.far + 20
         chase.updateProjectionMatrix()
@@ -350,7 +351,7 @@ export function createStand(canvas: HTMLCanvasElement) {
 
     function resize() {
         const { clientWidth: width, clientHeight: height } = canvas
-        renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+        renderer.setPixelRatio(Math.min(devicePixelRatio, track?.quality === 'compact' ? 1 : 2))
         renderer.setSize(width, height, false)
         const aspect = width / height
         chase.aspect = aspect
@@ -490,7 +491,7 @@ export function createStand(canvas: HTMLCanvasElement) {
         return { camera: active, inside, fixed }
     }
     return {
-        loadExterior, loadInterior, needsInterior, setView, toggleFixedCamera,
+        renderer, resize, loadExterior, loadInterior, needsInterior, setView, toggleFixedCamera,
         resetCamera, draw, setDiagnostics, setArea, stepChase: follow.step
     }
 }

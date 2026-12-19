@@ -48,13 +48,14 @@ const canvas = document.querySelector('canvas')
 
 async function inspect() {
     const url = new URL('../tracks/tsukuba/manifest.json', location.href)
+    const quality = new URLSearchParams(location.search).get('quality') === 'compact' ? 'compact' : 'high'
     const data = await readTrack(url, (bytes, total) => {
         status.textContent = 'Загрузка ' + Math.round(bytes / total * 100) + '%'
-    }, new AbortController().signal)
+    }, new AbortController().signal, quality)
     const { materials, course } = data.manifest
     const surface = new TrackSurface(data.surface, materials, data.walls)
-    const track = await createTrackScene(data.scene, data.walls, surface)
     const renderer = new T.WebGLRenderer({canvas, antialias: true})
+    const track = await createTrackScene(data, surface, renderer, quality, new AbortController().signal)
     const camera = new T.PerspectiveCamera(62, 1, .1, 550)
     const scene = new T.Scene()
     scene.background = new T.Color(0xb6dcfa)

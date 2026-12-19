@@ -23,16 +23,16 @@ import { createStand } from './scene'
 import { modelFailureReason } from './gr86'
 import { createModelLoading, type ModelPart } from './modelLoading'
 import {
-    displayTrack, initialPosition, prepareArea, requestPosition, setupTrackChoice, type Position
+    changeQuality, displayTrack, initialPosition, prepareArea, requestPosition, setupTrackChoice, type Choice
 } from './trackLoader'
 
 const parkingArea = { position: 'parking', track: undefined } as const
-let area = await prepareArea(initialPosition(), false) ?? parkingArea
 
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
 const sound = new Sound()
 const stand = createStand(canvas)
+let area = await prepareArea(initialPosition(), stand.renderer, false) ?? parkingArea
 const modelLoading = createModelLoading()
 const start = document.querySelector<HTMLButtonElement>('#start')!
 const mixer = createMixer(sound)
@@ -422,7 +422,11 @@ function freeDrive(value: Mode) {
 
 function restart(next: Mode, location: Area, continueDriving: boolean) {
     if (failed || pending?.committed) return
-    if (pending) send({ type: 'cancel' }, pending.generation)
+    if (pending) {
+        send({ type: 'cancel' }, pending.generation)
+        const previous = pending.area.track?.view
+        if (previous && previous !== area.track?.view && previous !== location.track?.view) previous.dispose()
+    }
     if (generation) pause()
     start.disabled = modelLoading.fallback.disabled = true
     pending = { generation: ++nextGeneration, area: location, mode: next, resume: continueDriving, committed: false }
@@ -448,6 +452,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     if (pending?.generation !== message.generation) return
     generation = pending.generation
     mode = pending.mode
+    const oldView = area.track?.view
     area = pending.area
     const continueDriving = pending.resume
     pending = undefined
@@ -464,6 +469,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     activeSetup = message.setup
     garage.display(activeSetup)
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
+    if (oldView && oldView !== area.track?.view) oldView.dispose()
     displayTrack(free ? area.position : 'parking', mode.kind === 'drive')
     const title = area.position === 'grid' ? 'TSUKUBA · ПОЛНЫЙ КРУГ' : 'TSUKUBA · ПЕРВАЯ ШПИЛЬКА'
     element('site').textContent = track ? title : parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М'
@@ -520,6 +526,7 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
                 showError(message.reason, 'НЕ УДАЛОСЬ ПОДГОТОВИТЬ ТРАССУ')
                 return
             }
+            if (pending.area.track && pending.area.track.view !== area.track?.view) pending.area.track.view.dispose()
             const replay = pending.mode.kind === 'replay'
             pending = undefined
             start.disabled = modelLoading.fallback.disabled = false
@@ -563,11 +570,20 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
     }
 }
 
-async function changeTrack(position?: Position) {
+async function changeTrack(position?: Choice) {
+    if (pending) return
     resumeOnClose = !paused
     pause()
     const selected = position ?? await requestPosition()
-    const next = selected && await prepareArea(selected, !startScreen.open)
+    if (selected === 'compact' || selected === 'high') {
+        await changeQuality(selected, stand.renderer, area.track)
+        displayTrack(freeDrive(mode) ? area.position : 'parking', mode.kind === 'drive')
+        stand.resize()
+        draw(1)
+        if (resumeOnClose) resume()
+        return
+    }
+    const next = selected && await prepareArea(selected, stand.renderer, !startScreen.open, area.track)
     if (!next) {
         if (resumeOnClose) resume()
         return

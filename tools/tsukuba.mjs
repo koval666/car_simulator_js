@@ -1,3 +1,4 @@
+import { MeshoptEncoder } from 'meshoptimizer/encoder'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -264,16 +265,23 @@ function convert() {
     const {gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pit, left, right)
     removeDuplicateFaces(output.scene, output.textures)
     mkdirSync(target, {recursive: true})
+    const scenery = output.textures.encodeScenery()
+    const [wear, grain, normal] = output.textures.asphaltMaps
     const files = {
         surface: writeBinary('surface.bin', output.surface),
         walls: writeBinary('walls.bin', output.walls),
-        scene: writeBinary('scene.bin', output.textures.pack(output.scene))
+        scene: writeBinary('scene.bin', output.textures.pack(output.scene)),
+        wear: writeBinary('wear.jpg', wear),
+        grain: writeBinary('grain.jpg', grain),
+        normal: writeBinary('normal.jpg', normal),
+        high: writeBinary('high.ktx2', scenery.high),
+        compact: writeBinary('compact.ktx2', scenery.compact)
     }
     const physicsVersion = createHash('sha256').update(JSON.stringify([files.surface, files.walls, materials])).digest('hex')
     const hairpin = measureHairpin(target, output.surface, materials, line.points)
     const {start} = hairpin
     writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, layers: output.textures.layers.size, summary})
-    const manifest = {id: 'tsukuba-full', formatVersion: 5, physicsVersion, start, gridStart, materials, files, course}
+    const manifest = {id: 'tsukuba-full', formatVersion: 6, physicsVersion, start, gridStart, materials, files, course}
     const json = JSON.stringify(manifest, null, 2).replace(/"(corridor|left|right)": \[[^\]]*\]/g,
         (_, key) => '"' + key + '": ' + JSON.stringify(course[key]))
     writeFileSync(join(target, 'manifest.json'), json + '\n')
@@ -282,6 +290,7 @@ function convert() {
 }
 
 try {
+    await MeshoptEncoder.ready
     convert()
 } catch (error) {
     console.error('Ошибка конвертации Tsukuba Full. ' + error.message)

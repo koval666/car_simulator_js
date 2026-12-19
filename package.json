@@ -17,6 +17,7 @@
     "three": "0.180.0"
   },
   "devDependencies": {
+    "@gpu-tex-enc/basis": "1.16.4",
     "@types/three": "0.180.0",
     "dds-ktx-parser": "^2.0.0",
     "jpeg-js": "^0.4.4",

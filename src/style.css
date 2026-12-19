@@ -321,6 +321,20 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     #start-screen:has(#start-choice:not([hidden])) { transform: none }
 }
 #start { width: 100% }
+.track-quality {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 10px; font-size: 14px; color: #c3d6e9;
+    background: #071424ed; border: 1px solid #47617b; border-radius: 12px;
+}
+.track-quality select { color: #78f7ff; background: #204256; padding: 7px; border: 0; border-radius: 7px }
+#start-screen .track-quality { margin-bottom: 12px }
+#track-choice[hidden] + .track-quality { display: none }
+#track-menu .track-quality { margin-top: 10px }
+@media (max-height: 480px) {
+    #start-screen { transform: none }
+    #start-screen nav, #start-screen .track-quality, #start-screen #start-choice { margin-bottom: 5px }
+    #start-screen nav button, #start-choice button { padding-block: 7px }
+}
 #track-loading { width: min(390px, 94vw); padding: 24px }
 #track-loading h2 { margin: 10px 0 16px; font-size: 20px }
 #track-loading progress { width: 100%; accent-color: #65f1fa }

@@ -1,3 +1,9 @@
+import type { WebGLRenderer } from 'three'
+import type { Quality } from './trackPackage'
+
+const selectors = document.querySelectorAll<HTMLSelectElement>('.track-quality select')
+const trackUrl = new URL('tracks/tsukuba/manifest.json', document.baseURI)
+let quality: Quality = new URLSearchParams(location.search).get('quality') === 'compact' ? 'compact' : 'high'
 const choice = document.querySelector<HTMLElement>('#track-choice')!
 const parking = document.querySelector<HTMLButtonElement>('#choose-parking')!
 const tsukuba = document.querySelector<HTMLButtonElement>('#choose-tsukuba')!
@@ -23,7 +29,14 @@ export function initialPosition(): Position {
     return query.get('start') === 'hairpin' ? 'hairpin' : 'grid'
 }
 
-export function setupTrackChoice(select: (position?: Position) => void) {
+export type Choice = Position | Quality
+
+export function setupTrackChoice(select: (position?: Choice) => void) {
+    for (const selector of selectors) selector.onchange = () => {
+        const level = selector.value === 'compact' ? 'compact' : 'high'
+        if (menu.open) menu.close(level)
+        else select(level)
+    }
     tracks.hidden = choice.hidden
     tracks.onclick = () => select()
     parking.onclick = () => select('parking')
@@ -34,11 +47,13 @@ export function setupTrackChoice(select: (position?: Position) => void) {
 }
 
 export function requestPosition() {
-    return new Promise<Position | undefined>(resolve => {
+    return new Promise<Choice | undefined>(resolve => {
         menu.returnValue = ''
         menu.onclose = () => {
             const position = menu.returnValue
-            resolve(position === 'parking' || position === 'grid' || position === 'hairpin' ? position : undefined)
+            const valid = position === 'compact' || position === 'high' ||
+                position === 'parking' || position === 'grid' || position === 'hairpin'
+            resolve(valid ? position : undefined)
         }
         menu.showModal()
     })
@@ -52,7 +67,10 @@ export function displayTrack(position: Position, freeDrive: boolean) {
     hairpin.disabled = position === 'hairpin'
     for (const option of options) option.disabled = freeDrive && option.dataset.track === position
 
+    for (const selector of selectors) selector.value = quality
     const url = new URL(location.href)
+    if (quality === 'compact') url.searchParams.set('quality', quality)
+    else url.searchParams.delete('quality')
     if (position === 'parking') url.searchParams.delete('track')
     else url.searchParams.set('track', 'tsukuba')
     if (position === 'hairpin') url.searchParams.set('start', 'hairpin')
@@ -60,44 +78,60 @@ export function displayTrack(position: Position, freeDrive: boolean) {
     if (url.href !== location.href) history.replaceState(history.state, '', url)
 }
 
+function waitForPaint() {
+    return new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+}
+
 async function showStage(title: string, signal: AbortSignal) {
+    signal.throwIfAborted()
     stage.textContent = title
-    bar.removeAttribute('value')
+    if (title === 'Готово') bar.value = bar.max
+    else bar.removeAttribute('value')
     details.textContent = ''
-    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    await waitForPaint()
     signal.throwIfAborted()
 }
 
 function report(received: number, total: number) {
+    if (!received) {
+        stage.textContent = 'Нужно скачать ' + megabytes(total) + ' МБ'
+        bar.max = total
+        bar.value = 0
+        return waitForPaint()
+    }
     stage.textContent = 'Скачиваем'
     bar.max = total
     bar.value = received
     details.textContent = megabytes(received) + ' из ' + megabytes(total) + ' МБ · ' + Math.floor(received / total * 100) + '%'
 }
 
-async function prepareTsukuba(signal: AbortSignal) {
-    const url = new URL('tracks/tsukuba/manifest.json', document.baseURI)
+async function prepareTsukuba(renderer: WebGLRenderer, signal: AbortSignal) {
     const [{ readTrack }, { TrackSurface }, { createTrackScene }] = await Promise.all([
         import('./trackPackage'), import('./trackSurface'), import('./trackScene')
     ])
     signal.throwIfAborted()
-    const data = await readTrack(url, report, signal)
+    const data = await readTrack(trackUrl, report, signal, quality)
     signal.throwIfAborted()
     await showStage('Готовим поверхность', signal)
     const surface = new TrackSurface(data.surface, data.manifest.materials, data.walls)
     await showStage('Готовим сцену', signal)
-    const view = await createTrackScene(data.scene, data.walls, surface)
-    signal.throwIfAborted()
+    const view = await createTrackScene(data, surface, renderer, quality, signal)
+    try {
+        await showStage('Готово', signal)
+    } catch (error) {
+        view.dispose()
+        throw error
+    }
     const { id, physicsVersion, start, gridStart } = data.manifest
     const starts = {
         grid: { id, physicsVersion, start: gridStart, fromGrid: true },
         hairpin: { id, physicsVersion, start, fromGrid: false },
     }
     const geometry = { surface: data.surface, walls: data.walls, materials: data.manifest.materials, course: data.manifest.course }
-    return { starts, geometry, view }
+    return { starts, geometry, view, manifest: data.manifest }
 }
 
-async function loadTsukuba(inDrive: boolean) {
+async function loadTsukuba<T>(inDrive: boolean, prepare: (signal: AbortSignal) => Promise<T>) {
     const controller = new AbortController()
     const { signal } = controller
     const cancelled = new Promise<undefined>(resolve => {
@@ -118,7 +152,7 @@ async function loadTsukuba(inDrive: boolean) {
             bar.hidden = false
             bar.removeAttribute('value')
             try {
-                return await Promise.race([prepareTsukuba(signal), cancelled])
+                return await Promise.race([prepare(signal), cancelled])
             } catch (error) {
                 if (signal.aborted) return
                 bar.hidden = true
@@ -138,12 +172,37 @@ async function loadTsukuba(inDrive: boolean) {
     }
 }
 
-let prepared: Awaited<ReturnType<typeof prepareTsukuba>> | undefined
+type Prepared = Awaited<ReturnType<typeof prepareTsukuba>>
 
-export async function prepareArea(position: Position, inDrive: boolean) {
+export async function changeQuality(level: Quality,
+    renderer: WebGLRenderer,
+    current?: Prepared) {
+    if (current && current.view.quality !== level) {
+        const changed = await loadTsukuba(true, async signal => {
+            const [{ readScenery }, { decodeScenery }] = await Promise.all([import('./trackPackage'), import('./trackScene')])
+            const bytes = await readScenery(trackUrl, current.manifest, level, report, signal)
+            await showStage('Готовим сцену', signal)
+            const maps = await decodeScenery(bytes, renderer)
+            try {
+                await showStage('Готово', signal)
+            } catch (error) {
+                maps.dispose()
+                throw error
+            }
+            current.view.replaceScenery(maps, level)
+            return true
+        })
+        if (!changed) return
+    }
+    quality = level
+}
+
+export async function prepareArea(position: Position,
+    renderer: WebGLRenderer,
+    inDrive: boolean,
+    current?: Prepared) {
     if (position === 'parking') return { position, track: undefined }
-    prepared ??= await loadTsukuba(inDrive)
+    const prepared = current ?? await loadTsukuba(inDrive, signal => prepareTsukuba(renderer, signal))
     if (!prepared) return
-    const { starts, geometry, view } = prepared
-    return { position, track: { start: starts[position], geometry, view } }
+    return { position, track: { ...prepared, start: prepared.starts[position] } }
 }

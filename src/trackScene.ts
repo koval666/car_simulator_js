@@ -1,4 +1,9 @@
 import * as T from 'three'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
+import wrapper from 'three/examples/jsm/libs/basis/basis_transcoder.js?url'
+import wasm from 'three/examples/jsm/libs/basis/basis_transcoder.wasm?url'
+import type { TrackPackage, Quality } from './trackPackage'
 import type { TrackSurface } from './trackSurface'
 
 function buildTrackMesh(triangles: Float32Array) {
@@ -45,9 +50,7 @@ function buildTrackMesh(triangles: Float32Array) {
     return new T.Mesh(geometry, material)
 }
 
-async function asphaltTexture(bytes: Uint8Array, detail: boolean) {
-    const bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }),
-        { colorSpaceConversion: 'none' })
+function asphaltTexture(bitmap: ImageBitmap, detail: boolean) {
     const texture = new T.Texture(bitmap)
     texture.flipY = false
     texture.anisotropy = 8
@@ -61,9 +64,9 @@ async function asphaltTexture(bytes: Uint8Array, detail: boolean) {
     return texture
 }
 
-async function buildAsphalt(data: Float32Array,
+function buildAsphalt(data: Float32Array,
     indices: Uint32Array,
-    maps: Uint8Array[]) {
+    maps: ImageBitmap[]) {
 
     const geometry = new T.BufferGeometry()
     const vertices = new T.InterleavedBuffer(data, 8)
@@ -79,7 +82,7 @@ async function buildAsphalt(data: Float32Array,
     }
     geometry.setAttribute('uv1', new T.BufferAttribute(detailUv, 2))
 
-    const [map, roughnessMap, normalMap] = await Promise.all(maps.map((bytes, i) => asphaltTexture(bytes, i > 0)))
+    const [map, roughnessMap, normalMap] = maps.map((image, i) => asphaltTexture(image, i > 0))
     const material = new T.MeshStandardMaterial({
         map, roughnessMap, normalMap, normalScale: new T.Vector2(.65, -.65), roughness: .79
     })
@@ -95,75 +98,121 @@ async function buildAsphalt(data: Float32Array,
     return new T.Mesh(geometry, material)
 }
 
-async function buildScenery(data: Float32Array) {
-    if (data.length < 9) throw new Error('Отсутствует заголовок сцены трассы')
-    const header = new Uint32Array(data.buffer, data.byteOffset, 9)
-    const [plain, count, layers, size, road, indices, ...lengths] = header
-    const end = header.length + plain + count
-    const indexStart = end + road
-    let offset = (indexStart + indices) * 4
-    if (plain % 10 || count % 18 || !road || road % 8 || !indices || indices % 3 ||
-        lengths.some(length => !length) || offset + lengths.reduce((sum, n) => sum + n) >= data.byteLength ||
-        size !== 256 || !layers || layers > 256) {
-        throw new Error('Повреждена сцена трассы')
-    }
-
-    const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-    const roadMaps = lengths.map(length => {
-        const start = offset
+async function decodeGeometry(buffer: ArrayBuffer) {
+    await MeshoptDecoder.ready
+    const header = new Uint32Array(buffer, 0, 10)
+    let offset = header.byteLength
+    let field = 0
+    function block(stride: number) {
+        const count = header[field++]
+        const length = header[field++]
+        if (!count || count * stride > 64 * 1024 * 1024 || !length || offset + length > buffer.byteLength) {
+            throw new Error('Повреждена геометрия трассы')
+        }
+        const bytes = new Uint8Array(count * stride)
+        MeshoptDecoder.decodeGltfBuffer(bytes, count, stride, new Uint8Array(buffer, offset, length),
+            stride === 4 ? 'INDICES' : 'ATTRIBUTES')
         offset += length
-        return bytes.subarray(start, offset)
-    })
-    const roadIndices = new Uint32Array(data.buffer, data.byteOffset + indexStart * 4, indices)
-    const [asphalt, image] = await Promise.all([
-        buildAsphalt(data.subarray(end, indexStart), roadIndices, roadMaps),
-        createImageBitmap(new Blob([bytes.subarray(offset) as Uint8Array<ArrayBuffer>], { type: 'image/png' }))
-    ])
-    const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = size
-    const context = canvas.getContext('2d', { willReadFrequently: true })!
-    const pixels = new Uint8Array(layers * size * size * 4)
-    const columns = image.width / size
-    context.globalCompositeOperation = 'copy'
-    for (let i = 0; i < layers; i++) {
-        context.drawImage(image, i % columns * size, Math.floor(i / columns) * size, size, size, 0, 0, size, size)
-        pixels.set(context.getImageData(0, 0, size, size).data, i * size * size * 4)
+        return bytes.buffer
     }
-    image.close()
+    const plain = new Float32Array(block(40))
+    const unique = new Float32Array(block(24))
+    const order = new Uint32Array(block(4))
+    const road = new Float32Array(block(32))
+    const indices = new Uint32Array(block(4))
+    if (offset !== buffer.byteLength || indices.length % 3 || order.length % 3 ||
+        order.length > 3000000 || indices.some(i => i >= road.length / 8)) {
+        throw new Error('Неверные индексы трассы')
+    }
 
-    const maps = new T.DataArrayTexture(pixels, size, size, layers)
-    maps.colorSpace = T.SRGBColorSpace
-    maps.wrapS = maps.wrapT = T.RepeatWrapping
-    maps.generateMipmaps = true
-    maps.minFilter = T.LinearMipmapLinearFilter
-    maps.magFilter = T.LinearFilter
-    maps.anisotropy = 4
-    maps.needsUpdate = true
+    const scenery = new Float32Array(order.length * 6)
+    for (let i = 0; i < order.length; i++) {
+        const start = order[i] * 6
+        if (start >= unique.length) throw new Error('Неверный индекс окружения')
+        for (let j = 0; j < 6; j++) scenery[i * 6 + j] = unique[start + j]
+    }
+    return { plain, road, indices, scenery }
+}
 
-    const vertices = new T.InterleavedBuffer(data.subarray(header.length + plain, end), 6)
+export async function decodeScenery(buffer: ArrayBuffer, renderer: T.WebGLRenderer) {
+    const manager = new T.LoadingManager()
+    manager.setURLModifier(path => path.endsWith('.wasm') ? wasm : wrapper)
+    const loader = new KTX2Loader(manager).detectSupport(renderer)
+    try {
+        const maps = await new Promise<T.CompressedTexture>((resolve, reject) => loader.parse(buffer, resolve, reject))
+        if (!(maps instanceof T.CompressedArrayTexture)) {
+            maps.dispose()
+            throw new Error('Ожидался массив текстур окружения')
+        }
+        maps.colorSpace = T.SRGBColorSpace
+        maps.wrapS = maps.wrapT = T.RepeatWrapping
+        maps.anisotropy = 4
+        return maps
+    } finally {
+        loader.dispose()
+    }
+}
+
+function buildScenery(data: Float32Array, maps: T.CompressedArrayTexture) {
+    const sampler = { value: maps }
+    const vertices = new T.InterleavedBuffer(data, 6)
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position', new T.InterleavedBufferAttribute(vertices, 3, 0))
     geometry.setAttribute('layerUv', new T.InterleavedBufferAttribute(vertices, 3, 3))
     geometry.computeVertexNormals()
     const material = new T.MeshLambertMaterial({ side: T.DoubleSide, alphaTest: .4, alphaToCoverage: true })
     material.onBeforeCompile = shader => {
-        shader.uniforms.trackMaps = { value: maps }
+        shader.uniforms.trackMaps = sampler
         shader.vertexShader = 'attribute vec3 layerUv; varying vec3 trackUv;\n' +
             shader.vertexShader.replace('#include <uv_vertex>', 'trackUv = layerUv;')
         shader.fragmentShader = 'uniform highp sampler2DArray trackMaps; varying vec3 trackUv;\n' +
             shader.fragmentShader.replace('#include <map_fragment>', 'diffuseColor *= texture(trackMaps, trackUv);')
     }
 
-    const scene = new T.Group()
-    scene.add(buildTrackMesh(data.subarray(header.length, header.length + plain)), asphalt, new T.Mesh(geometry, material))
-    return scene
+    return { mesh: new T.Mesh(geometry, material), sampler }
 }
 
-export async function createTrackScene(triangles: Float32Array,
-    walls: Float32Array,
-    surface: TrackSurface) {
+export async function createTrackScene(data: TrackPackage,
+    surface: TrackSurface,
+    renderer: T.WebGLRenderer,
+    quality: Quality,
+    signal: AbortSignal) {
+    const { plain, road, indices, scenery } = await decodeGeometry(data.scene)
+    signal.throwIfAborted()
+    const maps = await decodeScenery(data.scenery, renderer)
+    const images: ImageBitmap[] = []
+    const mesh = new T.Group()
+    function dispose() {
+        for (const image of images) image.close()
+        for (const child of mesh.children) {
+            if (!(child instanceof T.Mesh)) continue
+            child.geometry.dispose()
+            child.material.map?.dispose()
+            child.material.normalMap?.dispose()
+            child.material.roughnessMap?.dispose()
+            child.material.dispose()
+        }
+    }
 
-    const mesh = await buildScenery(triangles)
+    let surroundings: ReturnType<typeof buildScenery>
+    try {
+        signal.throwIfAborted()
+        surroundings = buildScenery(scenery, maps)
+        mesh.add(surroundings.mesh)
+        for (const buffer of data.asphalt) {
+            signal.throwIfAborted()
+            images.push(await createImageBitmap(new Blob([buffer], { type: 'image/jpeg' }), { colorSpaceConversion: 'none' }))
+        }
+        signal.throwIfAborted()
+        mesh.add(buildTrackMesh(plain))
+        mesh.add(buildAsphalt(road, indices, images))
+    } catch (error) {
+        maps.dispose()
+        dispose()
+        throw error
+    }
+
+    const walls = data.walls
     const barriers = new T.BufferGeometry()
     barriers.setAttribute('position', new T.BufferAttribute(walls, 3))
     const fence = new T.Mesh(barriers, new T.MeshBasicMaterial({ side: T.DoubleSide }))
@@ -188,7 +237,20 @@ export async function createTrackScene(triangles: Float32Array,
         eye.y = Math.max(eye.y, heightAt(eye.x, eye.z) + .3)
     }
 
-    return { mesh, heightAt, limitCamera, walls: surface.walls }
+    return {
+        mesh, heightAt, limitCamera, walls: surface.walls, quality,
+        replaceScenery(next: T.CompressedArrayTexture, level: Quality) {
+            surroundings.sampler.value.dispose()
+            surroundings.sampler.value = next
+            this.quality = level
+        },
+        dispose() {
+            surroundings.sampler.value.dispose()
+            barriers.dispose()
+            fence.material.dispose()
+            dispose()
+        }
+    }
 }
 
 export type TrackScene = Awaited<ReturnType<typeof createTrackScene>>

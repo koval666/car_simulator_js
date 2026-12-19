@@ -8,14 +8,16 @@ interface TrackFile {
     sha256: string
 }
 
-const parts = ['surface', 'walls', 'scene'] as const
-type Part = typeof parts[number]
+const common = ['surface', 'walls', 'scene', 'wear', 'grain', 'normal'] as const
+export type Quality = 'high' | 'compact'
+type Part = typeof common[number] | Quality
+type Progress = (received: number, total: number) => void | Promise<void>
 
 type StartPose = { x: number, y: number, z: number, yaw: number }
 
 interface Manifest {
     id: 'tsukuba-full'
-    formatVersion: 5
+    formatVersion: 6
     course: Course
     physicsVersion: string
     start: StartPose
@@ -28,7 +30,9 @@ export interface TrackPackage {
     manifest: Manifest
     surface: Float32Array
     walls: Float32Array
-    scene: Float32Array
+    scene: ArrayBuffer
+    asphalt: ArrayBuffer[]
+    scenery: ArrayBuffer
 }
 
 function validPose(start: StartPose) {
@@ -36,7 +40,7 @@ function validPose(start: StartPose) {
 }
 
 function validate(manifest: Manifest) {
-    if (manifest?.id !== 'tsukuba-full' || manifest.formatVersion !== 5 ||
+    if (manifest?.id !== 'tsukuba-full' || manifest.formatVersion !== 6 ||
         ![manifest.course?.left, manifest.course?.right].every(side =>
             Array.isArray(side) && side.length >= 6 && side.length % 2 === 0 && side.every(Number.isFinite)) ||
         !Array.isArray(manifest.course?.gates) || manifest.course.gates.length !== 3 ||
@@ -49,10 +53,11 @@ function validate(manifest: Manifest) {
         !manifest.materials.every(m => typeof m?.key === 'string' && Number.isFinite(m.friction))) {
         throw new Error('Несовместимое описание трассы. Повторите npm run track.')
     }
-    for (const part of parts) {
+    for (const part of [...common, 'high', 'compact'] as const) {
         const file = manifest.files?.[part]
-        if (!file || !/^[\w-]+\.bin$/.test(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256) ||
-            !Number.isSafeInteger(file.bytes) || file.bytes <= 0 || file.bytes % (part === 'scene' ? 4 : part === 'walls' ? 36 : 40)) {
+        if (!file || !/^[\w-]+\.(bin|jpg|ktx2)$/.test(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256) ||
+            !Number.isSafeInteger(file.bytes) || file.bytes <= 0 || file.bytes > 128 * 1024 * 1024 ||
+            file.bytes % (part === 'surface' ? 40 : part === 'walls' ? 36 : 1)) {
             throw new Error('Некорректное описание файла ' + part)
         }
     }
@@ -87,21 +92,43 @@ async function download(url: URL,
 }
 
 export async function readTrack(url: URL,
-    progress: (received: number, total: number) => void,
-    signal: AbortSignal) {
+    progress: Progress,
+    signal: AbortSignal,
+    quality: Quality): Promise<TrackPackage> {
     const response = await fetch(url, { cache: 'no-store', signal })
     if (!response.ok || !response.headers.get('content-type')?.includes('json')) {
         throw new Error('Нет локального пакета Tsukuba. Выполните npm run track на компьютере со стендом.')
     }
     const manifest: Manifest = await response.json()
     validate(manifest)
+    const [surface, walls, scene, wear, grain, normal, scenery] = await readFiles(url, manifest,
+        [...common, quality], progress, signal)
+    return { manifest, surface: new Float32Array(surface), walls: new Float32Array(walls),
+        scene, asphalt: [wear, grain, normal], scenery }
+}
+
+export async function readScenery(url: URL,
+    manifest: Manifest,
+    quality: Quality,
+    progress: Progress,
+    signal: AbortSignal) {
+    const [scenery] = await readFiles(url, manifest, [quality], progress, signal)
+    return scenery
+}
+
+async function readFiles(url: URL,
+    manifest: Manifest,
+    parts: Part[],
+    progress: Progress,
+    signal: AbortSignal) {
+    signal.throwIfAborted()
     let cache: Cache | undefined
     try {
         cache = await window.caches?.open('tsukuba-full-v1')
     } catch {
         cache = undefined
     }
-    const result: TrackPackage = { manifest, surface: new Float32Array(), walls: new Float32Array(), scene: new Float32Array() }
+    const result = new Map<Part, ArrayBuffer>()
     const missing: Part[] = []
     let total = 0
     let received = 0
@@ -111,22 +138,24 @@ export async function readTrack(url: URL,
         const stored = await cache?.match(key(file)).then(r => r?.arrayBuffer()).catch(() => undefined)
         signal.throwIfAborted()
         if (stored && verified(new Uint8Array(stored), file)) {
-            result[part] = new Float32Array(stored)
+            result.set(part, stored)
         } else {
             missing.push(part)
             total += file.bytes
         }
     }
-    if (total) progress(0, total)
+    if (total) await progress(0, total)
     for (const part of missing) {
         const file = manifest.files[part]
+        signal.throwIfAborted()
         const data = await download(new URL(file.path, url), file, signal, bytes => {
+            signal.throwIfAborted()
             received += bytes
             progress(received, total)
         })
-        result[part] = new Float32Array(data.buffer)
+        result.set(part, data.buffer)
         await cache?.put(key(file), new Response(data)).catch(() => undefined)
         signal.throwIfAborted()
     }
-    return result
+    return parts.map(part => result.get(part)!)
 }

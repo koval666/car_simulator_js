@@ -200,6 +200,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     axes.position.set(1.55, .01, -1.8)
     const car = new T.Group()
     const smoke = createTireSmoke()
+    smoke.mesh.renderOrder = 1
     scene.add(grid, axes, car, smoke.mesh)
     const lot = new T.Group()
     lot.add(buildAsphalt(), createMarket())

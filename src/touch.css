@@ -10,37 +10,15 @@
 .touch-layout {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 55%;
-    grid-template-areas: 'options options' 'gears gears' 'wheel pedals';
+    grid-template-areas: 'gears gears' 'wheel pedals';
     gap: 6px;
     align-items: end;
     padding: 6px;
 }
-.touch-layout .options {
-    grid-area: options;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 4px;
-}
-.touch-layout #steering-option { grid-column: 1 / -1 }
-.touch-layout .options label {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    height: 32px;
-    border: 1px solid #b6d0e073;
-    border-radius: 10px;
-    background: #081829ad;
-    text-shadow: 0 1px 3px #081829;
-    font: 600 clamp(11px, 3.5cqw, 13px) system-ui;
-}
-.touch-layout .options input { margin: 0; width: 16px; height: 16px }
-.touch-layout .options label:has(:checked) { border-color: #65f1fa; color: #65f1fa }
 #assist-panel { width: min(360px, 94vw); padding: 14px }
 #assist-panel h2 { margin: 0 0 10px; font-size: 18px }
 #assist-panel .options { display: grid; gap: 6px }
-#assist-panel label {
+#assist-panel label:not([hidden]) {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -53,6 +31,13 @@
 #assist-panel label:has(:checked) { border-color: #65f1fa; color: #65f1fa }
 #assist-panel input { margin: 0; width: 20px; height: 20px }
 #assist-panel button { width: 100%; margin-top: 12px; background: #65f1fa; color: #091321; font-weight: 700 }
+@media (max-height: 330px) {
+    #assist-panel { padding: 8px }
+    #assist-panel h2 { margin-bottom: 6px; font-size: 16px }
+    #assist-panel .options { gap: 4px }
+    #assist-panel label:not([hidden]) { min-height: 38px }
+    #assist-panel button { margin-top: 6px; padding: 7px }
+}
 .touch-gears, .touch-pedals { display: flex; gap: 4px }
 .touch-gears { grid-area: gears }
 .touch-pedals { grid-area: pedals }
@@ -182,15 +167,13 @@
 @container (min-width: 540px) or ((min-width: 420px) and (height < 350px)) {
     .touch-panel { position: absolute; inset: auto 0 0 }
     .touch-layout {
-        grid-template-areas: 'wheel options pedals' 'wheel gears pedals';
+        grid-template-areas: 'wheel gears pedals';
         grid-template-columns: minmax(0, 1fr) clamp(254px, 45%, 324px) minmax(0, 1fr);
-        grid-template-rows: 1fr 42px;
         padding: 10px;
         gap: 6px 10px;
     }
     .touch-pedals { justify-self: end; width: min(100%, 240px) }
     .touch-layout .handbrake { font-size: 13px }
-    .touch-layout .options label { font-size: clamp(11px, 1.8cqw, 13px) }
 }
 
 @container (420px <= width < 540px) and (height < 350px) {
@@ -199,7 +182,6 @@
         padding: 4px;
         gap: 4px;
     }
-    .touch-layout .options label { gap: 2px }
     .touch-layout .steering { font-size: 12px }
 }
 @container (min-width: 420px) and (max-width: 620px) {

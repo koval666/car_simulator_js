@@ -92,11 +92,8 @@ setupHidPanel(wheel.startProfileObservation)
 const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
 const useWheel = document.querySelector<HTMLButtonElement>('#use-wheel')!
 let wheelEnabled = false
-const legend = document.querySelector('.legend')!
-const assistOptions = legend.querySelector('.options')!
 const assistPanel = document.querySelector<HTMLDialogElement>('#assist-panel')!
-const openAssists = element('open-assists')
-const landscape = matchMedia('(orientation: landscape)')
+const openAssists = document.querySelector<HTMLButtonElement>('#open-assists')!
 const touch = createTouch(button)
 document.querySelector('section')!.append(touch.panel)
 const tilt = new TiltPanel(pauseForInterruption, () => touch.setTilt(tilt.active))
@@ -105,14 +102,6 @@ function clearInput() {
     wheel.clear()
     touch.clear()
 }
-
-function placeAssistOptions() {
-    const useMenu = touchEnabled && mode.kind === 'drive' && landscape.matches
-    openAssists.hidden = !useMenu
-    const container = useMenu || assistPanel.open ? element('assist-settings') : touchEnabled ? touch.layout : legend
-    if (assistOptions.parentElement !== container) container.prepend(assistOptions)
-}
-landscape.addEventListener('change', placeAssistOptions)
 
 function updateInput() {
     torque.stop('Смена ввода')
@@ -125,7 +114,7 @@ function updateInput() {
     }
     touch.panel.hidden = !useTouch
     element('steering-option').hidden = wheelEnabled
-    placeAssistOptions()
+    element('gyro-option').hidden = wheelEnabled
 
     document.querySelector('main')!.classList.toggle('touch-mode', touchEnabled)
     element('wheel').classList.toggle('active',wheelEnabled)
@@ -175,6 +164,7 @@ function sampleInput(): Input | undefined {
             wheelEnabled = false
             pauseForInterruption()
             updateInput()
+            if (assistPanel.open) assistPanel.close()
             if (garage.dialog.open) garage.dialog.close()
             if (!dialog.open) dialog.showModal()
             return
@@ -191,6 +181,7 @@ function sampleInput(): Input | undefined {
         axes, rawAxis: wheelEnabled ? wheel.steering : null,
         steeringSource: wheelEnabled ? 'wheel' : !touchEnabled ? 'keyboard' : tilt.active ? 'tilt' : 'touch',
         steeringAssist: !wheelEnabled && steeringAssist.checked,
+        steeringGyro: !wheelEnabled && steeringGyro.checked,
         smoothingMs: tilt.active ? tilt.smoothingMs : 0,
         autoClutch: autoClutch.checked, autoShift: autoShift.checked,
         restriction: ffbRestriction(), polled, diagnostics
@@ -200,6 +191,7 @@ function sampleInput(): Input | undefined {
 const autoClutch = document.querySelector<HTMLInputElement>('#clutch')!
 const autoShift = document.querySelector<HTMLInputElement>('#shift')!
 const steeringAssist = document.querySelector<HTMLInputElement>('#steering-assist')!
+const steeringGyro = document.querySelector<HTMLInputElement>('#steering-gyro')!
 const assistSettingsKey = 'car-simulator.assists.v1'
 
 function restoreAssistSettings() {
@@ -208,6 +200,7 @@ function restoreAssistSettings() {
         if (typeof saved?.autoClutch === 'boolean') autoClutch.checked = saved.autoClutch
         if (typeof saved?.autoShift === 'boolean') autoShift.checked = saved.autoShift
         if (typeof saved?.steeringAssist === 'boolean') steeringAssist.checked = saved.steeringAssist
+        if (typeof saved?.steeringGyro === 'boolean') steeringGyro.checked = saved.steeringGyro
     } catch {}
 }
 
@@ -217,6 +210,7 @@ function saveAssistSettings() {
             autoClutch: autoClutch.checked,
             autoShift: autoShift.checked,
             steeringAssist: steeringAssist.checked,
+            steeringGyro: steeringGyro.checked,
         }))
     } catch {}
 }
@@ -225,6 +219,7 @@ restoreAssistSettings()
 autoClutch.addEventListener('change', saveAssistSettings)
 autoShift.addEventListener('change', saveAssistSettings)
 steeringAssist.addEventListener('change', saveAssistSettings)
+steeringGyro.addEventListener('change', saveAssistSettings)
 
 const views = ['chase', 'driver', 'orbit', 'plan', 'side']
 let diagnostics = false
@@ -331,7 +326,7 @@ function displayClock() {
     element('status').textContent = (replay ? 'ПОВТОР' : 'ЗАПИСЬ') + (paused ? ' · ПАУЗА' : ` · ${stepsPerSecond} ГЦ`)
     replayButton.disabled = !frame.recordedSteps
     element('reset').textContent = replay ? 'За руль' : 'Сброс'
-    autoClutch.disabled = autoShift.disabled = steeringAssist.disabled = replay
+    openAssists.disabled = replay
     element('timer').textContent = (steps / stepsPerSecond).toFixed(3) + ' с'
     element('counter').textContent = 'Шаги ' + steps
     document.querySelector('output')!.textContent = [
@@ -550,7 +545,6 @@ openAssists.onclick = () => {
     assistPanel.showModal()
 }
 assistPanel.onclose = () => {
-    placeAssistOptions()
     if (resumeOnClose) resume()
 }
 element('open-ffb-lab').onclick = () => {
@@ -669,7 +663,7 @@ function render(time: number) {
         frames = 0
     }
     sendCurrentInput()
-    if (tilt.active) touch.showSteering(paused ? 0 : current.steering)
+    if (touchEnabled && (tilt.active || steeringGyro.checked)) touch.showSteering(paused ? 0 : current.steering)
     if (report && !document.querySelector('dialog[open]')) {
         resumeOnClose = false
         trials.open(report)

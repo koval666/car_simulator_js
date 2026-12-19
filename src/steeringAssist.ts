@@ -10,8 +10,13 @@ const frontLoad = 2 * staticLoad(true)
 const unrestrictedAngle = steeringAngle(1, 0) + approachAngle
 const noSupport = { angle: 0, change: 0, confidence: 0, countersteering: false }
 
-function frontMargin(wheels: readonly Wheel[], requested: number, fromCenter: boolean) {
+function frontMargin(wheels: readonly Wheel[],
+    requested: number,
+    previous: number,
+    offset: number) {
     const direction = Math.sign(requested)
+    const current = MathUtils.clamp(previous + offset, -1, 1)
+    const target = MathUtils.clamp(requested + offset, -1, 1)
     let support = 0
     let capacity = 0
     let weight = 0
@@ -21,8 +26,8 @@ function frontMargin(wheels: readonly Wheel[], requested: number, fromCenter: bo
     for (let i = 0; i < 2; i++) {
         const wheel = wheels[i]
         const steer = direction * wheel.steer
-        const reference = fromCenter ? 0 : Math.max(0, steer)
-        const angleChange = direction * steeringAngle(requested, i) - reference
+        const reference = direction * steeringAngle(current, i)
+        const angleChange = direction * steeringAngle(target, i) - reference
         for (let index = 0; index < wheel.traction.length; index++) {
             const part = wheel.traction[index]
             if (!part.capacity || !wheel.patch.samples[index].load) continue
@@ -60,18 +65,19 @@ export class SteeringAssist {
         this.contact = 1
     }
 
-    limit(requested: number, car: Dynamics, dt: number) {
+    limit(requested: number, car: Dynamics, dt: number, offset: number) {
         const direction = Math.sign(requested)
         if (direction * this.requested < 0) this.reset()
         const current = Math.abs(this.steering)
         const target = Math.abs(requested)
         const limited = current < Math.abs(this.requested)
-        if (!requested || target < current || (car.speed <= 4 && !limited)) {
+        const countersteering = direction * offset > .05 && direction * car.angular.y < 0
+        if (!requested || countersteering || target < current || (car.speed <= 4 && !limited)) {
             this.reset(requested)
             return requested
         }
 
-        const margin = car.speed > 4 ? frontMargin(car.wheels, requested, current === 0) : noSupport
+        const margin = car.speed > 4 ? frontMargin(car.wheels, requested, this.steering, offset) : noSupport
         this.contact = margin.confidence ? Math.min(1, this.contact + dt / .08) : 0
         const strength = MathUtils.smoothstep(car.speed, 4, 10) * margin.confidence * this.contact
         const available = MathUtils.lerp(unrestrictedAngle, margin.angle, strength)

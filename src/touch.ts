@@ -129,5 +129,5 @@ export function createTouch(shift: (code: string) => void) {
         tilt.textContent = active ? 'Наклон ⚙' : 'Наклоном'
     }
 
-    return { panel, layout, sample, clear, setTilt, showSteering: steering.display }
+    return { panel, sample, clear, setTilt, showSteering: steering.display }
 }

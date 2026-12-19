@@ -20,6 +20,7 @@ export type Input = {
     axes?: Axes
     steeringSource: 'keyboard' | 'touch' | 'tilt' | 'wheel'
     steeringAssist: boolean
+    steeringGyro: boolean
     rawAxis: number | null
     smoothingMs: number
     autoClutch: boolean

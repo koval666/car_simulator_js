@@ -76,11 +76,6 @@
             <pre id="tire-data"></pre>
         </aside>
         <div class="legend">
-            <div class="options">
-                <label><input type="checkbox" id="clutch" checked> Автосцепление</label>
-                <label><input type="checkbox" id="shift" checked> Автопередачи</label>
-                <label id="steering-option"><input type="checkbox" id="steering-assist" checked> Помощь при рулении</label>
-            </div>
             <span id="size"></span>
             <span><b></b>Ступицы <b></b>Центр масс · оценка</span>
         </div>
@@ -92,7 +87,7 @@
             </div>
             <div class="controls">
                 <button id="pause">Пауза</button>
-                <button id="open-assists" hidden>Помощники</button>
+                <button id="open-assists">Помощники</button>
                 <button id="step">+1 шаг</button>
                 <button id="reset">Сброс</button>
                 <button id="replay">Повтор</button>
@@ -105,7 +100,12 @@
     <button id="resume" hidden>Продолжить</button>
     <dialog id="assist-panel">
         <h2>Помощники</h2>
-        <div id="assist-settings"></div>
+        <div class="options">
+            <label><input type="checkbox" id="clutch" checked> Автосцепление</label>
+            <label><input type="checkbox" id="shift" checked> Автопередачи</label>
+            <label id="steering-option"><input type="checkbox" id="steering-assist" checked> Помощь при рулении</label>
+            <label id="gyro-option"><input type="checkbox" id="steering-gyro" checked> Гироскоп · контрруление</label>
+        </div>
         <form method="dialog"><button>Готово</button></form>
     </dialog>
     <dialog id="tilt-panel">

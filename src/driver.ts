@@ -55,7 +55,7 @@ export class Keyboard {
         this.throttle = this.brake = this.clutch = 0
     }
 
-    sample(dt: number, car: Dynamics, assist?: SteeringAssist) {
+    sample(dt: number, car: Dynamics, offset: number, assist?: SteeringAssist) {
         const held = this.held
         const left = held.has('KeyA') || held.has('ArrowLeft')
         const right = held.has('KeyD') || held.has('ArrowRight')
@@ -65,7 +65,7 @@ export class Keyboard {
         const turn = Number(left) - Number(right)
         const next = keyboardSteering(this.steering, turn, car.speed, dt)
         if (assist && turn && turn * this.steering >= 0) {
-            this.steering = assist.limit(next, car, dt)
+            this.steering = assist.limit(next, car, dt, offset)
         } else {
             this.steering = next
             assist?.reset(next)

@@ -6,9 +6,13 @@ import { Tire } from './tire'
 import { longitudinalSlipRatio, Traction } from './traction'
 import { wheelInertia } from './powertrain'
 
+export function centerSteeringAngle(command: number) {
+    return command * 35 * Math.PI / 180
+}
+
 export function steeringAngle(command: number, index: number) {
     if (index >= 2) return 0
-    const tangent = Math.tan(command * 35 * Math.PI / 180)
+    const tangent = Math.tan(centerSteeringAngle(command))
     return Math.atan(tangent / (1 + hubs[index][0] * tangent / coupe.wheelbase))
 }
 

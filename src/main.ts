@@ -84,9 +84,11 @@ const torque = createTorqueMonitor(ffbRestriction, data => send({ type: 'torque'
 const ffbLab = setupFfbLab()
 element('audio').addEventListener('click', () => torque.stop('Настройки звука'))
 document.querySelector('aside')!.append(torque.panel)
-const wheel = createWheelInput()
+const wheel = createWheelInput(() => {
+    if (wheelEnabled) torque.stop('Состав устройств изменился')
+})
 element('assignments').append(wheel.panel)
-setupHidPanel()
+setupHidPanel(wheel.startProfileObservation)
 const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
 const useWheel = document.querySelector<HTMLButtonElement>('#use-wheel')!
 let wheelEnabled = false
@@ -145,6 +147,11 @@ element('use-keys').onclick = () => selectWheel(false)
 function button(code: string, pressed = true) {
     if (!generation || pending || mode.kind !== 'drive' || paused) return
     send({ type: 'button', data: { code, pressed } })
+}
+
+function sendCurrentInput() {
+    const data = sampleInput()
+    if (data) send({ type: 'input', data })
 }
 
 function sampleInput() {
@@ -594,8 +601,12 @@ window.addEventListener('keydown', event => {
     const code = event.code
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
-    if (code === 'KeyG' && !paused && !pending) torque.keyboardDemo.hold()
-    else if (code === 'KeyP') togglePause()
+    if (code === 'KeyG' && !paused && !pending && torque.keyboardDemo.selected) {
+        torque.keyboardDemo.hold()
+        sendCurrentInput()
+        return
+    }
+    if (code === 'KeyP') togglePause()
     else if (code === 'KeyI') requestEngineStart()
     else if (code === 'KeyC') {
         cancelInteriorView()
@@ -629,8 +640,7 @@ function render(time: number) {
         fpsStart = time
         frames = 0
     }
-    const data = sampleInput()
-    if (data) send({ type: 'input', data })
+    sendCurrentInput()
     if (tilt.active) touch.showSteering(paused ? 0 : current.steering)
     if (report && !document.querySelector('dialog[open]')) {
         resumeOnClose = false

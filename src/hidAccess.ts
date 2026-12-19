@@ -31,6 +31,10 @@ export class HidAccess {
             this.phase === 'closing' || this.phase === 'closeFailed'
     }
 
+    get closedByUser() {
+        return this.phase === 'closed' && this.closeReason === 'user' && !this.error && !this.disconnected
+    }
+
     get canOpen() {
         return this.phase === 'ready' && !this.disconnected && !this.device.opened
     }
@@ -56,7 +60,7 @@ export class HidAccess {
             case 'closeFailed':
                 return 'Не удалось закрыть интерфейс. Повторите закрытие.'
             case 'closed':
-                return 'Интерфейс закрыт. Проверьте ввод Gamepad после закрытия.'
+                return 'Интерфейс WebHID закрыт.'
             case 'openFailed':
                 return 'Не удалось открыть интерфейс. Проверьте разрешения и другие программы.'
         }
@@ -65,12 +69,12 @@ export class HidAccess {
     summary() {
         return [
             this.describePhase(),
-            this.disconnected && 'База отключена.',
+            this.disconnected && 'Выбранный интерфейс WebHID был отключён.',
             this.error,
             this.openedAt && `Input 2 · ${this.input2Count} · Input 4 · ${this.input4Count}`,
             this.invalidInputCount > 0 && `Некорректный размер · ${this.invalidInputCount}`,
             this.lastPidState && this.lastPidState + '. Эти флаги не подтверждают безопасность базы.',
-            !this.active && (this.disconnected || this.requestedAt) &&
+            !this.active && this.phase !== 'closed' && (this.disconnected || this.requestedAt) &&
                 'Сохраните протокол. Для новой проверки повторите выбор базы.',
         ].filter(Boolean).join('\n')
     }

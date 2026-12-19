@@ -1,3 +1,5 @@
+import { readGamepads } from './gamepad'
+import type { ProfileObservation } from './wheelInput'
 import { HidAccess } from './hidAccess'
 import { setupHidEnvironment } from './hidEnvironment'
 import { createHidObservation } from './hidObservation'
@@ -7,13 +9,9 @@ import './hidPanel.css'
 declare const __GAME_VERSION__: string
 
 function describeGamepads() {
-    try {
-        return Array.from(navigator.getGamepads()).flatMap(pad => pad?.connected ? [{
-            index: pad.index, id: pad.id, axes: pad.axes.length, buttons: pad.buttons.length,
-        }] : [])
-    } catch {
-        return null
-    }
+    return readGamepads()?.map(pad => ({
+        index: pad.index, id: pad.id, axes: pad.axes.length, buttons: pad.buttons.length,
+    })) ?? null
 }
 
 function downloadProtocol(data: object) {
@@ -24,7 +22,7 @@ function downloadProtocol(data: object) {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
-export function setupHidPanel() {
+export function setupHidPanel(startProfileObservation: () => ProfileObservation) {
     const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
     const scan = document.querySelector<HTMLButtonElement>('#hid-scan')!
     const message = document.getElementById('hid-message')!
@@ -78,7 +76,7 @@ export function setupHidPanel() {
 
     function showAccess(transition?: 'opened' | 'closed') {
         if (transition === 'opened') observation?.opened()
-        if (transition === 'closed') observation?.closed()
+        if (transition === 'closed') observation?.closed(!!access?.closedByUser)
         scan.disabled = !!access?.active
         open.disabled = !access?.canOpen
         close.disabled = !access?.canClose
@@ -102,6 +100,7 @@ export function setupHidPanel() {
 
     function interrupt(reason: string) {
         selectionInterrupted = true
+        observation?.interrupt()
         stopPolling()
         void access?.close(reason)
     }
@@ -155,7 +154,7 @@ export function setupHidPanel() {
             if (!data.matchedDevice) return
 
             access = new HidAccess(data.matchedDevice, showAccess)
-            observation = createHidObservation()
+            observation = createHidObservation(startProfileObservation())
             observation.begin()
             showAccess()
             result.hidden = false

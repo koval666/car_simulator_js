@@ -1,3 +1,4 @@
+import { gamepadIdentity, readGamepads } from './gamepad'
 import { steeringLock } from './coupe'
 import './wheelInput.css'
 
@@ -11,6 +12,15 @@ function defaults() {
 
 type Binding = ReturnType<typeof defaults>
 type Profile = Record<Control, Binding> & { shifts: ShiftBindings }
+
+export type ProfileObservation = {
+    isSteeringDevice(pad: Gamepad): boolean
+    compare(): {
+        activeUnchanged: boolean
+        savedUnchanged: boolean | null
+        savedMatchesActive: boolean | null
+    }
+}
 
 function loadProfile(): Partial<Profile> {
     try {
@@ -142,10 +152,6 @@ function createAxis(control: Control, axis: Binding, disarm: () => void, assign:
     return { row, populate, read, get value() { return value } }
 }
 
-function identity(pad: Gamepad) {
-    return JSON.stringify([pad.id, pad.mapping, pad.axes.length, pad.buttons.length])
-}
-
 function describe(pad: Gamepad) {
     const axes = pad.axes.map((v, i) => `A${i} ${v.toFixed(3)}`)
     const pressed = pad.buttons.flatMap((b, i) => b.value ? [`B${i} ${b.value.toFixed(2)}`] : [])
@@ -229,7 +235,7 @@ function createShiftControls(bindings: ShiftBindings, sources: Map<string, strin
     return { panel, show, read, clear, consume, get listening() { return !!listening } }
 }
 
-export function createWheelInput() {
+export function createWheelInput(onDevicesChanged: () => void) {
     const panel = element('div', '', 'wheel-input')
     const devices = element('div', '', 'wheel-devices')
     const status = element('p', '', 'wheel-status')
@@ -259,6 +265,37 @@ export function createWheelInput() {
     const controls = Object.keys(names) as Control[]
     let axes = setup()
 
+    function profileSignature(value: Partial<Profile>) {
+        if (!value.steering) return null
+        const fields = Object.keys(defaults()) as (keyof Binding)[]
+        return JSON.stringify([
+            ...controls.map(control => fields.map(key => value[control]![key])),
+            value.shifts?.up ?? '', value.shifts?.down ?? '',
+        ])
+    }
+
+    function startProfileObservation(): ProfileObservation {
+        const source = profile.steering.source
+        const active = profileSignature(profile)
+        const stored = profileSignature(loadProfile())
+
+        return {
+            isSteeringDevice(pad: Gamepad) {
+                const id = gamepadIdentity(pad)
+                return pad.axes.some((_, i) => source === `${id}:${i}`)
+            },
+            compare() {
+                const current = profileSignature(profile)
+                const savedNow = profileSignature(loadProfile())
+                return {
+                    activeUnchanged: current === active,
+                    savedUnchanged: stored === null || savedNow === null ? null : stored === savedNow,
+                    savedMatchesActive: savedNow === null ? null : savedNow === current,
+                }
+            },
+        }
+    }
+
     function setup() {
         const rows = controls.map(control => createAxis(control, profile[control], disarm, source => {
             disarm()
@@ -284,6 +321,7 @@ export function createWheelInput() {
     function onDeviceChange() {
         devicesChanged = true
         disarm()
+        onDevicesChanged()
     }
 
     function updateSources(pads: Gamepad[]) {
@@ -291,9 +329,9 @@ export function createWheelInput() {
         keys.clear()
         buttons.clear()
         generation++
-        const ids = pads.map(identity)
+        const ids = pads.map(gamepadIdentity)
         for (const pad of pads) {
-            const id = identity(pad)
+            const id = gamepadIdentity(pad)
             const duplicate = ids.indexOf(id) !== ids.lastIndexOf(id)
             const device = duplicate ? `temporary:${generation}:${pad.index}` : id
             const axisKeys = pad.axes.map((_, i) => {
@@ -315,10 +353,8 @@ export function createWheelInput() {
     }
 
     function poll(driving = false) {
-        let pads: Gamepad[]
-        try {
-            pads = Array.from(navigator.getGamepads()).filter((pad): pad is Gamepad => !!pad?.connected)
-        } catch {
+        const pads = readGamepads()
+        if (!pads) {
             const message = 'Gamepad API недоступен. Проверьте доступ в браузере и защищённое соединение.'
             if (!devicesChanged) onDeviceChange()
             if (devices.textContent !== message) devices.textContent = message
@@ -326,7 +362,7 @@ export function createWheelInput() {
             return
         }
 
-        const next = pads.map(pad => pad.index + identity(pad)).join('|')
+        const next = pads.map(pad => pad.index + gamepadIdentity(pad)).join('|')
         if (devicesChanged || signature !== next) {
             signature = next
             updateSources(pads)
@@ -413,7 +449,7 @@ export function createWheelInput() {
         element('p', 'Назначьте оси. Удерживая каждое положение, нажмите соответствующую кнопку. Показаны исходное значение и команда. Поворот влево положительный.'),
         grid, shifts.panel, actions, status)
     return {
-        panel, poll, sample, clear, takeShift: shifts.consume,
+        panel, poll, sample, clear, startProfileObservation, takeShift: shifts.consume,
         get connected() { return connected },
         get steering() { return hasSample && profile.steering.source ? axes[0].value : null },
         get steeringConfirmed() { return connected && !!profile.steering.source },

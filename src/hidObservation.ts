@@ -1,17 +1,23 @@
+import { gamepadIdentity, readGamepads } from './gamepad'
+import type { ProfileObservation } from './wheelInput'
+
 const phaseNames = {
     before: 'До открытия',
     during: 'При открытом WebHID',
     after: 'После закрытия',
+    disconnected: 'Руль исчез из Gamepad',
+    reconnected: 'Руль снова виден в Gamepad',
 }
 type Phase = keyof typeof phaseNames
 const intervalLimit = 64
 
-function readGamepads() {
-    try {
-        return Array.from(navigator.getGamepads()).filter((pad): pad is Gamepad => !!pad?.connected)
-    } catch {
-        return null
-    }
+function composition(pads: Gamepad[]) {
+    return JSON.stringify(pads.map(gamepadIdentity).sort())
+}
+
+function describeComparison(value: boolean | null) {
+    if (value === null) return 'нет данных'
+    return value ? 'да' : 'нет'
 }
 
 function startMeasurement(pad: Gamepad) {
@@ -64,14 +70,85 @@ function describeInterval(interval?: Interval) {
     return `устройств ${pads.length} · изменилось осей ${axes.length}, кнопок ${buttons}`
 }
 
-export function createHidObservation() {
+export function createHidObservation(profile: ProfileObservation) {
     const intervals: Interval[] = []
     let phase: Phase | undefined
     let omitted = 0
+    let interruption = ''
+    let baseline: { index: number, devices: string } | undefined
+    let reconnection: {
+        indexBefore: number
+        indexAfter: number
+        sameDevices: boolean
+        profile: ReturnType<ProfileObservation['compare']>
+    } | undefined
+
+    function interrupt() {
+        interruption ||= 'Наблюдение прервано. Для проверки возврата начните диагностику заново.'
+    }
+
+    function observeWheel(pads: Gamepad[] | null) {
+        if (interruption) return
+        if (!pads) {
+            interruption = 'Gamepad API недоступен. Проверка возврата остановлена.'
+            return
+        }
+
+        const matches = pads.filter(profile.isSteeringDevice)
+        if (matches.length > 1) {
+            interruption = 'Несколько одинаковых устройств. Однозначно определить руль нельзя.'
+            return
+        }
+
+        const wheel = matches[0]
+        if (reconnection) {
+            if (!wheel || wheel.index !== reconnection.indexAfter) {
+                interruption = 'После возврата руль снова исчез или сменил индекс. Показаны результаты первого возврата.'
+            }
+            return
+        }
+        if (!baseline) {
+            if (!wheel) {
+                interruption = 'Назначенный руль не найден. Проверьте назначение и повторите диагностику.'
+            } else if (phase === 'after') {
+                baseline = { index: wheel.index, devices: composition(pads) }
+            }
+            return
+        }
+
+        if (phase === 'after' && !wheel) phase = 'disconnected'
+        if (phase === 'disconnected' && wheel) {
+            phase = 'reconnected'
+            reconnection = {
+                indexBefore: baseline.index,
+                indexAfter: wheel.index,
+                sameDevices: baseline.devices === composition(pads),
+                profile: profile.compare(),
+            }
+        }
+    }
+
+    function describeReconnection() {
+        if (reconnection) {
+            const { indexBefore, indexAfter, sameDevices, profile } = reconnection
+            return [
+                `Руль #${indexBefore} → #${indexAfter} · тот же состав устройств — ${describeComparison(sameDevices)}.`,
+                `Назначения и калибровка без изменений · в игре — ${describeComparison(profile.activeUnchanged)}, в хранилище — ${describeComparison(profile.savedUnchanged)}.`,
+                `Сохранённый профиль совпадает с действующим — ${describeComparison(profile.savedMatchesActive)}.`,
+                interruption || 'Повторите ручную проверку. Скачайте протокол до повторного подтверждения управления.',
+            ].join('\n')
+        }
+        if (interruption) return interruption
+        if (phase === 'after') return 'Проверьте ввод. Если всё работает, с нажатой Torque Off штатно выключите базу и дождитесь сообщения об исчезновении руля.'
+        if (phase === 'disconnected') return 'Руль исчез. Оставьте Torque Off нажатой и штатно включите базу. Дождитесь возврата руля.'
+        return ''
+    }
 
     function poll() {
         if (!phase || document.hidden) return
         const pads = readGamepads()
+        observeWheel(pads)
+        if (interruption && (phase === 'disconnected' || phase === 'reconnected')) return
         const last = intervals.at(-1)
         const gamepadsChanged = !!last && !sameDevices(last.gamepads, pads)
         if (!last || last.phase !== phase || gamepadsChanged) {
@@ -91,6 +168,8 @@ export function createHidObservation() {
         if (!phase) return null
         return {
             omitted,
+            reconnection: reconnection ?? null,
+            interruption: interruption || null,
             intervals: intervals.map(({ phase, samples, gamepadsChanged, gamepads }) => ({
                 phase, samples, gamepadsChanged,
                 gamepads: gamepads?.map(device => ({
@@ -107,30 +186,36 @@ export function createHidObservation() {
 
     function summary() {
         if (!phase) return ''
-        return Object.entries(phaseNames).map(([key, label]) => {
+        const lines = Object.entries(phaseNames).map(([key, label]) => {
             const latest = intervals.filter(interval => interval.phase === key).at(-1)
+            if (!latest && (key === 'disconnected' || key === 'reconnected')) return ''
             const change = latest?.gamepadsChanged ? ' · список изменился' : ''
             return `${label} · ${describeInterval(latest)}${change}`
-        }).join('\n')
+        })
+        return [...lines, describeReconnection()].filter(Boolean).join('\n')
     }
 
     return {
         begin() {
             intervals.length = 0
             omitted = 0
+            interruption = ''
+            baseline = undefined
+            reconnection = undefined
             phase = 'before'
             poll()
         },
         opened() {
-            if (!phase || phase === 'during') return
+            if (phase !== 'before') return
             phase = 'during'
             poll()
         },
-        closed() {
-            if (!phase || phase === 'after') return
+        closed(manual: boolean) {
+            if (phase !== 'during' && phase !== 'before') return
+            if (!manual || phase !== 'during') interrupt()
             phase = 'after'
             poll()
         },
-        poll, snapshot, summary,
+        interrupt, poll, snapshot, summary,
     }
 }

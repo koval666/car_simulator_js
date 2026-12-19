@@ -262,9 +262,9 @@
         <div class="hid-panel">
             <div class="wheel-actions">
                 <button id="hid-scan">Диагностика FFB</button>
-                <span>WebHID · Запись отключена</span>
+                <span>WebHID · Без запуска эффектов</span>
             </div>
-            <p id="hid-message">Выберите рулевую базу в окне Chrome. Команды усилия не отправляются.</p>
+            <p id="hid-message">Выберите рулевую базу в окне Chrome. Чтение и проверка записи запускаются отдельно.</p>
             <div id="hid-result" hidden>
                 <p id="hid-access"></p>
                 <div class="wheel-actions">
@@ -273,6 +273,13 @@
                     <button id="hid-close" disabled>Закрыть интерфейс</button>
                 </div>
                 <p>PID Pool показывает объём памяти и число одновременных эффектов. Чтение не создаёт и не запускает эффект.</p>
+                <fieldset id="hid-probe" hidden>
+                    <legend>Эксперимент · запись нуля</legend>
+                    <p>База получит запрос блока, нулевую величину и запрос освобождения. Эффект не запускается. При сбое блок может остаться в памяти.</p>
+                    <label><input type="checkbox" id="hid-confirm-off" autocomplete="off"> Подключена одна база. Torque Off нажата и останется нажатой. Другие игры, программы и вкладки с FFB закрыты.</label>
+                    <button type="button" id="hid-probe-run" disabled>Проверить запись нуля</button>
+                </fieldset>
+                <p id="hid-probe-note" hidden>Повторная запись в этой вкладке заблокирована. Закройте интерфейс и скачайте протокол.</p>
                 <p id="hid-observation"></p>
                 <p id="hid-guide">Оставьте Torque Off нажатой. До открытия WebHID, во время чтения, после закрытия и после возврата руля проверьте вручную центр, направление (в игре влево — плюс), диапазон, педали и лепестки. Если ввод пропал при чтении, закройте интерфейс и остановите проверку. До скачивания протокола не меняйте и не сохраняйте профиль.</p>
             </div>

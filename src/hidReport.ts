@@ -37,6 +37,8 @@ export type HidDevice = EventTarget & {
     readonly opened: boolean
     open(): Promise<void>
     receiveFeatureReport(reportId: number): Promise<DataView>
+    sendFeatureReport(reportId: 5, data: Uint8Array): Promise<void>
+    sendReport(reportId: 5 | 11, data: Uint8Array): Promise<void>
     close(): Promise<void>
 }
 

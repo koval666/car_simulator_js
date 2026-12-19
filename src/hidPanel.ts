@@ -36,6 +36,11 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
 
     const open = document.querySelector<HTMLButtonElement>('#hid-open')!
     const pool = document.querySelector<HTMLButtonElement>('#hid-pool')!
+    const probe = document.querySelector<HTMLFieldSetElement>('#hid-probe')!
+    const confirmOff = document.querySelector<HTMLInputElement>('#hid-confirm-off')!
+    const runProbe = document.querySelector<HTMLButtonElement>('#hid-probe-run')!
+    const probeNote = document.getElementById('hid-probe-note')!
+    let attempted = false
     const close = document.querySelector<HTMLButtonElement>('#hid-close')!
     const status = document.getElementById('hid-access')!
     const activity = document.getElementById('hid-observation')!
@@ -70,18 +75,29 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
 
     function showMeasurements() {
         const state = access?.summary() ?? ''
-        const gamepads = observation?.summary() ?? ''
+        const gamepads = attempted ? '' : observation?.summary() ?? ''
         if (status.textContent !== state) status.textContent = state
         if (activity.textContent !== gamepads) activity.textContent = gamepads
+    }
+
+    function available() {
+        return dialog.open && !document.hidden && document.hasFocus() && confirmOff.checked
+    }
+
+    function updateProbe() {
+        probe.hidden = attempted || !access?.canProbe
+        runProbe.disabled = probe.hidden || !available()
+        probeNote.hidden = !attempted || !!access?.probePending
     }
 
     function showAccess(transition?: 'opened' | 'closed') {
         if (transition === 'opened') observation?.opened()
         if (transition === 'closed') observation?.closed(!!access?.closedByUser)
-        scan.disabled = !!access?.active
+        scan.disabled = attempted || !!access?.active
         open.disabled = !access?.canOpen
         pool.disabled = !access?.canReadPool
         close.disabled = !access?.canClose
+        updateProbe()
         showMeasurements()
     }
 
@@ -101,6 +117,7 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
     }
 
     function interrupt(reason: string) {
+        confirmOff.checked = false
         selectionInterrupted = true
         observation?.interrupt()
         stopPolling()
@@ -114,6 +131,17 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
     pool.onclick = () => {
         if (dialog.open && !document.hidden) void access?.requestPool()
     }
+    confirmOff.onchange = updateProbe
+    runProbe.onclick = event => {
+        if (!event.isTrusted || attempted || !access?.canProbe || !available()) return
+        attempted = true
+        void access.requestProbe(available)
+    }
+    window.addEventListener('blur', () => {
+        confirmOff.checked = false
+        access?.cancelProbe('Окно потеряло фокус.')
+        updateProbe()
+    })
     hid.addEventListener('disconnect', event => access?.disconnect((event as Event & { device: HidDevice }).device))
     dialog.addEventListener('close', () => interrupt('dialogClosed'))
     dialog.addEventListener('toggle', startPolling)
@@ -129,6 +157,7 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
 
         stopPolling()
         selectionInterrupted = false
+        confirmOff.checked = false
         access = undefined
         observation = undefined
         scan.disabled = open.disabled = pool.disabled = close.disabled = true

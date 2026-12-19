@@ -1,4 +1,5 @@
 import type { HidDevice } from './hidReport'
+import { HidBlockProbe } from './hidBlockProbe'
 
 type InputReport = Event & { reportId: number, data: DataView }
 
@@ -51,7 +52,9 @@ export class HidAccess {
     private input4Count = 0
     private invalidInputCount = 0
     private lastPidState = ''
+    private playbackObserved = false
     private poolRead?: PoolRead
+    private probe?: HidBlockProbe
 
     constructor(private readonly device: HidDevice,
         private readonly changed: (transition?: 'opened' | 'closed') => void) {}
@@ -76,6 +79,36 @@ export class HidAccess {
 
     get canReadPool() {
         return this.phase === 'open' && this.device.opened && !this.disconnected && !this.poolRead
+    }
+
+    get canProbe() {
+        if (this.phase !== 'open' || this.disconnected || !this.device.opened || this.probe ||
+            this.poolRead?.state !== 'received' || !navigator.locks || this.invalidInputCount || this.playbackObserved) return false
+        const pool = this.poolRead.pool
+        return pool.includesReportId && pool.deviceManaged && pool.sharedBlocks &&
+            pool.maxSimultaneousEffects === 13 && pool.ramPoolBytes === 65535
+    }
+
+    get probePending() { return this.probe?.pending ?? false }
+
+    cancelProbe(reason: string) {
+        if (!this.probe?.pending) return
+        this.probe.cancel(reason)
+        this.changed()
+    }
+
+    async requestProbe(available: () => boolean) {
+        if (!this.canProbe || !available()) return
+        this.probe = new HidBlockProbe()
+        this.changed()
+        const timeout = window.setTimeout(() => this.cancelProbe('Истекло время ожидания WebHID.'), 3000)
+        try {
+            await this.probe.run(this.device, () =>
+                this.phase === 'open' && !this.disconnected && !this.invalidInputCount && !this.playbackObserved && available())
+        } finally {
+            window.clearTimeout(timeout)
+            this.changed()
+        }
     }
 
     async requestPool() {
@@ -104,7 +137,7 @@ export class HidAccess {
             case 'opening':
                 return this.closeReason ? 'Закроем интерфейс сразу после открытия.' : 'Открытие интерфейса…'
             case 'open':
-                return 'Интерфейс открыт без записи. Проверьте ввод Gamepad и закройте интерфейс.'
+                return this.probe ? 'Интерфейс открыт.' : 'Интерфейс открыт без записи. Проверьте ввод Gamepad.'
             case 'closing':
                 return 'Закрытие интерфейса…'
             case 'closeFailed':
@@ -120,6 +153,10 @@ export class HidAccess {
         return [
             this.describePhase(),
             describePool(this.poolRead),
+            this.probe?.summary(),
+            this.poolRead?.state === 'received' && this.phase === 'open' && !this.probe && !this.canProbe &&
+                (this.playbackObserved ? 'Получен признак воспроизведения. Запись заблокирована.' :
+                    'Запись недоступна. Проверьте формат отчётов, совпадение PID Pool и доступность Web Locks.'),
             this.disconnected && 'Выбранный интерфейс WebHID был отключён.',
             this.error,
             this.openedAt && `Input 2 · ${this.input2Count} · Input 4 · ${this.input4Count}`,
@@ -134,6 +171,8 @@ export class HidAccess {
         return {
             phase: this.phase, disconnected: this.disconnected,
             pidPool: this.poolRead ?? null,
+            blockProbe: this.probe?.snapshot() ?? null,
+            playbackObserved: this.playbackObserved,
             requestedAt: this.requestedAt, openedAt: this.openedAt, closedAt: this.closedAt,
             closeReason: this.closeReason, error: this.error,
             input2Count: this.input2Count, input4Count: this.input4Count,
@@ -148,12 +187,17 @@ export class HidAccess {
         if (reportId !== 2 && reportId !== 4) return
         if (data.byteLength !== 60) {
             this.invalidInputCount++
+            if (this.invalidInputCount === 1) this.changed()
             return
         }
 
         if (reportId === 2) {
             this.input2Count++
             this.lastPidState = describeState(data)
+            if (!this.playbackObserved && (data.getUint8(1) & 1)) {
+                this.playbackObserved = true
+                this.changed()
+            }
         } else {
             this.input4Count++
         }
@@ -186,6 +230,7 @@ export class HidAccess {
         if (!this.canClose) return
 
         this.closeReason ??= reason
+        this.probe?.cancel('Интерфейс закрывается.')
         if (this.poolRead?.state === 'pending') this.poolRead = { state: 'cancelled' }
         if (this.phase === 'opening') {
             this.changed()

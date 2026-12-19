@@ -20,4 +20,11 @@
     resize: vertical;
 }
 #hid-access { color: #ffbf71 }
+#hid-probe {
+    min-width: 0; margin: 12px 0; padding: 10px 14px;
+    border: 1px solid #946c3a; border-radius: 8px; background: #221f20;
+}
+#hid-probe legend, #hid-probe-note { color: #ffbf71 }
+#hid-probe label { display: block; margin: 10px 0; line-height: 1.5 }
+#hid-probe input { vertical-align: middle; width: 17px; height: 17px; accent-color: #ffbf71 }
 #hid-result .wheel-actions, #hid-result + .wheel-actions { margin-top: 10px }

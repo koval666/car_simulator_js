@@ -73,8 +73,7 @@ export class LapTimer {
 
     constructor(course: Course,
         private readonly surface: TrackSurface,
-        position: Point,
-        private readonly fromGrid: boolean) {
+        position: Point) {
 
         this.gates = course.gates
         this.limits = new TrackLimits(course)
@@ -97,7 +96,7 @@ export class LapTimer {
 
     private passGate(index: number, time: number, car: Dynamics) {
         if (index !== 0) {
-            if (this.invalid || (!this.lap && !this.fromGrid)) return
+            if (this.invalid || !this.lap) return
             if (index !== this.sectors.length + 1) {
                 if (this.lap) this.invalid = 'Пропуск сектора'
                 return
@@ -107,7 +106,6 @@ export class LapTimer {
             return
         }
 
-        if (!this.lap && this.fromGrid && this.sectors.length < 2) return
         const reason = this.checkCourse(car)
         if (reason) {
             this.invalid = reason
@@ -140,7 +138,7 @@ export class LapTimer {
 
     snapshot(elapsed: number) {
         return {
-            lap: this.lap, current: elapsed - this.start, fromGrid: this.fromGrid,
+            lap: this.lap, current: elapsed - this.start,
             last: this.last, best: this.best, invalid: this.invalid,
             sectors: this.sectors.slice(), previousSectors: this.previousSectors
         }

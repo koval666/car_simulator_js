@@ -3,16 +3,14 @@ import type { Quality } from './trackPackage'
 import catalog from './tracks.json'
 
 type Entry = typeof catalog[number]
-type Position = 'parking' | { entry: Entry, start: 'grid' | 'hairpin' }
+type Position = 'parking' | Entry
+export const startLabel = 'Выезд с питов'
 export type Choice = Position | Quality
 
 const selectors = document.querySelectorAll<HTMLSelectElement>('.track-quality select')
 let quality: Quality = new URLSearchParams(location.search).get('quality') === 'compact' ? 'compact' : 'high'
 const choice = document.querySelector<HTMLElement>('#track-choice')!
 const locationChoice = choice.querySelector('select')!
-const positions = document.querySelector<HTMLElement>('#start-choice')!
-const grid = document.querySelector<HTMLButtonElement>('#start-grid')!
-const hairpin = document.querySelector<HTMLButtonElement>('#start-hairpin')!
 const tracks = document.querySelector<HTMLButtonElement>('#tracks')!
 const menu = document.querySelector<HTMLDialogElement>('#track-menu')!
 const options = new Map<HTMLButtonElement, Position>()
@@ -24,20 +22,18 @@ const retry = dialog.querySelector<HTMLButtonElement>('#track-retry')!
 const cancel = dialog.querySelector<HTMLButtonElement>('#track-cancel')!
 const megabytes = (bytes: number) => (bytes / 1e6).toFixed(2).replace('.', ',')
 
-function positionFor(slug: string | null, start: string | null): Position {
-    const entry = catalog.find(item => item.slug === slug)
-    if (!entry) return 'parking'
-    return { entry, start: start === 'hairpin' && entry.alternate ? 'hairpin' : 'grid' }
+function positionFor(slug: string | null): Position {
+    return catalog.find(item => item.slug === slug) ?? 'parking'
 }
 
 export function initialPosition(): Position {
     const query = new URLSearchParams(location.search)
-    return choice.hidden ? 'parking' : positionFor(query.get('track'), query.get('start'))
+    return choice.hidden ? 'parking' : positionFor(query.get('track'))
 }
 
 function createMenuButton(name: string, label: string, position: Position) {
     const button = document.createElement('button')
-    button.dataset.track = position === 'parking' ? position : position.entry.slug
+    button.dataset.track = position === 'parking' ? position : position.slug
     const title = document.createElement('strong')
     title.textContent = name
     const start = document.createElement('span')
@@ -51,8 +47,7 @@ const list = menu.querySelector('.track-list')!
 list.append(createMenuButton('Парковка', '120 × 120 м · Испытательные полосы', 'parking'))
 for (const entry of catalog) {
     locationChoice.add(new Option(entry.name, entry.slug))
-    list.append(createMenuButton(entry.name, 'Стартовая решётка', { entry, start: 'grid' }))
-    if (entry.alternate) list.append(createMenuButton(entry.name, entry.alternate, { entry, start: 'hairpin' }))
+    list.append(createMenuButton(entry.name, startLabel, entry))
 }
 
 export function setupTrackChoice(select: (position?: Choice) => void) {
@@ -63,8 +58,7 @@ export function setupTrackChoice(select: (position?: Choice) => void) {
     }
     tracks.hidden = choice.hidden
     tracks.onclick = () => select()
-    locationChoice.onchange = grid.onclick = () => select(positionFor(locationChoice.value, 'grid'))
-    hairpin.onclick = () => select(positionFor(locationChoice.value, 'hairpin'))
+    locationChoice.onchange = () => select(positionFor(locationChoice.value))
     document.querySelector<HTMLButtonElement>('#close-tracks')!.onclick = () => menu.close()
 }
 
@@ -86,24 +80,18 @@ export function requestPosition() {
 
 export function displayTrack(position: Position, freeDrive: boolean) {
     const track = position === 'parking' ? undefined : position
-    locationChoice.value = track?.entry.slug ?? ''
-    positions.hidden = !track?.entry.alternate
-    grid.disabled = track?.start === 'grid'
-    hairpin.disabled = track?.start === 'hairpin'
-    hairpin.textContent = track?.entry.alternate ?? ''
+    locationChoice.value = track?.slug ?? ''
     for (const [button, option] of options) {
-        button.disabled = freeDrive && (option === 'parking' ? !track :
-            option.entry === track?.entry && option.start === track.start)
+        button.disabled = freeDrive && option === position
     }
 
     for (const selector of selectors) selector.value = quality
     const url = new URL(location.href)
     if (quality === 'compact') url.searchParams.set('quality', quality)
     else url.searchParams.delete('quality')
-    if (track) url.searchParams.set('track', track.entry.slug)
+    if (track) url.searchParams.set('track', track.slug)
     else url.searchParams.delete('track')
-    if (track?.start === 'hairpin') url.searchParams.set('start', 'hairpin')
-    else url.searchParams.delete('start')
+    url.searchParams.delete('start')
     if (url.href !== location.href) history.replaceState(history.state, '', url)
 }
 
@@ -154,13 +142,9 @@ async function prepareTrack(entry: Entry,
         view.dispose()
         throw error
     }
-    const { id, physicsVersion, start, gridStart } = data.manifest
-    const starts = {
-        grid: { id, physicsVersion, start: gridStart, fromGrid: true },
-        hairpin: { id, physicsVersion, start, fromGrid: false },
-    }
+    const { id, physicsVersion, start } = data.manifest
     const geometry = { surface: data.surface, walls: data.walls, materials: data.manifest.materials, course: data.manifest.course }
-    return { entry, url, starts, geometry, view, manifest: data.manifest }
+    return { entry, url, start: { id, physicsVersion, start }, geometry, view, manifest: data.manifest }
 }
 
 async function loadTrack<T>(entry: Entry,
@@ -237,9 +221,9 @@ export async function prepareArea(position: Position,
     inDrive: boolean,
     current?: Prepared) {
     if (position === 'parking') return { position, track: undefined }
-    const { entry, start } = position
+    const entry = position
     const prepared = current?.entry === entry ? current :
         await loadTrack(entry, inDrive || !!current, signal => prepareTrack(entry, renderer, signal))
     if (!prepared) return
-    return { position, track: { ...prepared, start: prepared.starts[start] } }
+    return { position, track: prepared }
 }

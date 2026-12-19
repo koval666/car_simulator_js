@@ -294,32 +294,6 @@ body:has(#start-screen[open]) section > :not(canvas) { display: none }
 body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #start-screen { width: fit-content; background: transparent; border: 0; padding: 8px; transform: translateY(-9dvh) }
 #start-screen::backdrop { background: radial-gradient(ellipse, #06111f45, #030912ae) }
-#start-choice:not([hidden]) {
-    display: flex;
-    padding: 4px;
-    background: #071424ed;
-    border: 1px solid #47617b;
-    border-radius: 12px;
-    margin-bottom: 12px;
-}
-#start-choice button {
-    flex: 1;
-    border: 0;
-    padding: 12px 9px;
-    font-size: inherit;
-    background: transparent;
-    color: #c3d6e9;
-    font-weight: 600;
-    white-space: nowrap;
-}
-#start-choice button:disabled { background: #204256; color: #78f7ff; opacity: 1; cursor: default }
-#start-choice button:enabled:hover { background: #243b53; color: white }
-@media (max-width: 370px) {
-    #start-choice button { white-space: normal; font-size: 13px }
-}
-@media (max-height: 360px) {
-    #start-screen:has(#start-choice:not([hidden])) { transform: none }
-}
 #start { width: 100% }
 #track-choice:not([hidden]), .track-quality {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -335,8 +309,7 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #track-menu .track-quality { margin-top: 10px }
 @media (max-height: 480px) {
     #start-screen { transform: none }
-    #start-screen #track-choice, #start-screen .track-quality, #start-screen #start-choice { margin-bottom: 5px }
-    #start-choice button { padding-block: 7px }
+    #start-screen #track-choice, #start-screen .track-quality { margin-bottom: 5px }
 }
 #track-loading { width: min(390px, 94vw); padding: 24px }
 #track-loading h2 { margin: 10px 0 16px; font-size: 20px }

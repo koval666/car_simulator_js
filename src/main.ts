@@ -23,7 +23,7 @@ import { createStand } from './scene'
 import { modelFailureReason } from './gr86'
 import { createModelLoading, type ModelPart } from './modelLoading'
 import {
-    changeQuality, displayTrack, initialPosition, prepareArea, requestPosition, setupTrackChoice, type Choice
+    changeQuality, displayTrack, initialPosition, prepareArea, requestPosition, setupTrackChoice, startLabel, type Choice
 } from './trackLoader'
 
 const parkingArea = { position: 'parking', track: undefined } as const
@@ -346,11 +346,11 @@ function displayLap(timing: Display['timing']) {
     element('lap-panel').classList.toggle('invalid', !!invalid)
     element('lap-number').textContent = lap ? 'КРУГ ' + lap : 'ВЫЕЗД'
     element('lap-clock').textContent = lapTime(current)
-    element('lap-state').textContent = invalid || (lap || timing.fromGrid ? 'Сектор ' + (sectors.length + 1) : 'До линии')
+    element('lap-state').textContent = invalid || (lap ? 'Сектор ' + (sectors.length + 1) : 'До линии')
     element('lap-last').textContent = 'Пред. ' + lapTime(last)
     element('lap-best').textContent = 'Лучший ' + lapTime(best)
     splits.forEach((cell, i) => {
-        const active = (lap || timing.fromGrid) && !invalid && i === sectors.length
+        const active = lap > 0 && !invalid && i === sectors.length
         const time = sectors[i] ?? previousSectors[i]
         cell.className = invalid ? '' : active ? 'active' : i < sectors.length ? 'done' : ''
         cell.textContent = 'S' + (i + 1) + ' ' + (time === undefined ? '––.–––' : time.toFixed(3))
@@ -473,7 +473,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
     if (oldView && oldView !== area.track?.view) oldView.dispose()
     displayTrack(free ? area.position : 'parking', mode.kind === 'drive')
-    const title = track && (track.entry.name + ' · ' + (track.start.fromGrid ? 'Стартовая решётка' : track.entry.alternate))
+    const title = track && (track.entry.name + ' · ' + startLabel)
     element('site').textContent = title?.toUpperCase() ?? (parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М')
     element('size').textContent = mode.kind === 'trial' ? message.title
         : (track ? track.entry.name + ' ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions

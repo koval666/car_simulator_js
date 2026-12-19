@@ -10,8 +10,8 @@ import { prepareLap } from './lap.mjs'
 
 const root = 'references/ddm_gts_tsukuba'
 const layouts = {
-    full: {id: 'tsukuba-full', min: 2000, max: 2100},
-    short: {id: 'tsukuba-short', min: 1500, max: 1600}
+    full: {id: 'tsukuba-full', exitIndex: 450, min: 2000, max: 2100},
+    short: {id: 'tsukuba-short', exitIndex: 398, min: 1500, max: 1600}
 }
 const layout = process.argv[2] ?? 'full'
 if (!Object.hasOwn(layouts, layout) || process.argv.length > 3) throw new Error('Укажите full или short')
@@ -287,7 +287,7 @@ function convert() {
     }))
     const left = readLimit('l')
     const right = readLimit('r')
-    const {gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pit, left, right)
+    const {start, gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pit, settings.exitIndex, left, right)
     removeDuplicateFaces(output.scene, output.textures)
     mkdirSync(target, {recursive: true})
     const scenery = output.textures.encodeScenery()
@@ -309,7 +309,6 @@ function convert() {
     }
     const physicsVersion = createHash('sha256').update(JSON.stringify([files.surface, files.walls, materials])).digest('hex')
     const hairpin = measureHairpin(target, output.surface, materials, line.points, entry.name)
-    const {start} = hairpin
     writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, layers: output.textures.layers.size, summary})
     const manifest = {id: entry.id, formatVersion: 7, foliageStart, physicsVersion, start, gridStart, materials, files, course}
     const json = JSON.stringify(manifest, null, 2).replace(/"(corridor|left|right)": \[[^\]]*\]/g,

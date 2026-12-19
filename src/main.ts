@@ -444,6 +444,7 @@ function acceptDisplay(data: Display) {
     current = restorePose(data.current.pose)
     snapshots.reset(restorePose(data.previous.pose))
     snapshots.push(current)
+    stand.updateSmoke(data.current.step * dt, current, data.signals.at(-1))
     for (const step of data.chase) stand.stepChase(step, dt)
     const parking = mode.kind === 'trial' || (freeDrive(mode) && !area.track)
     sound.append(data.first, data.signals, data.instruments, current.orientation, parking, freeDrive(mode) ? area.track?.view.walls : undefined)
@@ -481,6 +482,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     sound.pause(true)
     torque.reset()
     contactFrame = undefined
+    stand.resetSmoke()
     acceptDisplay(message.data)
     stand.resetCamera(new Vector3().fromArray(message.data.instruments.center))
     displayClock()

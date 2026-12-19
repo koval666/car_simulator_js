@@ -8,6 +8,7 @@ import { buildBody } from './body'
 import { buildCabin } from './cabin'
 import { loadGR86, type ModelProgress } from './gr86'
 import { createChase } from './chase'
+import { createTireSmoke } from './tireSmoke'
 import { buildAsphalt } from './asphalt'
 import { createMarket } from './market'
 import { heightAt as parkingHeight, storeBox } from './parking'
@@ -198,7 +199,8 @@ export function createStand(canvas: HTMLCanvasElement) {
     const axes = new T.AxesHelper(1)
     axes.position.set(1.55, .01, -1.8)
     const car = new T.Group()
-    scene.add(grid, axes, car)
+    const smoke = createTireSmoke()
+    scene.add(grid, axes, car, smoke.mesh)
     const lot = new T.Group()
     lot.add(buildAsphalt(), createMarket())
     scene.add(lot)
@@ -495,6 +497,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     }
     return {
         renderer, resize, loadExterior, loadInterior, needsInterior, setView, toggleFixedCamera,
-        resetCamera, draw, setDiagnostics, setArea, stepChase: follow.step
+        resetCamera, draw, setDiagnostics, setArea, stepChase: follow.step,
+        updateSmoke: smoke.update, resetSmoke: smoke.reset
     }
 }

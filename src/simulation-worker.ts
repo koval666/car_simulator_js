@@ -136,7 +136,11 @@ function tick() {
         // Повторное планирование из таймера ограничивает минимальную задержку браузера четырьмя миллисекундами.
         timer = setTimeout(() => channel.port2.postMessage(token), Math.floor(delay))
     }
-    if (!waitingForDisplay && clock.steps - lastPublishedStep >= 2) publish(run)
+    if (!waitingForDisplay && clock.steps - lastPublishedStep >= 2) {
+        // Даём подтверждению величины запустить виртуальный эффект до упаковки кадра.
+        if (torque.active) queueMicrotask(() => publish(run))
+        else publish(run)
+    }
 }
 
 function wakeUp(token: number) {
@@ -259,7 +263,11 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             }
             break
         case 'torque':
-            if (message.data.type === 'frame') checkDeadline(run)
+            if (message.data.type === 'frame' && torque.active) {
+                checkDeadline(run)
+                queueMicrotask(() => torque.handle(message.data))
+                return
+            }
             torque.handle(message.data)
             if (!torque.active) resetWakePolicy()
             return

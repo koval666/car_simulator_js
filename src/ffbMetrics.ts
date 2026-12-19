@@ -51,7 +51,7 @@ class Distribution {
         this.counts.set(bin, (this.counts.get(bin) ?? 0) + 1)
     }
 
-    summary() {
+    summary(includeLowerTail = false) {
         const bins = [...this.counts.keys()].sort((a,b) => a-b)
         const percentile = (p: number) => {
             let remaining = Math.ceil(this.count * p)
@@ -62,6 +62,7 @@ class Distribution {
             return null
         }
         return {
+            ...(includeLowerTail ? { p01Ms: percentile(.01), p05Ms: percentile(.05) } : {}),
             count: this.count, p50Ms: percentile(.5), p95Ms: percentile(.95),
             p99Ms: percentile(.99), maxMs: this.count ? this.maxMs : null,
         }
@@ -171,6 +172,12 @@ export class FfbMetrics {
     private readonly late = new Distribution()
     private readonly age = new Distribution()
     private readonly inputAge = new Distribution()
+    private readonly magnitudeAck = new Distribution()
+    private readonly startAck = new Distribution()
+    private readonly sequenceAck = new Distribution()
+    private readonly sequenceAge = new Distribution()
+    private readonly dispatchBudget = new Distribution()
+    private lateConfirmations = 0
     private readonly lag = new Distribution()
     private readonly skippedBy = {
         timer: 0, stop: 0, noSample: 0, pendingMagnitude: 0, pendingStart: 0, expired: 0, foreignSession: 0,
@@ -271,6 +278,8 @@ export class FfbMetrics {
         this.late.record(command.sentMs - command.deadlineMs)
         this.age.record(command.sentMs - command.dueMs)
         this.inputAge.record(command.sentMs - command.inputMs)
+        this.magnitudeAck.record(command.acknowledgedMs - command.sentMs)
+        this.dispatchBudget.record(Math.max(0, command.deadlineMs + 1000 / forceHz - command.sentMs))
         if (before && before.step !== null) {
             const intervalMs = command.sentMs - before.sentMs
             this.interval.record(intervalMs)
@@ -281,7 +290,14 @@ export class FfbMetrics {
     }
 
     started(command: TorqueCommand) {
-        if (command.step !== null) this.starts++
+        if (command.step !== null) {
+            this.starts++
+            const confirmedMs = command.startAcknowledgedMs!
+            this.startAck.record(confirmedMs - command.startSentMs!)
+            this.sequenceAck.record(confirmedMs - command.sentMs)
+            this.sequenceAge.record(confirmedMs - command.dueMs)
+            if (confirmedMs >= command.deadlineMs + 1000 / forceHz) this.lateConfirmations++
+        }
         const before = this.previousStart
         if (before) {
             const intervalMs = command.sentMs - before.sentMs
@@ -343,6 +359,12 @@ export class FfbMetrics {
     summary(now: number) {
         return {
             ...this.rates(now), skippedBy: { ...this.skippedBy },
+            transport: {
+                periodMs: 1000 / forceHz, lateConfirmations: this.lateConfirmations,
+                magnitudeAck: this.magnitudeAck.summary(), startAck: this.startAck.summary(),
+                sequenceAck: this.sequenceAck.summary(), sequenceAge: this.sequenceAge.summary(),
+                dispatchBudget: this.dispatchBudget.summary(true),
+            },
             timerFallback: {
                 activations: this.fallbackCount,
                 activeMs: this.fallbackMs + (this.fallbackStartMs === undefined ? 0 : now - this.fallbackStartMs),

@@ -1,7 +1,7 @@
 import { requestHidReport, type HidDevice, type HidNavigator } from './hidReport'
 import { isPulse, runLiveForce, type ForceMode } from './liveForce'
 import type { Display } from './simulationProtocol'
-import { maxForcePercent } from './simucubeConstantForce'
+import { setupLiveForceChart } from './liveForceChart'
 
 declare const __GAME_VERSION__: string
 
@@ -16,7 +16,8 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     const sign = panel.querySelector('select')!
     const strength = panel.querySelector<HTMLInputElement>('#force-strength')!
     const level = panel.querySelector('#force-level')!
-    strength.max = String(maxForcePercent)
+    const driver = panel.querySelector<HTMLInputElement>('#force-driver')!
+    const chart = setupLiveForceChart(panel)
     const warning = panel.querySelector<HTMLElement>('#force-warning')!
     const drive = panel.querySelector<HTMLButtonElement>('#force-drive')!
     const stopButton = panel.querySelector<HTMLButtonElement>('#force-stop')!
@@ -36,12 +37,12 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         controls.disabled = !device || !!session
         sign.disabled = pulses.size !== 2
         const percent = strength.valueAsNumber
-        level.textContent = percent + '%'
-        warning.hidden = percent > 0 && percent <= 10
+        driver.disabled = !!session
+        level.textContent = percent + '% · ×' + (percent / 100).toFixed(2)
         warning.textContent = percent === 0 ? 'Выход в заезде выключен. Импульсы остаются на 2%.'
-            : 'Возможен резкий поворот. 100% открывает полный диапазон команды базы.'
+            : 'Множитель не ограничивает пик. Возможен резкий поворот.'
         drive.disabled = sign.disabled || !sign.value || percent === 0
-        drive.textContent = keyboardSelected() ? 'Включить с клавиатурой · держите G' : 'Включить в заезде'
+        drive.textContent = keyboardSelected() ? 'Включить с клавиатурой · A/D' : 'Включить в заезде'
         stopButton.hidden = !session
     }
 
@@ -75,12 +76,19 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         }
     }
 
+    function driverMaximum() {
+        return driver.validity.valid && driver.value !== '' ? driver.valueAsNumber : undefined
+    }
+
     async function start(event: Event, mode: ForceMode) {
         if (!event.isTrusted || session || !device || !panel.open) return
         if (!ready.checked) return show('Подтвердите готовность базы.')
         if (!isPulse(mode) && drive.disabled) return
         const reason = restriction(mode)
         if (reason) return show(reason)
+        if (!driver.reportValidity()) return
+        const driverMaxNm = driverMaximum()
+        chart.reset(driverMaxNm)
         session = new AbortController()
         update()
         show('Подключение к базе…')
@@ -96,14 +104,15 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
                     show('WebHID не отвечает. Нажмите Torque Off.')
                 }, 500)
                 show(message)
-            })
+            }, chart.record)
+        chart.draw()
         window.clearTimeout(timeout)
         window.clearTimeout(watchdog)
         session = undefined
         download.hidden = false
         download.onclick = () => {
             const link = document.createElement('a')
-            const json = JSON.stringify({ gameVersion: __GAME_VERSION__, ...log }, null, 2)
+            const json = JSON.stringify({ gameVersion: __GAME_VERSION__, driverMaxNm: driverMaxNm ?? null, ...log }, null, 2)
             link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
             link.download = 'ffb-live.json'
             link.click()
@@ -124,6 +133,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     panel.querySelector<HTMLButtonElement>('#force-minus')!.onclick = event => start(event, 'negative')
     drive.onclick = event => start(event, keyboardSelected() ? 'keyboard' : 'drive')
     strength.oninput = update
+    driver.oninput = () => chart.setDriverMaximum(driverMaximum())
     sign.onchange = update
     stopButton.onclick = () => stop('Ручная остановка')
     panel.ontoggle = () => { if (!panel.open) stop('Панель закрыта') }

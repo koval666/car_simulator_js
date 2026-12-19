@@ -61,13 +61,23 @@
                             <option value="right">+ вправо, − влево, снятие есть</option>
                         </select>
                     </label>
-                    <label>Сила в заезде · <span id="force-level">2%</span> шкалы HID
-                        <input type="range" min="0" max="100" value="2" step="1" autocomplete="off" id="force-strength">
+                    <label>Множитель FFB · <span id="force-level">10% · ×0.10</span>
+                        <input type="range" min="0" max="100" value="10" step="1" autocomplete="off" id="force-strength">
                     </label>
                     <p id="force-warning" hidden></p>
                     <button id="force-drive">Включить в заезде</button>
                 </fieldset>
                 <button id="force-stop" hidden>Стоп FFB · Esc</button>
+                <div class="force-trace">
+                    <div class="force-title">Команда WebHID <span>последние 3 с</span></div>
+                    <canvas id="force-chart" width="540" height="240"></canvas>
+                    <div>Последняя <strong id="force-latest">—</strong></div>
+                    <div>Пик сеанса <strong id="force-peak">—</strong></div>
+                    <label>Max Strength, Н·м
+                        <input id="force-driver" type="number" min="0" max="25" step="any" placeholder="0–25" autocomplete="off">
+                    </label>
+                    <small>Укажите максимум из Tuner для оценки момента. Измерений на валу нет.</small>
+                </div>
                 <p id="force-status"></p>
                 <button id="force-log" hidden>Скачать журнал FFB</button>
             </details>
@@ -301,7 +311,7 @@
         <details>
             <summary>Время событий и ограничения проверки</summary>
             <div id="ffb-times"></div>
-            <p>Поведение прошивки задано для сценария. Время снятия момента на валу и соответствие Н·м неизвестны. Вывод на руль заблокирован.</p>
+            <p>Поведение прошивки задано для сценария. Время снятия момента на валу и соответствие Н·м неизвестны. Эта модель не отправляет команды на руль.</p>
         </details>
         <div class="ffb-footer"><span>Без подключения к рулю</span><button id="ffb-save">Все сценарии · JSON</button></div>
     </dialog>

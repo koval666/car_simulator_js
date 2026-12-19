@@ -8,7 +8,7 @@ export function createKeyboardDemo(stop: (reason: string) => void) {
     const selection = document.createElement('label')
     selection.append(mode, 'Клавиатура → руль')
     const description = document.createElement('div')
-    description.textContent = 'Машиной управляют клавиши. Для отдачи на базе откройте «Реальный FFB». Угол руля может отличаться от игрового.'
+    description.textContent = 'Для реальной отдачи нажмите «Включить с клавиатурой» в панели ниже. Рулите A/D без удержания G. Для остановки нажмите Esc. Угол обода может отличаться от игрового.'
 
     const connection = document.createElement('label')
     const base = document.createElement('input')
@@ -27,8 +27,8 @@ export function createKeyboardDemo(stop: (reason: string) => void) {
         if (!mode.checked && stopButton.parentElement !== document.body) document.body.append(stopButton)
         hint.textContent = mode.disabled ? 'Нужен свободный заезд с клавиатурой.'
             : !mode.checked ? ''
-            : held ? 'G нажата. Для остановки отпустите G или нажмите Esc.'
-            : 'Удерживайте G при запуске и в заезде. Отпустите G или нажмите Esc для остановки.'
+            : held ? 'G нажата. Отпустите G для остановки.'
+            : 'Для виртуальной имитации удерживайте G.'
     }
 
     function setAvailable(available: boolean) {
@@ -38,13 +38,10 @@ export function createKeyboardDemo(stop: (reason: string) => void) {
         refresh()
     }
 
-    function restriction() {
-        if (mode.disabled || !mode.checked) return 'Нужен режим «Клавиатура → руль»'
-        if (!held) return 'Удерживайте G'
-    }
-
     function simulationRestriction() {
-        return base.checked ? restriction() : 'Виртуальная база отключена'
+        if (mode.disabled || !mode.checked) return 'Нужен режим «Клавиатура → руль»'
+        if (!base.checked) return 'Виртуальная база отключена'
+        if (!held) return 'Удерживайте G'
     }
 
     function hold() {
@@ -87,5 +84,5 @@ export function createKeyboardDemo(stop: (reason: string) => void) {
     }
 
     refresh()
-    return { panel, setAvailable, hold, clearPermission, restriction, simulationRestriction, get selected() { return mode.checked } }
+    return { panel, setAvailable, hold, clearPermission, simulationRestriction, get selected() { return mode.checked } }
 }

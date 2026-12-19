@@ -1,7 +1,7 @@
 import type { HidDevice } from './hidReport'
 
 type Phase = 'idle' | 'requested' | 'received' | 'allocated' | 'live' | 'releaseOnly' | 'closed'
-export const maxForcePercent = 100
+export const hidFullScale = 10000
 export type ProbeMode = 'allocationOnly' | 'writeZero'
 
 export function describeBlockLoad(bytes: number[]) {
@@ -87,7 +87,7 @@ export class SimucubeConstantForce {
     }
 
     setMagnitude(units: number) {
-        if (this.phase !== 'live' || !Number.isInteger(units) || Math.abs(units) > maxForcePercent * 100) {
+        if (this.phase !== 'live' || !Number.isInteger(units) || Math.abs(units) > hidFullScale) {
             throw new Error('Недопустимая команда усилия.')
         }
         const data = this.blockReport()

@@ -17,6 +17,13 @@
 #live-force p { margin: 8px 0 }
 #force-stop { position: fixed; right: 14px; top: 34dvh; z-index: 4; background: #ae3333; color: white }
 #force-status { color: #ffcc81; overflow-wrap: anywhere }
+.force-trace { margin-top: 12px; padding: 9px; border-radius: 7px; background: #101f31 }
+.force-trace > div, #live-force .force-trace label { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px }
+.force-trace strong, .force-title { color: #63e2db }
+.force-title span, .force-trace small { color: #b0c4d9; font-size: 12px }
+#force-chart { height: auto; background: #07111e; margin: 7px 0; border-radius: 5px; touch-action: auto }
+#force-driver { width: 76px; background: #07111e; border: 1px solid #465b70; border-radius: 5px; padding: 5px; color: inherit }
+#force-driver:invalid { border-color: #ff995f }
 #open-ffb-lab {
     width: 100%;
     margin: 0 0 14px;

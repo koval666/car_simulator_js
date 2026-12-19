@@ -1,10 +1,12 @@
 import { nowMs } from './clock'
 import { HidAccess } from './hidAccess'
 import type { HidDevice } from './hidReport'
-import { maxForcePercent, SimucubeConstantForce } from './simucubeConstantForce'
+import { hidFullScale, SimucubeConstantForce } from './simucubeConstantForce'
 import type { Display } from './simulationProtocol'
 
 export type ForceMode = 'drive' | 'keyboard' | 'positive' | 'negative'
+const referenceNm = 5
+const pulseUnits = 200
 
 export function isPulse(mode: ForceMode) {
     return mode === 'positive' || mode === 'negative'
@@ -25,15 +27,15 @@ function wait(ms: number, signal: AbortSignal) {
 export async function runLiveForce(device: HidDevice,
     mode: ForceMode,
     invert: boolean,
-    drivePercent: number,
+    gainPercent: number,
     signal: AbortSignal,
     restriction: () => string | undefined,
     readFrame: () => Display | undefined,
-    show: (message: string) => void) {
+    show: (message: string) => void,
+    record: (at: number, units: number) => void) {
 
     const driving = !isPulse(mode)
-    const limitPercent = driving ? drivePercent : 2
-    const limit = limitPercent * 100
+    const unitsPerNm = hidFullScale / referenceNm * (gainPercent / 100) * (invert ? -1 : 1)
     const access = new HidAccess(device, () => {})
     const effect = new SimucubeConstantForce(device, 'live')
     let stage = 'Блокировка FFB'
@@ -54,27 +56,27 @@ export async function runLiveForce(device: HidDevice,
 
     async function play(units: number, dueMs: number) {
         check()
-        if (Math.abs(units) > limit) throw new Error('Превышен предел сеанса')
         stage = 'Output 5 · ' + units
         const sentMs = nowMs()
         await effect.setMagnitude(units)
         check()
         stage = 'Output 10 · Start'
         await effect.start()
-        commands.push({ dueMs, units, sentMs, startMs: nowMs() })
+        const startMs = nowMs()
+        commands.push({ dueMs, units, sentMs, startMs })
         if (commands.length > 500) commands.shift()
         starts++
         peak = Math.max(peak, Math.abs(units))
+        record(startMs, units)
         check()
         if (nowMs() - lastStatus > 150) {
-            show('Start × ' + starts + ' · команда ' + units + ' · пик ' + peak + ' из ' + limit)
+            show('Start × ' + starts + ' · команда ' + units + ' из ±' + hidFullScale)
             lastStatus = nowMs()
         }
     }
 
     async function stream() {
-        let previousMs = nowMs()
-        let units = 0
+        const startedMs = nowMs()
         let lastStep = -1
         while (true) {
             stage = 'Ожидание кадра'
@@ -84,17 +86,11 @@ export async function runLiveForce(device: HidDevice,
             const { step, dueMs } = frame.current
             const expires = Math.min(dueMs, frame.steeringInputMs) + 50
             if (!Number.isFinite(expires) || expires <= nowMs()) throw new Error('Устарел расчёт или ввод руля')
-            if (step !== lastStep) {
+            if (step !== lastStep && dueMs > startedMs) {
                 deadline = expires
-                const scaled = frame.steeringNm * (invert ? -1 : 1) * limit / 5
-                const target = Math.round(Math.max(-limit, Math.min(limit, scaled)))
-                const delta = Math.floor(Math.min(20, dueMs - previousMs) * limitPercent)
-                if (delta > 0) {
-                    units += Math.max(-delta, Math.min(delta, target - units))
-                    await play(units, dueMs)
-                    previousMs = dueMs
-                    lastStep = step
-                }
+                const scaled = Math.round(frame.steeringNm * unitsPerNm)
+                await play(Math.max(-hidFullScale, Math.min(hidFullScale, scaled)), dueMs)
+                lastStep = step
             }
             await wait(4, signal)
         }
@@ -112,7 +108,7 @@ export async function runLiveForce(device: HidDevice,
             if (!access.canProbe) throw new Error('Обнаружено воспроизведение или ошибка PID')
             if (driving) return await stream()
             deadline = nowMs() + 50
-            await play(mode === 'positive' ? limit : -limit, nowMs())
+            await play(mode === 'positive' ? pulseUnits : -pulseUnits, nowMs())
             await wait(100, signal)
         } finally {
             show('Остановка · ноль, Stop и освобождение блока')
@@ -125,6 +121,7 @@ export async function runLiveForce(device: HidDevice,
                 try {
                     await send()
                     cleanup.push(name)
+                    if (name === 'ноль') record(nowMs(), 0)
                 } catch {
                     errors.push(name)
                 }
@@ -134,8 +131,8 @@ export async function runLiveForce(device: HidDevice,
     }
 
     try {
-        if (limitPercent === 0) throw new Error('FFB в заезде выключен')
-        if (!Number.isInteger(limitPercent) || limitPercent < 0 || limitPercent > maxForcePercent) {
+        if (driving && gainPercent === 0) throw new Error('FFB в заезде выключен')
+        if (driving && (!Number.isInteger(gainPercent) || gainPercent < 0 || gainPercent > 100)) {
             throw new Error('Недопустимый уровень FFB')
         }
         await navigator.locks.request('car-simulator-ffb', { ifAvailable: true }, async lock => {
@@ -174,7 +171,8 @@ export async function runLiveForce(device: HidDevice,
 
     function snapshot(success: boolean) {
         return {
-            success, mode, invert, limitPercent, result, starts, peak, commands, cleanup,
+            success, mode, invert, gainPercent: driving ? gainPercent : null,
+            unitsPerNm: driving ? unitsPerNm : null, result, starts, peak, commands, cleanup,
             ...effect.snapshot(), access: access.snapshot(),
         }
     }

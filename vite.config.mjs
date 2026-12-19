@@ -44,7 +44,12 @@ export default defineConfig(({ mode, command }) => {
             __GAME_VERSION__: JSON.stringify(process.env.GITHUB_SHA?.slice(0, 12) ||
                 (command === 'serve' ? 'dev' : 'local') + '-' + new Date().toISOString())
         },
-        server: { allowedHosts: [loadEnv(mode, process.cwd(), 'DEV_ALLOWED_HOST').DEV_ALLOWED_HOST].filter(Boolean) },
+        server: {
+            host: '127.0.0.1',
+            port: 5173,
+            strictPort: true,
+            allowedHosts: [loadEnv(mode, process.cwd(), 'DEV_ALLOWED_HOST').DEV_ALLOWED_HOST].filter(Boolean)
+        },
         build: { copyPublicDir: false },
         plugins: [resources]
     }

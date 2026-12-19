@@ -80,6 +80,5 @@ export function setupLiveForceChart(panel: HTMLElement) {
         setDriverMaximum(driverMaxNm)
     }
 
-    reset()
     return { reset, record, draw, setDriverMaximum }
 }

@@ -20,7 +20,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     const chart = setupLiveForceChart(panel)
     const warning = panel.querySelector<HTMLElement>('#force-warning')!
     const drive = panel.querySelector<HTMLButtonElement>('#force-drive')!
-    const stopButton = panel.querySelector<HTMLButtonElement>('#force-stop')!
+    const stopButton = document.querySelector<HTMLButtonElement>('#force-stop')!
     const status = panel.querySelector('#force-status')!
     const download = panel.querySelector<HTMLButtonElement>('#force-log')!
     const hid = (navigator as HidNavigator).hid
@@ -134,6 +134,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     drive.onclick = event => start(event, keyboardSelected() ? 'keyboard' : 'drive')
     strength.oninput = update
     driver.oninput = () => chart.setDriverMaximum(driverMaximum())
+    chart.setDriverMaximum(driverMaximum())
     sign.onchange = update
     stopButton.onclick = () => stop('Ручная остановка')
     panel.ontoggle = () => { if (!panel.open) stop('Панель закрыта') }

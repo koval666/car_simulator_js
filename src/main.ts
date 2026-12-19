@@ -270,7 +270,6 @@ full.onclick = async () => {
     }
 }
 element('diagnostics').onclick = () => {
-    if (diagnostics) liveForce.stop('Данные скрыты')
     diagnostics = !diagnostics
     document.querySelector('main')!.classList.toggle('clean', !diagnostics)
     element('diagnostics').classList.toggle('active', diagnostics)

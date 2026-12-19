@@ -67,16 +67,15 @@
                     <p id="force-warning" hidden></p>
                     <button id="force-drive">Включить в заезде</button>
                 </fieldset>
-                <button id="force-stop" hidden>Стоп FFB · Esc</button>
                 <div class="force-trace">
                     <div class="force-title">Команда WebHID <span>последние 3 с</span></div>
                     <canvas id="force-chart" width="540" height="240"></canvas>
                     <div>Последняя <strong id="force-latest">—</strong></div>
                     <div>Пик сеанса <strong id="force-peak">—</strong></div>
                     <label>Max Strength, Н·м
-                        <input id="force-driver" type="number" min="0" max="25" step="any" placeholder="0–25" autocomplete="off">
+                        <input id="force-driver" type="number" min="0" max="25" value="25" step="any" placeholder="0–25" autocomplete="off">
                     </label>
-                    <small>Укажите максимум из Tuner для оценки момента. Измерений на валу нет.</small>
+                    <small>Сверьте максимум с Tuner. Н·м рассчитаны по команде, измерений на валу нет.</small>
                 </div>
                 <p id="force-status"></p>
                 <button id="force-log" hidden>Скачать журнал FFB</button>
@@ -131,6 +130,7 @@
             <output></output>
         </footer>
     </main>
+    <button id="force-stop" hidden>Стоп FFB · Esc</button>
     <button id="stop-ffb" hidden>Остановить FFB</button>
     <button id="resume" hidden>Продолжить</button>
     <dialog id="assist-panel">

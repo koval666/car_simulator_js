@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Осмотр трассы · Tsukuba Full</title>
+<style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #0c1320; color: #e4eef5; font: 14px system-ui }
+    canvas { display: block; width: 100%; height: 100% }
+    main { position: fixed; inset: 0; display: grid; grid-template-rows: minmax(0,1fr) auto }
+    footer { padding: 14px 3vw 18px; display: grid; gap: 12px }
+    [hidden] { display: none }
+    nav, header, label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+    header { justify-content: space-between; font-variant-numeric: tabular-nums }
+    strong { color: #70e4ea; text-transform: uppercase; letter-spacing: 1px }
+    button, select { padding: 7px 11px; color: inherit; background: #162435; border: 1px solid #3a536e; border-radius: 7px; font: inherit; cursor: pointer }
+    button:hover { border-color: #70e4ea }
+    #play { background: #70e4ea; color: #081423; font-weight: 650; min-width: 105px }
+    input { accent-color: #70e4ea }
+    #distance { width: 100%; margin: 0 }
+    label { margin-left: 10px }
+</style>
+<main>
+    <canvas></canvas>
+    <footer>
+        <header><strong>Tsukuba · Full</strong><output>Подготовка трассы…</output></header>
+        <input id="distance" type="range" min="0" step=".01" value="0">
+        <nav hidden>
+            <button id="play">Объезд</button>
+            <button id="back">−5 см</button><button id="next">+5 см</button>
+            <label>Скорость <select id="speed"><option>10</option><option selected>60</option><option>120</option><option>240</option></select> км/ч</label>
+            <label>Высота <select id="height"><option>0.25</option><option selected>1.2</option><option>4</option><option>25</option></select> м</label>
+            <label>Поворот <input type="range" id="yaw" min="-180" max="180" value="0"></label>
+            <label><input type="checkbox" id="guides">Границы и отсечки</label>
+        </nav>
+    </footer>
+</main>
+<script type="module">
+import * as T from 'three'
+import { readTrack } from '../src/trackPackage.ts'
+import { TrackSurface } from '../src/trackSurface.ts'
+import { createTrackScene } from '../src/trackScene.ts'
+
+const get = id => document.getElementById(id)
+const status = document.querySelector('output')
+const slider = get('distance')
+const canvas = document.querySelector('canvas')
+
+async function inspect() {
+    const url = new URL('../tracks/tsukuba/manifest.json', location.href)
+    const data = await readTrack(url, (bytes, total) => {
+        status.textContent = 'Загрузка ' + Math.round(bytes / total * 100) + '%'
+    }, new AbortController().signal)
+    const { materials, course } = data.manifest
+    const surface = new TrackSurface(data.surface, materials, data.walls)
+    const track = await createTrackScene(data.scene, data.walls, surface)
+    const renderer = new T.WebGLRenderer({canvas, antialias: true})
+    const camera = new T.PerspectiveCamera(62, 1, .1, 550)
+    const scene = new T.Scene()
+    scene.background = new T.Color(0xb6dcfa)
+    scene.fog = new T.Fog(scene.background, 120, 450)
+    const sun = new T.DirectionalLight(0xfff3dd, 2.2)
+    sun.position.set(-40,65,30)
+    scene.add(track.mesh, sun, new T.HemisphereLight(0xdeefff, 0x989393, 1.65))
+    const guides = new T.Group()
+    scene.add(guides)
+
+    function point(x, z) {
+        const y = surface.heightAt(x, z)
+        if (!Number.isFinite(y)) throw new Error('Нет опоры X ' + x + ', Z ' + z)
+        return new T.Vector3(x, y, z)
+    }
+
+    function guide(points, color) {
+        const line = new T.Line(new T.BufferGeometry().setFromPoints(points), new T.LineBasicMaterial({color}))
+        line.position.y = .08
+        guides.add(line)
+    }
+
+    const left = [], right = [], centers = []
+    const c = course.corridor
+    for (let i = 0; i < c.length; i += 4) {
+        left.push(point(c[i], c[i + 1]))
+        right.push(point(c[i + 2], c[i + 3]))
+        centers.push(point((c[i] + c[i + 2]) / 2, (c[i + 1] + c[i + 3]) / 2))
+    }
+    for (const edge of [left, right]) guide([...edge, edge[0]], 0x00ffdb)
+    for (const [x, z, u, v] of course.gates) {
+        const mid = point((x + u) / 2, (z + v) / 2)
+        const a = new T.Vector3(x, mid.y, z), b = new T.Vector3(u, mid.y, v)
+        guide([a, a.clone().setY(mid.y + 4), b.clone().setY(mid.y + 4), b], 0xff6a00)
+    }
+
+    const route = centers.map((_, i) => {
+        const sum = new T.Vector3()
+        for (let j = -4; j <= 4; j++) sum.add(centers[(i + j + centers.length) % centers.length])
+        return point(sum.x / 9, sum.z / 9)
+    })
+    const path = new T.CatmullRomCurve3(route, true)
+    path.arcLengthDivisions = centers.length * 5
+    const length = path.getLength()
+    slider.max = length
+    let distance = 0
+    let last
+    let frame
+    function render() {
+        const t = distance / length
+        const p = path.getPointAt(t)
+        const direction = path.getPointAt((t + 6 / length) % 1).sub(p).normalize()
+        const h = Number(get('height').value)
+        const material = surface.materialAt(p.x, p.z)
+        camera.position.copy(p)
+        camera.position.y += h
+        direction.applyAxisAngle(new T.Vector3(0,1,0), -Number(get('yaw').value) * Math.PI / 180)
+        direction.y -= h / 22
+        camera.lookAt(direction.multiplyScalar(22).add(camera.position))
+        guides.visible = get('guides').checked
+        renderer.render(scene, camera)
+        slider.value = distance
+        status.textContent = 'Камера · ' + distance.toFixed(2) + ' / ' + length.toFixed(1) + ' м · ' + material +
+            ' · X ' + camera.position.x.toFixed(2) + ' · Z ' + camera.position.z.toFixed(2)
+    }
+
+    function pause() {
+        cancelAnimationFrame(frame)
+        last = undefined
+        get('play').textContent = 'Объезд'
+    }
+
+    function advance(now) {
+        if (last === undefined) return
+        distance += Math.max(0, Math.min(100, now - last)) * Number(get('speed').value) / 3600
+        last = now
+        if (distance >= length) {
+            distance = 0
+            pause()
+        } else frame = requestAnimationFrame(advance)
+        render()
+    }
+
+    function seek(offset) {
+        pause()
+        distance = (distance + offset + length) % length
+        render()
+    }
+
+    get('play').onclick = () => {
+        if (last !== undefined) return pause()
+        get('play').textContent = 'Пауза'
+        last = performance.now()
+        frame = requestAnimationFrame(advance)
+    }
+    get('back').onclick = () => seek(-.05)
+    get('next').onclick = () => seek(.05)
+    slider.oninput = () => {
+        pause()
+        distance = Number(slider.value)
+        render()
+    }
+    for (const id of ['height', 'yaw', 'guides']) get(id).oninput = render
+    document.querySelector('nav').hidden = false
+    new ResizeObserver(() => {
+        renderer.setSize(canvas.clientWidth, canvas.clientHeight, false)
+        camera.aspect = canvas.clientWidth / canvas.clientHeight
+        camera.updateProjectionMatrix()
+        render()
+    }).observe(canvas)
+}
+
+inspect().catch(error => { status.textContent = error.message })
+</script>
+</html>

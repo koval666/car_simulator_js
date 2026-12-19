@@ -15,7 +15,7 @@ export const simulationLimits = Object.freeze({
 
 type State = 'Выключено' | 'Проверка' | 'Готово' | 'Включено' | 'Заблокировано'
 type Sample = Pick<TorqueCommand, 'session' | 'step' | 'inputMs' | 'dueMs' | 'atMs' | 'deadlineMs' |
-    'rawNm' | 'scaledNm' | 'requestedNm'>
+    'groundSpeedMps' | 'rawNm' | 'scaledNm' | 'requestedNm'>
 type Session = {
     id: number
     unlock?: () => void
@@ -53,6 +53,7 @@ export class FfbSimulation {
     private transitions: { session: number, atMs: number, state: State, reason: string }[] = []
     private readonly windows = new CommandWindows()
     private settings: TorqueSettings | null = null
+    private keyboardDemo = false
     private originMs = 0
     private statistics?: FfbMetrics
     private errors = 0
@@ -113,7 +114,10 @@ export class FfbSimulation {
         }
     }
 
-    tryStart(originMs: number, sessionId: number, settings: TorqueSettings = defaultSimulationSettings): boolean {
+    tryStart(originMs: number,
+        sessionId: number,
+        settings: TorqueSettings = defaultSimulationSettings,
+        keyboardDemo = false): boolean {
         const session = this.session
         if (!session || session.id !== sessionId || this.state !== 'Готово') return false
 
@@ -139,6 +143,7 @@ export class FfbSimulation {
         this.errors = this.sent = this.starts = 0
         this.totalAgeMs = this.maxAgeMs = 0
         this.settings = Object.freeze({ ...settings })
+        this.keyboardDemo = keyboardDemo
         this.originMs = originMs
         const now = nowMs()
         this.statistics = new FfbMetrics(now)
@@ -146,7 +151,7 @@ export class FfbSimulation {
         session.nextMs = originMs + (Math.floor((now - originMs) / periodMs) + 1) * periodMs
         void this.dispatch(session, {
             session: session.id, step: null, inputMs: now, dueMs: now, atMs: now, deadlineMs: now,
-            rawNm: 0, scaledNm: 0, requestedNm: 0,
+            groundSpeedMps: null, rawNm: 0, scaledNm: 0, requestedNm: 0,
         }, now)
         return session === this.session
     }
@@ -155,23 +160,24 @@ export class FfbSimulation {
         if (this.session?.effect) this.statistics!.frame(polled)
     }
 
-    sample(rawNm: number, timing: StepTiming, centers: CommandCenters) {
+    sample(rawNm: number, timing: StepTiming, centers: CommandCenters, groundSpeedMps: number) {
         const session = this.session
         const now = nowMs()
         const outputNm = session?.effect ? session.effect.state(now).output / unitsPerNm : null
         this.windows.sample(timing, session?.effect ? session.id : null, session?.effect ? this.settings : null,
             now, outputNm, session?.pending ?? session?.previous)
         this.captureWindows(centers)
-        if (!session?.effect) return outputNm
+        if (!session?.effect || outputNm === null) return outputNm
 
         const { step, inputMs, dueMs, completedMs } = timing
-        if (!Number.isFinite(rawNm) || !Number.isFinite(completedMs) || !Number.isFinite(inputMs) ||
+        if (!Number.isFinite(rawNm) || !Number.isFinite(groundSpeedMps) ||
+            !Number.isFinite(completedMs) || !Number.isFinite(inputMs) ||
             !Number.isFinite(dueMs) || completedMs < (session.latest?.atMs ?? 0) || completedMs > now) {
             this.fail(new Error('Некорректный образец момента'))
             return null
         }
 
-        this.statistics!.sample(timing)
+        this.statistics!.sample(timing, rawNm, outputNm)
         const { gainPercent, smoothingPercent } = this.settings!
         const scaledNm = scaleTorque(rawNm, gainPercent)
         const requestedNm = smoothTorque(scaledNm, session.requestedNm, smoothingPercent)
@@ -185,7 +191,8 @@ export class FfbSimulation {
         if (phase < forceHz) {
             const deadlineMs = dueMs + phase * periodMs / stepsPerSecond
             session.latest = {
-                session: session.id, step, inputMs, dueMs, atMs: completedMs, deadlineMs, rawNm, scaledNm, requestedNm,
+                session: session.id, step, inputMs, dueMs, atMs: completedMs, deadlineMs,
+                groundSpeedMps, rawNm, scaledNm, requestedNm,
             }
         }
         return outputNm
@@ -338,6 +345,7 @@ export class FfbSimulation {
             ? (intervals[mid-1] + intervals[mid]) / 2 : percentile(.5)
         return {
             sessionRates: this.statistics?.rates(now) ?? null,
+            outputOpposite: this.statistics?.outputOpposite() ?? null,
             sendHz, sent: this.sent, skipped: this.statistics?.skipped ?? 0, errors: this.errors,
             settings: this.settings, limits, limitedPercent: limits?.either.timePercent ?? null,
             ageMs: last ? last.sentMs - last.atMs : null,
@@ -356,7 +364,7 @@ export class FfbSimulation {
         const { wheel, ...metrics } = this.metrics()
         return {
             mode: 'memory', hardwareWrites: 0, measuredNm: null, limits: simulationLimits,
-            settings: this.settings, commandWindows: this.windows.snapshot(),
+            settings: this.settings, keyboardDemo: this.keyboardDemo, commandWindows: this.windows.snapshot(),
             encoding: virtualEncoding, effectMode: 'timed', restart: 'each-fresh-command', wheel,
             sessionId: this.commands.at(-1)?.session ?? null, session: this.statistics?.summary(nowMs()) ?? null,
             transitions: [...this.transitions], metrics, commands: this.commands.map(command => ({ ...command })),

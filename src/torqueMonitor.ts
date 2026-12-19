@@ -1,3 +1,4 @@
+import { createKeyboardDemo } from './keyboardDemo'
 import { simulationLimits } from './ffbSimulation'
 import { chartSeconds, type TorqueAnalysis } from './torqueAnalysis'
 import { defaultPreviewSettings, defaultSimulationSettings, responseMs, type TorqueSettings } from './torqueSignal'
@@ -127,6 +128,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     const context = chart.getContext('2d')!
     const rates = document.createElement('div')
     panel.className = 'torque-monitor'
+    const keyboardDemo = createKeyboardDemo(stop)
     const previewControls = signalControls('preview',defaultPreviewSettings)
     const simulationControls = signalControls('simulation',defaultSimulationSettings)
     const peakLimit = slider('peakLimit',25,0)
@@ -144,7 +146,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
             lockSettings(true)
             send({
                 type: 'start', sessionId: latest.sessionId, settings: simulationControls.settings(),
-                restriction: restriction(),
+                restriction: restriction(), keyboardDemo: keyboardDemo.selected,
             })
         } else send({ type: 'prepare', restriction: restriction() })
     }
@@ -159,7 +161,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     const statisticsHeading = document.createElement('summary')
     statisticsHeading.textContent = 'Частоты и задержки'
     statistics.append(statisticsHeading,rates)
-    panel.append(label,chart,previewControls.group,details,simulationControls.group,status,controls,statistics)
+    panel.append(label,chart,previewControls.group,details,simulationControls.group,keyboardDemo.panel,status,controls,statistics)
 
     function labelLimit() {
         const limit = peakLimit.input.valueAsNumber
@@ -182,6 +184,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     labelLimit()
 
     function stop(reason: string) {
+        keyboardDemo.clearPermission()
         send({ type: 'stop', reason })
         lastRequest = -Infinity
     }
@@ -207,6 +210,11 @@ export function createTorqueMonitor(restriction: () => string | undefined,
                 peakLimit.input.valueAsNumber = previewSettings.limitNm ?? 0
                 labelLimit()
                 if (metrics.settings) simulationControls.restore(metrics.settings)
+            }
+            if (reply.data.state === 'Заблокировано' || reply.data.state === 'Выключено') {
+                if (latest?.sessionId !== reply.data.sessionId || latest.state !== reply.data.state) {
+                    keyboardDemo.clearPermission()
+                }
             }
             latest = reply.data
             display(latest)
@@ -246,7 +254,12 @@ export function createTorqueMonitor(restriction: () => string | undefined,
         const { metrics: m, physicsHz, pollingHz, frameHz } = simulation
         const session = m.sessionRates?.actual
         const limits = m.limits
+        const opposite = m.outputOpposite
         const format = (value: number | null) => value === null ? '—' : value.toFixed(1)
+        const formatLimits = (group: NonNullable<typeof limits>['bySpeed']['moving']) => [
+            'Модуль · ' + format(group.magnitude.commandPercent) + ' / ' + format(group.magnitude.timePercent),
+            'Скорость · ' + format(group.slew.commandPercent) + ' / ' + format(group.slew.timePercent),
+        ]
         rates.textContent = [
             'Физика ' + physicsHz + ' Гц · Опрос руля ' + pollingHz + ' Гц',
             'Кадры ' + frameHz + ' Гц',
@@ -269,10 +282,21 @@ export function createTorqueMonitor(restriction: () => string | undefined,
                 smoothingLabel(m.settings.smoothingPercent),
             ...(limits ? [
                 'Ограничения · % команд / % времени',
-                'Модуль · ' + format(limits.magnitude.commandPercent) + ' / ' + format(limits.magnitude.timePercent),
-                'Скорость · ' + format(limits.slew.commandPercent) + ' / ' + format(limits.slew.timePercent),
+                ...formatLimits(limits),
                 'Оба · ' + format(limits.both.commandPercent) + ' / ' + format(limits.both.timePercent),
                 'Хотя бы одно · ' + format(limits.either.commandPercent) + ' / ' + format(limits.either.timePercent),
+                'Стоянка < ' + limits.bySpeed.thresholdMps + ' м/с · команд ' + limits.bySpeed.stationary.freshCommands,
+                ...formatLimits(limits.bySpeed.stationary),
+                'Движение · команд ' + limits.bySpeed.moving.freshCommands,
+                ...formatLimits(limits.bySpeed.moving),
+                'Начальный ноль · ' + format(limits.bySpeed.initial.elapsedMs) + ' мс',
+            ] : []),
+            ...(opposite ? [
+                'Разный знак · расчёт и выход модели',
+                'Всего / подряд, мс',
+                'От ' + opposite.signThresholdNm + ' Н·м · ' + opposite.totalMs + ' / ' + opposite.longestMs,
+                'Без порога · ' + opposite.strict.totalMs + ' / ' + opposite.strict.longestMs,
+                opposite.longest && 'С порогом · шаги ' + opposite.longest.startStep + '–' + opposite.longest.endStep,
             ] : []),
         ].filter(Boolean).join('\n')
         status.textContent = [
@@ -287,7 +311,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     }
 
     function frame(now: number, visible: boolean) {
-        if (!visible || now - lastRequest < 100) return
+        if ((!visible && !keyboardDemo.selected) || now - lastRequest < 100) return
         lastRequest = now
         send({ type: 'frame' })
     }
@@ -326,5 +350,5 @@ export function createTorqueMonitor(restriction: () => string | undefined,
         context.setLineDash([])
     }
 
-    return { panel, frame, reset, stop, receive }
+    return { panel, keyboardDemo, frame, reset, stop, receive }
 }

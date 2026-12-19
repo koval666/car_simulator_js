@@ -6,6 +6,7 @@ import type { TorqueSettings } from './torqueSignal'
 export type CommandCenters = {
     peak: number | null
     jump: number | null
+    curb: number | null
     opposite: number | null
     currentOpposite: number | null
 }
@@ -27,7 +28,7 @@ type OutputSample = {
 export class CommandWindows {
     private readonly recent = new Array<OutputSample>(chartSteps)
     private readonly windows = new Map<number, OutputSample[]>()
-    private centers: CommandCenters = { peak: null, jump: null, opposite: null, currentOpposite: null }
+    private centers: CommandCenters = { peak: null, jump: null, curb: null, opposite: null, currentOpposite: null }
     private latest?: OutputSample
 
     sample(timing: StepTiming,
@@ -46,8 +47,8 @@ export class CommandWindows {
 
     capture(centers: CommandCenters) {
         const old = this.centers
-        if (old.peak === centers.peak && old.jump === centers.jump && old.opposite === centers.opposite &&
-            old.currentOpposite === centers.currentOpposite) return
+        if (old.peak === centers.peak && old.jump === centers.jump && old.curb === centers.curb &&
+            old.opposite === centers.opposite && old.currentOpposite === centers.currentOpposite) return
 
         this.centers = centers
         const selected = new Set(Object.values(centers))
@@ -121,7 +122,7 @@ export class CommandWindows {
     snapshot() {
         return {
             radiusSteps, peak: this.window(this.centers.peak), jump: this.window(this.centers.jump),
-            opposite: this.window(this.centers.opposite),
+            curb: this.window(this.centers.curb), opposite: this.window(this.centers.opposite),
         }
     }
 }

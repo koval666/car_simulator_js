@@ -9,7 +9,7 @@ declare const __GAME_VERSION__: string
 
 export type TorqueRequest =
     | { type: 'prepare', restriction?: string }
-    | { type: 'start', sessionId: number, settings: TorqueSettings, restriction?: string }
+    | { type: 'start', sessionId: number, settings: TorqueSettings, keyboardDemo?: boolean, restriction?: string }
     | { type: 'stop', reason: string }
     | { type: 'preview', settings: TorqueSettings, limitNm: number | null }
     | { type: 'frame' | 'log' }
@@ -68,14 +68,15 @@ class TorqueDiagnostics {
     sample(car: Dynamics, steering: number, rawAxis: number | null, timing: StepTiming, simulation: FfbSimulation) {
         const { cursor } = this.analysis
         const { totalNm } = car.steeringTorque
+        const groundSpeedMps = Math.hypot(car.linear.x, car.linear.z)
         this.originMs = timing.dueMs - timing.step * 1000 / stepsPerSecond
         this.analysis.sample({
             sessionId: simulation.state === 'Включено' ? simulation.sessionId : null,
             atMs: timing.completedMs, inputMs: timing.inputMs, dueMs: timing.dueMs,
-            rawNm: totalNm, rawAxis, steering, firstInBatch: timing.first, speedMps: car.speed,
+            rawNm: totalNm, rawAxis, steering, firstInBatch: timing.first, speedMps: car.speed, groundSpeedMps,
             left: contactSample(car,0), right: contactSample(car,1),
         })
-        const outputNm = simulation.sample(totalNm, timing, this.analysis.commandCenters())
+        const outputNm = simulation.sample(totalNm, timing, this.analysis.commandCenters(), groundSpeedMps)
         const command = simulation.command
         this.limited[cursor] = simulation.limitedNm ?? NaN
         this.sent[cursor] = command ? command.logical / simulationLimits.unitsPerNm : NaN
@@ -116,6 +117,7 @@ class TorqueDiagnostics {
             const { step, sessionId, atMs, inputMs, dueMs, rawAxis, steering, firstInBatch, speedMps } = recent[index]
             return {
                 step, sessionId, atMs, inputMs, dueMs, rawAxis, steering, firstInBatch, speedMps,
+                groundSpeedMps: recent[index].groundSpeedMps,
                 rawNm: finite(raw[index]), previewNm: finite(preview[index]),
                 limitedNm: finite(this.limited[index]), sentNm: finite(this.sent[index]), outputNm: finite(this.output[index]),
             }
@@ -159,7 +161,7 @@ export function createTorqueWorker(send: (reply: TorqueResponse) => void, restri
                 break
             case 'start':
                 if (request.restriction) inputRestriction = request.restriction
-                simulation.tryStart(diagnostics.originMs!, request.sessionId, request.settings)
+                simulation.tryStart(diagnostics.originMs!, request.sessionId, request.settings, request.keyboardDemo)
                 break
             case 'stop':
                 simulation.stop(request.reason)

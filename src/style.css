@@ -179,7 +179,21 @@ aside { max-height: 100%; overflow: auto; padding-right: 5px }
 .torque-monitor fieldset.simulation { --signal: #87ee99 }
 .torque-monitor legend { color: var(--signal); font-weight: 600; padding: 0 5px }
 .torque-monitor fieldset div { color: #b0c4d9; font-size: 12px; margin-bottom: 6px }
-.torque-monitor input { display: block; width: 100%; height: 24px; margin: 0 0 4px; accent-color: var(--signal) }
+.torque-monitor input[type=range] { display: block; width: 100%; height: 24px; margin: 0 0 4px; accent-color: var(--signal) }
+.keyboard-demo label:not([hidden]) { display: flex; align-items: center; gap: 7px; margin-bottom: 6px }
+.keyboard-demo label:first-child { color: #65f1fa; font-weight: 600 }
+.keyboard-demo input { margin: 0; width: 16px; height: 16px }
+#stop-ffb {
+    position: fixed; right: max(12px, env(safe-area-inset-right)); top: 34dvh; z-index: 3;
+    background: #922339; border-color: #ff9fa6; font-weight: 700; color: white;
+    box-shadow: 0 3px 12px #03091280
+}
+#stop-ffb:hover { background: #b22e48 }
+dialog > #stop-ffb { position: sticky; top: 0; margin-bottom: 10px }
+@media (max-width: 740px), (max-aspect-ratio: 4/5) {
+    body > #stop-ffb { top: max(6px, env(safe-area-inset-top)); right: 6px }
+    body:has(> #stop-ffb:not([hidden])) { padding-top: 48px }
+}
 .torque-monitor summary { cursor: pointer; color: #65f1fa; padding: 8px 0 }
 .torque-monitor .actions { flex-wrap: wrap; margin: 8px 0 0 }
 #body-data, #wheel-data { font-size: 12px; line-height: 1.55; white-space: pre-wrap; color: #c3daee; margin: 12px 0 0 }

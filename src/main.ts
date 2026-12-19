@@ -71,11 +71,12 @@ function send(request: Request, target = generation) {
     return seq
 }
 
-function ffbRestriction() {
+function ffbRestriction(): string | undefined {
     if (document.hidden || !document.hasFocus()) return 'Страница неактивна'
     if (document.querySelector('dialog[open]')) return 'Закройте диалог'
     if (mode.kind !== 'drive') return 'Повтор или испытание'
     if (paused || pending) return 'Заезд приостановлен'
+    if (torque.keyboardDemo.selected) return torque.keyboardDemo.restriction()
     if (!wheelEnabled || !wheel.steeringConfirmed) return 'Назначьте и подтвердите ось руля'
 }
 
@@ -102,6 +103,7 @@ function clearInput() {
 
 function updateInput() {
     torque.stop('Смена ввода')
+    torque.keyboardDemo.setAvailable(mode.kind === 'drive' && !wheelEnabled && !touchEnabled)
     clearInput()
     const useTouch = touchEnabled && mode.kind === 'drive'
     if (!useTouch) {
@@ -592,7 +594,8 @@ window.addEventListener('keydown', event => {
     const code = event.code
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
-    if (code === 'KeyP') togglePause()
+    if (code === 'KeyG' && !paused && !pending) torque.keyboardDemo.hold()
+    else if (code === 'KeyP') togglePause()
     else if (code === 'KeyI') requestEngineStart()
     else if (code === 'KeyC') {
         cancelInteriorView()

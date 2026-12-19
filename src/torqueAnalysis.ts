@@ -3,7 +3,7 @@ import type { WheelTorque } from './steeringTorque'
 import { defaultPreviewSettings, responseMs, scaleTorque, smoothTorque, type TorqueSettings } from './torqueSignal'
 
 export const chartSeconds = 3
-const signThresholdNm = .01
+export const signThresholdNm = .01
 export const chartSteps = chartSeconds * stepsPerSecond
 export const radiusSteps = 12
 const spikeThresholdNm = 1
@@ -22,6 +22,7 @@ type TorqueSample = {
     inputMs: number
     dueMs: number
     speedMps: number
+    groundSpeedMps: number
     rawNm: number
     rawAxis: number | null
     steering: number
@@ -224,6 +225,9 @@ export class TorqueAnalysis {
     readonly recent = new Array<RecordedSample>(chartSteps)
     private readonly peak: RecordedSample[] = []
     private readonly jump: RecordedSample[] = []
+    private readonly curb: RecordedSample[] = []
+    private curbPeakStep = 0
+    private curbPeakNm = 0
     private isolatedSpikes = new IsolatedSpikes()
     private maxChangeNm = 0
     private changeStep = 0
@@ -246,7 +250,8 @@ export class TorqueAnalysis {
     reset() {
         this.steps = 0
         this.total = new SignalStats()
-        this.peak.length = this.jump.length = 0
+        this.peak.length = this.jump.length = this.curb.length = 0
+        this.curbPeakStep = this.curbPeakNm = 0
         this.isolatedSpikes = new IsolatedSpikes()
         this.maxChangeNm = this.changeStep = 0
         this.raw.fill(NaN)
@@ -289,6 +294,13 @@ export class TorqueAnalysis {
         this.total.record(value,this.steps)
         this.captureWindow(this.peak,this.total.peakStep,current)
         this.captureWindow(this.jump,this.total.jumpStep,current)
+        const { left, right } = current
+        const onCurb = (left.appliedContact && left.curbShare > 0) || (right.appliedContact && right.curbShare > 0)
+        if (onCurb && Number.isFinite(value) && (!this.curbPeakStep || Math.abs(value) > Math.abs(this.curbPeakNm))) {
+            this.curbPeakStep = current.step
+            this.curbPeakNm = value
+        }
+        this.captureWindow(this.curb,this.curbPeakStep,current)
         if (this.steps >= 3) {
             const center = this.recent[(this.steps-2) % chartSteps]
             this.isolatedSpikes.record(this.recent,center,current)
@@ -325,6 +337,7 @@ export class TorqueAnalysis {
     commandCenters() {
         return {
             peak: this.total.peakStep || null, jump: this.total.jumpStep || null,
+            curb: this.curbPeakStep || null,
             opposite: this.opposite.longestStep, currentOpposite: this.opposite.currentStep,
         }
     }
@@ -335,6 +348,7 @@ export class TorqueAnalysis {
             radiusSteps, radiusMs: 1000 * radiusSteps / stepsPerSecond,
             peak: this.peak.slice(), peakSpan: windowSpan(this.peak),
             jump: this.jump.slice(), jumpSpan: windowSpan(this.jump),
+            curb: this.curb.slice(), curbSpan: windowSpan(this.curb),
             opposite, oppositeSpan: windowSpan(opposite),
             isolatedSpikes: this.isolatedSpikes.strongest(),
         }

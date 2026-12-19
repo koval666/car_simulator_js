@@ -1,4 +1,7 @@
 import { forceHz, stepsPerSecond } from './clock'
+import { signThresholdNm } from './torqueAnalysis'
+
+const thresholdMps = .05
 
 export type StepTiming = {
     step: number
@@ -17,6 +20,7 @@ export type IssuedCommand = {
     dueMs: number
     atMs: number
     deadlineMs: number
+    groundSpeedMps: number | null
     rawNm: number
     scaledNm: number
     requestedNm: number
@@ -75,16 +79,16 @@ class LimitMetrics {
     private readonly counts = { magnitude: 0, slew: 0, both: 0, either: 0 }
     private readonly durations = { magnitude: 0, slew: 0, both: 0, either: 0 }
     private elapsedMs = 0
-    private last?: TorqueCommand
+    freshCommands = 0
 
-    record(command: TorqueCommand) {
-        if (command.step !== null) this.accumulate(this.counts, command, 1)
-        if (this.last) {
-            const elapsedMs = command.sentMs - this.last.sentMs
-            this.elapsedMs += elapsedMs
-            this.accumulate(this.durations, this.last, elapsedMs)
-        }
-        this.last = command
+    recordCommand(command: TorqueCommand) {
+        this.freshCommands++
+        this.accumulate(this.counts, command, 1)
+    }
+
+    recordDuration(command: TorqueCommand, elapsedMs: number) {
+        this.elapsedMs += elapsedMs
+        this.accumulate(this.durations, command, elapsedMs)
     }
 
     private accumulate(totals: typeof this.counts, command: TorqueCommand, amount: number) {
@@ -96,8 +100,8 @@ class LimitMetrics {
         if (magnitude || slew) totals.either += amount
     }
 
-    summary(freshCommands: number) {
-        const elapsedMs = this.elapsedMs
+    summary() {
+        const { freshCommands, elapsedMs } = this
         const group = (key: keyof typeof this.counts) => ({
             commands: this.counts[key], ms: this.durations[key],
             commandPercent: freshCommands ? 100 * this.counts[key] / freshCommands : null,
@@ -110,8 +114,50 @@ class LimitMetrics {
     }
 }
 
+type OutputPair = { step: number, rawNm: number, outputNm: number }
+
+class OutputOpposite {
+    private steps = 0
+    private currentStart?: OutputPair
+    private longest?: { start: OutputPair, end: OutputPair }
+
+    constructor(private readonly thresholdNm: number) {}
+
+    record(step: number, rawNm: number, outputNm: number) {
+        if (rawNm * outputNm >= 0 || Math.abs(rawNm) < this.thresholdNm || Math.abs(outputNm) < this.thresholdNm) {
+            this.currentStart = undefined
+            return
+        }
+
+        this.steps++
+        const start = this.currentStart ??= { step, rawNm, outputNm }
+        const longest = this.longest
+        if (!longest || step - start.step > longest.end.step - longest.start.step) {
+            this.longest = { start, end: { step, rawNm, outputNm } }
+        }
+    }
+
+    summary() {
+        const run = this.longest
+        const longestMs = run ? 1000 * (run.end.step - run.start.step + 1) / stepsPerSecond : 0
+        return {
+            signThresholdNm: this.thresholdNm, steps: this.steps,
+            totalMs: 1000 * this.steps / stepsPerSecond, longestMs,
+            longest: run ? {
+                startStep: run.start.step, endStep: run.end.step, durationMs: longestMs,
+                start: run.start, end: run.end,
+            } : null,
+        }
+    }
+}
+
 export class FfbMetrics {
     private readonly limitMetrics = new LimitMetrics()
+    private readonly stationary = new LimitMetrics()
+    private readonly moving = new LimitMetrics()
+    private readonly initial = new LimitMetrics()
+    private readonly opposite = new OutputOpposite(signThresholdNm)
+    private readonly strictOpposite = new OutputOpposite(0)
     private readonly interval = new Distribution()
     private readonly step = new Distribution()
     private readonly pair = new Distribution()
@@ -136,7 +182,6 @@ export class FfbMetrics {
     private steps = 0
     private frames = 0
     private polls = 0
-    private fresh = 0
     private starts = 0
     private consecutive = 0
     private maxConsecutive = 0
@@ -151,8 +196,10 @@ export class FfbMetrics {
         if (polled) this.polls++
     }
 
-    sample(timing: StepTiming) {
+    sample(timing: StepTiming, rawNm: number, outputNm: number) {
         this.steps++
+        this.opposite.record(timing.step, rawNm, outputNm)
+        this.strictOpposite.record(timing.step, rawNm, outputNm)
         const durationMs = timing.completedMs - timing.startedMs
         this.step.record(durationMs)
         this.lag.record(timing.lagMs)
@@ -180,26 +227,47 @@ export class FfbMetrics {
         this.consecutive = 0
     }
 
+    outputOpposite() {
+        return { ...this.opposite.summary(), strict: this.strictOpposite.summary() }
+    }
+
     limits() {
-        return this.limitMetrics.summary(this.fresh)
+        return {
+            ...this.limitMetrics.summary(),
+            bySpeed: {
+                thresholdMps, initial: this.initial.summary(),
+                stationary: this.stationary.summary(), moving: this.moving.summary(),
+            },
+        }
+    }
+
+    private limitsFor(command: TorqueCommand) {
+        if (command.groundSpeedMps === null) return this.initial
+        return command.groundSpeedMps < thresholdMps ? this.stationary : this.moving
     }
 
     command(command: TorqueCommand) {
-        this.limitMetrics.record(command)
+        const before = this.previous
+        this.previous = command
+        if (before) {
+            const elapsedMs = command.sentMs - before.sentMs
+            this.limitMetrics.recordDuration(before, elapsedMs)
+            this.limitsFor(before).recordDuration(before, elapsedMs)
+        }
         if (command.step === null) return
-        this.fresh++
+
+        this.limitMetrics.recordCommand(command)
+        this.limitsFor(command).recordCommand(command)
         this.late.record(command.sentMs - command.deadlineMs)
         this.age.record(command.sentMs - command.dueMs)
         this.inputAge.record(command.sentMs - command.inputMs)
-        const before = this.previous
-        if (before) {
+        if (before && before.step !== null) {
             const intervalMs = command.sentMs - before.sentMs
             this.interval.record(intervalMs)
             const events = this.events.filter(event => event.atMs <= command.sentMs)
             this.keepLongest(this.longestIntervals, { intervalMs, before, after: command, events }, item => item.intervalMs)
         }
         this.events = this.events.filter(event => event.atMs > command.sentMs)
-        this.previous = command
     }
 
     started(command: TorqueCommand) {
@@ -245,16 +313,17 @@ export class FfbMetrics {
 
     rates(now: number) {
         const elapsedMs = this.measuredUntilMs(now) - this.startMs
+        const fresh = this.limitMetrics.freshCommands
         const hz = (count: number) => elapsedMs > 0 ? count * 1000 / elapsedMs : null
         return {
             startMs: this.startMs, elapsedMs,
             targets: { physicsHz: stepsPerSecond, pollingHz: null, frameHz: null, commandHz: forceHz, startHz: forceHz },
             actual: {
                 physicsHz: hz(this.steps), pollingHz: hz(this.polls), frameHz: hz(this.frames),
-                commandHz: hz(this.fresh), startHz: hz(this.starts),
+                commandHz: hz(fresh), startHz: hz(this.starts),
             },
             counts: {
-                steps: this.steps, frames: this.frames, polls: this.polls, fresh: this.fresh,
+                steps: this.steps, frames: this.frames, polls: this.polls, fresh,
                 planned: this.issued + this.skipped, issued: this.issued, starts: this.starts,
                 skipped: this.skipped, maxConsecutive: this.maxConsecutive,
             },

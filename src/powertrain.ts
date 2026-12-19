@@ -23,6 +23,24 @@ const engagementTime = .27
 const shiftDuration = shiftDelay + engagementTime
 export const finalDrive = 4.1
 const gearRatios = [-3.438, 0, 3.626, 2.189, 1.541, 1.213, 1, 0.767]
+export const revLimit = 7400
+
+function ratioFor(gear: number) {
+    return gearRatios[gear + 1] * finalDrive
+}
+
+export function coupledRpm(gear: number, axleOmega: number) {
+    return axleOmega * ratioFor(gear) / radiansPerRpm
+}
+
+export function availableAxleTorque(gear: number, rpm: number, throttle: number) {
+    const drag = engineDrag(rpm)
+    return (drag + throttle * (fullThrottleTorque(rpm) - drag)) * ratioFor(gear) * transmissionEfficiency
+}
+
+function engineDrag(rpm: number) {
+    return -12 * Math.max(-1, Math.min(1, rpm / 350)) - 0.006 * rpm
+}
 
 const torqueCurve = [
     [350, 45],
@@ -31,7 +49,7 @@ const torqueCurve = [
     [3700, 250],
     [5500, 235],
     [7000, 172000 / (7000 * radiansPerRpm)],
-    [7400, 215]
+    [revLimit, 215]
 ]
 
 function fullThrottleTorque(rpm: number) {
@@ -75,6 +93,10 @@ export class Powertrain {
         return !this.cranking && this.omega < ignitionRpm * radiansPerRpm
     }
 
+    get shifting() {
+        return this.shiftTime < shiftDuration
+    }
+
     get canStartEngine() {
         return this.stalled && this.starterUnlocked
     }
@@ -93,10 +115,10 @@ export class Powertrain {
 
     private updateEngineTorque(startEngine: boolean) {
         const rpm = this.omega / radiansPerRpm
-        if (rpm >= 7400) this.limiting = true
+        if (rpm >= revLimit) this.limiting = true
         if (rpm <= 7200) this.limiting = false
 
-        this.drag = -12 * Math.max(-1, Math.min(1, rpm / 350)) - 0.006 * rpm
+        this.drag = engineDrag(rpm)
         this.cranking = this.starterUnlocked && rpm < ignitionRpm && (this.cranking || startEngine)
         this.firing = rpm >= ignitionRpm && !this.limiting
         if (!this.firing) {
@@ -123,7 +145,7 @@ export class Powertrain {
             this.gear = requested
         }
 
-        this.ratio = gearRatios[this.gear + 1] * finalDrive
+        this.ratio = ratioFor(this.gear)
         const phase = Math.max(0, (this.shiftTime - shiftDelay) / engagementTime)
         const engagement = phase * phase * (3 - 2 * phase)
         this.shiftTime = Math.min(shiftDuration, this.shiftTime + dt)

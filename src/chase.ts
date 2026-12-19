@@ -2,10 +2,11 @@ import { Box3, Ray, MathUtils, Quaternion, Vector3 } from 'three'
 import type { ChaseStep } from './simulationProtocol'
 import { bounds, storeBox } from './parking'
 
-const initialDistance = 6.8
+const fullLookAheadDistance = 6.8
+const initialDistance = 5.85
 const minimumDistance = 4.6
 const maximumDistance = 14
-const initialPitch = .42
+const initialPitch = .195
 const clearance = .3
 
 function spread(first: PointerEvent, second: PointerEvent) {
@@ -54,7 +55,7 @@ export function createChase(canvas: HTMLCanvasElement) {
         }
 
         yaw -= (event.clientX - previous.clientX) * 2 * Math.PI / canvas.clientWidth
-        pitch = MathUtils.clamp(pitch + (event.clientY - previous.clientY) * 2 / canvas.clientHeight, -.26, .95)
+        pitch = MathUtils.clamp(pitch + (event.clientY - previous.clientY) * 2 / canvas.clientHeight, .09 - initialPitch, .95)
     })
 
     function release(event: PointerEvent) {
@@ -152,7 +153,7 @@ export function createChase(canvas: HTMLCanvasElement) {
         eye.copy(target).addScaledVector(back,reach)
         eye.y += Math.sqrt(range * range - reach * reach)
 
-        const lookAhead = MathUtils.smoothstep(distance, minimumDistance, initialDistance)
+        const lookAhead = MathUtils.smoothstep(distance, minimumDistance, fullLookAheadDistance)
         const horizon = MathUtils.smoothstep(reach / range, .4, Math.cos(initialPitch))
         target.addScaledVector(back, -1.4 * horizon * lookAhead)
         target.y -= .56 * (1 - lookAhead)

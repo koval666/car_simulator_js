@@ -726,7 +726,7 @@ function render(time: number) {
         frames = 0
     }
     sendCurrentInput()
-    if (touchEnabled && (tilt.active || steeringGyro.checked)) touch.showSteering(paused ? 0 : current.steering)
+    if (touchEnabled && tilt.active) touch.showSteering(paused ? 0 : tilt.target)
     if (report && !document.querySelector('dialog[open]')) {
         resumeOnClose = false
         trials.open(report)

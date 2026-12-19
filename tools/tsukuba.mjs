@@ -288,7 +288,11 @@ function convert() {
     }))
     const left = readLimit('l')
     const right = readLimit('r')
-    const {start, gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pitBox, pit, left, right)
+    const pitStart = {world: pitBox.world.slice()}
+    const sign32X = -37.715
+    const sign31X = -42.215
+    pitStart.world[12] = (sign32X + sign31X) / 2
+    const {start, gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pitStart, pit, left, right)
     removeDuplicateFaces(output.scene, output.textures)
     mkdirSync(target, {recursive: true})
     const scenery = output.textures.encodeScenery()

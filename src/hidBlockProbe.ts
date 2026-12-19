@@ -1,5 +1,5 @@
 import type { HidDevice } from './hidReport'
-import { SimucubeConstantForce } from './simucubeConstantForce'
+import { SimucubeConstantForce, type ProbeMode } from './simucubeConstantForce'
 
 type Stage = 'allocate' | 'readBlock' | 'writeZero' | 'release'
 type Exchange = {
@@ -20,10 +20,13 @@ export class HidBlockProbe {
     private adapter?: SimucubeConstantForce
     private reason?: string
 
+    constructor(private readonly mode: ProbeMode) {}
+
     get pending() { return this.state === 'pending' }
 
     snapshot() {
         return {
+            mode: this.mode, torqueOffReportedPressed: this.mode === 'writeZero',
             state: this.state, reason: this.reason, ...this.adapter?.snapshot(),
             blockMemory: this.exchanges.length ? 'unknown' : 'notRequested',
             exchanges: this.exchanges.map(exchange => ({ ...exchange })),
@@ -33,11 +36,12 @@ export class HidBlockProbe {
     summary() {
         if (this.pending) return 'Проверяем обмен с базой…'
         if (this.state === 'completed') {
-            return `Блок ${this.adapter?.snapshot().block} · WebHID завершил запись нуля и запрос освобождения. ` +
+            const result = this.mode === 'allocationOnly' ? 'Величина не отправлялась.' : 'WebHID завершил запись нуля.'
+            return `Блок ${this.adapter?.snapshot().block} · ${result} Запрос освобождения отправлен. ` +
                 'Освобождение блока не подтверждено. Запуска не было. Скачайте протокол.'
         }
         const warning = this.exchanges.length
-            ? ' Состояние блока неизвестно. Оставьте Torque Off нажатой. Не повторяйте тест.' : ''
+            ? ' Состояние блока неизвестно. Для предотвращения движения нажмите Torque Off. Не повторяйте тест.' : ''
         return this.reason + warning + ' Скачайте протокол.'
     }
 
@@ -76,7 +80,7 @@ export class HidBlockProbe {
 
     async run(device: HidDevice, available: () => boolean) {
         if (this.adapter || !this.pending) return
-        const adapter = this.adapter = new SimucubeConstantForce(device)
+        const adapter = this.adapter = new SimucubeConstantForce(device, this.mode)
         const check = () => {
             this.checkTimeoutAndGetElapsedMs()
             if (!this.pending || !device.opened || !available()) {
@@ -93,7 +97,7 @@ export class HidBlockProbe {
                 check()
                 adapter.acceptBlock()
                 try {
-                    await this.exchange('writeZero', () => adapter.writeZero())
+                    if (this.mode === 'writeZero') await this.exchange('writeZero', () => adapter.writeZero())
                 } finally {
                     check()
                     await this.exchange('release', () => adapter.release())

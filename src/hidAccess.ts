@@ -1,5 +1,6 @@
 import type { HidDevice } from './hidReport'
 import { HidBlockProbe } from './hidBlockProbe'
+import type { ProbeMode } from './simucubeConstantForce'
 
 type InputReport = Event & { reportId: number, data: DataView }
 
@@ -97,9 +98,9 @@ export class HidAccess {
         this.changed()
     }
 
-    async requestProbe(available: () => boolean) {
+    async requestProbe(mode: ProbeMode, available: () => boolean) {
         if (!this.canProbe || !available()) return
-        this.probe = new HidBlockProbe()
+        this.probe = new HidBlockProbe(mode)
         this.changed()
         const timeout = window.setTimeout(() => this.cancelProbe('Истекло время ожидания WebHID.'), HidBlockProbe.timeoutMs)
         try {

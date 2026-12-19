@@ -1,6 +1,21 @@
 import type { HidDevice } from './hidReport'
 
 type Phase = 'idle' | 'requested' | 'received' | 'allocated' | 'releaseOnly' | 'closed'
+export type ProbeMode = 'allocationOnly' | 'writeZero'
+
+export function describeBlockLoad(bytes: number[]) {
+    if (bytes.length !== 5 || bytes[0] !== 6 ||
+        !bytes.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+        return { error: 'Неожиданный формат ответа PID Block Load.' }
+    }
+    const [, index, status, low, high] = bytes
+    const availableBytes = low + high * 256
+    const error = status === 2 ? 'Block Load Full · база отказала в выделении блока.'
+        : status === 3 ? 'Block Load Error · ошибка выделения блока.'
+        : status !== 1 ? 'Неизвестный статус PID Block Load.'
+        : index < 1 || index > 40 ? 'Номер блока вне диапазона 1–40.' : undefined
+    return { status, availableBytes, error, block: error ? undefined : index }
+}
 
 export class SimucubeConstantForce {
     private phase: Phase = 'idle'
@@ -8,7 +23,7 @@ export class SimucubeConstantForce {
     private response?: number[]
     private reply?: DataView
 
-    constructor(private readonly device: HidDevice) {}
+    constructor(private readonly device: HidDevice, private readonly mode: ProbeMode) {}
 
     snapshot() {
         return { block: this.block, blockLoad: this.response?.slice() }
@@ -34,16 +49,14 @@ export class SimucubeConstantForce {
     acceptBlock() {
         this.requirePhase('received')
         const reply = this.reply!
-        if (reply.byteLength !== 5 || reply.getUint8(0) !== 6) {
+        if (reply.byteLength !== 5) {
             throw new Error('Неожиданный формат ответа PID Block Load.')
         }
         this.response = Array.from(new Uint8Array(reply.buffer, reply.byteOffset, reply.byteLength))
-        const block = reply.getUint8(1)
-        if (reply.getUint8(2) !== 1 || block < 1 || block > 40) {
-            throw new Error('База не подтвердила выделение блока.')
-        }
+        const { block, error } = describeBlockLoad(this.response)
+        if (block === undefined) throw new Error(error)
         this.block = block
-        this.phase = 'allocated'
+        this.phase = this.mode === 'writeZero' ? 'allocated' : 'releaseOnly'
     }
 
     private blockReport() {

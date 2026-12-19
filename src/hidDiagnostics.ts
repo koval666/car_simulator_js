@@ -1,5 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
+import { describeBlockLoad } from './simucubeConstantForce'
 
 type Fields = Record<string, unknown>
 
@@ -26,17 +27,19 @@ function reason(value: unknown) {
 }
 
 function describeProbe(probe: unknown) {
-    if (!record(probe)) return 'Запись нуля · нет данных об обмене.'
+    if (!record(probe)) return 'Выделение блока · запрос не зафиксирован.'
 
-    const stages = ['allocate', 'readBlock', 'writeZero', 'release']
+    const allocationOnly = probe.mode === 'allocationOnly'
+    if (!allocationOnly && probe.mode !== undefined && probe.mode !== 'writeZero') return 'Неизвестный режим проверки.'
+    const stages = allocationOnly ? ['allocate', 'readBlock', 'release'] : ['allocate', 'readBlock', 'writeZero', 'release']
     const exchanges = Array.isArray(probe.exchanges) ? probe.exchanges : []
     const block = probe.block
     const reply = probe.blockLoad
-    const allocated = count(block) && block >= 1 && block <= 40 && Array.isArray(reply)
-        && reply.length === 5 && reply.every(byte => count(byte) && byte <= 255)
-        && reply[0] === 6 && reply[1] === block && reply[2] === 1
+    const decoded = Array.isArray(reply) ? describeBlockLoad(reply) : undefined
+    const allocated = count(block) && decoded?.block === block
     let previous = 0
-    const results = stages.map((stage, index) => {
+    const results = exchanges.slice(0, stages.length).map((_, index) => {
+        const stage = stages[index]
         const item: unknown = exchanges[index]
         if (!record(item) || item.stage !== stage) return stage + ' — нет подтверждения'
         if (item.late) return stage + ' — поздний ответ'
@@ -50,11 +53,18 @@ function describeProbe(probe: unknown) {
         return ''
     }).filter(Boolean)
     const complete = probe.state === 'completed' && exchanges.length === stages.length && !results.length && allocated
+    const operation = allocationOnly ? 'запрос освобождения без передачи величины' : 'запись нуля и запрос освобождения'
     return [
-        complete ? `Блок ${block} · браузер завершил запись нуля и запрос освобождения.`
+        allocationOnly ? 'Только выделение блока' : 'Проверка записи нуля',
+        typeof probe.torqueOffReportedPressed === 'boolean' &&
+            'Torque Off со слов пользователя · ' + (probe.torqueOffReportedPressed ? 'нажата' : 'отпущена'),
+        decoded?.status !== undefined && `PID Block Load · статус ${decoded.status}, доступно по отчёту ${decoded.availableBytes} байт.`,
+        decoded?.error !== probe.reason && decoded?.error,
+        complete ? `Блок ${block} · браузер завершил ${operation}.`
             : 'Обмен не подтверждён' + reason(probe.state) + reason(probe.reason),
         !allocated && 'Нет корректного подтверждения выделения блока.',
         ...results,
+        exchanges.length > stages.length && 'Зафиксированы дополнительные операции.',
         exchanges.length ? 'Освобождение блока не подтверждено. Не повторяйте запись.' : 'Запросы не зафиксированы.',
     ].filter(Boolean).join('\n')
 }

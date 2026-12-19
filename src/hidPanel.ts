@@ -1,6 +1,7 @@
 import { readGamepads } from './gamepad'
 import type { ProfileObservation } from './wheelInput'
 import { HidAccess } from './hidAccess'
+import type { ProbeMode } from './simucubeConstantForce'
 import { diagnoseProtocol } from './hidDiagnostics'
 import { setupHidEnvironment } from './hidEnvironment'
 import { createHidObservation } from './hidObservation'
@@ -91,6 +92,8 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
     const pool = document.querySelector<HTMLButtonElement>('#hid-pool')!
     const probe = document.querySelector<HTMLFieldSetElement>('#hid-probe')!
     const confirmOff = document.querySelector<HTMLInputElement>('#hid-confirm-off')!
+    const confirmAllocation = document.querySelector<HTMLInputElement>('#hid-confirm-allocation')!
+    const allocate = document.querySelector<HTMLButtonElement>('#hid-allocate')!
     const runProbe = document.querySelector<HTMLButtonElement>('#hid-probe-run')!
     const probeNote = document.getElementById('hid-probe-note')!
     let attempted = false
@@ -134,13 +137,19 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
         if (activity.textContent !== gamepads) activity.textContent = gamepads
     }
 
-    function available() {
-        return dialog.open && !document.hidden && document.hasFocus() && confirmOff.checked
+    function clearConfirmation() {
+        confirmOff.checked = confirmAllocation.checked = false
+    }
+
+    function available(mode: ProbeMode) {
+        const confirmed = mode === 'writeZero' ? confirmOff.checked : confirmAllocation.checked
+        return dialog.open && !document.hidden && document.hasFocus() && confirmed
     }
 
     function updateProbe() {
         probe.hidden = attempted || !access?.canProbe
-        runProbe.disabled = probe.hidden || !available()
+        runProbe.disabled = probe.hidden || !available('writeZero')
+        allocate.disabled = probe.hidden || !available('allocationOnly')
         probeNote.hidden = !attempted || !!access?.probePending
     }
 
@@ -171,7 +180,7 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
     }
 
     function interrupt(reason: string) {
-        confirmOff.checked = false
+        clearConfirmation()
         selectionInterrupted = true
         observation?.interrupt()
         stopPolling()
@@ -185,14 +194,16 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
     pool.onclick = () => {
         if (dialog.open && !document.hidden) void access?.requestPool()
     }
-    confirmOff.onchange = updateProbe
-    runProbe.onclick = event => {
-        if (!event.isTrusted || attempted || !access?.canProbe || !available()) return
+    function requestProbe(event: Event, mode: ProbeMode) {
+        if (!event.isTrusted || attempted || !access?.canProbe || !available(mode)) return
         attempted = true
-        void access.requestProbe(available)
+        void access.requestProbe(mode, () => available(mode))
     }
+    confirmOff.onchange = confirmAllocation.onchange = updateProbe
+    runProbe.onclick = event => requestProbe(event, 'writeZero')
+    allocate.onclick = event => requestProbe(event, 'allocationOnly')
     window.addEventListener('blur', () => {
-        confirmOff.checked = false
+        clearConfirmation()
         access?.cancelProbe('Окно потеряло фокус.')
         updateProbe()
     })
@@ -211,7 +222,7 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
 
         stopPolling()
         selectionInterrupted = false
-        confirmOff.checked = false
+        clearConfirmation()
         access = undefined
         observation = undefined
         scan.disabled = open.disabled = pool.disabled = close.disabled = true

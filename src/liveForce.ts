@@ -1,7 +1,7 @@
 import { nowMs } from './clock'
 import { HidAccess } from './hidAccess'
 import type { HidDevice } from './hidReport'
-import { maxForceUnits, SimucubeConstantForce } from './simucubeConstantForce'
+import { maxForcePercent, SimucubeConstantForce } from './simucubeConstantForce'
 import type { Display } from './simulationProtocol'
 
 export type ForceMode = 'drive' | 'positive' | 'negative'
@@ -21,12 +21,15 @@ function wait(ms: number, signal: AbortSignal) {
 export async function runLiveForce(device: HidDevice,
     mode: ForceMode,
     invert: boolean,
+    drivePercent: number,
     signal: AbortSignal,
     restriction: () => string | undefined,
     readFrame: () => Display | undefined,
     show: (message: string) => void) {
 
     const driving = mode === 'drive'
+    const limitPercent = driving ? drivePercent : 2
+    const limit = limitPercent * 100
     const access = new HidAccess(device, () => {})
     const effect = new SimucubeConstantForce(device, 'live')
     let stage = 'Блокировка FFB'
@@ -47,6 +50,7 @@ export async function runLiveForce(device: HidDevice,
 
     async function play(units: number, dueMs: number) {
         check()
+        if (Math.abs(units) > limit) throw new Error('Превышен предел сеанса')
         stage = 'Output 5 · ' + units
         const sentMs = nowMs()
         await effect.setMagnitude(units)
@@ -59,7 +63,7 @@ export async function runLiveForce(device: HidDevice,
         peak = Math.max(peak, Math.abs(units))
         check()
         if (nowMs() - lastStatus > 150) {
-            show('Start × ' + starts + ' · команда ' + units + ' · пик ' + peak + ' / 10000')
+            show('Start × ' + starts + ' · команда ' + units + ' · пик ' + peak + ' из ' + limit)
             lastStatus = nowMs()
         }
     }
@@ -78,10 +82,11 @@ export async function runLiveForce(device: HidDevice,
             if (!Number.isFinite(expires) || expires <= nowMs()) throw new Error('Устарел расчёт или ввод руля')
             if (step !== lastStep) {
                 deadline = expires
-                const target = Math.max(-maxForceUnits, Math.min(maxForceUnits, frame.steeringNm * (invert ? -40 : 40)))
-                const delta = Math.min(40, Math.floor((dueMs - previousMs) * 2))
+                const scaled = frame.steeringNm * (invert ? -1 : 1) * limit / 5
+                const target = Math.round(Math.max(-limit, Math.min(limit, scaled)))
+                const delta = Math.floor(Math.min(20, dueMs - previousMs) * limitPercent)
                 if (delta > 0) {
-                    units += Math.max(-delta, Math.min(delta, Math.round(target) - units))
+                    units += Math.max(-delta, Math.min(delta, target - units))
                     await play(units, dueMs)
                     previousMs = dueMs
                     lastStep = step
@@ -103,7 +108,7 @@ export async function runLiveForce(device: HidDevice,
             if (!access.canProbe) throw new Error('Обнаружено воспроизведение или ошибка PID')
             if (driving) return await stream()
             deadline = nowMs() + 50
-            await play(mode === 'positive' ? maxForceUnits : -maxForceUnits, nowMs())
+            await play(mode === 'positive' ? limit : -limit, nowMs())
             await wait(100, signal)
         } finally {
             show('Остановка · ноль, Stop и освобождение блока')
@@ -125,6 +130,9 @@ export async function runLiveForce(device: HidDevice,
     }
 
     try {
+        if (!Number.isInteger(limitPercent) || limitPercent < 1 || limitPercent > maxForcePercent) {
+            throw new Error('Недопустимый уровень FFB')
+        }
         await navigator.locks.request('car-simulator-ffb', { ifAvailable: true }, async lock => {
             if (!lock || !access.canOpen) throw new Error('FFB занят')
             check()
@@ -161,7 +169,7 @@ export async function runLiveForce(device: HidDevice,
 
     function snapshot(success: boolean) {
         return {
-            success, mode, invert, result, starts, peak, commands, cleanup,
+            success, mode, invert, limitPercent, result, starts, peak, commands, cleanup,
             ...effect.snapshot(), access: access.snapshot(),
         }
     }

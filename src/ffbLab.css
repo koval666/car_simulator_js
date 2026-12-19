@@ -10,6 +10,9 @@
 #live-force summary { color: #ffcc81; font-weight: 650; cursor: pointer }
 #live-force fieldset { margin: 10px 0 0; padding: 0; border: 0; min-width: 0 }
 #live-force label, #live-force select { display: block; margin: 8px 0; width: 100% }
+#live-force select { max-width: none; padding: 6px }
+#force-strength { display: block; width: 100%; margin: 6px 0 }
+#force-level { font-weight: 700; color: #ffcc81 }
 #live-force button { font-size: 13px; padding: 8px }
 #live-force p { margin: 8px 0 }
 #force-stop { position: fixed; right: 14px; top: 34dvh; z-index: 4; background: #ae3333; color: white }

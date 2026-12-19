@@ -1,6 +1,7 @@
 import { requestHidReport, type HidDevice, type HidNavigator } from './hidReport'
 import { runLiveForce, type ForceMode } from './liveForce'
 import type { Display } from './simulationProtocol'
+import { maxForcePercent } from './simucubeConstantForce'
 
 declare const __GAME_VERSION__: string
 
@@ -12,6 +13,10 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     const controls = panel.querySelector('fieldset')!
     const ready = panel.querySelector('input')!
     const sign = panel.querySelector('select')!
+    const strength = panel.querySelector<HTMLInputElement>('#force-strength')!
+    const level = panel.querySelector('#force-level')!
+    strength.max = String(maxForcePercent)
+    strength.oninput = () => { level.textContent = strength.value + '%' }
     const drive = panel.querySelector<HTMLButtonElement>('#force-drive')!
     const stopButton = panel.querySelector<HTMLButtonElement>('#force-stop')!
     const status = panel.querySelector('#force-status')!
@@ -36,6 +41,8 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     function clear() {
         ready.checked = false
         pulses.clear()
+        strength.value = strength.defaultValue
+        level.textContent = strength.value + '%'
         sign.value = ''
         update()
     }
@@ -74,7 +81,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         download.hidden = true
         const timeout = window.setTimeout(() => stop('WebHID не отвечает'), 3500)
         let watchdog: number | undefined
-        const log = await runLiveForce(device, mode, sign.value === 'right', session.signal,
+        const log = await runLiveForce(device, mode, sign.value === 'right', strength.valueAsNumber, session.signal,
             () => restriction(mode), readFrame, message => {
                 window.clearTimeout(timeout)
                 window.clearTimeout(watchdog)

@@ -6,14 +6,24 @@ const signThresholdNm = .01
 const chartSteps = chartSeconds * stepsPerSecond
 const radiusSteps = 12
 const spikeThresholdNm = 1
+const comparisonMs = 4
+const comparisonSteps = comparisonMs * stepsPerSecond / 1000
+
+export function previewRate(amount: number) {
+    return amount ? 30 * (110-amount) / (1.2*amount) : Infinity
+}
 
 type FrontContact = WheelTorque & {
     loadN: number
     contactAfterStep: boolean
+    curbShare: number
 }
 
 type TorqueSample = {
     atMs: number
+    inputMs: number
+    dueMs: number
+    speedMps: number
     rawNm: number
     rawAxis: number | null
     steering: number
@@ -41,12 +51,17 @@ class IsolatedSpikes {
     private axisChanges = 0
     private signChanges = 0
     private lastSign = 0
+    private readonly windows: { centerStep: number, rawNm: number, samples: RecordedSample[] }[] = []
 
-    record(before: TorqueSample, center: TorqueSample, after: TorqueSample) {
+    record(recent: RecordedSample[], center: RecordedSample, after: RecordedSample) {
+        for (const window of this.windows) {
+            if (after.step <= window.centerStep + radiusSteps) window.samples.push(after)
+        }
         if (!Number.isFinite(center.rawNm)) {
             this.lastSign = 0
             return
         }
+        const before = recent[(center.step - 2) % chartSteps]
         if (!(Math.abs(before.rawNm) <= spikeThresholdNm && Math.abs(center.rawNm) > spikeThresholdNm
             && Math.abs(after.rawNm) <= spikeThresholdNm)) return
 
@@ -56,6 +71,20 @@ class IsolatedSpikes {
         const sign = Math.sign(center.rawNm)
         if (this.lastSign && sign !== this.lastSign) this.signChanges++
         this.lastSign = sign
+
+        const size = Math.abs(center.rawNm)
+        if (this.windows.length === 5 && Math.abs(this.windows[4].rawNm) >= size) return
+        const samples = []
+        for (let step = Math.max(1,center.step-radiusSteps); step <= after.step; step++) {
+            samples.push(recent[(step-1) % chartSteps])
+        }
+        this.windows.push({ centerStep: center.step, rawNm: center.rawNm, samples })
+        this.windows.sort((a,b) => Math.abs(b.rawNm) - Math.abs(a.rawNm))
+        if (this.windows.length > 5) this.windows.pop()
+    }
+
+    strongest() {
+        return this.windows.map(window => ({ ...window, span: windowSpan(window.samples) }))
     }
 
     summary() {
@@ -124,6 +153,8 @@ export class TorqueAnalysis {
     private readonly peak: RecordedSample[] = []
     private readonly jump: RecordedSample[] = []
     private isolatedSpikes = new IsolatedSpikes()
+    private maxChangeNm = 0
+    private changeStep = 0
     readonly raw = new Float64Array(chartSteps).fill(NaN)
     readonly preview = new Float64Array(chartSteps).fill(NaN)
     private steps = 0
@@ -147,6 +178,7 @@ export class TorqueAnalysis {
         this.total = new SignalStats()
         this.peak.length = this.jump.length = 0
         this.isolatedSpikes = new IsolatedSpikes()
+        this.maxChangeNm = this.changeStep = 0
         this.raw.fill(NaN)
         this.preview.fill(NaN)
         this.resetComparison()
@@ -180,12 +212,25 @@ export class TorqueAnalysis {
         this.captureWindow(this.peak,this.total.peakStep,current)
         this.captureWindow(this.jump,this.total.jumpStep,current)
         if (this.steps >= 3) {
-            const before = this.recent[(this.steps-3) % chartSteps]
             const center = this.recent[(this.steps-2) % chartSteps]
-            this.isolatedSpikes.record(before,center,current)
+            this.isolatedSpikes.record(this.recent,center,current)
         }
+        this.recordChange(current)
         this.compare(value,this.steps)
         return current.step
+    }
+
+    private recordChange(current: RecordedSample) {
+        const start = current.step - comparisonSteps
+        if (start < 1) return
+        const lower = Math.floor(start)
+        const a = this.raw[(lower-1) % chartSteps]
+        const b = this.raw[(Math.ceil(start)-1) % chartSteps]
+        const change = Math.abs(current.rawNm - (a + (b-a) * (start-lower)))
+        if (Number.isFinite(change) && (!this.changeStep || change > this.maxChangeNm)) {
+            this.maxChangeNm = change
+            this.changeStep = current.step
+        }
     }
 
     private captureWindow(window: RecordedSample[], centerStep: number, current: RecordedSample) {
@@ -204,6 +249,7 @@ export class TorqueAnalysis {
             radiusSteps, radiusMs: 1000 * radiusSteps / stepsPerSecond,
             peak: this.peak.slice(), peakSpan: windowSpan(this.peak),
             jump: this.jump.slice(), jumpSpan: windowSpan(this.jump),
+            isolatedSpikes: this.isolatedSpikes.strongest(),
         }
     }
 
@@ -231,6 +277,10 @@ export class TorqueAnalysis {
             steps: this.steps, seconds: this.steps / stepsPerSecond, stepsPerSecond,
             signThresholdNm, invalidSteps: this.steps - raw.validSteps, raw,
             isolatedSpikes: this.isolatedSpikes.summary(),
+            change: {
+                intervalMs: comparisonMs, interpolated: !Number.isInteger(comparisonSteps),
+                maxNm: this.changeStep ? this.maxChangeNm : null, step: this.changeStep || null,
+            },
             comparison: {
                 skippedSteps: this.skippedSteps,
                 raw: this.reference === this.total ? raw : this.reference.summary(),

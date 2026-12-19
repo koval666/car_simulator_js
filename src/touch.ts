@@ -1,10 +1,8 @@
-import { requestedGear } from './driver'
 import { steeringLock } from './coupe'
 import './touch.css'
 
 type Control = 'steering' | 'throttle' | 'brake' | 'clutch' | 'handbrake'
 const gearCodes = { R: 'KeyR', N: 'KeyN', '1': 'KeyF', '−': 'KeyQ', '+': 'KeyE' }
-type Selection = keyof typeof gearCodes
 
 function createRow(name: string) {
     const row = document.createElement('div')
@@ -83,7 +81,7 @@ function createControl(control: Control, label: string) {
     return { button, clear, display, get value() { return value } }
 }
 
-export function createTouch() {
+export function createTouch(shift: (code: string) => void) {
     const panel = createRow('touch-panel')
     const layout = createRow('touch-layout')
     const gears = createRow('touch-gears')
@@ -97,15 +95,14 @@ export function createTouch() {
     const brake = createControl('brake', 'Тормоз')
     const throttle = createControl('throttle', 'Газ')
     const handbrake = createControl('handbrake', 'Ручник')
-    let selection: Selection | undefined
 
     for (const label of ['R', 'N', '1', '−', '+'] as const) {
         const button = createButton(label)
         button.onpointerdown = event => {
-            if (event.button === 0) selection = label
+            if (event.button === 0) shift(gearCodes[label])
         }
         button.onclick = event => {
-            if (event.detail === 0) selection = label
+            if (event.detail === 0) shift(gearCodes[label])
         }
         gears.append(button)
     }
@@ -117,17 +114,12 @@ export function createTouch() {
     panel.oncontextmenu = event => event.preventDefault()
 
     function clear() {
-        selection = undefined
         for (const control of [steering, clutch, brake, throttle, handbrake]) control.clear()
     }
 
-    function sample(gear: number) {
-        const key = selection
-        selection = undefined
-        const requested = requestedGear(key && gearCodes[key], gear)
-
+    function sample() {
         return { steering: steering.value, throttle: throttle.value, brake: brake.value,
-            handbrake: handbrake.value, clutch: clutch.value, requested }
+            handbrake: handbrake.value, clutch: clutch.value }
     }
 
     function setTilt(active: boolean) {

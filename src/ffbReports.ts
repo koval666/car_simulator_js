@@ -1,3 +1,4 @@
+import { nowMs } from './clock'
 import { assertVirtualMagnitude, VirtualWheel } from './virtualWheel'
 
 type Report = {
@@ -97,7 +98,7 @@ export class MemoryEffect {
 
     private receiveBefore(validUntilMs: number) {
         if (blocks.get(this.block) !== this) throw new Error('Эффект освобождён')
-        const now = performance.now()
+        const now = nowMs()
         if (!Number.isFinite(validUntilMs) || now >= validUntilMs) throw new Error('Просроченная команда')
         return now
     }
@@ -127,7 +128,7 @@ export class MemoryEffect {
     release() {
         if (blocks.get(this.block) !== this) return
 
-        const now = performance.now()
+        const now = nowMs()
         this.wheel.stop(now)
         this.record(now, operation(this.block, stop))
         this.record(now, output(11, this.block))

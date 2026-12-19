@@ -92,7 +92,8 @@ async function prepareTsukuba(signal: AbortSignal) {
         grid: { id, physicsVersion, start: gridStart },
         hairpin: { id, physicsVersion, start },
     }
-    return { starts, surface, view }
+    const geometry = { surface: data.surface, walls: data.walls, materials: data.manifest.materials }
+    return { starts, geometry, view }
 }
 
 async function loadTsukuba(inDrive: boolean) {
@@ -142,6 +143,6 @@ export async function prepareArea(position: Position, inDrive: boolean) {
     if (position === 'parking') return { position, track: undefined }
     prepared ??= await loadTsukuba(inDrive)
     if (!prepared) return
-    const { starts, surface, view } = prepared
-    return { position, track: { start: starts[position], surface, view } }
+    const { starts, geometry, view } = prepared
+    return { position, track: { start: starts[position], geometry, view } }
 }

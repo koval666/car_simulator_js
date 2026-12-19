@@ -52,7 +52,6 @@ export class TiltInput {
     private session?: AbortController
     private position: number | null = null
     private center: number | null = null
-    private steering = 0
     settings = loadSettings()
     status = ''
     failed = false
@@ -111,7 +110,6 @@ export class TiltInput {
         this.failed = false
         this.position = null
         this.center = null
-        this.reset()
     }
 
     interrupt() {
@@ -123,21 +121,7 @@ export class TiltInput {
 
         this.center = this.position
         this.status = 'Центр установлен.'
-        this.reset()
         return true
-    }
-
-    reset() {
-        this.steering = 0
-    }
-
-    sample(dt: number) {
-        if (!this.calibrated) return 0
-
-        const smoothing = this.settings.smoothing
-        const fraction = smoothing === 0 ? 1 : -Math.expm1(-dt * 1000 / smoothing)
-        this.steering += (this.target - this.steering) * fraction
-        return this.steering
     }
 
     private async requestAccess(signal: AbortSignal) {
@@ -237,7 +221,6 @@ export class TiltInput {
         this.failed = failed
         this.position = null
         this.center = null
-        this.reset()
         if (wasCalibrated) this.onLoss()
     }
 }

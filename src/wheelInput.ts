@@ -1,5 +1,4 @@
 import { steeringLock } from './coupe'
-import { requestedGear } from './driver'
 import './wheelInput.css'
 
 const profileKey = 'car-simulator.axes.v1'
@@ -220,10 +219,10 @@ function createShiftControls(bindings: ShiftBindings, sources: Map<string, strin
         }
     }
 
-    function consume(gear: number) {
+    function consume() {
         const shift = pending
         pending = undefined
-        if (shift) return requestedGear(shift === 'up' ? 'KeyE' : 'KeyQ', gear)
+        if (shift) return shift === 'up' ? 'KeyE' : 'KeyQ'
     }
 
     show()
@@ -402,10 +401,9 @@ export function createWheelInput() {
         }
     }
 
-    function sample(gear: number, appliedSteering: number, remainingSteps: number) {
-        const [target, throttle, brake, clutch] = axes.map(axis => hasSample ? axis.value : 0)
-        const steering = remainingSteps === 1 ? target : appliedSteering + (target - appliedSteering) / remainingSteps
-        return { steering, throttle, brake, clutch, handbrake: 0, requested: shifts.consume(gear) }
+    function sample() {
+        const [steering, throttle, brake, clutch] = axes.map(axis => hasSample ? axis.value : 0)
+        return { steering, throttle, brake, clutch, handbrake: 0 }
     }
 
     window.addEventListener('gamepadconnected', onDeviceChange)
@@ -415,7 +413,7 @@ export function createWheelInput() {
         element('p', 'Назначьте оси. Удерживая каждое положение, нажмите соответствующую кнопку. Показаны исходное значение и команда. Поворот влево положительный.'),
         grid, shifts.panel, actions, status)
     return {
-        panel, poll, sample, clear,
+        panel, poll, sample, clear, takeShift: shifts.consume,
         get connected() { return connected },
         get steering() { return hasSample && profile.steering.source ? axes[0].value : null },
         get steeringConfirmed() { return connected && !!profile.steering.source },

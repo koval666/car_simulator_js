@@ -30,11 +30,11 @@ export class Keyboard {
     private throttle = 0
     private brake = 0
     private clutch = 0
-    private selection?: string
+    private readonly selections: string[] = []
 
     press(code: string) {
         if (!controls.has(code)) return false
-        if (['KeyQ','KeyE','KeyR','KeyN','KeyF'].includes(code)) this.selection = code
+        if (['KeyQ','KeyE','KeyR','KeyN','KeyF'].includes(code)) this.selections.push(code)
         this.held.add(code)
         return true
     }
@@ -45,7 +45,7 @@ export class Keyboard {
 
     clear() {
         this.held.clear()
-        this.selection = undefined
+        this.selections.length = 0
         this.steering = this.throttle = this.brake = this.clutch = 0
     }
 
@@ -62,8 +62,7 @@ export class Keyboard {
         this.brake = approach(this.brake, Number(brake), dt * (brake ? 2 : 5))
         this.clutch = approach(this.clutch, Number(clutch), dt * (clutch ? 12 : 1.4))
 
-        const key = this.selection
-        this.selection = undefined
+        const key = this.selections.shift()
         const requested = requestedGear(key, gear)
         return { steering: this.steering, throttle: this.throttle, brake: this.brake,
             handbrake: Number(held.has('Space')), clutch: this.clutch, requested }

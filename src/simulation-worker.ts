@@ -1,0 +1,268 @@
+import { Simulation } from './simulation'
+import { forceHz, nowMs } from './clock'
+import { maneuvers } from './maneuvers'
+import { TrackSurface } from './trackSurface'
+import { createTorqueWorker } from './torqueWorker'
+import type { FromSimulation, Response, Selection, ToSimulation } from './simulationProtocol'
+
+const maxInterruptionMs = 250
+const catchUpBudgetMs = 4
+const channel = new MessageChannel()
+const forcePeriodMs = 1000 / forceHz
+const lateWindowMs = 100
+const initialRetryMs = 250
+const maxRetryMs = 2000
+let lastLateMs = -Infinity
+let retryAtMs = -Infinity
+let retryMs = initialRetryMs
+let deadlineMs = 0
+let timer: ReturnType<typeof setTimeout> | undefined
+let wake = 0
+let generation = 0
+let seq = 0
+let request = 0
+let prepared: { generation: number, selection: Selection } | undefined
+let track: { version: string, surface: TrackSurface } | undefined
+let simulation: Simulation | undefined
+let lastInputMs = 0
+let diagnostics = false
+let requestContacts = false
+let waitingForDisplay = false
+let lastPublishedStep = 0
+
+function send(response: Response, target = generation) {
+    const message: FromSimulation = { ...response, generation: target, seq: ++seq, request, timeMs: nowMs() }
+    self.postMessage(message)
+}
+
+function restriction() {
+    if (!simulation || simulation.clock.paused) return 'Заезд приостановлен'
+    if (simulation.replay) return 'Повтор или испытание'
+    if (simulation.clock.lag(nowMs()) > 40) return 'Отставание физики'
+}
+
+const torque = createTorqueWorker(data => send({ type: 'torque', data }), restriction)
+
+function publish(run: Simulation) {
+    lastPublishedStep = run.clock.steps
+    waitingForDisplay = true
+    send({ type: 'snapshots', data: run.takeDisplay(diagnostics && (requestContacts || run.clock.paused)) })
+    requestContacts = false
+}
+
+function resetWakePolicy() {
+    lastLateMs = retryAtMs = -Infinity
+    retryMs = initialRetryMs
+}
+
+function observeWake(now: number) {
+    if (!torque.active) return resetWakePolicy()
+    const lateMs = now - deadlineMs
+    if (now < retryAtMs || lateMs < forcePeriodMs / 2) return
+
+    const failedRetry = now - retryAtMs < lateWindowMs
+    if (failedRetry || now - lastLateMs < lateWindowMs || lateMs >= 2 * forcePeriodMs) {
+        retryMs = failedRetry ? Math.min(maxRetryMs, retryMs * 2) : initialRetryMs
+        retryAtMs = now + retryMs
+    }
+    lastLateMs = now
+}
+
+function cancelWake() {
+    clearTimeout(timer)
+    timer = undefined
+    wake++
+}
+
+function pause(run: Simulation, reason?: string) {
+    cancelWake()
+    resetWakePolicy()
+    run.clock.paused = true
+    run.controls.clear()
+    torque.stop(reason ?? 'Пауза')
+    publish(run)
+    send({ type: 'state', paused: true, reason })
+}
+
+function step(run: Simulation, dueMs: number, first: boolean) {
+    const startedMs = nowMs()
+    run.step(dueMs)
+    const completedMs = nowMs()
+    const { clock, controls } = run
+    clock.stepMs = completedMs - startedMs
+    torque.sample(run.car, run.steering, controls.axis, {
+        step: clock.steps, dueMs, startedMs, completedMs,
+        inputMs: run.replay ? lastInputMs : controls.timeMs, lagMs: clock.lag(completedMs), first
+    })
+}
+
+function checkEnd(run: Simulation) {
+    if (run.finished) {
+        pause(run)
+        send({ type: 'finished', result: run.result() })
+        return true
+    }
+    if (run.fallen) {
+        pause(run)
+        send({ type: 'reset' })
+        return true
+    }
+    return false
+}
+
+function tick() {
+    const run = simulation
+    if (!run || run.clock.paused) return
+    const clock = run.clock
+    const start = nowMs()
+    if (clock.lag(start) > maxInterruptionMs) return pause(run, 'Симуляция не успевает за временем')
+    if (start - lastInputMs > maxInterruptionMs) return pause(run, 'Прервано обновление ввода')
+
+    observeWake(start)
+    const before = clock.steps
+    let now = start
+    while (clock.pending(now) && now - start < catchUpBudgetMs) {
+        step(run, clock.deadline(clock.steps + 1), clock.steps === before)
+        if (checkEnd(run)) return
+        now = nowMs()
+    }
+    torque.tick(now, clock.lag(now), now < retryAtMs)
+    deadlineMs = clock.deadline(clock.steps + 2 - clock.steps % 2)
+    const delay = deadlineMs - nowMs()
+    const token = ++wake
+    if (delay < 1 || (torque.active && now < retryAtMs)) {
+        channel.port2.postMessage(token)
+    } else {
+        // Повторное планирование из таймера ограничивает минимальную задержку браузера четырьмя миллисекундами.
+        timer = setTimeout(() => channel.port2.postMessage(token), Math.floor(delay))
+    }
+    if (!waitingForDisplay && clock.steps - lastPublishedStep >= 2) publish(run)
+}
+
+function wakeUp(token: number) {
+    if (token !== wake) return
+    timer = undefined
+    if (torque.active && nowMs() < Math.min(retryAtMs, deadlineMs)) {
+        channel.port2.postMessage(token)
+        return
+    }
+    tick()
+}
+
+channel.port1.onmessage = event => wakeUp(event.data)
+
+function checkDeadline(run: Simulation) {
+    if (!torque.active || run.clock.paused) return
+    if (nowMs() < deadlineMs) return
+    cancelWake()
+    tick()
+}
+
+function prepare(message: Extract<ToSimulation, { type: 'prepare' }>) {
+    const { selection, generation: target, geometry } = message
+    if (selection.mode.kind === 'replay') {
+        const recording = simulation?.recording
+        const reason = recording?.steps ? recording.incompatibilityReason(selection.track) : 'Нет записи для повтора.'
+        if (reason) return send({ type: 'error', reason }, target)
+    }
+    if (selection.track) {
+        const version = selection.track.physicsVersion
+        if (geometry && track?.version !== version) {
+            const surface = new TrackSurface(geometry.surface, geometry.materials, geometry.walls)
+            track = { version, surface }
+        }
+        if (track?.version !== version) return send({ type: 'error', reason: 'Нет данных трассы.' }, target)
+    }
+    prepared = { generation: target, selection }
+    send({ type: 'prepared' }, target)
+}
+
+function commit(target: number) {
+    if (prepared?.generation !== target) return
+    const { selection } = prepared
+    prepared = undefined
+    cancelWake()
+    const run = new Simulation(selection, simulation?.recording, selection.track ? track?.surface : undefined)
+    generation = target
+    simulation = run
+    waitingForDisplay = false
+    lastPublishedStep = 0
+    lastInputMs = 0
+    send({
+        type: 'ready', title: run.title, setup: run.car.setup, surface: run.replay?.run.surface,
+        names: maneuvers.map(item => item.name), data: run.takeDisplay(diagnostics)
+    })
+    torque.reset(run.title)
+}
+
+self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
+    if (message.seq <= request) return
+    request = message.seq
+    if (message.type === 'prepare') {
+        try {
+            prepare(message)
+        } catch (error) {
+            send({ type: 'error', reason: String(error) }, message.generation)
+        }
+        return
+    }
+    if (message.type === 'cancel') {
+        if (prepared?.generation === message.generation) prepared = undefined
+        return
+    }
+    if (message.type === 'commit') return commit(message.generation)
+    const run = simulation
+    if (!run || message.generation !== generation) return
+    switch (message.type) {
+        case 'received':
+            waitingForDisplay = false
+            break
+        case 'input': {
+            const data = message.data
+            lastInputMs = message.timeMs
+            torque.input(data.restriction, lastInputMs, data.polled)
+            if (!run.replay && !run.clock.paused) run.controls.queue.push(message)
+            requestContacts = data.diagnostics
+            if (diagnostics !== data.diagnostics) {
+                diagnostics = data.diagnostics
+                if (run.clock.paused) publish(run)
+            }
+            break
+        }
+        case 'button':
+            if (!run.replay && !run.clock.paused) run.controls.queue.push(message)
+            break
+        case 'pause':
+        case 'stop':
+            pause(run)
+            break
+        case 'resume':
+            if (run.finished || !run.clock.paused) return
+            if (!run.replay) run.controls.queue.push(message)
+            lastInputMs = message.timeMs
+            run.clock.resume(nowMs())
+            send({ type: 'state', paused: false })
+            tick()
+            break
+        case 'singleStep':
+            if (run.finished) return
+            cancelWake()
+            resetWakePolicy()
+            run.clock.paused = true
+            torque.stop('Пошаговый режим')
+            if (!run.replay) run.controls.queue.push(message)
+            step(run, nowMs(), true)
+            run.controls.clear()
+            if (!checkEnd(run)) {
+                publish(run)
+                send({ type: 'state', paused: true })
+            }
+            break
+        case 'torque':
+            if (message.data.type === 'frame') checkDeadline(run)
+            torque.handle(message.data)
+            if (!torque.active) resetWakePolicy()
+            return
+    }
+    checkDeadline(run)
+}

@@ -1,0 +1,66 @@
+import type { VehicleSetup } from './setup'
+import type { Frame } from './signals'
+import type { TrackPackage } from './trackPackage'
+import type { TrialReport } from './trials'
+import type { TorqueRequest, TorqueResponse } from './torqueWorker'
+import type { PoseData, Instruments } from './telemetry'
+
+export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials'>
+export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start'>
+
+export type Mode =
+    | { kind: 'drive', roll?: number, lift?: number }
+    | { kind: 'replay' }
+    | { kind: 'maneuver', index: number }
+    | { kind: 'trial', lane: number, speed: number }
+
+export type Selection = { mode: Mode, setup: VehicleSetup, track?: TrackStart }
+export type Axes = { steering: number, throttle: number, brake: number, clutch: number, handbrake: number }
+export type Input = {
+    axes?: Axes
+    wheel: boolean
+    rawAxis: number | null
+    smoothingMs: number
+    autoClutch: boolean
+    autoShift: boolean
+    restriction?: string
+    polled: boolean
+    diagnostics: boolean
+}
+
+export type Button = { code: string, pressed: boolean }
+export type Snapshot = { pose: PoseData, step: number, dueMs: number }
+export type ChaseStep = { orientation: number[], height: number, velocity: number[], acceleration: number }
+export type Display = {
+    previous: Snapshot
+    current: Snapshot
+    instruments: Instruments
+    acceleration: number[]
+    lagMs: number
+    stepMs: number
+    recordedSteps: number
+    first: number
+    signals: Frame[]
+    chase: ChaseStep[]
+}
+
+export type Request =
+    | { type: 'prepare', selection: Selection, geometry?: TrackGeometry }
+    | { type: 'commit' | 'cancel' | 'pause' | 'stop' | 'received' }
+    | { type: 'input' | 'resume' | 'singleStep', data: Input }
+    | { type: 'button', data: Button }
+    | { type: 'torque', data: TorqueRequest }
+
+export type Response =
+    | { type: 'prepared' }
+    | { type: 'ready', title: string, setup: VehicleSetup, surface?: 'split' | 'slippery', names: string[], data: Display }
+    | { type: 'snapshots', data: Display }
+    | { type: 'state', paused: boolean, reason?: string }
+    | { type: 'finished', result?: TrialReport }
+    | { type: 'reset' }
+    | { type: 'error', reason: string }
+    | { type: 'torque', data: TorqueResponse }
+
+type Envelope = { generation: number, seq: number, timeMs: number }
+export type ToSimulation = Request & Envelope
+export type FromSimulation = Response & Envelope & { request: number }

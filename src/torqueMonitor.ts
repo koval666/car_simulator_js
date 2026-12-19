@@ -1,13 +1,8 @@
-import { FfbSimulation, simulationLimits } from './ffbSimulation'
-import { chartSeconds, TorqueAnalysis } from './torqueAnalysis'
-import type { Dynamics } from './dynamics'
-import type { WheelTorque } from './steeringTorque'
+import { simulationLimits } from './ffbSimulation'
+import { chartSeconds, previewRate, type TorqueAnalysis } from './torqueAnalysis'
+import type { TorqueRequest, TorqueResponse } from './torqueWorker'
 
-declare const __GAME_VERSION__: string
-
-function contactSample(torque: WheelTorque, loadN: number) {
-    return { ...torque, loadN, contactAfterStep: loadN > 0 }
-}
+type TorqueFrame = Extract<TorqueResponse, { type: 'frame' }>['data']
 
 function slider(name: string, max: number, initial: number) {
     const row = document.createElement('label')
@@ -34,7 +29,7 @@ function formatReport(source: string, summary: ReturnType<TorqueAnalysis['summar
     if (summary.invalidSteps) lines.push('Пропуски · ' + summary.invalidSteps)
     lines.push(
         'Выбросы в 1 шаг · |М| > ' + spikes.thresholdNm + ' Н·м · ' + spikes.count,
-        'На первом шаге кадра · ' + spikes.firstInBatch,
+        'На первом шаге цикла · ' + spikes.firstInBatch,
         'При изменении оси · ' + spikes.axisChanges,
         'Смен знака выбросов · ' + spikes.signChanges,
     )
@@ -51,6 +46,7 @@ function formatReport(source: string, summary: ReturnType<TorqueAnalysis['summar
         row('Макс. |Δ|',nm(raw.maxJumpNm),nm(preview.maxJumpNm)),
         row('Время, с',seconds(raw.jumpStep),seconds(preview.jumpStep)),
         row('Смен знака',raw.signChanges,preview.signChanges),
+        'Макс. |Δ| за ' + summary.change.intervalMs + ' мс · ' + nm(summary.change.maxNm) + ' Н·м',
         'Порог знака ±' + summary.signThresholdNm + ' Н·м',
     )
     if (clippedPercent !== null && slewLimitedPercent !== null) {
@@ -65,10 +61,11 @@ function formatReport(source: string, summary: ReturnType<TorqueAnalysis['summar
     return lines.join('\n')
 }
 
-export function createTorqueMonitor(restriction: () => string | undefined) {
-    let simulation = new FfbSimulation(restriction)
-    const analysis = new TorqueAnalysis()
-    let source = 'Свободный заезд'
+export function createTorqueMonitor(restriction: () => string | undefined,
+    send: (request: TorqueRequest) => void) {
+
+    let latest: TorqueFrame | undefined
+    let lastRequest = -Infinity
     const panel = document.createElement('div')
     const label = document.createElement('div')
     const calculated = document.createElement('span')
@@ -79,7 +76,9 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
     limitedLabel.style.color = '#87ee99'
     const commandLabel = document.createElement('span')
     commandLabel.style.color = '#ca9fff'
-    label.append('Руль · ' + chartSeconds + ' с · Н·м\n',calculated,' · ',result,'\n',limitedLabel,' · ',commandLabel)
+    const outputLabel = document.createElement('span')
+    outputLabel.style.color = '#ff85a8'
+    label.append('Руль · ' + chartSeconds + ' с · Н·м\n',calculated,' · ',result,'\n',limitedLabel,' · ',commandLabel,'\n',outputLabel)
     const chart = document.createElement('canvas')
     chart.width = 540
     chart.height = 130
@@ -94,15 +93,13 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
     const action = document.createElement('button')
     const download = document.createElement('button')
     download.textContent = 'Журнал JSON'
-    download.onclick = downloadLog
+    download.onclick = () => send({ type: 'log' })
+    action.textContent = 'Проверить условия'
     action.onclick = () => {
-        if (simulation.state === 'Включено' || simulation.state === 'Проверка') stop('Остановлено вручную')
-        else if (simulation.state === 'Готово') {
-            if (simulation.tryStart()) {
-                limited.fill(NaN)
-                sent.fill(NaN)
-            }
-        } else void simulation.prepare()
+        if (latest?.state === 'Включено' || latest?.state === 'Проверка') stop('Остановлено вручную')
+        else if (latest?.state === 'Готово') {
+            send({ type: 'start', sessionId: latest.sessionId, restriction: restriction() })
+        } else send({ type: 'prepare', restriction: restriction() })
     }
     controls.append(action,download)
     const status = document.createElement('div')
@@ -115,79 +112,47 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
     details.append(heading,report)
     panel.append(label,chart,smoothing.row,peakLimit.row,details,rates,status,controls)
 
-    const { raw, preview } = analysis
-    const limited = new Float64Array(raw.length).fill(NaN)
-    const sent = new Float64Array(raw.length).fill(NaN)
-    let limit = Infinity
-    let start = 0
-    let steps = 0
-    let polls = 0
-    let physicsHz = 0
-    let pollingHz = 0
-    let lastDraw = -Infinity
-
     function configure() {
         const amount = smoothing.input.valueAsNumber
-        const rate = amount ? 30 * (110-amount) / (1.2*amount) : Infinity
-        limit = peakLimit.input.valueAsNumber || Infinity
+        const rate = previewRate(amount)
+        const limit = peakLimit.input.valueAsNumber || Infinity
         smoothing.caption.textContent = 'Предпросмотр · сглаживание ' + amount + '%' +
             (amount ? ' · ' + rate.toFixed(1) + ' Н·м/с' : ' · выкл.')
         peakLimit.caption.textContent = 'Предел предпросмотра · ' + (limit === Infinity ? 'выкл.' : limit + ' Н·м')
-        analysis.configure(limit,rate)
-        lastDraw = -Infinity
     }
-    smoothing.input.oninput = peakLimit.input.oninput = configure
+
+    function updatePreview() {
+        configure()
+        send({ type: 'preview', smoothingPercent: smoothing.input.valueAsNumber, limitNm: peakLimit.input.valueAsNumber || null })
+        lastRequest = -Infinity
+    }
+
+    smoothing.input.oninput = peakLimit.input.oninput = updatePreview
     configure()
 
     function stop(reason: string) {
-        simulation.stop(reason)
-        lastDraw = -Infinity
+        send({ type: 'stop', reason })
+        lastRequest = -Infinity
     }
 
-    function reset(name = 'Свободный заезд') {
-        stop('Сброс')
-        simulation = new FfbSimulation(restriction)
-        source = name
-        analysis.reset()
-        limited.fill(NaN)
-        sent.fill(NaN)
-        start = steps = polls = physicsHz = pollingHz = 0
-    }
-
-    function sample(car: Dynamics, steering: number, rawAxis: number | null, firstInBatch: boolean) {
-        const { left, right, totalNm } = car.steeringTorque
-        const now = performance.now()
-        const { cursor } = analysis
-        const step = analysis.sample({
-            atMs: now, rawNm: totalNm, rawAxis, steering, firstInBatch,
-            left: contactSample(left, car.wheels[0].load),
-            right: contactSample(right, car.wheels[1].load),
-        })
-        simulation.sample(totalNm, now, step)
-        const command = simulation.command
-        limited[cursor] = simulation.limitedNm ?? NaN
-        sent[cursor] = command ? command.logical / simulationLimits.unitsPerNm : NaN
-        steps++
-    }
-
-    function downloadLog() {
-        const { cursor, count } = analysis
-        const summary = analysis.summary()
-        const samples = Array.from({ length: count }, (_, i) => {
-            const index = (cursor+raw.length-count+i) % raw.length
-            const { step, atMs, rawAxis, steering, firstInBatch } = analysis.recent[index]
-            return {
-                step, atMs, rawAxis, steering, firstInBatch,
-                rawNm: raw[index], previewNm: preview[index],
-                limitedNm: limited[index], sentNm: sent[index],
-            }
-        })
-        const log = {
-            gameVersion: typeof __GAME_VERSION__ === 'string' ? __GAME_VERSION__ : 'неизвестна',
-            physicsHz, pollingHz, smoothingPercent: smoothing.input.valueAsNumber,
-            previewLimitNm: Number.isFinite(limit) ? limit : null,
-            source, summary, samples, extremumWindows: analysis.extremumWindows(), simulation: simulation.snapshot(),
+    function reset() {
+        latest = undefined
+        context.clearRect(0,0,chart.width,chart.height)
+        for (const item of [calculated,result,limitedLabel,commandLabel,outputLabel,status,rates,heading,report]) {
+            item.textContent = ''
         }
+        action.textContent = 'Проверить условия'
+        updatePreview()
+    }
+
+    function receive(reply: TorqueResponse) {
+        if (reply.type === 'frame') {
+            latest = reply.data
+            display(latest)
+            return
+        }
+
+        const log = reply.data
         const link = document.createElement('a')
         link.href = URL.createObjectURL(new Blob([JSON.stringify(log)], { type: 'application/json' }))
         link.download = 'ffb-memory.json'
@@ -195,13 +160,13 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
         setTimeout(() => URL.revokeObjectURL(link.href),1000)
     }
 
-    function plot(data: Float64Array, color: string, scale: number) {
+    function plot(data: Float64Array, cursor: number, color: string, scale: number) {
         const spacing = (chart.width - 1) / (data.length - 1)
         context.beginPath()
         context.strokeStyle = color
         let gap = true
         for (let i = 0; i < data.length; i++) {
-            const value = data[(i+analysis.cursor)%data.length]
+            const value = data[(i+cursor)%data.length]
             if (!Number.isFinite(value)) {
                 gap = true
                 continue
@@ -216,13 +181,20 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
         context.stroke()
     }
 
-    function displayMetrics() {
-        const m = simulation.metrics()
+    function displayMetrics(simulation: TorqueFrame) {
+        const { metrics: m, physicsHz, pollingHz, frameHz } = simulation
+        const session = m.sessionRates?.actual
         const format = (value: number | null) => value === null ? '—' : value.toFixed(1)
         rates.textContent = [
             'Физика ' + physicsHz + ' Гц · Опрос руля ' + pollingHz + ' Гц',
+            'Кадры ' + frameHz + ' Гц',
             'Имитация · цель ' + simulationLimits.forceHz + ' Гц · последний сеанс',
-            'В память ' + m.sendHz + ' Гц · всего ' + m.sent,
+            ...(session ? [
+                'За сеанс · команды ' + format(session.commandHz) + ' Гц · пуски ' + format(session.startHz) + ' Гц',
+                'Физика ' + format(session.physicsHz) + ' Гц · опрос ' + format(session.pollingHz) + ' Гц',
+                'Кадры ' + format(session.frameHz) + ' Гц',
+            ] : []),
+            'За последнюю секунду сеанса ' + m.sendHz + ' · всего ' + m.sent,
             'Пусков ' + m.starts + ' · истечений ' + m.expirations,
             'Разрывов ' + m.gaps + ' · всего ' + format(m.gapMs) + ' мс · макс. ' + format(m.maxGapMs) + ' мс',
             'Модель базы ' + (m.outputNm === null ? '—' : m.outputNm.toFixed(3) + ' Н·м'),
@@ -244,29 +216,22 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
             : simulation.state === 'Проверка' ? 'Отменить' : 'Проверить условия'
     }
 
-    function frame(now: number, polled: boolean, visible: boolean) {
-        if (polled) polls++
-        if (!start) start = now
-        if (now-start >= 1000) {
-            const hz = 1000/(now-start)
-            physicsHz = Math.round(steps*hz)
-            pollingHz = Math.round(polls*hz)
-            steps = polls = 0
-            start = now
-        }
-        if (!visible || now-lastDraw < 100) return
+    function frame(now: number, visible: boolean) {
+        if (!visible || now - lastRequest < 100) return
+        lastRequest = now
+        send({ type: 'frame' })
+    }
 
-        lastDraw = now
-        displayMetrics()
-        const summary = analysis.summary()
+    function display(simulation: TorqueFrame) {
+        displayMetrics(simulation)
+        const { source, summary, cursor, raw, preview, limited, sent, output } = simulation
         heading.textContent = 'Сводка заезда · ' + summary.seconds.toFixed(2) + ' с'
         if (details.open) report.textContent = formatReport(source,summary)
-        const command = simulation.command
-        const sentNm = command ? (command.logical / simulationLimits.unitsPerNm).toFixed(2) : '—'
+        outputLabel.textContent = 'Выход модели ' + (simulation.metrics.outputNm?.toFixed(2) ?? '—')
         calculated.textContent = 'Расчёт ' + (summary.raw.lastNm?.toFixed(2) ?? '—')
         result.textContent = 'Предпросмотр ' + (summary.comparison.preview.lastNm?.toFixed(2) ?? '—')
         limitedLabel.textContent = 'Ограничено ' + (simulation.limitedNm?.toFixed(2) ?? '—')
-        commandLabel.textContent = 'В память ' + sentNm
+        commandLabel.textContent = 'В память ' + (simulation.sentNm?.toFixed(2) ?? '—')
 
         let peak = 10
         for (const data of [raw,preview]) {
@@ -278,13 +243,15 @@ export function createTorqueMonitor(restriction: () => string | undefined) {
         context.lineWidth = 3
         context.lineCap = 'round'
         context.lineJoin = 'round'
-        plot(raw,calculated.style.color,60/peak)
-        plot(preview,result.style.color,60/peak)
-        plot(limited,limitedLabel.style.color,60/peak)
+        plot(raw,cursor,calculated.style.color,60/peak)
+        plot(preview,cursor,result.style.color,60/peak)
+        plot(limited,cursor,limitedLabel.style.color,60/peak)
         context.setLineDash([9,6])
-        plot(sent,commandLabel.style.color,60/peak)
+        plot(sent,cursor,commandLabel.style.color,60/peak)
+        context.setLineDash([3,7])
+        plot(output,cursor,outputLabel.style.color,60/peak)
         context.setLineDash([])
     }
 
-    return { panel, sample, frame, reset, stop }
+    return { panel, frame, reset, stop, receive }
 }

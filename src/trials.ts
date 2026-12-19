@@ -49,6 +49,8 @@ export class Measurement {
     }
 }
 
+export type TrialReport = { lane: number, speed: number, title: string, rows: string[][] }
+
 export function createTrials() {
     const dialog = document.querySelector<HTMLDialogElement>('#trials')!
     const lane = dialog.querySelector<HTMLSelectElement>('#lane')!
@@ -58,7 +60,7 @@ export function createTrials() {
     const profileTitle = dialog.querySelector('#profile-title')!
     const bars = dialog.querySelector<HTMLElement>('#profile-bars')!
     const maxHeight = Math.max(...lanes.flatMap(item => item.obstacles.map(obstacle => obstacle.height)))
-    const history = new Map<number,Measurement[]>()
+    const history = new Map<number,TrialReport[]>()
     lanes.forEach((item, i) => lane.add(new Option(item.name, String(i))))
 
     function showProfile() {
@@ -79,7 +81,7 @@ export function createTrials() {
         reports.replaceChildren()
         for (const result of history.get(Number(speed.value)) ?? []) {
             const table = document.createElement('table')
-            table.createCaption().textContent = result.trial.title
+            table.createCaption().textContent = result.title
             const header = table.createTHead().insertRow()
             for (const title of ['Колесо', 'Сжатие, мм', 'Пик, Н', 'Отрыв, мс', 'Затух., с']) {
                 const th = document.createElement('th')
@@ -87,7 +89,7 @@ export function createTrials() {
                 header.append(th)
             }
             const body = table.createTBody()
-            for (const values of result.rows()) {
+            for (const values of result.rows) {
                 const row = body.insertRow()
                 for (const value of values) row.insertCell().textContent = value
             }
@@ -96,10 +98,10 @@ export function createTrials() {
     }
     speed.onchange = showReports
 
-    function open(result?: Measurement) {
+    function open(result?: TrialReport) {
         drive.hidden = !result
         if (result) {
-            const trial = result.trial
+            const trial = result
             lane.value = String(trial.lane)
             speed.value = String(trial.speed)
             const previous = history.get(trial.speed) ?? []
@@ -110,5 +112,5 @@ export function createTrials() {
         dialog.returnValue = ''
         dialog.showModal()
     }
-    return { dialog, open, read: () => new Trial(Number(lane.value), Number(speed.value)) }
+    return { dialog, open, read: () => ({ lane: Number(lane.value), speed: Number(speed.value) }) }
 }

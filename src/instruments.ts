@@ -1,7 +1,5 @@
-import { stepsPerSecond } from './clock'
-import type { Wheel } from './contact'
-import { Euler, type Vector3 } from 'three'
-import type { Dynamics } from './dynamics'
+import { Euler, type Quaternion } from 'three'
+import type { Instruments } from './telemetry'
 
 const angles = new Euler()
 const gear = document.getElementById('gear')!
@@ -29,17 +27,17 @@ const rows = ['ПЛ', 'ПП', 'ЗЛ', 'ЗП'].map(name => {
     return { travel, deflection, load, grip, dots }
 })
 
-function displayPatch(dots: HTMLElement[], wheel: Wheel) {
+function displayPatch(dots: HTMLElement[], wheel: NonNullable<Instruments['wheels']>[number]) {
     for (const [index, dot] of dots.entries()) {
-        const load = wheel.patch.samples[index].load
-        const part = wheel.traction[index]
+        const part = wheel.contacts[index]
+        const load = part.load
         const label = load > 0 && load < 1 ? '<1 Н' : Math.round(load) + ' Н'
         const force = label + ' сейчас'
         let title = force
         if (part.appliedLoad > 0) {
             title += '\nЗа шаг · нагрузка ' + Math.round(part.appliedLoad) + ' Н' +
-                '\nВперёд ' + decimal(part.impulseX * stepsPerSecond) + ' Н · влево ' +
-                decimal(part.impulseY * stepsPerSecond) + ' Н' +
+                '\nВперёд ' + decimal(part.fx) + ' Н · влево ' +
+                decimal(part.fy) + ' Н' +
                 '\nПредел ' + decimal(part.capacity) + ' Н · скольжение ' +
                 decimal(part.slipRatio * 100) + '% · увод ' + decimal(part.slipAngle * 180 / Math.PI) + '°'
         }
@@ -60,24 +58,25 @@ function decimal(value: number) {
     return (Math.round(value * 10) / 10).toFixed(1).replace('.', ',')
 }
 
-export function updateInstruments(car: Dynamics,
-    acceleration: Vector3,
-    handbrake: number,
-    diagnostics: boolean) {
-    const { drive, roll, wheels } = car
+export function updateInstruments(car: Instruments) {
+    const { drive } = car
     display(gear, drive.gear < 0 ? 'R' : drive.gear === 0 ? 'N' : String(drive.gear))
-    display(speed, String(Math.round(Math.hypot(car.linear.x, car.linear.z) * 3.6)))
+    display(speed, String(Math.round(Math.hypot(car.linear[0], car.linear[2]) * 3.6)))
     display(direction, Math.abs(car.speed) < .05 ? '·' : car.speed > 0 ? '↑' : '↓')
     const engineStatus = drive.cranking ? 'Запуск…' : drive.stalled ? 'Заглох' : Math.round(drive.omega * 30 / Math.PI) + ' об/мин'
     display(rpm, engineStatus)
-    display(hand, handbrake ? 'Ручник' : '')
-    if (!diagnostics) return
+    display(hand, car.handbrake ? 'Ручник' : '')
+}
+
+export function updateDiagnostics(car: Instruments, acceleration: number[], orientation: Quaternion) {
+    const { drive, roll, wheels } = car
+    if (!wheels) return
 
     const degrees = 180 / Math.PI
-    angles.setFromQuaternion(car.orientation, 'YXZ')
+    angles.setFromQuaternion(orientation, 'YXZ')
     display(bodyData, [
-        'Тангаж ' + decimal(angles.x * degrees) + '° · Рыскание ' + decimal(car.angular.y * degrees) + '°/с',
-        'Вперёд / влево ' + decimal(-acceleration.z) + ' / ' + decimal(-acceleration.x) + ' м/с²',
+        'Тангаж ' + decimal(angles.x * degrees) + '° · Рыскание ' + decimal(car.yawRate * degrees) + '°/с',
+        'Вперёд / влево ' + decimal(-acceleration[2]) + ' / ' + decimal(-acceleration[0]) + ' м/с²',
         'Скольжение сцепления ' + Math.round(drive.clutchSlip * 30 / Math.PI) + ' об/мин'
     ].join('\n'))
     const moments = wheels.map((w, i) => ['ПЛ','ПП','ЗЛ','ЗП'][i] +

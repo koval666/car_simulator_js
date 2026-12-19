@@ -1,5 +1,5 @@
-import { Box3, Ray, MathUtils, Vector3 } from 'three'
-import type { Pose } from './poses'
+import { Box3, Ray, MathUtils, Quaternion, Vector3 } from 'three'
+import type { ChaseStep } from './simulationProtocol'
 import { bounds, storeBox } from './parking'
 
 const initialDistance = 6.8
@@ -74,18 +74,19 @@ export function createChase(canvas: HTMLCanvasElement) {
         tracking = false
     }
 
-    function step(pose: Pose,
-        velocity: Vector3,
-        acceleration: number,
-        dt: number) {
+    const orientation = new Quaternion()
+    const velocity = new Vector3()
 
+    function step(data: ChaseStep, dt: number) {
         if (!enabled) return
-
-        forward.set(0,0,-1).applyQuaternion(pose.orientation).setY(0).normalize()
+        const { acceleration, height } = data
+        orientation.fromArray(data.orientation)
+        velocity.fromArray(data.velocity)
+        forward.set(0,0,-1).applyQuaternion(orientation).setY(0).normalize()
         const heading = Math.atan2(-forward.x, -forward.z)
         if (!tracking) {
             current.heading = heading
-            current.height = pose.position.y
+            current.height = height
             current.offset = 0
             tracking = true
         }
@@ -101,7 +102,7 @@ export function createChase(canvas: HTMLCanvasElement) {
 
         const offset = MathUtils.clamp(acceleration * .05, -.35, .35) * MathUtils.smoothstep(Math.abs(speed), 0, 2)
         current.offset = MathUtils.damp(current.offset, offset, 6, dt)
-        current.height = MathUtils.damp(current.height, pose.position.y, 8, dt)
+        current.height = MathUtils.damp(current.height, height, 8, dt)
     }
 
     function reset(active: boolean) {

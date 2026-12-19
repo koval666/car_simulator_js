@@ -1,9 +1,8 @@
-import { Vector3, type Camera } from 'three'
+import { Vector3, type Quaternion, type Camera } from 'three'
 import { coupe, sprungCenter } from './coupe'
-import type { Dynamics } from './dynamics'
+import type { Instruments } from './telemetry'
 import { storeBox } from './parking'
-import { ParkingContacts } from './collision'
-import { Signals, type Frame } from './signals'
+import type { Frame } from './signals'
 import { BufferedAudio } from './bufferedAudio'
 import AudioWorker from './audio-worker?worker'
 import worklet from './worklet.ts?worker&url'
@@ -32,6 +31,14 @@ export type Diagnostics = {
     peak: number
     monoPeak: number
     bufferedMs: number
+}
+
+type Sources = {
+    center: Vector3
+    linear: Vector3
+    orientation: Quaternion
+    arms: number[][]
+    parking: boolean
 }
 
 type Listener = {
@@ -87,7 +94,7 @@ function propagation(source: Vector3,
     return path
 }
 
-function travelTime(car: Dynamics, listener: Vector3) {
+function travelTime(car: Sources, listener: Vector3) {
     const relative = car.center.clone().sub(listener)
     const projection = relative.dot(car.linear)
     const difference = soundSpeed ** 2 - car.linear.lengthSq()
@@ -95,10 +102,10 @@ function travelTime(car: Dynamics, listener: Vector3) {
     return (Math.sqrt(projection ** 2 + difference * relative.lengthSq()) - projection) / difference
 }
 
-function acousticPaths(car: Dynamics, listener: Listener) {
-    const parking = car.barriers instanceof ParkingContacts
-    const paths = car.wheels.map(wheel => {
-        const hub = wheel.arm.clone().applyQuaternion(car.orientation).add(car.center)
+function acousticPaths(car: Sources, listener: Listener) {
+    const parking = car.parking
+    const paths = car.arms.map(arm => {
+        const hub = new Vector3().fromArray(arm).applyQuaternion(car.orientation).add(car.center)
         return propagation(hub, listener, parking)
     })
 
@@ -159,12 +166,11 @@ export class Sound {
     private workletError?: string
     private initialState?: AudioContextState
     error?: string
-    private signals = new Signals()
     private generation = 0
-    private steps = 0
+    private first = 0
     private paused = false
     private frames: Frame[] = []
-    private car?: Dynamics
+    private car?: Sources
     private levels = [1, 1, 1, 1, 1]
     diagnostics?: Diagnostics
 
@@ -321,8 +327,6 @@ export class Sound {
     }
 
     reset() {
-        this.steps = 0
-        this.signals = new Signals()
         this.cancel('reset')
     }
 
@@ -332,13 +336,20 @@ export class Sound {
         this.send({ kind, generation: ++this.generation })
     }
 
-    step(car: Dynamics, dt: number) {
-        this.steps++
-        if (!this.diagnostics || this.context?.state !== 'running') return
-        const frame = this.signals.step(car, dt)
-        if (this.paused) return
-        this.frames.push(frame)
-        this.car = car
+    append(first: number,
+        frames: Frame[],
+        instruments: Instruments,
+        orientation: Quaternion,
+        parking: boolean) {
+
+        if (!frames.length || this.paused || !this.diagnostics || this.context?.state !== 'running') return
+        if (!this.frames.length) this.first = first - 1
+        this.frames.push(...frames)
+        this.car = {
+            center: new Vector3().fromArray(instruments.center),
+            linear: new Vector3().fromArray(instruments.linear),
+            orientation, arms: instruments.arms, parking
+        }
     }
 
     view(camera: Camera, inside: boolean, fixed: boolean) {
@@ -350,7 +361,7 @@ export class Sound {
         }
         const travel = fixed ? travelTime(this.car, listener.position) : undefined
         this.send({
-            kind: 'frames', generation: this.generation, first: this.steps - this.frames.length,
+            kind: 'frames', generation: this.generation, first: this.first,
             frames: this.frames, inside, paths: acousticPaths(this.car, listener), travel
         })
         this.frames = []

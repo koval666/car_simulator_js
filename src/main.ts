@@ -1,24 +1,22 @@
 import { createMixer } from './mixer'
 import { Sound } from './sound'
-import { createTrials, Measurement, Trial } from './trials'
-import { startLane } from './lanes'
+import { createTrials, type TrialReport } from './trials'
 import { createGarage } from './garage'
 import { defaultSetup } from './setup'
 import { createTorqueMonitor } from './torqueMonitor'
 import { setupFfbLab } from './ffbLab'
 import { createWheelInput } from './wheelInput'
 import { setupHidPanel } from './hidPanel'
-import { Quaternion, Vector3 } from 'three'
+import { Vector3 } from 'three'
 import { createTouch } from './touch'
 import { TiltPanel } from './tiltPanel'
-import { Keyboard, DriverAssists } from './driver'
-import { Recording, Replay, type Run } from './recording'
-import { maneuvers } from './maneuvers'
-import { SimulationClock, stepsPerSecond } from './clock'
+import { dt, nowMs, stepsPerSecond } from './clock'
 import { createPose, PoseHistory } from './poses'
-import { coupe, sprungCenter } from './coupe'
-import { Dynamics } from './dynamics'
-import { updateInstruments } from './instruments'
+import { coupe } from './coupe'
+import SimulationWorker from './simulation-worker?worker'
+import type { Display, FromSimulation, Mode, Request, ToSimulation } from './simulationProtocol'
+import { restorePose } from './telemetry'
+import { updateDiagnostics, updateInstruments } from './instruments'
 import { createStand } from './scene'
 import { modelFailureReason } from './gr86'
 import { createModelLoading, type ModelPart } from './modelLoading'
@@ -34,54 +32,54 @@ const canvas = document.querySelector('canvas')!
 const sound = new Sound()
 const stand = createStand(canvas)
 const modelLoading = createModelLoading()
-const start = element('start')
+const start = document.querySelector<HTMLButtonElement>('#start')!
 const mixer = createMixer(sound)
 const startScreen = document.querySelector<HTMLDialogElement>('#start-screen')!
 const replayError = document.querySelector<HTMLDialogElement>('#replay-error')!
 const trials = createTrials()
-let measurement: Measurement | undefined
 const garage = createGarage()
 let setup = defaultSetup
+let activeSetup = setup
 garage.display(setup)
-let car: Dynamics
-const sample = createPose()
+let worker: Worker
+type Area = typeof area
+let generation = 0
+let nextGeneration = 0
+let pending: { generation: number, area: Area, mode: Mode, resume: boolean, committed: boolean } | undefined
+let cachedTrack: string | undefined
+let seq = 0
+let receivedSeq = 0
+let stateRequest = 0
+let failed = false
+let mode: Mode = { kind: 'drive' }
+let finished = false
+let report: TrialReport | undefined
+let frame: Display | undefined
+let contactFrame: Display | undefined
+let current = createPose()
+const snapshots = new PoseHistory(current)
 const displayPose = createPose()
-function capture(steering = 0, brake = 0) {
-    sample.steering = steering
-    sample.brake = brake
-    sample.rpm = car.drive.omega * 30 / Math.PI
-    sample.orientation.copy(car.orientation)
-    sample.position.fromArray(sprungCenter).negate().applyQuaternion(car.orientation).add(car.center)
-    for (const w of car.wheels) {
-        const wheel = sample.wheels[w.index]
-        wheel.camber = w.camber
-        wheel.travel = w.travel
-        wheel.load = w.load
-        wheel.normalX = w.patch.normal.x
-        wheel.normalY = w.patch.normal.y
-        wheel.normalZ = w.patch.normal.z
-        wheel.pressureY = w.patch.pressureCenter.y
-        wheel.pressureX = w.patch.pressureCenter.x
-        wheel.pressureZ = w.patch.pressureCenter.z
-        wheel.steer = w.steer
-        wheel.spin = w.spin
-        wheel.fx = w.fx
-        wheel.fy = w.fy
-    }
-    return sample
+let paused = true
+let fps = 0
+let frames = 0
+let fpsStart = performance.now()
+
+function send(request: Request, target = generation) {
+    if (failed) return seq
+    const message: ToSimulation = { ...request, generation: target, seq: ++seq, timeMs: nowMs() }
+    worker.postMessage(message)
+    return seq
 }
 
-const snapshots = new PoseHistory(sample)
 function ffbRestriction() {
     if (document.hidden || !document.hasFocus()) return 'Страница неактивна'
     if (document.querySelector('dialog[open]')) return 'Закройте диалог'
-    if (replay || measurement) return 'Повтор или испытание'
-    if (clock.paused) return 'Заезд приостановлен'
+    if (mode.kind !== 'drive') return 'Повтор или испытание'
+    if (paused || pending) return 'Заезд приостановлен'
     if (!wheelEnabled || !wheel.steeringConfirmed) return 'Назначьте и подтвердите ось руля'
-    if (clock.lagMs > 40) return 'Отставание физики'
 }
 
-const torque = createTorqueMonitor(ffbRestriction)
+const torque = createTorqueMonitor(ffbRestriction, data => send({ type: 'torque', data }))
 const ffbLab = setupFfbLab()
 element('audio').addEventListener('click', () => torque.stop('Настройки звука'))
 document.querySelector('aside')!.append(torque.panel)
@@ -91,27 +89,21 @@ setupHidPanel()
 const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
 const useWheel = document.querySelector<HTMLButtonElement>('#use-wheel')!
 let wheelEnabled = false
-const keys = new Keyboard()
 const legend = document.querySelector('.legend')!
 const assistOptions = legend.querySelector('.options')!
-const touch = createTouch()
+const touch = createTouch(button)
 document.querySelector('section')!.append(touch.panel)
 const tilt = new TiltPanel(pauseForInterruption, () => touch.setTilt(tilt.active))
-let tiltSteering = 0
 let touchEnabled = matchMedia('(pointer: coarse)').matches
 function clearInput() {
-    assists.cancelEngineStart()
     wheel.clear()
-    keys.clear()
     touch.clear()
-    tilt.reset()
-    tiltSteering = 0
 }
 
 function updateInput() {
     torque.stop('Смена ввода')
     clearInput()
-    const useTouch = touchEnabled && !replay
+    const useTouch = touchEnabled && mode.kind === 'drive'
     if (!useTouch) {
         tilt.disable()
         touch.setTilt(false)
@@ -125,6 +117,7 @@ function updateInput() {
     element('touch').classList.toggle('active', touchEnabled)
 }
 element('touch').onclick = () => {
+    pauseForInterruption()
     wheelEnabled = false
     touchEnabled = !touchEnabled
     updateInput()
@@ -147,32 +140,41 @@ useWheel.onclick = () => {
 }
 element('use-keys').onclick = () => selectWheel(false)
 
-let appliedSteering = 0
-
-function sampleInput(dt: number, remainingSteps: number) {
-    const gear = car.drive.gear
-    if (touchEnabled) {
-        const input = touch.sample(gear)
-        if (tilt.active) {
-            tiltSteering = tilt.sample(dt)
-            input.steering = tiltSteering
-        }
-        return input
-    }
-
-    const keyboard = keys.sample(dt, gear, car.speed)
-    if (!wheelEnabled) return keyboard
-    const input = wheel.sample(gear, appliedSteering, remainingSteps)
-    return { ...input, requested: keyboard.requested ?? input.requested, handbrake: keyboard.handbrake }
+function button(code: string, pressed = true) {
+    if (!generation || pending || mode.kind !== 'drive' || paused) return
+    send({ type: 'button', data: { code, pressed } })
 }
 
-let assists = new DriverAssists()
-let recording: Recording
-let replay: Replay | undefined
-updateInput()
-const acceleration = new Vector3()
-const inverse = new Quaternion()
-let handbrake = 0
+function sampleInput() {
+    const polled = dialog.open || wheelEnabled
+    if (polled) {
+        wheel.poll(!paused && mode.kind === 'drive')
+        useWheel.disabled = !wheel.connected
+        if (wheelEnabled && !wheel.connected) {
+            torque.stop('Руль отключён')
+            wheelEnabled = false
+            pauseForInterruption()
+            updateInput()
+            if (garage.dialog.open) garage.dialog.close()
+            if (!dialog.open) dialog.showModal()
+            return
+        }
+    }
+
+    if (wheelEnabled) {
+        const shift = wheel.takeShift()
+        if (shift) button(shift)
+    }
+    const axes = touchEnabled ? touch.sample() : wheelEnabled ? wheel.sample() : undefined
+    if (axes && tilt.active) axes.steering = tilt.target
+    return {
+        axes, wheel: wheelEnabled, rawAxis: wheelEnabled ? wheel.steering : null,
+        smoothingMs: tilt.active ? tilt.smoothingMs : 0,
+        autoClutch: autoClutch.checked, autoShift: autoShift.checked,
+        restriction: ffbRestriction(), polled, diagnostics
+    }
+}
+
 const autoClutch = document.querySelector<HTMLInputElement>('#clutch')!
 const autoShift = document.querySelector<HTMLInputElement>('#shift')!
 const assistSettingsKey = 'car-simulator.assists.v1'
@@ -198,23 +200,6 @@ restoreAssistSettings()
 autoClutch.addEventListener('change', saveAssistSettings)
 autoShift.addEventListener('change', saveAssistSettings)
 
-const clock = new SimulationClock((dt, stepInBatch, count) => {
-    assists.autoClutch = autoClutch.checked
-    assists.autoShift = autoShift.checked
-    const command = replay ? replay.command(clock.steps)
-        : assists.command(dt, sampleInput(dt, count - stepInBatch), car)
-    if (!replay) recording.append(command)
-    handbrake = command.handbrake
-    appliedSteering = command.steering
-    acceleration.copy(car.linear)
-    car.step(dt, command)
-    sound.step(car, dt)
-    measurement?.sample(car, clock.steps)
-    torque.sample(car, command.steering, wheelEnabled && !replay ? wheel.steering : null, stepInBatch === 0)
-    acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(inverse.copy(car.orientation).invert())
-    snapshots.push(capture(command.steering, command.brake))
-    stand.stepChase(sample, car.linear, -acceleration.z, dt)
-})
 const views = ['chase', 'driver', 'orbit', 'plan', 'side']
 let diagnostics = false
 document.querySelector('main')!.classList.add('clean')
@@ -304,32 +289,38 @@ const dimensions = `· База ${mm(coupe.wheelbase)} мм · Колея ${mm(c
 
 const starter = document.querySelector<HTMLButtonElement>('#starter')!
 function requestEngineStart() {
-    if (!clock.paused && !replay && car.drive.canStartEngine) assists.requestEngineStart()
+    if (!paused && frame?.instruments.drive.canStartEngine) button('KeyI')
 }
 starter.onclick = requestEngineStart
 
 function displayClock() {
-    starter.hidden = clock.paused || !!replay || !car.drive.stalled
-    starter.disabled = !car.drive.canStartEngine
-    element('resume').hidden = !clock.paused || !!finished()
-    element('pause').textContent = finished() ? 'Ещё раз' : clock.paused ? 'Продолжить' : 'Пауза'
-    element('status').textContent = (replay ? 'ПОВТОР' : 'ЗАПИСЬ') + (clock.paused ? ' · ПАУЗА' : ` · ${stepsPerSecond} ГЦ`)
-    replayButton.disabled = !recording.steps
+    if (!frame) return
+    const replay = mode.kind !== 'drive'
+    const { drive } = frame.instruments
+    const steps = frame.current.step
+    starter.hidden = paused || replay || !drive.stalled
+    starter.disabled = !drive.canStartEngine
+    element('resume').hidden = !paused || finished || failed
+    element('pause').textContent = finished ? 'Ещё раз' : paused ? 'Продолжить' : 'Пауза'
+    element('status').textContent = (replay ? 'ПОВТОР' : 'ЗАПИСЬ') + (paused ? ' · ПАУЗА' : ` · ${stepsPerSecond} ГЦ`)
+    replayButton.disabled = !frame.recordedSteps
     element('reset').textContent = replay ? 'За руль' : 'Сброс'
-    autoClutch.disabled = autoShift.disabled = !!replay
-    element('timer').textContent = clock.seconds.toFixed(3) + ' с'
-    element('counter').textContent = 'Шаги ' + clock.steps
+    autoClutch.disabled = autoShift.disabled = replay
+    element('timer').textContent = (steps / stepsPerSecond).toFixed(3) + ' с'
+    element('counter').textContent = 'Шаги ' + steps
     document.querySelector('output')!.textContent = [
-        Math.round(clock.fps) + ' FPS',
-        'Шаг стенда ' + clock.stepMs.toFixed(3) + ' мс',
-        'Отставание ' + clock.lagMs.toFixed(1) + ' мс'
+        Math.round(fps) + ' FPS',
+        'Шаг стенда ' + frame.stepMs.toFixed(3) + ' мс',
+        'Отставание ' + frame.lagMs.toFixed(1) + ' мс'
     ].join('\n')
 }
 
 function pause() {
+    if (pending) pending.resume = false
     torque.stop('Пауза')
     clearInput()
-    clock.pause()
+    paused = true
+    stateRequest = send({ type: 'pause' })
     sound.pause(true)
     displayClock()
 }
@@ -340,65 +331,167 @@ function pauseForInterruption() {
 }
 
 function resume() {
-    if (clock.paused && !document.hidden && document.hasFocus() && !dialog.open && !tilt.opened) {
-        clock.togglePause()
+    if (pending) {
+        pending.resume = true
+        return
     }
-}
-
-function finished() {
-    return replay && clock.steps >= replay.run.steps
+    if (!paused || finished || failed || document.hidden || !document.hasFocus() || dialog.open || tilt.opened) return
+    const data = sampleInput()
+    if (!data) return
+    paused = false
+    stateRequest = send({ type: 'resume', data })
+    sound.pause(false)
 }
 
 function togglePause() {
-    if (finished()) play(replay!.run)
-    else if (clock.paused) resume()
+    if (finished) restart(mode, area, true)
+    else if (paused) resume()
     else pause()
 }
 
-function restart(roll = 0, lift = 0) {
+function freeDrive(value: Mode) {
+    return value.kind === 'drive' || value.kind === 'replay'
+}
+
+function restart(next: Mode, location: Area, continueDriving: boolean) {
+    if (failed || pending?.committed) return
+    if (pending) send({ type: 'cancel' }, pending.generation)
+    if (generation) pause()
+    start.disabled = modelLoading.fallback.disabled = true
+    pending = { generation: ++nextGeneration, area: location, mode: next, resume: continueDriving, committed: false }
+    const track = freeDrive(next) ? location.track : undefined
+    send({
+        type: 'prepare', selection: { mode: next, setup, track: track?.start },
+        geometry: track && cachedTrack !== track.start.physicsVersion ? track.geometry : undefined
+    }, pending.generation)
+}
+
+function acceptDisplay(data: Display) {
+    frame = data
+    if (data.instruments.wheels) contactFrame = data
+    current = restorePose(data.current.pose)
+    snapshots.reset(restorePose(data.previous.pose))
+    snapshots.push(current)
+    for (const step of data.chase) stand.stepChase(step, dt)
+    const parking = mode.kind === 'trial' || (freeDrive(mode) && !area.track)
+    sound.append(data.first, data.signals, data.instruments, current.orientation, parking)
+}
+
+function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
+    if (pending?.generation !== message.generation) return
+    generation = pending.generation
+    mode = pending.mode
+    area = pending.area
+    const continueDriving = pending.resume
+    pending = undefined
+    start.disabled = modelLoading.fallback.disabled = false
+    paused = true
+    finished = false
+    report = undefined
     cancelInteriorView()
     updateInput()
-    assists = new DriverAssists()
-    acceleration.setScalar(0)
-    handbrake = 0
-    appliedSteering = 0
-    const run = replay?.run
-    const free = !run || run instanceof Recording
+    const free = freeDrive(mode)
     const track = free ? area.track : undefined
-    const parking = !track && (free || run instanceof Trial)
-    const active = replay?.setup ?? setup
-    garage.display(active)
-    const friction = run?.surface === 'split' ? (x: number) => x < 0 ? .25 : 1
-        : run?.surface === 'slippery' ? () => .45 : undefined
-    stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), run?.surface)
-    displayTrack(free ? area.position : 'parking', !run)
+    if (track) cachedTrack = track.start.physicsVersion
+    const parking = !track && (free || mode.kind === 'trial')
+    activeSetup = message.setup
+    garage.display(activeSetup)
+    stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
+    displayTrack(free ? area.position : 'parking', mode.kind === 'drive')
     const title = area.position === 'grid' ? 'TSUKUBA · ПОЛНЫЙ КРУГ' : 'TSUKUBA · ПЕРВАЯ ШПИЛЬКА'
     element('site').textContent = track ? title : parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М'
-    element('size').textContent = (track ? 'Tsukuba ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
-
-    const trackStart = track?.start
-    const start = trackStart?.start
-    car = new Dynamics(roll, start?.y ?? lift, run instanceof Trial ? 0 : undefined, friction,
-        track?.surface ?? parking, active)
-    if (start) car.startRolling(start.x, start.z, start.yaw, 0)
-    measurement = undefined
-    document.querySelector<HTMLElement>('.keys')!.hidden = run instanceof Trial
-    if (run instanceof Trial) {
-        startLane(car, run.lane, run.speed)
-        measurement = new Measurement(run)
-        element('size').textContent = run.title
-    }
+    element('size').textContent = mode.kind === 'trial' ? message.title
+        : (track ? 'Tsukuba ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
+    document.querySelector<HTMLElement>('.keys')!.hidden = mode.kind === 'trial'
     sound.reset()
-    clock.reset()
-    torque.reset(!run ? 'Свободный заезд' : run instanceof Recording ? 'Повтор'
-        : run instanceof Trial ? run.title : 'name' in run ? String(run.name) : 'Манёвр')
-    snapshots.reset(capture())
-    stand.resetCamera(car.center)
-    if (!replay) recording = new Recording(roll, lift, setup, trackStart)
+    sound.pause(true)
+    torque.reset()
+    contactFrame = undefined
+    acceptDisplay(message.data)
+    stand.resetCamera(new Vector3().fromArray(message.data.instruments.center))
+    displayClock()
+    if (runs.options.length === 1) {
+        message.names.forEach((name, i) => runs.add(new Option(name, String(i))))
+        setupTrackChoice(changeTrack)
+        void loadModel('exterior')
+    } else {
+        draw(1)
+        if (continueDriving) resume()
+    }
+}
+
+function showError(reason: string, title = 'СИМУЛЯЦИЯ ПРИОСТАНОВЛЕНА') {
+    replayError.querySelector('small')!.textContent = title
+    replayError.querySelector('p')!.textContent = reason
+    if (!replayError.open) replayError.showModal()
+}
+
+function failWorker() {
+    if (failed) return
+    failed = true
+    pauseForInterruption()
+    worker?.terminate()
+    startScreen.close()
+    replayError.querySelector('button')!.textContent = 'Перезагрузить'
+    replayError.oncancel = event => event.preventDefault()
+    replayError.onclose = () => location.reload()
+    showError('Не удалось продолжить симуляцию. Перезагрузите страницу для повторного запуска.', 'ОШИБКА СИМУЛЯЦИИ')
+}
+
+function receive({ data: message }: MessageEvent<FromSimulation>) {
+    if (message.seq <= receivedSeq) return
+    receivedSeq = message.seq
+    if (message.generation === pending?.generation) {
+        if (message.type === 'prepared') {
+            pending.committed = true
+            send({ type: 'commit' }, pending.generation)
+        } else if (message.type === 'ready') ready(message)
+        else if (message.type === 'error') {
+            if (!generation) {
+                if (pending.area.track) restart({ kind: 'drive' }, parkingArea, false)
+                else return failWorker()
+                showError(message.reason, 'НЕ УДАЛОСЬ ПОДГОТОВИТЬ ТРАССУ')
+                return
+            }
+            const replay = pending.mode.kind === 'replay'
+            pending = undefined
+            start.disabled = modelLoading.fallback.disabled = false
+            showError(message.reason, replay ? 'ПОВТОР НЕДОСТУПЕН' : 'НЕ УДАЛОСЬ ПОДГОТОВИТЬ ЗАЕЗД')
+        }
+        return
+    }
+    if (message.generation !== generation || pending?.committed) return
+    switch (message.type) {
+        case 'snapshots':
+            acceptDisplay(message.data)
+            send({ type: 'received' })
+            break
+        case 'state':
+            if (message.request < stateRequest) break
+            paused = message.paused
+            sound.pause(paused)
+            if (message.reason) {
+                clearInput()
+                resumeOnClose = false
+                showError(message.reason)
+            }
+            break
+        case 'finished':
+            finished = paused = true
+            report = message.result
+            sound.pause(true)
+            break
+        case 'reset':
+            if (!pending) reset(0, 0, true)
+            break
+        case 'torque':
+            torque.receive(message.data)
+            break
+    }
 }
 
 async function changeTrack(position?: Position) {
-    resumeOnClose = !clock.paused
+    resumeOnClose = !paused
     pause()
     const selected = position ?? await requestPosition()
     const next = selected && await prepareArea(selected, !startScreen.open)
@@ -406,51 +499,26 @@ async function changeTrack(position?: Position) {
         if (resumeOnClose) resume()
         return
     }
-
-    area = next
-    replay = undefined
-    restart()
-    displayClock()
+    restart({ kind: 'drive' }, next, false)
 }
 
-function reset(roll = 0, lift = 0) {
-    if (roll || lift || replay?.run instanceof Trial) area = parkingArea
-    if (replay) resume()
-    replay = undefined
-    restart(roll, lift)
-}
-
-function play(run: Run) {
-    if (!run.steps) return
-    if (run instanceof Recording) {
-        const reason = run.incompatibilityReason(area.track?.start)
-        if (reason) {
-            pause()
-            replayError.querySelector('p')!.textContent = reason
-            replayError.showModal()
-            return
-        }
-    }
-
-    replay = new Replay(run)
-    if (run instanceof Recording) restart(run.roll, run.lift)
-    else restart()
-    resume()
+function reset(roll = 0, lift = 0, continueDriving = !paused || mode.kind !== 'drive') {
+    const nextArea = roll || lift || mode.kind === 'trial' ? parkingArea : area
+    restart({ kind: 'drive', roll, lift }, nextArea, continueDriving)
 }
 
 const replayButton = document.querySelector<HTMLButtonElement>('#replay')!
-replayButton.onclick = () => play(recording)
+replayButton.onclick = () => restart({ kind: 'replay' }, area, true)
 const runs = document.querySelector<HTMLSelectElement>('#runs')!
-maneuvers.forEach((run, i) => runs.add(new Option(run.name, String(i))))
 runs.onchange = () => {
-    play(maneuvers[Number(runs.value)])
+    restart({ kind: 'maneuver', index: Number(runs.value) }, area, true)
     runs.value = ''
     runs.blur()
 }
 
 let resumeOnClose = false
 element('open-ffb-lab').onclick = () => {
-    resumeOnClose = !clock.paused
+    resumeOnClose = !paused
     pause()
     ffbLab.open()
 }
@@ -458,26 +526,26 @@ ffbLab.dialog.onclose = () => {
     if (resumeOnClose) resume()
 }
 element('test-lanes').onclick = () => {
-    resumeOnClose = !clock.paused
+    resumeOnClose = !paused
     pause()
     trials.open()
 }
 trials.dialog.onclose = () => {
-    if (trials.dialog.returnValue === 'start') play(trials.read())
+    if (trials.dialog.returnValue === 'start') restart({ kind: 'trial', ...trials.read() }, area, true)
     else if (trials.dialog.returnValue === 'drive') reset()
     else if (resumeOnClose) resume()
 }
 element('setup').onclick = () => {
-    resumeOnClose = !clock.paused
+    resumeOnClose = !paused
     pause()
-    const preset = replay && !(replay.run instanceof Recording)
+    const preset = !freeDrive(mode)
     element('apply-setup').textContent = preset ? 'Повторить манёвр' : 'Применить и начать заново'
-    garage.open(replay?.setup ?? setup)
+    garage.open(activeSetup)
 }
 garage.dialog.onclose = () => {
     if (garage.dialog.returnValue === 'apply') {
         setup = garage.read()
-        if (replay && !(replay.run instanceof Recording)) play(replay.run)
+        if (!freeDrive(mode)) restart(mode, area, true)
         else reset()
         resumeOnClose = true
     }
@@ -485,16 +553,20 @@ garage.dialog.onclose = () => {
 }
 element('pause').onclick = togglePause
 element('resume').onclick = () => {
-    if (clock.paused && !finished()) {
+    if (paused && !finished) {
         resume()
         displayClock()
     }
 }
 element('step').onclick = () => {
     torque.stop('Пошаговый режим')
-    if (!finished()) {
+    if (!finished && !pending) {
+        const data = sampleInput()
+        if (!data) return
         sound.pause(true)
-        clock.singleStep()
+        paused = true
+        clearInput()
+        stateRequest = send({ type: 'singleStep', data })
     }
 }
 element('reset').onclick = () => reset()
@@ -526,9 +598,9 @@ window.addEventListener('keydown', event => {
         cancelInteriorView()
         stand.toggleFixedCamera()
     } else if (code === 'Backspace') reset()
-    else if (!replay && !touchEnabled) keys.press(code)
+    else if (!touchEnabled) button(code)
 })
-window.addEventListener('keyup', event => keys.release(event.code))
+window.addEventListener('keyup', event => button(event.code, false))
 function interruptDriving() {
     pauseForInterruption()
     tilt.interrupt()
@@ -539,42 +611,50 @@ document.addEventListener('visibilitychange', () => {
     if (document.hidden) interruptDriving()
 })
 
-function render(nowMs: number) {
-    const polling = dialog.open || wheelEnabled
-    if (polling) {
-        wheel.poll(!clock.paused && !replay)
-        useWheel.disabled = !wheel.connected
-        if (wheelEnabled && !wheel.connected) {
-            torque.stop('Руль отключён')
-            wheelEnabled = false
-            pause()
-            updateInput()
-            if (garage.dialog.open) garage.dialog.close()
-            if (!dialog.open) dialog.showModal()
-        }
-    }
-    sound.pause(clock.paused)
-    clock.frame(nowMs, replay ? replay.run.steps - clock.steps : Infinity)
-    if (tilt.active) touch.showSteering(tiltSteering)
-    if (!replay && area.track && car.center.y < area.track.surface.minimumHeight - 3) reset()
-    if (finished() && !clock.paused) pause()
-    if (measurement && finished() && !dialog.open && !garage.dialog.open && !trials.dialog.open) {
-        resumeOnClose = false
-        trials.open(measurement)
-        measurement = undefined
-    }
-    displayClock()
-    garage.indicate(car.absActive, car.tcActive)
-    torque.frame(nowMs,polling,diagnostics)
-    updateInstruments(car, acceleration, handbrake, diagnostics)
-    snapshots.interpolate(displayPose, clock.alpha)
-    const { camera, inside, fixed } = stand.draw(displayPose, clock.alpha)
+function draw(alpha: number) {
+    snapshots.interpolate(displayPose, alpha)
+    const { camera, inside, fixed } = stand.draw(displayPose, alpha)
     sound.view(camera, inside, fixed)
-    requestAnimationFrame(render)
 }
 
-restart()
-pause()
-setupTrackChoice(changeTrack)
+function render(time: number) {
+    requestAnimationFrame(render)
+    if (!frame || failed) return
+    frames++
+    if (time - fpsStart >= 500) {
+        fps = frames * 1000 / (time - fpsStart)
+        fpsStart = time
+        frames = 0
+    }
+    const data = sampleInput()
+    if (data) send({ type: 'input', data })
+    if (tilt.active) touch.showSteering(paused ? 0 : current.steering)
+    if (report && !document.querySelector('dialog[open]')) {
+        resumeOnClose = false
+        trials.open(report)
+        report = undefined
+    }
+    displayClock()
+    const { instruments } = frame
+    garage.indicate(instruments.absActive, instruments.tcActive)
+    torque.frame(time, diagnostics)
+    updateInstruments(instruments)
+    if (diagnostics && contactFrame) {
+        const { instruments, acceleration, current } = contactFrame
+        updateDiagnostics(instruments, acceleration, restorePose(current.pose).orientation)
+        contactFrame = undefined
+    }
+    const alpha = paused ? 1 : Math.max(0, Math.min(1, (nowMs() - frame.current.dueMs) * stepsPerSecond / 1000))
+    draw(alpha)
+}
+
 startScreen.showModal()
-void loadModel('exterior')
+try {
+    worker = new SimulationWorker()
+    worker.onerror = failWorker
+    worker.onmessageerror = failWorker
+    worker.onmessage = receive
+    restart(mode, area, false)
+} catch {
+    failWorker()
+}

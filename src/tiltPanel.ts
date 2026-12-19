@@ -92,7 +92,7 @@ export class TiltPanel {
         this.close()
     }
 
-    sample(dt: number) { return this.input.sample(dt) }
-    reset() { this.input.reset() }
+    get target() { return this.input.target }
+    get smoothingMs() { return this.input.settings.smoothing }
     interrupt() { this.input.interrupt() }
 }

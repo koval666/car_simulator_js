@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { Box3, Vector3 } from 'three'
 import { readKn5 } from './kn5.mjs'
 import { measureHairpin } from './hairpin.mjs'
+import { TrackTextures } from './trackTextures.mjs'
 import { prepareLap } from './lap.mjs'
 
 const root = 'references/ddm_gts_tsukuba'
@@ -94,7 +95,20 @@ const scenery = new Map(Object.entries({
     0xd7c8aa: ['sm_44', 'sm_123', 'sm_2398', 'sm_2414', 'sm_2457', 'sm_2464', 'sm_2480', 'sm_2493']
 }).flatMap(([color, names]) => names.map(name => [name, Number(color)])))
 
-function collectMesh(mesh, materials, output) {
+const textured = new Set([
+    'sm_1693', 'sm_1664', 'sm_1666', 'sm_1698', 'sm_1731',
+    'sm_3769', 'sm_1379', 'sm_1225', 'sm_1197', 'sm_109', 'sm_1286', 'sm_1301',
+    'sm_1785', 'sm_1787', 'sm_1800', 'sm_1801', 'sm_1803', 'sm_148', 'sm_1670',
+    'sm_1821', 'sm_1767', 'sm_1758', 'sm_1756', 'sm_1753', 'sm_1748',
+    'sm_60', 'sm_64', 'sm_65', 'sm_63', 'sm_69', 'sm_70', 'sm_78', 'sm_94',
+    'sm_93', 'sm_105', 'sm_106', 'sm_117', 'sm_118', 'sm_123', 'sm_127',
+    'sm_2', 'sm_0', 'sm_32', 'sm_33', 'sm_26', 'sm_44', 'sm_86', 'sm_87',
+    'sm_2400', 'sm_2414', 'sm_2417', 'sm_2429', 'sm_2431', 'sm_2457', 'sm_2480',
+    'sm_2493', 'sm_2432', 'sm_2445', 'sm_2464', 'sm_2399', 'sm_2395', 'sm_2460',
+    '4KERB_kerrb'
+])
+
+function collectMesh(mesh, materials, output, file) {
     const {name, vertices, indices, active, visible, renderable, lodIn, lodOut, u} = mesh
     const bounds = new Box3().setFromArray(vertices)
     const key = name.match(/^\d+([A-Z]+)/)?.[1]
@@ -106,14 +120,24 @@ function collectMesh(mesh, materials, output) {
 
     const decor = lodIn === 0 ? scenery.get(name) : undefined
     const color = name === '1ROAD_green' ? 0x458e71 : colors[key] ?? decor
+    const foliage = file === 'trees.kn5'
+    const mapped = active && visible && renderable && lodIn === 0 && (foliage || textured.has(name))
+    const layer = mapped ? output.textures.register(file, mesh, foliage) : undefined
     const draw = visible && renderable && (color !== undefined || key === 'KERB')
-    if (active && (key || draw)) {
+    if (active && (key || draw || mapped)) {
         for (let i = 0; i < indices.length; i += 3) {
             const a = indices[i], b = indices[i + 1], c = indices[i + 2]
             const xyz = []
             for (const v of [a, b, c]) xyz.push(vertices[v * 3], vertices[v * 3 + 1], vertices[v * 3 + 2])
             if (wall) output.walls.push(...xyz)
             else if (key) output.surface.push(...xyz, index)
+            if (mapped) {
+                for (const v of [a, b, c]) {
+                    output.textures.vertices.push(vertices[v * 3], vertices[v * 3 + 1], vertices[v * 3 + 2],
+                        mesh.uv[v * 2], mesh.uv[v * 2 + 1], layer)
+                }
+                continue
+            }
             if (!draw) continue
 
             if (name === 'sm_4099' || name === 'sm_3900') {
@@ -126,47 +150,6 @@ function collectMesh(mesh, materials, output) {
     return {name, active, visible, renderable, lodIn, lodOut, material: mesh.material.name, key, triangles: indices.length / 3, bounds}
 }
 
-function groupTrees(cells, vertices) {
-    const point = new Vector3()
-    for (let i = 0; i < vertices.length; i += 3) {
-        point.fromArray(vertices, i)
-        const key = Math.floor(point.x / 9) + ',' + Math.floor(point.z / 9)
-        if (!cells.has(key)) cells.set(key, new Box3())
-        cells.get(key).expandByPoint(point)
-    }
-}
-
-function drawTrees(scene, cells, points) {
-    let trees = 0
-    for (const box of cells.values()) {
-        const {x, z} = box.getCenter(new Vector3())
-        const y = box.min.y
-        const h = box.max.y - y
-        if (h < 7) continue
-        let distance = Infinity
-        for (const p of points) distance = Math.min(distance, (x - p.x) ** 2 + (z - p.z) ** 2)
-        if (distance < 24 ** 2 || distance > 190 ** 2) continue
-
-        const radius = Math.min(5.2, h * .34)
-        const color = [0x456c44, 0x617c43, 0x3b6346, 0x688345][trees % 4]
-        const ring = (i, n, r, level) => {
-            const angle = i * 2 * Math.PI / n + trees
-            return [x + r * Math.cos(angle), level, z + r * Math.sin(angle)]
-        }
-        for (let i = 0; i < 3; i++) {
-            scene.push(...ring(i, 3, .42, y - .7), x, y + h * .65, z, ...ring(i + 1, 3, .42, y - .7), 0x624d3d)
-        }
-        for (let i = 0; i < 6; i++) {
-            const a = ring(i, 6, radius, y + h * .56)
-            const b = ring(i + 1, 6, radius, y + h * .56)
-            scene.push(...a, x, y + h, z, ...b, color)
-            scene.push(...b, x, y + h * .24, z, ...a, 0x355840)
-        }
-        trees++
-    }
-    return trees
-}
-
 function convertModel(model, materials, output) {
     const {FILE, POSITION, ROTATION} = model
     if (POSITION !== '0,0,0' || ROTATION !== '0,0,0') throw new Error('Ожидалась нулевая поза модели ' + FILE)
@@ -175,17 +158,18 @@ function convertModel(model, materials, output) {
     const bounds = new Box3()
     let triangles = 0
     const info = readKn5(data, mesh => {
-        if (FILE === 'trees.kn5' && mesh.active && mesh.visible && mesh.renderable) groupTrees(output.trees, mesh.vertices)
-        const summary = collectMesh(mesh, materials, output)
+        const summary = collectMesh(mesh, materials, output, FILE)
         bounds.union(summary.bounds)
         triangles += summary.triangles
         meshes.push(summary)
-    })
+    }, {details: true})
+    output.textures.collect(info.textureData)
+    delete info.textureData
     return {file: FILE, bytes: data.length, ...info, triangles, bounds, meshes}
 }
 
 function writeBinary(path, numbers) {
-    const data = new Float32Array(numbers)
+    const data = Buffer.isBuffer(numbers) ? numbers : new Float32Array(numbers)
     writeFileSync(join(target, path), data)
     return {path, bytes: data.byteLength, sha256: createHash('sha256').update(data).digest('hex')}
 }
@@ -228,7 +212,7 @@ function convert() {
     const materials = sections('full/data/surfaces.ini').map(({KEY, FRICTION}) => ({key: KEY, friction: Number(FRICTION)}))
     if (materials.some(m => !m.key || !(m.friction > 0))) throw new Error('Неверные KEY или FRICTION в surfaces.ini')
     const line = readLine()
-    const output = {surface: [], walls: [], scene: [], trees: new Map()}
+    const output = {surface: [], walls: [], scene: [], textures: new TrackTextures()}
     const summary = models.map(model => convertModel(model, materials, output))
     const transforms = summary.flatMap(model => model.transforms)
     const grid = transforms.find(t => t.name === 'AC_START_0')
@@ -239,20 +223,23 @@ function convert() {
     const direction = new Vector3(line.points[1].x - line.points[0].x, 0, line.points[1].z - line.points[0].z).normalize()
     if (track.run !== 'clockwise' || forward.dot(direction) < .99) throw new Error('Стартовая решётка не согласуется с траекторией ИИ')
 
-    const {gridStart, lap} = prepareLap(output, line.points, transforms, grid)
-    const trees = drawTrees(output.scene, output.trees, line.points)
+    const pitLine = readSource('full/ai/pit_lane.ai')
+    const pit = Array.from({length: pitLine.readUInt32LE(4)}, (_, i) => ({
+        x: pitLine.readFloatLE(16 + 20 * i), z: pitLine.readFloatLE(24 + 20 * i)
+    }))
+    const {gridStart, lap} = prepareLap(output, line.points, transforms, grid, pit)
     removeDuplicateFaces(output.scene)
     mkdirSync(target, {recursive: true})
     const files = {
         surface: writeBinary('surface.bin', output.surface),
         walls: writeBinary('walls.bin', output.walls),
-        scene: writeBinary('scene.bin', output.scene)
+        scene: writeBinary('scene.bin', output.textures.pack(output.scene))
     }
     const physicsVersion = createHash('sha256').update(JSON.stringify([files.surface, files.walls, materials])).digest('hex')
     const hairpin = measureHairpin(target, output.surface, materials, line.points)
     const {start} = hairpin
-    writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, trees, summary})
-    writeJson('manifest.json', {id: 'tsukuba-full', formatVersion: 1, physicsVersion, start, gridStart, materials, files})
+    writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, layers: output.textures.layers.size, summary})
+    writeJson('manifest.json', {id: 'tsukuba-full', formatVersion: 2, physicsVersion, start, gridStart, materials, files})
     console.log('Готово — ' + target)
     console.table(files)
 }

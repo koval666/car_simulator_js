@@ -23,6 +23,9 @@ function wheelSignal(wheel: Wheel, dt: number) {
         grip: Math.min(1, wheel.appliedUtilization),
         rough: Math.min(1, work.curbShare),
         roughSlip: work.curbSlip / dt,
+        grass: work.grassShare,
+        gravel: work.gravelShare,
+        looseSlip: work.looseSlip / dt,
         damper: wheel.damper * Math.abs(wheel.speed)
     }
 }

@@ -413,7 +413,7 @@ function acceptDisplay(data: Display) {
     snapshots.push(current)
     for (const step of data.chase) stand.stepChase(step, dt)
     const parking = mode.kind === 'trial' || (freeDrive(mode) && !area.track)
-    sound.append(data.first, data.signals, data.instruments, current.orientation, parking)
+    sound.append(data.first, data.signals, data.instruments, current.orientation, parking, freeDrive(mode) ? area.track?.view.walls : undefined)
 }
 
 function ready(message: Extract<FromSimulation, { type: 'ready' }>) {

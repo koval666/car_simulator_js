@@ -65,7 +65,7 @@ export class Wheel {
     contactSpeed = 0
     rimSpeed = 0
     rollingWork = 0
-    readonly work = { slip: 0, longitudinal: 0, curbSlip: 0, curbShare: 0 }
+    readonly work = { slip: 0, longitudinal: 0, curbSlip: 0, curbShare: 0, grassShare: 0, gravelShare: 0, looseSlip: 0 }
 
     get solvedSlipRatio() {
         if (!this.load || !this.appliedLoad) return 0
@@ -130,6 +130,7 @@ export class Wheel {
         const speed = Math.hypot(velocity[0], velocity[2])
         const work = this.work
         work.slip = work.longitudinal = work.curbSlip = work.curbShare = 0
+        work.grassShare = work.gravelShare = work.looseSlip = 0
         this.contactSpeed = this.appliedLoad ? dot(this.forward.row, velocity) : 0
         this.rimSpeed = this.rollingRadius * this.omega
         if (this.appliedLoad) {

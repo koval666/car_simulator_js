@@ -1,6 +1,6 @@
-import { Ray, Vector3 } from 'three'
+import { Ray, Triangle, Vector3 } from 'three'
 
-function heightSampler(surface) {
+function heightSampler(surface, audit) {
     const cells = new Map()
     const cell = value => Math.floor(value / 5)
     const normal = new Vector3()
@@ -9,7 +9,7 @@ function heightSampler(surface) {
         const [a, b, c] = [i, i + 3, i + 6].map(j => new Vector3().fromArray(surface, j))
         normal.subVectors(b, a).cross(edge.subVectors(c, a)).normalize()
         if (Math.abs(normal.y) < .5) continue
-        const face = {a, b, c}
+        const face = {a, b, c, material: surface[i + 9]}
         for (let x = cell(Math.min(a.x, b.x, c.x)); x <= cell(Math.max(a.x, b.x, c.x)); x++) {
             for (let z = cell(Math.min(a.z, b.z, c.z)); z <= cell(Math.max(a.z, b.z, c.z)); z++) {
                 const key = x + ',' + z
@@ -20,13 +20,31 @@ function heightSampler(surface) {
     }
     const ray = new Ray(new Vector3(), new Vector3(0, -1, 0))
     const hit = new Vector3()
+    const bary = new Vector3()
     return (x, z) => {
         ray.origin.set(x, 100, z)
         let y = -Infinity
-        for (const {a, b, c} of cells.get(cell(x) + ',' + cell(z)) ?? []) {
-            if (ray.intersectTriangle(a, b, c, false, hit)) y = Math.max(y, hit.y)
+        let top
+        let interior = false
+        for (const {a, b, c, material} of cells.get(cell(x) + ',' + cell(z)) ?? []) {
+            if (!ray.intersectTriangle(a, b, c, false, hit)) continue
+            Triangle.getBarycoord(hit, a, b, c, bary)
+            const inside = Math.min(bary.x, bary.y, bary.z) > 1e-6
+            if (inside && interior && Math.abs(hit.y - y) <= .0001) audit.coincident++
+            if (Number.isFinite(y) && Math.abs(hit.y - y) > .0001) {
+                audit.overlaps++
+                audit.minGap = Math.min(audit.minGap, Math.abs(hit.y - y))
+                if (Math.abs(hit.y - y) < .5) audit.close++
+                if (audit.examples.length < 3) audit.examples.push({x, z, y, other: hit.y, top, material})
+            }
+            if (hit.y > y) {
+                interior = inside
+                top = material
+                y = hit.y
+            }
         }
         if (!Number.isFinite(y)) throw new Error('Нет покрытия в точке X ' + x + ', Z ' + z)
+        audit.materials[top] = (audit.materials[top] ?? 0) + 1
         return y
     }
 }
@@ -83,9 +101,12 @@ function paintGrid(scene, transforms, height) {
     }
 }
 
-export function prepareLap(output, points, transforms, grid) {
-    const height = heightSampler(new Float32Array(output.surface))
-    const lap = measureLap(points, height)
+export function prepareLap(output, points, transforms, grid, pit) {
+    const audit = {coincident: 0, minGap: Infinity, close: 0, overlaps: 0, examples: [], materials: {}}
+    const height = heightSampler(new Float32Array(output.surface), audit)
+    const lap = {...measureLap(points, height), audit}
+    for (const {x, z} of pit) height(x, z)
+    lap.pitSamples = pit.length
     const x = grid.world[12], z = grid.world[14]
     const gridStart = {x, y: height(x, z), z, yaw: Math.atan2(-grid.world[8], -grid.world[10])}
     paintGrid(output.scene, transforms, height)

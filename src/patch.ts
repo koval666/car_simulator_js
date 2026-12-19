@@ -1,9 +1,11 @@
 import { Vector3, Quaternion } from 'three'
 import { coupe, halfPatchLength, halfPatchWidth, shoulderGap } from './coupe'
 
+export type SurfaceMaterial = 'asphalt' | 'curb' | 'grass' | 'gravel'
+
 export interface Surface {
     heightAt(x: number, z: number): number
-    contactAt(x: number, z: number, normal: Vector3): { material: 'asphalt' | 'curb', friction: number } | undefined
+    contactAt(x: number, z: number, normal: Vector3): { material: SurfaceMaterial, friction: number } | undefined
 }
 
 export type SurfaceFriction = (x: number, z: number) => number
@@ -14,7 +16,7 @@ const deflectionTolerance = 1e-8
 export class AsphaltRay {
     readonly normal = new Vector3(0,1,0)
     readonly point = new Vector3()
-    material: 'asphalt' | 'curb' = 'asphalt'
+    material: SurfaceMaterial = 'asphalt'
     friction = 1
     distance = Infinity
     hit = false

@@ -7,6 +7,9 @@ export type ContactWork = {
     longitudinal: number
     curbSlip: number
     curbShare: number
+    grassShare: number
+    gravelShare: number
+    looseSlip: number
 }
 
 type Sample = ContactPatch['samples'][number]
@@ -155,8 +158,11 @@ export class Traction {
     }
 
     accumulateWork(work: ContactWork, slip: number, vy: number, yaw: number) {
-        const curb = this.sample.ray.material === 'curb'
-        if (curb) work.curbShare += this.weight
+        const { material } = this.sample.ray
+        if (material === 'curb') work.curbShare += this.weight
+        if (material === 'grass') work.grassShare += this.weight
+        if (material === 'gravel') work.gravelShare += this.weight
+
         const sx = slip - yaw * this.y + this.steeringX
         const sy = vy + yaw * this.x + this.steeringY
         const energy = Math.max(0, -this.impulseX * sx - this.impulseY * sy)
@@ -164,7 +170,8 @@ export class Traction {
 
         work.slip += energy
         work.longitudinal += energy * sx ** 2 / (sx ** 2 + sy ** 2)
-        if (curb) work.curbSlip += energy
+        if (material === 'curb') work.curbSlip += energy
+        if (material === 'grass' || material === 'gravel') work.looseSlip += energy
     }
 
     solve(slip: number,

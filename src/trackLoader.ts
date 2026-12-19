@@ -86,7 +86,8 @@ async function prepareTsukuba(signal: AbortSignal) {
     await showStage('Готовим поверхность', signal)
     const surface = new TrackSurface(data.surface, data.manifest.materials, data.walls)
     await showStage('Готовим сцену', signal)
-    const view = createTrackScene(data.scene, data.walls, surface)
+    const view = await createTrackScene(data.scene, data.walls, surface)
+    signal.throwIfAborted()
     const { id, physicsVersion, start, gridStart } = data.manifest
     const starts = {
         grid: { id, physicsVersion, start: gridStart },

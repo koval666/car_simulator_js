@@ -1,6 +1,7 @@
 import { Vector3, type Quaternion, type Camera } from 'three'
 import { coupe, sprungCenter } from './coupe'
 import type { Instruments } from './telemetry'
+import type { TrackWalls } from './trackWalls'
 import { storeBox } from './parking'
 import type { Frame } from './signals'
 import { BufferedAudio } from './bufferedAudio'
@@ -39,6 +40,7 @@ type Sources = {
     orientation: Quaternion
     arms: number[][]
     parking: boolean
+    walls?: TrackWalls
 }
 
 type Listener = {
@@ -61,9 +63,46 @@ function stereoGains(ray: Vector3, listener: Listener, facing: number) {
     }
 }
 
+function storeReflection(source: Vector3, position: Vector3) {
+    const plane = storeBox.maxZ
+    if (position.z <= plane || source.z <= plane) return
+    const image = source.clone()
+    image.z = 2 * plane - source.z
+    const point = position.clone().lerp(image, (plane - position.z) / (image.z - position.z))
+    if (point.x < storeBox.minX || point.x > storeBox.maxX || point.y < 0 || point.y > 7.6) return
+    return { image, point, gain: .48 }
+}
+
+function barrierReflection(source: Vector3, position: Vector3, walls?: TrackWalls) {
+    const segments = walls?.near(source.x, source.z)
+    if (!segments) return
+
+    let nearest
+    let distance = Infinity
+    for (const wall of segments) {
+        const { x, z, tx, tz } = wall
+        const from = (source.z - z) * tx - (source.x - x) * tz
+        const to = (position.z - z) * tx - (position.x - x) * tz
+        if (from * to <= 0 || Math.abs(from) > 8) continue
+
+        const image = source.clone()
+        image.x += 2 * tz * from
+        image.z -= 2 * tx * from
+        const point = position.clone().lerp(image, to / (from + to))
+        const along = (point.x - x) * tx + (point.z - z) * tz
+        if (along < 0 || along > wall.length || point.y < wall.bottom || point.y > wall.top) continue
+
+        const length = image.distanceToSquared(position)
+        if (length >= distance) continue
+        distance = length
+        nearest = { image, point, gain: .32 * (1 - Math.abs(from) / 8) }
+    }
+    return nearest
+}
+
 function propagation(source: Vector3,
     listener: Listener,
-    parking: boolean,
+    environment: Sources,
     axis?: Vector3): Path {
     const { position } = listener
     const facing = axis ? position.clone().sub(source).normalize().dot(axis) : 0
@@ -78,17 +117,15 @@ function propagation(source: Vector3,
         delay: 0
     }
 
-    const plane = storeBox.maxZ
-    if (!parking || position.z <= plane || source.z <= plane) return path
-    const image = source.clone()
-    image.z = 2 * plane - source.z
-    const point = position.clone().lerp(image, (plane - position.z) / (image.z - position.z))
-    if (point.x < storeBox.minX || point.x > storeBox.maxX || point.y < 0 || point.y > 7.6) return path
+    const reflection = environment.parking ? storeReflection(source, position)
+        : barrierReflection(source, position, environment.walls)
+    if (!reflection) return path
+    const { image, point, gain } = reflection
 
     const towardWall = axis && !listener.inside ? point.sub(source).normalize().dot(axis) : 0
     const echo = stereoGains(image.sub(position), listener, towardWall)
-    path.echoLeft = .48 * echo.left
-    path.echoRight = .48 * echo.right
+    path.echoLeft = gain * echo.left
+    path.echoRight = gain * echo.right
     path.echoShadow = echo.shadow
     path.delay = (echo.distance - direct.distance) / soundSpeed
     return path
@@ -103,22 +140,21 @@ function travelTime(car: Sources, listener: Vector3) {
 }
 
 function acousticPaths(car: Sources, listener: Listener) {
-    const parking = car.parking
     const paths = car.arms.map(arm => {
         const hub = new Vector3().fromArray(arm).applyQuaternion(car.orientation).add(car.center)
-        return propagation(hub, listener, parking)
+        return propagation(hub, listener, car)
     })
 
     const center = new Vector3().fromArray(sprungCenter)
     const source = (height: number, z: number, axis?: Vector3) => {
         const position = new Vector3(0, height, z).sub(center).applyQuaternion(car.orientation).add(car.center)
-        return propagation(position, listener, parking, axis)
+        return propagation(position, listener, car, axis)
     }
     const rear = new Vector3(0, 0, 1).applyQuaternion(car.orientation)
     const front = listener.inside ? undefined : rear.clone().negate()
     paths.push(source(.48, -coupe.wheelbase / 2, front))
     paths.push(source(.28, 2.09, rear))
-    paths.push(propagation(car.center, listener, parking))
+    paths.push(propagation(car.center, listener, car))
     paths.push(source(.6, -1.7, front))
     paths.push(source(.32, -.55))
     paths.push(source(.3, coupe.wheelbase / 2))
@@ -340,7 +376,8 @@ export class Sound {
         frames: Frame[],
         instruments: Instruments,
         orientation: Quaternion,
-        parking: boolean) {
+        parking: boolean,
+        walls?: TrackWalls) {
 
         if (!frames.length || this.paused || !this.diagnostics || this.context?.state !== 'running') return
         if (!this.frames.length) this.first = first - 1
@@ -348,7 +385,7 @@ export class Sound {
         this.car = {
             center: new Vector3().fromArray(instruments.center),
             linear: new Vector3().fromArray(instruments.linear),
-            orientation, arms: instruments.arms, parking
+            orientation, arms: instruments.arms, parking, walls
         }
     }
 

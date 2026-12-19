@@ -14,7 +14,7 @@ type StartPose = { x: number, y: number, z: number, yaw: number }
 
 interface Manifest {
     id: 'tsukuba-full'
-    formatVersion: 1
+    formatVersion: 2
     physicsVersion: string
     start: StartPose
     gridStart: StartPose
@@ -34,7 +34,7 @@ function validPose(start: StartPose) {
 }
 
 function validate(manifest: Manifest) {
-    if (manifest?.id !== 'tsukuba-full' || manifest.formatVersion !== 1 ||
+    if (manifest?.id !== 'tsukuba-full' || manifest.formatVersion !== 2 ||
         typeof manifest.physicsVersion !== 'string' || !manifest.physicsVersion ||
         !validPose(manifest.start) || !validPose(manifest.gridStart) ||
         !Array.isArray(manifest.materials) || !manifest.materials.length ||
@@ -44,7 +44,7 @@ function validate(manifest: Manifest) {
     for (const part of parts) {
         const file = manifest.files?.[part]
         if (!file || !/^[\w-]+\.bin$/.test(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256) ||
-            !Number.isSafeInteger(file.bytes) || file.bytes <= 0 || file.bytes % (part === 'walls' ? 36 : 40)) {
+            !Number.isSafeInteger(file.bytes) || file.bytes <= 0 || file.bytes % (part === 'scene' ? 4 : part === 'walls' ? 36 : 40)) {
             throw new Error('Некорректное описание файла ' + part)
         }
     }

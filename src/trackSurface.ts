@@ -1,6 +1,6 @@
 import { Vector3 } from 'three'
 import { TrackWalls } from './trackWalls'
-import type { Surface } from './patch'
+import type { Surface, SurfaceMaterial } from './patch'
 
 type TrackMaterial = { key: string, friction: number }
 
@@ -28,10 +28,11 @@ function triangle(data: Float32Array, offset: number, material: TrackMaterial) {
     const slopeZ = (bx * cy - by * cx) / determinant
     if (slopeX ** 2 + slopeZ ** 2 > 3) return
 
-    const curb = material.key === 'KERB' || material.key === 'CURB'
+    const kind: SurfaceMaterial = material.key === 'KERB' || material.key === 'CURB' ? 'curb'
+        : material.key === 'GRASS' ? 'grass' : material.key === 'GRAVEL' ? 'gravel' : 'asphalt'
     return {
         offset, x, y, z, slopeX, slopeZ, material,
-        contact: { material: curb ? 'curb' as const : 'asphalt' as const, friction: material.friction },
+        contact: { material: kind, friction: material.friction },
         ux: cz / determinant, uz: -cx / determinant,
         vx: -bz / determinant, vz: bx / determinant
     }

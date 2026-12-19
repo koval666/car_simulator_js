@@ -14,7 +14,7 @@ import { dt, nowMs, stepsPerSecond } from './clock'
 import { createPose, PoseHistory } from './poses'
 import { coupe } from './coupe'
 import SimulationWorker from './simulation-worker?worker'
-import type { Display, FromSimulation, Mode, Request, ToSimulation } from './simulationProtocol'
+import type { Display, FromSimulation, Input, Mode, Request, ToSimulation } from './simulationProtocol'
 import { restorePose } from './telemetry'
 import { updateDiagnostics, updateInstruments } from './instruments'
 import { createStand } from './scene'
@@ -113,6 +113,7 @@ function updateInput() {
         touch.setTilt(false)
     }
     touch.panel.hidden = !useTouch
+    element('steering-option').hidden = wheelEnabled
     const optionsContainer = touchEnabled ? touch.layout : legend
     if (assistOptions.parentElement !== optionsContainer) optionsContainer.prepend(assistOptions)
 
@@ -154,7 +155,7 @@ function sendCurrentInput() {
     if (data) send({ type: 'input', data })
 }
 
-function sampleInput() {
+function sampleInput(): Input | undefined {
     const polled = dialog.open || wheelEnabled
     if (polled) {
         wheel.poll(!paused && mode.kind === 'drive')
@@ -177,7 +178,9 @@ function sampleInput() {
     const axes = touchEnabled ? touch.sample() : wheelEnabled ? wheel.sample() : undefined
     if (axes && tilt.active) axes.steering = tilt.target
     return {
-        axes, wheel: wheelEnabled, rawAxis: wheelEnabled ? wheel.steering : null,
+        axes, rawAxis: wheelEnabled ? wheel.steering : null,
+        steeringSource: wheelEnabled ? 'wheel' : !touchEnabled ? 'keyboard' : tilt.active ? 'tilt' : 'touch',
+        steeringAssist: !wheelEnabled && steeringAssist.checked,
         smoothingMs: tilt.active ? tilt.smoothingMs : 0,
         autoClutch: autoClutch.checked, autoShift: autoShift.checked,
         restriction: ffbRestriction(), polled, diagnostics
@@ -186,6 +189,7 @@ function sampleInput() {
 
 const autoClutch = document.querySelector<HTMLInputElement>('#clutch')!
 const autoShift = document.querySelector<HTMLInputElement>('#shift')!
+const steeringAssist = document.querySelector<HTMLInputElement>('#steering-assist')!
 const assistSettingsKey = 'car-simulator.assists.v1'
 
 function restoreAssistSettings() {
@@ -193,6 +197,7 @@ function restoreAssistSettings() {
         const saved = JSON.parse(localStorage.getItem(assistSettingsKey) ?? '{}')
         if (typeof saved?.autoClutch === 'boolean') autoClutch.checked = saved.autoClutch
         if (typeof saved?.autoShift === 'boolean') autoShift.checked = saved.autoShift
+        if (typeof saved?.steeringAssist === 'boolean') steeringAssist.checked = saved.steeringAssist
     } catch {}
 }
 
@@ -201,6 +206,7 @@ function saveAssistSettings() {
         localStorage.setItem(assistSettingsKey, JSON.stringify({
             autoClutch: autoClutch.checked,
             autoShift: autoShift.checked,
+            steeringAssist: steeringAssist.checked,
         }))
     } catch {}
 }
@@ -208,6 +214,7 @@ function saveAssistSettings() {
 restoreAssistSettings()
 autoClutch.addEventListener('change', saveAssistSettings)
 autoShift.addEventListener('change', saveAssistSettings)
+steeringAssist.addEventListener('change', saveAssistSettings)
 
 const views = ['chase', 'driver', 'orbit', 'plan', 'side']
 let diagnostics = false
@@ -314,7 +321,7 @@ function displayClock() {
     element('status').textContent = (replay ? 'ПОВТОР' : 'ЗАПИСЬ') + (paused ? ' · ПАУЗА' : ` · ${stepsPerSecond} ГЦ`)
     replayButton.disabled = !frame.recordedSteps
     element('reset').textContent = replay ? 'За руль' : 'Сброс'
-    autoClutch.disabled = autoShift.disabled = replay
+    autoClutch.disabled = autoShift.disabled = steeringAssist.disabled = replay
     element('timer').textContent = (steps / stepsPerSecond).toFixed(3) + ' с'
     element('counter').textContent = 'Шаги ' + steps
     document.querySelector('output')!.textContent = [

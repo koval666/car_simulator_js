@@ -197,7 +197,7 @@ dialog > #stop-ffb { position: sticky; top: 0; margin-bottom: 10px }
 .torque-monitor summary { cursor: pointer; color: #65f1fa; padding: 8px 0 }
 .torque-monitor .actions { flex-wrap: wrap; margin: 8px 0 0 }
 #body-data, #wheel-data { font-size: 12px; line-height: 1.55; white-space: pre-wrap; color: #c3daee; margin: 12px 0 0 }
-.options { display: flex; gap: 14px }
+.legend .options { display: flex; flex-wrap: wrap; gap: 4px 14px }
 label, select { cursor: pointer }
 input { accent-color: #65f1fa; vertical-align: middle }
 select { color: #edf6ff; background: #101f31; border: 1px solid #344963; border-radius: 7px; max-width: 128px }
@@ -265,7 +265,7 @@ main.clean { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'header
     .keys { font-size: 10px }
 }
 @media (max-height: 450px) {
-    .clean .legend { display: none }
+    .clean .legend > :not(.options) { display: none }
     .keys { font-size: 10px; line-height: 1.2 }
 }
 
@@ -346,6 +346,9 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     box-shadow: 0 6px 24px #03091280;
 }
 body:has(dialog[open]) #resume { display: none }
+@media (max-height: 540px) {
+    .touch-mode ~ #resume { top: 35% }
+}
 #start:not([hidden]), #resume:not([hidden]) {
     display: flex;
     align-items: center;

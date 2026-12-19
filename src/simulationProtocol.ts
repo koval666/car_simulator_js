@@ -18,7 +18,8 @@ export type Selection = { mode: Mode, setup: VehicleSetup, track?: TrackStart }
 export type Axes = { steering: number, throttle: number, brake: number, clutch: number, handbrake: number }
 export type Input = {
     axes?: Axes
-    wheel: boolean
+    steeringSource: 'keyboard' | 'touch' | 'tilt' | 'wheel'
+    steeringAssist: boolean
     rawAxis: number | null
     smoothingMs: number
     autoClutch: boolean

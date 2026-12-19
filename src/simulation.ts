@@ -1,6 +1,7 @@
 import { Quaternion, Vector3 } from 'three'
 import { Dynamics } from './dynamics'
 import { DriverAssists, Keyboard } from './driver'
+import { SteeringAssist } from './steeringAssist'
 import { startLane } from './lanes'
 import { Recording, Replay, type Run } from './recording'
 import { maneuvers } from './maneuvers'
@@ -17,6 +18,7 @@ class Controls {
     readonly queue: Control[] = []
     private readonly keys = new Keyboard()
     private readonly assists = new DriverAssists()
+    private readonly steeringAssist = new SteeringAssist()
     private input?: Input
     private previousSteering = 0
     private steering = 0
@@ -26,6 +28,7 @@ class Controls {
     clear() {
         this.queue.length = 0
         this.keys.clear()
+        this.steeringAssist.reset()
         this.assists.cancelEngineStart()
         this.input = undefined
         this.timeMs = this.steering = this.durationMs = 0
@@ -48,10 +51,16 @@ class Controls {
             return
         }
 
-        if (this.input?.wheel && this.input.axes) {
+        const wheel = this.input?.steeringSource === 'wheel'
+        if (wheel && this.input?.axes) {
             this.previousSteering = this.wheelAt(event.timeMs, this.input.axes.steering)
         }
-        this.durationMs = event.type === 'input' && this.input?.wheel ? Math.min(40, event.timeMs - this.timeMs) : 0
+        if (this.input?.steeringSource !== event.data.steeringSource) {
+            this.keys.resetSteering()
+            this.steeringAssist.reset()
+            this.steering = 0
+        }
+        this.durationMs = event.type === 'input' && wheel ? Math.min(40, event.timeMs - this.timeMs) : 0
         this.input = event.data
         this.timeMs = event.timeMs
         this.assists.autoClutch = event.data.autoClutch
@@ -60,20 +69,31 @@ class Controls {
 
     command(car: Dynamics, dueMs: number) {
         while (this.queue.length && this.queue[0].timeMs <= dueMs) this.apply(this.queue.shift()!)
-        const keyboard = this.keys.sample(dt, car.drive.gear, car.speed)
         const input = this.input
-        if (!input?.axes) return this.assists.command(dt, keyboard, car)
+        const source = input?.steeringSource
+        const assist = input?.steeringAssist ? this.steeringAssist : undefined
+        const keyboardAssist = source === 'keyboard' ? assist : undefined
+        const keyboard = this.keys.sample(dt, car, keyboardAssist)
+        if (!input?.axes) {
+            if (!keyboardAssist) this.steeringAssist.reset(keyboard.steering)
+            return this.assists.command(dt, keyboard, car)
+        }
 
         const axes = input.axes
-        if (input.wheel) {
+        if (source === 'wheel') {
             this.steering = this.wheelAt(dueMs, axes.steering)
         } else {
             const t = input.smoothingMs ? -Math.expm1(-dt * 1000 / input.smoothingMs) : 1
             this.steering += (axes.steering - this.steering) * t
         }
+
+        let steering = this.steering
+        if (assist && (source === 'touch' || source === 'tilt')) steering = assist.limit(steering, car, dt)
+        else this.steeringAssist.reset(steering)
+
         return this.assists.command(dt, {
-            ...axes, steering: this.steering, requested: keyboard.requested,
-            handbrake: input.wheel ? keyboard.handbrake : axes.handbrake
+            ...axes, steering, requested: keyboard.requested,
+            handbrake: source === 'wheel' ? keyboard.handbrake : axes.handbrake
         }, car)
     }
 }

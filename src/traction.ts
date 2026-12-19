@@ -44,6 +44,9 @@ export class Traction {
     y = 0
     slipRatio = 0
     slipAngle = 0
+    longitudinalDemand = 0
+    slipAngleScale = 0
+    rollingAngleScale = 0
     impulseX = 0
     impulseY = 0
     capacity = 0
@@ -58,6 +61,7 @@ export class Traction {
         this.x = this.y = 0
         this.impulseX = this.impulseY = 0
         this.slipAngle = this.slipRatio = 0
+        this.longitudinalDemand = this.slipAngleScale = this.rollingAngleScale = 0
     }
 
     prepare(patch: ContactPatch,
@@ -92,7 +96,8 @@ export class Traction {
         const along = vx - yaw * this.y + this.steeringX
         const across = vy + yaw * this.x + this.steeringY
         this.slipRatio = longitudinalSlipRatio(rim, along)
-        this.slipAngle = Math.atan2(across, Math.max(.1, Math.abs(along)))
+        const angleSpeed = Math.max(.1, Math.abs(along))
+        this.slipAngle = Math.atan2(across, angleSpeed)
         if (!this.capacity) return
 
         const blend = Math.min(1, Math.max(Math.abs(vx), Math.abs(vy), Math.abs(rim)) / 1.5)
@@ -101,6 +106,10 @@ export class Traction {
         const transport = Math.max(.1, Math.abs(rim))
         const brush = tire.stiffness / transport
         const grip = this.capacity / this.weight
+        this.longitudinalDemand = brush * stiffnessX * slip / (3 * grip)
+        this.rollingAngleScale = 3 * grip / (tire.stiffness * stiffnessY)
+        this.slipAngleScale = this.rollingAngleScale * transport / angleSpeed
+
         const demand = brush * Math.hypot(stiffnessX * slip, stiffnessY * across)
         const slidingLength = Math.min(1, demand / (3 * grip))
         const slidingLoad = slidingLength ** 2 * (3 - 2 * slidingLength)

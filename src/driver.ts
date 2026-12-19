@@ -1,4 +1,5 @@
 import type { Command, Dynamics } from './dynamics'
+import type { SteeringAssist } from './steeringAssist'
 
 function approach(value: number, target: number, delta: number) {
     return value + Math.max(-delta, Math.min(delta, target - value))
@@ -43,13 +44,18 @@ export class Keyboard {
         this.held.delete(code)
     }
 
+    resetSteering() {
+        this.steering = 0
+    }
+
     clear() {
         this.held.clear()
         this.selections.length = 0
-        this.steering = this.throttle = this.brake = this.clutch = 0
+        this.resetSteering()
+        this.throttle = this.brake = this.clutch = 0
     }
 
-    sample(dt: number, gear: number, speed: number) {
+    sample(dt: number, car: Dynamics, assist?: SteeringAssist) {
         const held = this.held
         const left = held.has('KeyA') || held.has('ArrowLeft')
         const right = held.has('KeyD') || held.has('ArrowRight')
@@ -57,13 +63,20 @@ export class Keyboard {
         const brake = held.has('KeyS') || held.has('ArrowDown')
         const clutch = held.has('ShiftLeft') || held.has('ShiftRight')
         const turn = Number(left) - Number(right)
-        this.steering = keyboardSteering(this.steering, turn, speed, dt)
+        const next = keyboardSteering(this.steering, turn, car.speed, dt)
+        if (assist && turn && turn * this.steering >= 0) {
+            this.steering = assist.limit(next, car, dt)
+        } else {
+            this.steering = next
+            assist?.reset(next)
+        }
+
         this.throttle = approach(this.throttle, Number(gas), dt * (gas ? 1.2 : 4))
         this.brake = approach(this.brake, Number(brake), dt * (brake ? 2 : 5))
         this.clutch = approach(this.clutch, Number(clutch), dt * (clutch ? 12 : 1.4))
 
         const key = this.selections.shift()
-        const requested = requestedGear(key, gear)
+        const requested = requestedGear(key, car.drive.gear)
         return { steering: this.steering, throttle: this.throttle, brake: this.brake,
             handbrake: Number(held.has('Space')), clutch: this.clutch, requested }
     }

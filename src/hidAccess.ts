@@ -101,7 +101,7 @@ export class HidAccess {
         if (!this.canProbe || !available()) return
         this.probe = new HidBlockProbe()
         this.changed()
-        const timeout = window.setTimeout(() => this.cancelProbe('Истекло время ожидания WebHID.'), 3000)
+        const timeout = window.setTimeout(() => this.cancelProbe('Истекло время ожидания WebHID.'), HidBlockProbe.timeoutMs)
         try {
             await this.probe.run(this.device, () =>
                 this.phase === 'open' && !this.disconnected && !this.invalidInputCount && !this.playbackObserved && available())
@@ -170,7 +170,7 @@ export class HidAccess {
     snapshot() {
         return {
             phase: this.phase, disconnected: this.disconnected,
-            pidPool: this.poolRead ?? null,
+            pidPool: structuredClone(this.poolRead ?? null),
             blockProbe: this.probe?.snapshot() ?? null,
             playbackObserved: this.playbackObserved,
             requestedAt: this.requestedAt, openedAt: this.openedAt, closedAt: this.closedAt,

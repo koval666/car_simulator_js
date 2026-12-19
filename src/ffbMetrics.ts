@@ -23,6 +23,8 @@ export type IssuedCommand = {
     groundSpeedMps: number | null
     rawNm: number
     scaledNm: number
+    lowSpeedFactor: number | null
+    adjustedNm: number
     requestedNm: number
     sentMs: number
     targetNm: number

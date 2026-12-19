@@ -1,7 +1,7 @@
 import { forceHz, stepsPerSecond } from './clock'
 import type { IssuedCommand, Skip, StepTiming } from './ffbMetrics'
 import { chartSteps, radiusSteps } from './torqueAnalysis'
-import type { TorqueSettings } from './torqueSignal'
+import type { SimulationSettings } from './torqueSignal'
 
 export type CommandCenters = {
     peak: number | null
@@ -17,7 +17,7 @@ type OutputSample = {
     dueMs: number
     atMs: number
     session: number | null
-    settings: TorqueSettings | null
+    settings: SimulationSettings | null
     outputMs: number
     outputNm: number | null
     previous?: IssuedCommand
@@ -33,7 +33,7 @@ export class CommandWindows {
 
     sample(timing: StepTiming,
         session: number | null,
-        settings: TorqueSettings | null,
+        settings: SimulationSettings | null,
         outputMs: number,
         outputNm: number | null,
         previous?: IssuedCommand) {
@@ -101,7 +101,7 @@ export class CommandWindows {
         const center = rows.find(row => row.step === centerStep)
         const commands = new Set<IssuedCommand>()
         const skips = new Set<Missed>()
-        const settingsBySession: Record<number, TorqueSettings> = {}
+        const settingsBySession: Record<number, SimulationSettings> = {}
         const outputs = rows.map(({ previous, issued, skips: events, settings, ...output }) => {
             if (previous) commands.add(previous)
             if (issued) commands.add(issued)

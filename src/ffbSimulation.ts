@@ -1,7 +1,9 @@
 import { forceHz, nowMs, stepsPerSecond } from './clock'
 import { FfbMetrics, type IssuedCommand, type SkipReason, type StepTiming, type TorqueCommand } from './ffbMetrics'
 import { CommandWindows, type CommandCenters } from './ffbWindows'
-import { defaultSimulationSettings, scaleTorque, smoothTorque, validTorqueSettings, type TorqueSettings } from './torqueSignal'
+import {
+    defaultSimulationSettings, lowSpeedFactor, scaleTorque, smoothTorque, validSimulationSettings, type SimulationSettings,
+} from './torqueSignal'
 import { MemoryEffect, virtualEncoding } from './ffbReports'
 
 export const simulationLimits = Object.freeze({
@@ -15,7 +17,7 @@ export const simulationLimits = Object.freeze({
 
 type State = 'Выключено' | 'Проверка' | 'Готово' | 'Включено' | 'Заблокировано'
 type Sample = Pick<TorqueCommand, 'session' | 'step' | 'inputMs' | 'dueMs' | 'atMs' | 'deadlineMs' |
-    'groundSpeedMps' | 'rawNm' | 'scaledNm' | 'requestedNm'>
+    'groundSpeedMps' | 'rawNm' | 'scaledNm' | 'lowSpeedFactor' | 'adjustedNm' | 'requestedNm'>
 type Session = {
     id: number
     unlock?: () => void
@@ -52,7 +54,7 @@ export class FfbSimulation {
     private commands: TorqueCommand[] = []
     private transitions: { session: number, atMs: number, state: State, reason: string }[] = []
     private readonly windows = new CommandWindows()
-    private settings: TorqueSettings | null = null
+    private settings: SimulationSettings | null = null
     private keyboardDemo = false
     private originMs = 0
     private statistics?: FfbMetrics
@@ -116,7 +118,7 @@ export class FfbSimulation {
 
     tryStart(originMs: number,
         sessionId: number,
-        settings: TorqueSettings = defaultSimulationSettings,
+        settings: SimulationSettings = defaultSimulationSettings,
         keyboardDemo = false): boolean {
         const session = this.session
         if (!session || session.id !== sessionId || this.state !== 'Готово') return false
@@ -127,7 +129,7 @@ export class FfbSimulation {
             return false
         }
 
-        if (!Number.isFinite(originMs) || !validTorqueSettings(settings)) {
+        if (!Number.isFinite(originMs) || !validSimulationSettings(settings)) {
             this.block('Некорректные параметры имитации')
             return false
         }
@@ -151,7 +153,7 @@ export class FfbSimulation {
         session.nextMs = originMs + (Math.floor((now - originMs) / periodMs) + 1) * periodMs
         void this.dispatch(session, {
             session: session.id, step: null, inputMs: now, dueMs: now, atMs: now, deadlineMs: now,
-            groundSpeedMps: null, rawNm: 0, scaledNm: 0, requestedNm: 0,
+            groundSpeedMps: null, rawNm: 0, scaledNm: 0, lowSpeedFactor: null, adjustedNm: 0, requestedNm: 0,
         }, now)
         return session === this.session
     }
@@ -178,9 +180,11 @@ export class FfbSimulation {
         }
 
         this.statistics!.sample(timing, rawNm, outputNm)
-        const { gainPercent, smoothingPercent } = this.settings!
-        const scaledNm = scaleTorque(rawNm, gainPercent)
-        const requestedNm = smoothTorque(scaledNm, session.requestedNm, smoothingPercent)
+        const settings = this.settings!
+        const scaledNm = scaleTorque(rawNm, settings.gainPercent)
+        const factor = lowSpeedFactor(groundSpeedMps, settings)
+        const adjustedNm = scaledNm * factor
+        const requestedNm = smoothTorque(adjustedNm, session.requestedNm, settings.smoothingPercent)
         if (!Number.isFinite(requestedNm)) {
             this.fail(new Error('Некорректный запрос момента'))
             return null
@@ -192,7 +196,7 @@ export class FfbSimulation {
             const deadlineMs = dueMs + phase * periodMs / stepsPerSecond
             session.latest = {
                 session: session.id, step, inputMs, dueMs, atMs: completedMs, deadlineMs,
-                groundSpeedMps, rawNm, scaledNm, requestedNm,
+                groundSpeedMps, rawNm, scaledNm, lowSpeedFactor: factor, adjustedNm, requestedNm,
             }
         }
         return outputNm

@@ -3,13 +3,13 @@ import type { Dynamics } from './dynamics'
 import type { StepTiming } from './ffbMetrics'
 import { FfbSimulation, simulationLimits } from './ffbSimulation'
 import { TorqueAnalysis } from './torqueAnalysis'
-import { validTorqueSettings, type TorqueSettings } from './torqueSignal'
+import { validTorqueSettings, type SimulationSettings, type TorqueSettings } from './torqueSignal'
 
 declare const __GAME_VERSION__: string
 
 export type TorqueRequest =
     | { type: 'prepare', restriction?: string }
-    | { type: 'start', sessionId: number, settings: TorqueSettings, keyboardDemo?: boolean, restriction?: string }
+    | { type: 'start', sessionId: number, settings: SimulationSettings, keyboardDemo?: boolean, restriction?: string }
     | { type: 'stop', reason: string }
     | { type: 'preview', settings: TorqueSettings, limitNm: number | null }
     | { type: 'frame' | 'log' }

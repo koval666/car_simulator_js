@@ -1,7 +1,9 @@
 import { createKeyboardDemo } from './keyboardDemo'
 import { simulationLimits } from './ffbSimulation'
 import { chartSeconds, type TorqueAnalysis } from './torqueAnalysis'
-import { defaultPreviewSettings, defaultSimulationSettings, responseMs, type TorqueSettings } from './torqueSignal'
+import {
+    defaultPreviewSettings, defaultSimulationSettings, responseMs, type SimulationSettings, type TorqueSettings
+} from './torqueSignal'
 import type { TorqueRequest, TorqueResponse } from './torqueWorker'
 
 type TorqueFrame = Extract<TorqueResponse, { type: 'frame' }>['data']
@@ -61,6 +63,43 @@ function signalControls(target: 'preview' | 'simulation', defaults: TorqueSettin
     gain.input.oninput = smoothing.input.oninput = labelSettings
     labelSettings()
     return { group, settings, lock, restore }
+}
+
+function fullForceLabel(fullForceKmh: number) {
+    return fullForceKmh ? 'Полное усилие от ' + fullForceKmh + ' км/ч' : 'Полное усилие от 0 км/ч · ослабление выкл.'
+}
+
+function createSimulationControls() {
+    const signal = signalControls('simulation',defaultSimulationSettings)
+    const parked = slider('parkedPercent',100,defaultSimulationSettings.parkedPercent)
+    const fullForce = slider('fullForceKmh',20,defaultSimulationSettings.fullForceKmh)
+    const hint = document.createElement('div')
+    hint.textContent = 'Усилие растёт линейно до заданной скорости. Чтобы отключить ослабление, задайте порог 0 км/ч.'
+    signal.group.append(parked.row,fullForce.row,hint)
+
+    function settings(): SimulationSettings {
+        return {
+            ...signal.settings(),
+            parkedPercent: parked.input.valueAsNumber,
+            fullForceKmh: fullForce.input.valueAsNumber,
+        }
+    }
+
+    function labelSettings() {
+        parked.caption.textContent = 'Усилие на месте · ' + parked.input.valueAsNumber + '% от обычного'
+        fullForce.caption.textContent = fullForceLabel(fullForce.input.valueAsNumber)
+    }
+
+    function restore(settings: SimulationSettings) {
+        signal.restore(settings)
+        parked.input.valueAsNumber = settings.parkedPercent
+        fullForce.input.valueAsNumber = settings.fullForceKmh
+        labelSettings()
+    }
+
+    parked.input.oninput = fullForce.input.oninput = labelSettings
+    labelSettings()
+    return { group: signal.group, lock: signal.lock, settings, restore }
 }
 
 function formatReport(source: string, summary: ReturnType<TorqueAnalysis['summary']>) {
@@ -130,7 +169,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     panel.className = 'torque-monitor'
     const keyboardDemo = createKeyboardDemo(stop)
     const previewControls = signalControls('preview',defaultPreviewSettings)
-    const simulationControls = signalControls('simulation',defaultSimulationSettings)
+    const simulationControls = createSimulationControls()
     const peakLimit = slider('peakLimit',25,0)
     previewControls.group.append(peakLimit.row)
     const controls = document.createElement('div')
@@ -280,6 +319,8 @@ export function createTorqueMonitor(restriction: () => string | undefined,
             'Пропуски ' + m.skipped + ' · Ошибки ' + m.errors,
             m.settings && 'Настройки сеанса · ' + m.settings.gainPercent + '% · сглаживание ' +
                 smoothingLabel(m.settings.smoothingPercent),
+            m.settings && 'На месте · ' + m.settings.parkedPercent + '% от обычного',
+            m.settings && fullForceLabel(m.settings.fullForceKmh),
             ...(limits ? [
                 'Ограничения · % команд / % времени',
                 ...formatLimits(limits),

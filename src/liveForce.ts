@@ -28,13 +28,15 @@ export async function runLiveForce(device: HidDevice,
     mode: ForceMode,
     invert: boolean,
     gainPercent: number,
+    peakPercent: number,
     signal: AbortSignal,
     restriction: () => string | undefined,
     readFrame: () => Display | undefined,
     show: (message: string) => void,
-    record: (at: number, units: number) => void) {
+    record: (at: number, requestedUnits: number, units: number) => void) {
 
     const driving = !isPulse(mode)
+    const limit = Math.round(hidFullScale * peakPercent / 100)
     const unitsPerNm = hidFullScale / referenceNm * (gainPercent / 100) * (invert ? -1 : 1)
     const access = new HidAccess(device, () => {})
     const effect = new SimucubeConstantForce(device, 'live')
@@ -43,7 +45,8 @@ export async function runLiveForce(device: HidDevice,
     let starts = 0
     let peak = 0
     let lastStatus = 0
-    const commands: { dueMs: number, units: number, sentMs: number, startMs: number }[] = []
+    let requestedPeak = 0
+    const commands: { dueMs: number, requestedUnits: number, units: number, sentMs: number, startMs: number }[] = []
     const cleanup: string[] = []
     let result = ''
 
@@ -54,8 +57,10 @@ export async function runLiveForce(device: HidDevice,
         if (nowMs() >= deadline) throw new Error('Истекло время ожидания')
     }
 
-    async function play(units: number, dueMs: number) {
+    async function play(requestedUnits: number, dueMs: number) {
         check()
+        if (!Number.isFinite(requestedUnits)) throw new Error('Некорректный расчёт момента')
+        const units = Math.max(-limit, Math.min(limit, requestedUnits))
         stage = 'Output 5 · ' + units
         const sentMs = nowMs()
         await effect.setMagnitude(units)
@@ -63,11 +68,12 @@ export async function runLiveForce(device: HidDevice,
         stage = 'Output 10 · Start'
         await effect.start()
         const startMs = nowMs()
-        commands.push({ dueMs, units, sentMs, startMs })
+        commands.push({ dueMs, requestedUnits, units, sentMs, startMs })
         if (commands.length > 500) commands.shift()
         starts++
         peak = Math.max(peak, Math.abs(units))
-        record(startMs, units)
+        requestedPeak = Math.max(requestedPeak, Math.abs(requestedUnits))
+        record(startMs, requestedUnits, units)
         check()
         if (nowMs() - lastStatus > 150) {
             show('Start × ' + starts + ' · команда ' + units + ' из ±' + hidFullScale)
@@ -89,7 +95,7 @@ export async function runLiveForce(device: HidDevice,
             if (step !== lastStep && dueMs > startedMs) {
                 deadline = expires
                 const scaled = Math.round(frame.steeringNm * unitsPerNm)
-                await play(Math.max(-hidFullScale, Math.min(hidFullScale, scaled)), dueMs)
+                await play(scaled, dueMs)
                 lastStep = step
             }
             await wait(4, signal)
@@ -121,7 +127,7 @@ export async function runLiveForce(device: HidDevice,
                 try {
                     await send()
                     cleanup.push(name)
-                    if (name === 'ноль') record(nowMs(), 0)
+                    if (name === 'ноль') record(nowMs(), 0, 0)
                 } catch {
                     errors.push(name)
                 }
@@ -131,6 +137,9 @@ export async function runLiveForce(device: HidDevice,
     }
 
     try {
+        if (!Number.isInteger(peakPercent) || peakPercent <= 0 || peakPercent > 100) {
+            throw new Error('Для запуска укажите предел пика от 1 до 100%')
+        }
         if (driving && gainPercent === 0) throw new Error('FFB в заезде выключен')
         if (driving && (!Number.isInteger(gainPercent) || gainPercent < 0 || gainPercent > 100)) {
             throw new Error('Недопустимый уровень FFB')
@@ -171,7 +180,7 @@ export async function runLiveForce(device: HidDevice,
 
     function snapshot(success: boolean) {
         return {
-            success, mode, invert, gainPercent: driving ? gainPercent : null,
+            success, mode, invert, gainPercent: driving ? gainPercent : null, peakPercent, requestedPeak,
             unitsPerNm: driving ? unitsPerNm : null, result, starts, peak, commands, cleanup,
             ...effect.snapshot(), access: access.snapshot(),
         }

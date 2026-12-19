@@ -20,6 +20,10 @@
 .force-trace { margin-top: 12px; padding: 9px; border-radius: 7px; background: #101f31 }
 .force-trace > div, #live-force .force-trace label { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px }
 .force-trace strong, .force-title { color: #63e2db }
+#force-limit { width: 100%; margin: 4px 0; accent-color: #ffcc81 }
+#force-limit-value, .force-key { color: #ffcc81 }
+.force-key { font-size: 12px; margin-bottom: 8px }
+.force-key span:last-child, .force-trace strong.exceeded { color: #ff646b }
 .force-title span, .force-trace small { color: #b0c4d9; font-size: 12px }
 #force-chart { height: auto; background: #07111e; margin: 7px 0; border-radius: 5px; touch-action: auto }
 #force-driver { width: 76px; background: #07111e; border: 1px solid #465b70; border-radius: 5px; padding: 5px; color: inherit }

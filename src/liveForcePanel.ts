@@ -14,8 +14,11 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     const controls = panel.querySelector('fieldset')!
     const ready = panel.querySelector<HTMLInputElement>('#force-ready')!
     const sign = panel.querySelector('select')!
+    const positive = panel.querySelector<HTMLButtonElement>('#force-plus')!
+    const negative = panel.querySelector<HTMLButtonElement>('#force-minus')!
     const strength = panel.querySelector<HTMLInputElement>('#force-strength')!
     const level = panel.querySelector('#force-level')!
+    const limit = panel.querySelector<HTMLInputElement>('#force-limit')!
     const driver = panel.querySelector<HTMLInputElement>('#force-driver')!
     const chart = setupLiveForceChart(panel)
     const warning = panel.querySelector<HTMLElement>('#force-warning')!
@@ -38,10 +41,14 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         sign.disabled = pulses.size !== 2
         const percent = strength.valueAsNumber
         driver.disabled = !!session
+        limit.disabled = !!session
+        const muted = limit.valueAsNumber === 0
+        positive.disabled = negative.disabled = muted
         level.textContent = percent + '% · ×' + (percent / 100).toFixed(2)
-        warning.textContent = percent === 0 ? 'Выход в заезде выключен. Импульсы остаются на 2%.'
+        warning.textContent = muted ? 'Предел пика 0% · все команды усилия выключены.'
+            : percent === 0 ? 'Выход в заезде выключен. Доступны только импульсы.'
             : 'Множитель не ограничивает пик. Возможен резкий поворот.'
-        drive.disabled = sign.disabled || !sign.value || percent === 0
+        drive.disabled = muted || sign.disabled || !sign.value || percent === 0
         drive.textContent = keyboardSelected() ? 'Включить с клавиатурой · A/D' : 'Включить в заезде'
         stopButton.hidden = !session
     }
@@ -88,14 +95,15 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         if (reason) return show(reason)
         if (!driver.reportValidity()) return
         const driverMaxNm = driverMaximum()
-        chart.reset(driverMaxNm)
+        const peakPercent = limit.valueAsNumber
+        chart.reset()
         session = new AbortController()
         update()
         show('Подключение к базе…')
         download.hidden = true
         const timeout = window.setTimeout(() => stop('WebHID не отвечает'), 3500)
         let watchdog: number | undefined
-        const log = await runLiveForce(device, mode, sign.value === 'right', strength.valueAsNumber, session.signal,
+        const log = await runLiveForce(device, mode, sign.value === 'right', strength.valueAsNumber, peakPercent, session.signal,
             () => restriction(mode), readFrame, message => {
                 window.clearTimeout(timeout)
                 window.clearTimeout(watchdog)
@@ -129,12 +137,16 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         update()
     }
 
-    panel.querySelector<HTMLButtonElement>('#force-plus')!.onclick = event => start(event, 'positive')
-    panel.querySelector<HTMLButtonElement>('#force-minus')!.onclick = event => start(event, 'negative')
+    function updateScale() {
+        chart.setScale(limit.valueAsNumber, driverMaximum())
+        update()
+    }
+
+    positive.onclick = event => start(event, 'positive')
+    negative.onclick = event => start(event, 'negative')
     drive.onclick = event => start(event, keyboardSelected() ? 'keyboard' : 'drive')
     strength.oninput = update
-    driver.oninput = () => chart.setDriverMaximum(driverMaximum())
-    chart.setDriverMaximum(driverMaximum())
+    driver.oninput = limit.oninput = updateScale
     sign.onchange = update
     stopButton.onclick = () => stop('Ручная остановка')
     panel.ontoggle = () => { if (!panel.open) stop('Панель закрыта') }
@@ -148,6 +160,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         show('База отключена. Проверьте Torque Off.')
     })
     clear()
+    chart.setScale(limit.valueAsNumber, driverMaximum())
     if (select.disabled) show('Нужны WebHID и Web Locks · Chrome на HTTPS или localhost')
     return { stop, update }
 }

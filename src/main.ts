@@ -7,7 +7,6 @@ import { createTorqueMonitor } from './torqueMonitor'
 import { setupFfbLab } from './ffbLab'
 import { setupLiveForcePanel } from './liveForcePanel'
 import { isPulse } from './liveForce'
-import { createKeyboardDemo } from './keyboardDemo'
 import { createWheelInput } from './wheelInput'
 import { setupHidPanel } from './hidPanel'
 import { Vector3 } from 'three'
@@ -79,17 +78,10 @@ function ffbRestriction(): string | undefined {
     if (document.querySelector('dialog[open]')) return 'Закройте диалог'
     if (mode.kind !== 'drive') return 'Повтор или испытание'
     if (paused || pending) return 'Заезд приостановлен'
-    if (keyboardDemo.selected) return keyboardDemo.simulationRestriction()
     if (!wheelEnabled || !wheel.steeringConfirmed) return 'Назначьте и подтвердите ось руля'
 }
 
-const keyboardDemo = createKeyboardDemo(reason => {
-    liveForce.stop(reason)
-    torque.stop(reason)
-    liveForce.update()
-})
-element('live-force').before(keyboardDemo.panel)
-const torque = createTorqueMonitor(ffbRestriction, keyboardDemo, data => send({ type: 'torque', data }))
+const torque = createTorqueMonitor(ffbRestriction, data => send({ type: 'torque', data }))
 const ffbLab = setupFfbLab(torque.readSignal)
 element('audio').addEventListener('click', () => {
     liveForce.stop('Настройки звука')
@@ -97,24 +89,18 @@ element('audio').addEventListener('click', () => {
 })
 document.querySelector('aside')!.append(torque.panel)
 const wheel = createWheelInput(() => {
-    if (!wheelEnabled && !keyboardDemo.selected) return
+    if (!wheelEnabled) return
     liveForce.stop('Состав устройств изменился')
-    if (wheelEnabled) torque.stop('Состав устройств изменился')
+    torque.stop('Состав устройств изменился')
 })
 const liveForce = setupLiveForcePanel(forceMode => {
     if (document.hidden || !document.hasFocus() || document.querySelector('dialog[open]')) return 'Окно игры неактивно'
     if (pending || failed || mode.kind !== 'drive') return 'Нужен свободный заезд'
     if (isPulse(forceMode)) return paused ? undefined : 'Для импульса поставьте игру на паузу'
     if (paused) return 'Продолжите заезд'
-    if (forceMode === 'follow') {
-        if (wheelEnabled || touchEnabled) return 'Выберите управление клавиатурой'
-        if (!keyboardDemo.selected) return 'Включите «Клавиатура → руль»'
-        if (!wheel.simucubeSteering) return 'Подтвердите ось A0 Simucube в настройках руля и выберите «Клавиатура»'
-        return
-    }
     if (!wheelEnabled || !wheel.simucubeSteering) return 'Назначьте A0 Simucube 2 Pro и включите руль'
     return ffbRestriction()
-}, () => keyboardDemo.selected, () => frame, wheel.readWheelPosition)
+}, () => frame)
 element('assignments').append(wheel.panel)
 setupHidPanel(wheel.startProfileObservation)
 const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
@@ -134,8 +120,6 @@ function clearInput() {
 function updateInput() {
     liveForce.stop('Смена ввода')
     torque.stop('Смена ввода')
-    keyboardDemo.setAvailable(mode.kind === 'drive' && !wheelEnabled && !touchEnabled)
-    liveForce.update()
     clearInput()
     const useTouch = touchEnabled && mode.kind === 'drive'
     if (!useTouch) {
@@ -658,11 +642,6 @@ window.addEventListener('keydown', event => {
     const code = event.code
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
-    if (code === 'KeyG' && event.isTrusted && !paused && !pending && keyboardDemo.selected) {
-        keyboardDemo.hold()
-        sendCurrentInput()
-        return
-    }
     if (code === 'KeyP') togglePause()
     else if (code === 'KeyI') requestEngineStart()
     else if (code === 'KeyC') {

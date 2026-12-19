@@ -1,4 +1,3 @@
-import type { createKeyboardDemo } from './keyboardDemo'
 import { simulationLimits } from './ffbSimulation'
 import { chartSeconds, type TorqueAnalysis } from './torqueAnalysis'
 import {
@@ -143,7 +142,6 @@ function formatReport(source: string, summary: ReturnType<TorqueAnalysis['summar
 }
 
 export function createTorqueMonitor(restriction: () => string | undefined,
-    keyboardDemo: ReturnType<typeof createKeyboardDemo>,
     send: (request: TorqueRequest) => void) {
 
     let latest: TorqueFrame | undefined
@@ -185,7 +183,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
             lockSettings(true)
             send({
                 type: 'start', sessionId: latest.sessionId, settings: simulationControls.settings(),
-                restriction: restriction(), keyboardDemo: keyboardDemo.selected,
+                restriction: restriction(),
             })
         } else send({ type: 'prepare', restriction: restriction() })
     }
@@ -223,7 +221,6 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     labelLimit()
 
     function stop(reason: string) {
-        keyboardDemo.clearPermission()
         send({ type: 'stop', reason })
         lastRequest = -Infinity
     }
@@ -249,11 +246,6 @@ export function createTorqueMonitor(restriction: () => string | undefined,
                 peakLimit.input.valueAsNumber = previewSettings.limitNm ?? 0
                 labelLimit()
                 if (metrics.settings) simulationControls.restore(metrics.settings)
-            }
-            if (reply.data.state === 'Заблокировано' || reply.data.state === 'Выключено') {
-                if (latest?.sessionId !== reply.data.sessionId || latest.state !== reply.data.state) {
-                    keyboardDemo.clearPermission()
-                }
             }
             latest = reply.data
             display(latest)
@@ -352,7 +344,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     }
 
     function frame(now: number, visible: boolean) {
-        if ((!visible && !keyboardDemo.selected) || now - lastRequest < 100) return
+        if (!visible || now - lastRequest < 100) return
         lastRequest = now
         send({ type: 'frame' })
     }

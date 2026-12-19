@@ -55,7 +55,6 @@ export class FfbSimulation {
     private transitions: { session: number, atMs: number, state: State, reason: string }[] = []
     private readonly windows = new CommandWindows()
     private settings: SimulationSettings | null = null
-    private keyboardDemo = false
     private originMs = 0
     private statistics?: FfbMetrics
     private errors = 0
@@ -118,8 +117,7 @@ export class FfbSimulation {
 
     tryStart(originMs: number,
         sessionId: number,
-        settings: SimulationSettings = defaultSimulationSettings,
-        keyboardDemo = false): boolean {
+        settings: SimulationSettings = defaultSimulationSettings): boolean {
         const session = this.session
         if (!session || session.id !== sessionId || this.state !== 'Готово') return false
 
@@ -145,7 +143,6 @@ export class FfbSimulation {
         this.errors = this.sent = this.starts = 0
         this.totalAgeMs = this.maxAgeMs = 0
         this.settings = Object.freeze({ ...settings })
-        this.keyboardDemo = keyboardDemo
         this.originMs = originMs
         const now = nowMs()
         this.statistics = new FfbMetrics(now)
@@ -374,7 +371,7 @@ export class FfbSimulation {
         const { wheel, ...metrics } = this.metrics()
         return {
             mode: 'memory', hardwareWrites: 0, measuredNm: null, limits: simulationLimits,
-            settings: this.settings, keyboardDemo: this.keyboardDemo, commandWindows: this.windows.snapshot(),
+            settings: this.settings, commandWindows: this.windows.snapshot(),
             encoding: virtualEncoding, effectMode: 'timed', restart: 'each-fresh-command', wheel,
             sessionId: this.commands.at(-1)?.session ?? null, session: this.statistics?.summary(nowMs()) ?? null,
             transitions: [...this.transitions], metrics, commands: this.commands.map(command => ({ ...command })),

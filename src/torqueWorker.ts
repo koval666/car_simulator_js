@@ -9,7 +9,7 @@ declare const __GAME_VERSION__: string
 
 export type TorqueRequest =
     | { type: 'prepare', restriction?: string }
-    | { type: 'start', sessionId: number, settings: SimulationSettings, keyboardDemo?: boolean, restriction?: string }
+    | { type: 'start', sessionId: number, settings: SimulationSettings, restriction?: string }
     | { type: 'stop', reason: string }
     | { type: 'preview', settings: TorqueSettings, limitNm: number | null }
     | { type: 'frame' | 'log' }
@@ -161,7 +161,7 @@ export function createTorqueWorker(send: (reply: TorqueResponse) => void, restri
                 break
             case 'start':
                 if (request.restriction) inputRestriction = request.restriction
-                simulation.tryStart(diagnostics.originMs!, request.sessionId, request.settings, request.keyboardDemo)
+                simulation.tryStart(diagnostics.originMs!, request.sessionId, request.settings)
                 break
             case 'stop':
                 simulation.stop(request.reason)

@@ -50,11 +50,6 @@
                 <summary>Реальный FFB · Simucube 2 Pro</summary>
                 <p>Эксперимент · руль может резко повернуться. Знак и остановка при зависании не проверены. При неожиданном усилии нажмите Torque Off.</p>
                 <button id="force-select">Выбрать базу WebHID</button>
-                <div id="follow-position" hidden>
-                    <p>В окне «Руль» откалибруйте A0, укажите полный ход из Tuner, подтвердите и выберите «Клавиатура».</p>
-                    <strong id="follow-angles"></strong>
-                    <p>Слева угол положительный. Проверьте направление A0 и верните оба руля в центр (±5°).</p>
-                </div>
                 <fieldset disabled>
                     <label><input type="checkbox" autocomplete="off" id="force-ready"> Крепление проверено, Safe Torque Mode включён, Torque Off под рукой</label>
                     <p>Проверка на паузе · 100 мс, до 2% шкалы команды</p>
@@ -66,10 +61,7 @@
                             <option value="right">+ вправо, − влево, снятие есть</option>
                         </select>
                     </label>
-                    <div id="follow-confirm" hidden>
-                        <label><input type="checkbox" id="follow-ready" autocomplete="off"> Проверил направление A0, ход и центр. Руль свободен для поворота.</label>
-                    </div>
-                    <label id="force-gain">Множитель FFB · <span id="force-level">10% · ×0.10</span>
+                    <label>Множитель FFB · <span id="force-level">10% · ×0.10</span>
                         <input type="range" min="0" max="100" value="10" step="1" autocomplete="off" id="force-strength">
                     </label>
                     <p id="force-warning" hidden></p>
@@ -144,7 +136,6 @@
         </footer>
     </main>
     <button id="force-stop" hidden>Стоп FFB · Esc</button>
-    <button id="stop-ffb" hidden>Остановить FFB</button>
     <button id="resume" hidden>Продолжить</button>
     <dialog id="assist-panel">
         <h2>Помощники</h2>

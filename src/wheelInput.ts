@@ -41,19 +41,11 @@ function loadProfile(): Partial<Profile> {
     }
 }
 
-function steeringFraction(raw: number, axis: Binding) {
-    const { start, center, end, inverted, range } = axis
-    const direction = Math.sign(end - start)
-    const left = (center - start) * direction
-    const right = (end - center) * direction
-    if (!(left > .001 && right > .001 && range >= 90 && range <= 2520)) return
-    const delta = (center - raw) * direction
-    return (inverted ? -delta : delta) / (delta > 0 ? left : right)
-}
-
 function calibrated(raw: number, axis: Binding, steering: boolean) {
-    const { start, end, inverted, dead, range } = axis
-    if (!(Math.abs(end - start) > .001 && dead >= 0 && dead <= 50)) return
+    const { start, center, end, inverted, dead, range } = axis
+    const direction = Math.sign(end - start)
+    const span = Math.abs(end - start)
+    if (!(span > .001 && dead >= 0 && dead <= 50)) return
 
     const zone = dead / 100
     const limit = (v: number) => Math.max(0, Math.min(1, (v - zone) / (1 - zone)))
@@ -62,10 +54,13 @@ function calibrated(raw: number, axis: Binding, steering: boolean) {
         return limit(inverted ? 1 - travel : travel)
     }
 
-    const fraction = steeringFraction(raw, axis)
-    if (fraction === undefined) return
-    const angle = limit(Math.abs(fraction)) * range / 2
-    return Math.sign(fraction) * Math.min(1, angle / steeringLock)
+    const left = (center - start) * direction
+    const right = (end - center) * direction
+    if (!(left > .001 && right > .001 && range >= 90 && range <= 2520)) return
+    const delta = (center - raw) * direction
+    const fraction = Math.abs(delta) / (delta > 0 ? left : right)
+    const angle = limit(fraction) * range / 2
+    return (inverted ? -1 : 1) * Math.sign(delta) * Math.min(1, angle / steeringLock)
 }
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') {
@@ -330,27 +325,9 @@ export function createWheelInput(onDevicesChanged: () => void) {
     }
 
     let simucubeAxis: string | undefined
-
-    function simucubeSource(pads: Gamepad[]) {
-        const bases = pads.filter(pad => /16d0.*0d60/i.test(pad.id))
-        if (bases.length === 1) return bases[0]
-    }
-
-    function readWheelPosition() {
-        if (!connected || !simucubeAxis || profile.steering.source !== simucubeAxis) return
-        const pad = simucubeSource(readGamepads() ?? [])
-        if (!pad || gamepadIdentity(pad) + ':0' !== simucubeAxis) return
-        const raw = pad.axes[0]
-        if (!Number.isFinite(raw)) return
-        const fraction = steeringFraction(raw, profile.steering)
-        if (fraction === undefined || !Number.isFinite(fraction)) return
-        const halfRangeDeg = profile.steering.range / 2
-        return { actualDeg: fraction * halfRangeDeg, halfRangeDeg }
-    }
-
     function updateSources(pads: Gamepad[]) {
-        const base = simucubeSource(pads)
-        simucubeAxis = base ? gamepadIdentity(base) + ':0' : undefined
+        const bases = pads.filter(pad => /16d0.*0d60/i.test(pad.id))
+        simucubeAxis = bases.length === 1 ? gamepadIdentity(bases[0]) + ':0' : undefined
         sources.clear()
         keys.clear()
         buttons.clear()
@@ -475,7 +452,7 @@ export function createWheelInput(onDevicesChanged: () => void) {
         element('p', 'Назначьте оси. Удерживая каждое положение, нажмите соответствующую кнопку. Показаны исходное значение и команда. Поворот влево положительный.'),
         grid, shifts.panel, actions, status)
     return {
-        panel, poll, sample, clear, readWheelPosition, startProfileObservation, takeShift: shifts.consume,
+        panel, poll, sample, clear, startProfileObservation, takeShift: shifts.consume,
         get connected() { return connected },
         get steering() { return hasSample && profile.steering.source ? axes[0].value : null },
         get steeringConfirmed() { return connected && !!profile.steering.source },

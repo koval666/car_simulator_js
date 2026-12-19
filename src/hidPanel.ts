@@ -1,6 +1,7 @@
 import { readGamepads } from './gamepad'
 import type { ProfileObservation } from './wheelInput'
 import { HidAccess } from './hidAccess'
+import { diagnoseProtocol } from './hidDiagnostics'
 import { setupHidEnvironment } from './hidEnvironment'
 import { createHidObservation } from './hidObservation'
 import { type HidDevice, type HidNavigator, requestHidReport } from './hidReport'
@@ -20,6 +21,58 @@ function downloadProtocol(data: object) {
     link.download = 'ffb-protocol.json'
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+function createProtocolDiagnostics(snapshot: () => object) {
+    const section = document.createElement('div')
+    const actions = document.createElement('div')
+    actions.className = 'wheel-actions'
+    const analyze = document.createElement('button')
+    analyze.type = 'button'
+    analyze.id = 'hid-analyze'
+    analyze.textContent = 'Проверить текущий протокол'
+    const label = document.createElement('label')
+    label.textContent = 'Открыть JSON на этом ПК'
+    const file = document.createElement('input')
+    file.id = 'hid-import'
+    file.type = 'file'
+    file.accept = '.json,application/json'
+    label.append(file)
+    actions.append(analyze, label)
+    const result = document.createElement('p')
+    result.id = 'hid-diagnostics'
+    section.append(actions, result)
+
+    let revision = 0
+    function showCurrent(data: object) {
+        revision++
+        result.textContent = 'Текущий снимок\n' + diagnoseProtocol(data)
+    }
+
+    analyze.onclick = () => showCurrent(snapshot())
+    file.onchange = async () => {
+        const selected = file.files?.[0]
+        if (!selected) return
+        file.value = ''
+        const request = ++revision
+        if (selected.size > 8 * 1024 * 1024) {
+            result.textContent = 'Для локального разбора выберите протокол до 8 МиБ.'
+            return
+        }
+        result.textContent = 'Чтение протокола…'
+        try {
+            const json = await selected.text()
+            if (revision === request) result.textContent = 'Из файла · ' + selected.name + '\n' + diagnoseProtocol(JSON.parse(json))
+        } catch {
+            if (revision === request) result.textContent = 'Не удалось прочитать JSON. Выберите файл ffb-protocol.json.'
+        }
+    }
+    document.getElementById('hid-export')!.onclick = () => {
+        const data = snapshot()
+        downloadProtocol(data)
+        showCurrent(data)
+    }
+    return section
 }
 
 export function setupHidPanel(startProfileObservation: () => ProfileObservation) {
@@ -52,7 +105,7 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
 
     document.getElementById('hid-version')!.textContent = version
     form.onsubmit = event => event.preventDefault()
-    document.getElementById('hid-export')!.onclick = () => downloadProtocol({
+    const diagnostics = createProtocolDiagnostics(() => ({
         savedAt: new Date().toISOString(),
         gameVersion: version,
         ...Object.fromEntries(new FormData(form)),
@@ -62,7 +115,8 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
         hidSession: access?.snapshot() ?? null,
         gamepadObservation: observation?.snapshot() ?? null,
         webhid: report.value ? JSON.parse(report.value) : null,
-    })
+    }))
+    document.getElementById('hid-protocol')!.before(diagnostics)
 
     const hid = (navigator as HidNavigator).hid
     if (!window.isSecureContext || !hid) {

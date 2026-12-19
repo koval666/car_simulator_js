@@ -1,4 +1,5 @@
 import type { HidDevice } from './hidReport'
+import { SimucubeConstantForce } from './simucubeConstantForce'
 
 type Stage = 'allocate' | 'readBlock' | 'writeZero' | 'release'
 type Exchange = {
@@ -16,15 +17,14 @@ export class HidBlockProbe {
     private state: 'pending' | 'completed' | 'failed' | 'cancelled' = 'pending'
     private readonly exchanges: Exchange[] = []
     private readonly origin = performance.now()
-    private response?: number[]
-    private block?: number
+    private adapter?: SimucubeConstantForce
     private reason?: string
 
     get pending() { return this.state === 'pending' }
 
     snapshot() {
         return {
-            state: this.state, reason: this.reason, block: this.block, blockLoad: this.response?.slice(),
+            state: this.state, reason: this.reason, ...this.adapter?.snapshot(),
             blockMemory: this.exchanges.length ? 'unknown' : 'notRequested',
             exchanges: this.exchanges.map(exchange => ({ ...exchange })),
         }
@@ -33,7 +33,7 @@ export class HidBlockProbe {
     summary() {
         if (this.pending) return 'Проверяем обмен с базой…'
         if (this.state === 'completed') {
-            return `Блок ${this.block} · WebHID завершил запись нуля и запрос освобождения. ` +
+            return `Блок ${this.adapter?.snapshot().block} · WebHID завершил запись нуля и запрос освобождения. ` +
                 'Освобождение блока не подтверждено. Запуска не было. Скачайте протокол.'
         }
         const warning = this.exchanges.length
@@ -75,6 +75,8 @@ export class HidBlockProbe {
     }
 
     async run(device: HidDevice, available: () => boolean) {
+        if (this.adapter || !this.pending) return
+        const adapter = this.adapter = new SimucubeConstantForce(device)
         const check = () => {
             this.checkTimeoutAndGetElapsedMs()
             if (!this.pending || !device.opened || !available()) {
@@ -85,28 +87,16 @@ export class HidBlockProbe {
             await navigator.locks.request('car-simulator-ffb', { ifAvailable: true }, async lock => {
                 if (!lock) throw new Error('FFB занят в другой вкладке.')
                 check()
-                await this.exchange('allocate', () => device.sendFeatureReport(5, new Uint8Array([1, 0, 0, 0])))
+                await this.exchange('allocate', () => adapter.allocate())
                 check()
-                const reply = await this.exchange('readBlock', () => device.receiveFeatureReport(6))
+                await this.exchange('readBlock', () => adapter.readBlock())
                 check()
-                if (reply.byteLength !== 5 || reply.getUint8(0) !== 6) {
-                    throw new Error('Неожиданный формат ответа PID Block Load.')
-                }
-                this.response = Array.from(new Uint8Array(reply.buffer, reply.byteOffset, reply.byteLength))
-                const block = reply.getUint8(1)
-                if (reply.getUint8(2) !== 1 || block < 1 || block > 40) {
-                    throw new Error('База не подтвердила выделение блока.')
-                }
-                this.block = block
-                const zero = new Uint8Array(60)
-                zero[0] = block
-                const release = new Uint8Array(60)
-                release[0] = block
+                adapter.acceptBlock()
                 try {
-                    await this.exchange('writeZero', () => device.sendReport(5, zero))
+                    await this.exchange('writeZero', () => adapter.writeZero())
                 } finally {
                     check()
-                    await this.exchange('release', () => device.sendReport(11, release))
+                    await this.exchange('release', () => adapter.release())
                 }
                 check()
                 this.state = 'completed'

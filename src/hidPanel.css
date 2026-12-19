@@ -20,6 +20,11 @@
     resize: vertical;
 }
 #hid-access { color: #ffbf71 }
+.hid-panel .wheel-actions:has(#hid-analyze) { margin-top: 10px }
+.hid-panel label:has(#hid-import) { display: grid; min-width: 0; gap: 4px }
+#hid-import { max-width: 100%; min-width: 0; color: inherit; font: inherit }
+#hid-diagnostics:empty { display: none }
+#hid-diagnostics { padding: 10px; border-left: 2px solid #65f1fa; background: #081423; line-height: 1.5 }
 #hid-probe {
     min-width: 0; margin: 12px 0; padding: 10px 14px;
     border: 1px solid #946c3a; border-radius: 8px; background: #221f20;

@@ -3,7 +3,7 @@ import { steeringAngle, type Wheel } from './contact'
 import { staticLoad } from './coupe'
 import type { Dynamics } from './dynamics'
 
-const targetDemand = .56
+const targetDemand = .8
 const holdAngle = .0025
 const approachAngle = .012
 const frontLoad = 2 * staticLoad(true)
@@ -79,7 +79,7 @@ export class SteeringAssist {
 
         const margin = car.speed > 4 ? frontMargin(car.wheels, requested, this.steering, offset) : noSupport
         this.contact = margin.confidence ? Math.min(1, this.contact + dt / .08) : 0
-        const strength = MathUtils.smoothstep(car.speed, 4, 7) * margin.confidence * this.contact
+        const strength = MathUtils.smoothstep(car.speed, 4, 10) * margin.confidence * this.contact
         const available = MathUtils.lerp(unrestrictedAngle, margin.angle, strength)
         const reserve = available - margin.change
         this.excessTime = available < -holdAngle ? this.excessTime + dt : 0

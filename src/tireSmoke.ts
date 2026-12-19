@@ -5,6 +5,9 @@ import type { Frame } from './signals'
 const lifetime = 1.15
 const rate = 18
 const capacity = 4 * Math.ceil(lifetime * rate)
+const onsetPower = 18000
+const fullPower = 60000
+const onsetDelay = .15
 
 function smokeTexture() {
     const canvas = document.createElement('canvas')
@@ -78,18 +81,20 @@ export function createTireSmoke() {
     mesh.frustumCulled = false
     mesh.visible = false
     const emission = new Float32Array(4)
+    const slipDuration = new Float32Array(4)
     let next = 0
     let lastEmission = -Infinity
     geometry.instanceCount = 0
 
     function reset() {
         emission.fill(0)
+        slipDuration.fill(0)
         next = geometry.instanceCount = time.value = 0
         lastEmission = -Infinity
         mesh.visible = false
     }
 
-    function update(seconds: number, pose: Pose, frame?: Frame) {
+    function update(seconds: number, pose: Pose, absActive: boolean, frame?: Frame) {
         const elapsed = Math.min(seconds - time.value, 1 / rate)
         if (elapsed <= 0) return
         time.value = seconds
@@ -97,18 +102,26 @@ export function createTireSmoke() {
             mesh.visible = false
             next = geometry.instanceCount = 0
         }
-        if (!frame) return
+        if (absActive || !frame) {
+            slipDuration.fill(0)
+            emission.fill(0)
+            return
+        }
 
         for (let i = 0; i < pose.wheels.length; i++) {
             const wheel = pose.wheels[i]
             const signal = frame.wheels[i]
             const power = signal.slip - signal.looseSlip - signal.roughSlip
-            if (!signal.contact || wheel.load <= 0 || power <= 5000) {
+            if (!signal.contact || wheel.load <= 0 || power <= onsetPower) {
+                slipDuration[i] = 0
                 emission[i] = 0
                 continue
             }
-            const strength = Math.min(1, (power - 5000) / 25000)
-            emission[i] += elapsed * rate * (.4 + .6 * strength)
+            slipDuration[i] += elapsed
+            if (slipDuration[i] < onsetDelay) continue
+
+            const strength = T.MathUtils.smoothstep(power, onsetPower, fullPower)
+            emission[i] += elapsed * rate * strength
             if (emission[i] < 1) continue
             emission[i]--
             origins.setXYZW(next, wheel.pressureX, wheel.pressureY, wheel.pressureZ, seconds)

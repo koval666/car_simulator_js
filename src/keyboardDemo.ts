@@ -8,7 +8,7 @@ export function createKeyboardDemo(stop: (reason: string) => void) {
     const selection = document.createElement('label')
     selection.append(mode, 'Клавиатура → руль')
     const description = document.createElement('div')
-    description.textContent = 'Для реальной отдачи нажмите «Включить с клавиатурой» в панели ниже. Рулите A/D без удержания G. Для остановки нажмите Esc. Угол обода может отличаться от игрового.'
+    description.textContent = 'A/D управляют машиной. При довороте база сама поворачивает руль вслед за виртуальным. Для остановки нажмите Esc.'
 
     const connection = document.createElement('label')
     const base = document.createElement('input')

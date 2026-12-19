@@ -97,23 +97,24 @@ element('audio').addEventListener('click', () => {
 })
 document.querySelector('aside')!.append(torque.panel)
 const wheel = createWheelInput(() => {
-    if (!wheelEnabled) return
+    if (!wheelEnabled && !keyboardDemo.selected) return
     liveForce.stop('Состав устройств изменился')
-    torque.stop('Состав устройств изменился')
+    if (wheelEnabled) torque.stop('Состав устройств изменился')
 })
 const liveForce = setupLiveForcePanel(forceMode => {
     if (document.hidden || !document.hasFocus() || document.querySelector('dialog[open]')) return 'Окно игры неактивно'
     if (pending || failed || mode.kind !== 'drive') return 'Нужен свободный заезд'
     if (isPulse(forceMode)) return paused ? undefined : 'Для импульса поставьте игру на паузу'
     if (paused) return 'Продолжите заезд'
-    if (forceMode === 'keyboard') {
+    if (forceMode === 'follow') {
         if (wheelEnabled || touchEnabled) return 'Выберите управление клавиатурой'
         if (!keyboardDemo.selected) return 'Включите «Клавиатура → руль»'
+        if (!wheel.simucubeSteering) return 'Подтвердите ось A0 Simucube в настройках руля и выберите «Клавиатура»'
         return
     }
     if (!wheelEnabled || !wheel.simucubeSteering) return 'Назначьте A0 Simucube 2 Pro и включите руль'
     return ffbRestriction()
-}, () => keyboardDemo.selected, () => frame)
+}, () => keyboardDemo.selected, () => frame, wheel.readWheelPosition)
 element('assignments').append(wheel.panel)
 setupHidPanel(wheel.startProfileObservation)
 const dialog = document.querySelector<HTMLDialogElement>('#calibration')!

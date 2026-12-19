@@ -1,10 +1,15 @@
 import { nowMs } from './clock'
+import { steeringLock } from './coupe'
+import { SteeringFollower } from './steeringFollower'
 import { HidAccess } from './hidAccess'
 import type { HidDevice } from './hidReport'
 import { hidFullScale, SimucubeConstantForce } from './simucubeConstantForce'
 import type { Display } from './simulationProtocol'
 
-export type ForceMode = 'drive' | 'keyboard' | 'positive' | 'negative'
+export type ForceMode = 'drive' | 'follow' | 'positive' | 'negative'
+export type WheelPosition = { actualDeg: number, halfRangeDeg: number }
+type FollowSample = WheelPosition & { targetDeg: number, virtualDeg: number }
+type LiveSettings = { mode: ForceMode, invert: boolean, gainPercent: number, peakPercent: number }
 const referenceNm = 5
 const pulseUnits = 200
 
@@ -25,17 +30,17 @@ function wait(ms: number, signal: AbortSignal) {
 }
 
 export async function runLiveForce(device: HidDevice,
-    mode: ForceMode,
-    invert: boolean,
-    gainPercent: number,
-    peakPercent: number,
+    settings: LiveSettings,
     signal: AbortSignal,
     restriction: () => string | undefined,
     readFrame: () => Display | undefined,
+    readPosition: () => WheelPosition | undefined,
     show: (message: string) => void,
     record: (at: number, requestedUnits: number, units: number) => void) {
 
+    const { mode, invert, gainPercent, peakPercent } = settings
     const driving = !isPulse(mode)
+    const follower = mode === 'follow' ? new SteeringFollower() : undefined
     const limit = Math.round(hidFullScale * peakPercent / 100)
     const unitsPerNm = hidFullScale / referenceNm * (gainPercent / 100) * (invert ? -1 : 1)
     const access = new HidAccess(device, () => {})
@@ -46,7 +51,9 @@ export async function runLiveForce(device: HidDevice,
     let peak = 0
     let lastStatus = 0
     let requestedPeak = 0
-    const commands: { dueMs: number, requestedUnits: number, units: number, sentMs: number, startMs: number }[] = []
+    const commands: {
+        dueMs: number, requestedUnits: number, units: number, sentMs: number, startMs: number, angles?: FollowSample
+    }[] = []
     const cleanup: string[] = []
     let result = ''
 
@@ -57,7 +64,7 @@ export async function runLiveForce(device: HidDevice,
         if (nowMs() >= deadline) throw new Error('Истекло время ожидания')
     }
 
-    async function play(requestedUnits: number, dueMs: number) {
+    async function play(requestedUnits: number, dueMs: number, angles?: FollowSample) {
         check()
         if (!Number.isFinite(requestedUnits)) throw new Error('Некорректный расчёт момента')
         const units = Math.max(-limit, Math.min(limit, requestedUnits))
@@ -68,7 +75,7 @@ export async function runLiveForce(device: HidDevice,
         stage = 'Output 10 · Start'
         await effect.start()
         const startMs = nowMs()
-        commands.push({ dueMs, requestedUnits, units, sentMs, startMs })
+        commands.push({ dueMs, requestedUnits, units, sentMs, startMs, angles })
         if (commands.length > 500) commands.shift()
         starts++
         peak = Math.max(peak, Math.abs(units))
@@ -76,9 +83,27 @@ export async function runLiveForce(device: HidDevice,
         record(startMs, requestedUnits, units)
         check()
         if (nowMs() - lastStatus > 150) {
-            show('Start × ' + starts + ' · команда ' + units + ' из ±' + hidFullScale)
+            const prefix = angles ? 'Доворот' : 'Start × ' + starts
+            show(prefix + ' · команда ' + units + ' из ±' + hidFullScale)
             lastStatus = nowMs()
         }
+    }
+
+    function followSample(frame: Display): FollowSample {
+        const position = readPosition()
+        if (!position) throw new Error('Нет откалиброванной оси A0 Simucube')
+        const { actualDeg, halfRangeDeg } = position
+        const virtualDeg = frame.current.pose.steering * steeringLock
+        if (!Number.isFinite(virtualDeg) || !Number.isFinite(actualDeg) ||
+            !Number.isFinite(halfRangeDeg) || halfRangeDeg < 45 || Math.abs(actualDeg) >= halfRangeDeg - 1) {
+            throw new Error('Проверьте положение и полный ход руля')
+        }
+        if (starts === 0 && Math.max(Math.abs(actualDeg), Math.abs(virtualDeg)) > 5) {
+            throw new Error('Перед доворотом верните оба руля в центр (±5°)')
+        }
+        const range = Math.min(steeringLock, halfRangeDeg - 5)
+        const targetDeg = Math.max(-range, Math.min(range, virtualDeg))
+        return { actualDeg, halfRangeDeg, virtualDeg, targetDeg }
     }
 
     async function stream() {
@@ -88,14 +113,19 @@ export async function runLiveForce(device: HidDevice,
             stage = 'Ожидание кадра'
             check()
             const frame = readFrame()
-            if (!frame || !Number.isFinite(frame.steeringNm)) throw new Error('Нет расчёта момента')
+            if (!frame) throw new Error('Нет кадра заезда')
             const { step, dueMs } = frame.current
             const expires = Math.min(dueMs, frame.steeringInputMs) + 50
             if (!Number.isFinite(expires) || expires <= nowMs()) throw new Error('Устарел расчёт или ввод руля')
             if (step !== lastStep && dueMs > startedMs) {
                 deadline = expires
-                const scaled = Math.round(frame.steeringNm * unitsPerNm)
-                await play(scaled, dueMs)
+                if (follower) {
+                    const angles = followSample(frame)
+                    const units = follower.update(angles.targetDeg, angles.actualDeg, nowMs())
+                    await play(invert ? -units : units, dueMs, angles)
+                } else {
+                    await play(Math.round(frame.steeringNm * unitsPerNm), dueMs)
+                }
                 lastStep = step
             }
             await wait(4, signal)
@@ -140,8 +170,8 @@ export async function runLiveForce(device: HidDevice,
         if (!Number.isInteger(peakPercent) || peakPercent <= 0 || peakPercent > 100) {
             throw new Error('Для запуска укажите предел пика от 1 до 100%')
         }
-        if (driving && gainPercent === 0) throw new Error('FFB в заезде выключен')
-        if (driving && (!Number.isInteger(gainPercent) || gainPercent < 0 || gainPercent > 100)) {
+        if (mode === 'drive' && gainPercent === 0) throw new Error('FFB в заезде выключен')
+        if (mode === 'drive' && (!Number.isInteger(gainPercent) || gainPercent < 0 || gainPercent > 100)) {
             throw new Error('Недопустимый уровень FFB')
         }
         await navigator.locks.request('car-simulator-ffb', { ifAvailable: true }, async lock => {
@@ -180,8 +210,8 @@ export async function runLiveForce(device: HidDevice,
 
     function snapshot(success: boolean) {
         return {
-            success, mode, invert, gainPercent: driving ? gainPercent : null, peakPercent, requestedPeak,
-            unitsPerNm: driving ? unitsPerNm : null, result, starts, peak, commands, cleanup,
+            success, mode, invert, gainPercent: mode === 'drive' ? gainPercent : null, peakPercent, requestedPeak,
+            unitsPerNm: mode === 'drive' ? unitsPerNm : null, result, starts, peak, commands, cleanup,
             ...effect.snapshot(), access: access.snapshot(),
         }
     }

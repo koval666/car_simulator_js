@@ -1,25 +1,69 @@
 import { simulationLimits } from './ffbSimulation'
-import { chartSeconds, previewRate, type TorqueAnalysis } from './torqueAnalysis'
+import { chartSeconds, type TorqueAnalysis } from './torqueAnalysis'
+import { defaultPreviewSettings, defaultSimulationSettings, responseMs, type TorqueSettings } from './torqueSignal'
 import type { TorqueRequest, TorqueResponse } from './torqueWorker'
 
 type TorqueFrame = Extract<TorqueResponse, { type: 'frame' }>['data']
 
-function slider(name: string, max: number, initial: number) {
+function slider(name: string, max: number, initial: number, min = 0) {
     const row = document.createElement('label')
     const caption = document.createElement('span')
     const input = document.createElement('input')
     input.type = 'range'
-    input.min = '0'
+    input.min = String(min)
     input.max = String(max)
     input.valueAsNumber = initial
     input.name = name
-    input.style.cssText = 'display:block;width:100%;margin:4px 0 10px'
     row.append(caption,input)
     return { row, caption, input }
 }
 
+function smoothingLabel(amount: number) {
+    return amount ? amount + '% · τ ' + responseMs(amount).toFixed(1) + ' мс' : 'выкл.'
+}
+
+function signalControls(target: 'preview' | 'simulation', defaults: TorqueSettings) {
+    const preview = target === 'preview'
+    const group = document.createElement('fieldset')
+    group.className = target
+    const legend = document.createElement('legend')
+    legend.textContent = preview ? 'Предпросмотр' : 'Имитация в памяти'
+    const hint = document.createElement('div')
+    const description = preview ? 'Только график. 100% сохраняет масштаб расчёта.'
+        : 'Настройки фиксируются при запуске. Пределы базы действуют всегда.'
+    hint.textContent = description
+    const gain = slider(preview ? 'gain' : 'simulationGain',100,defaults.gainPercent,1)
+    const smoothing = slider(preview ? 'smoothing' : 'simulationSmoothing',100,defaults.smoothingPercent)
+    group.append(legend,hint,gain.row,smoothing.row)
+
+    function settings() {
+        return { gainPercent: gain.input.valueAsNumber, smoothingPercent: smoothing.input.valueAsNumber }
+    }
+
+    function labelSettings() {
+        const { gainPercent, smoothingPercent } = settings()
+        gain.caption.textContent = 'Масштаб · ' + gainPercent + '%'
+        smoothing.caption.textContent = 'Сглаживание · ' + smoothingLabel(smoothingPercent)
+    }
+
+    function lock(active: boolean) {
+        group.disabled = active
+        if (preview) hint.textContent = active ? 'Остановите имитацию для пересчёта графика.' : description
+    }
+
+    function restore(settings: TorqueSettings) {
+        gain.input.valueAsNumber = settings.gainPercent
+        smoothing.input.valueAsNumber = settings.smoothingPercent
+        labelSettings()
+    }
+
+    gain.input.oninput = smoothing.input.oninput = labelSettings
+    labelSettings()
+    return { group, settings, lock, restore }
+}
+
 function formatReport(source: string, summary: ReturnType<TorqueAnalysis['summary']>) {
-    const { raw, preview, skippedSteps, clippedPercent, slewLimitedPercent, longestOppositeMs } = summary.comparison
+    const { raw, preview, skippedSteps, clippedPercent, longestOpposite, longestOppositeMs } = summary.comparison
     const spikes = summary.isolatedSpikes
     const seconds = (step: number | null) => step === null ? '—' : (step / summary.stepsPerSecond).toFixed(3)
     const nm = (value: number | null) => value?.toFixed(3) ?? '—'
@@ -49,13 +93,10 @@ function formatReport(source: string, summary: ReturnType<TorqueAnalysis['summar
         'Макс. |Δ| за ' + summary.change.intervalMs + ' мс · ' + nm(summary.change.maxNm) + ' Н·м',
         'Порог знака ±' + summary.signThresholdNm + ' Н·м',
     )
-    if (clippedPercent !== null && slewLimitedPercent !== null) {
-        lines.push(
-            'Разный знак подряд до ' + longestOppositeMs.toFixed(1) + ' мс',
-            'Ограничение предпросмотра',
-            'по модулю ' + clippedPercent.toFixed(1) + '% шагов',
-            'по скорости ' + slewLimitedPercent.toFixed(1) + '% шагов',
-        )
+    if (clippedPercent !== null) {
+        lines.push('Разный знак подряд до ' + longestOppositeMs.toFixed(1) + ' мс')
+        if (longestOpposite) lines.push('Шаги ' + longestOpposite.startStep + '–' + longestOpposite.endStep)
+        lines.push('Обрезано по модулю · ' + clippedPercent.toFixed(1) + '% шагов')
     }
     lines.push('Без измерений на валу.')
     return lines.join('\n')
@@ -68,6 +109,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     let lastRequest = -Infinity
     const panel = document.createElement('div')
     const label = document.createElement('div')
+    const scaleLabel = document.createElement('span')
     const calculated = document.createElement('span')
     calculated.style.color = '#65f1fa'
     const result = document.createElement('span')
@@ -78,16 +120,17 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     commandLabel.style.color = '#ca9fff'
     const outputLabel = document.createElement('span')
     outputLabel.style.color = '#ff85a8'
-    label.append('Руль · ' + chartSeconds + ' с · Н·м\n',calculated,' · ',result,'\n',limitedLabel,' · ',commandLabel,'\n',outputLabel)
+    label.append('Руль · ' + chartSeconds + ' с · ',scaleLabel,'\n',calculated,' · ',result,'\n',limitedLabel,' · ',commandLabel,'\n',outputLabel)
     const chart = document.createElement('canvas')
     chart.width = 540
     chart.height = 130
-    chart.style.cssText = 'width:100%;height:auto;grid-area:auto'
     const context = chart.getContext('2d')!
     const rates = document.createElement('div')
-    panel.style.cssText = 'font:12px/1.5 monospace;margin-top:12px;white-space:pre-line'
-    const smoothing = slider('smoothing',100,50)
+    panel.className = 'torque-monitor'
+    const previewControls = signalControls('preview',defaultPreviewSettings)
+    const simulationControls = signalControls('simulation',defaultSimulationSettings)
     const peakLimit = slider('peakLimit',25,0)
+    previewControls.group.append(peakLimit.row)
     const controls = document.createElement('div')
     controls.className = 'actions'
     const action = document.createElement('button')
@@ -98,37 +141,45 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     action.onclick = () => {
         if (latest?.state === 'Включено' || latest?.state === 'Проверка') stop('Остановлено вручную')
         else if (latest?.state === 'Готово') {
-            send({ type: 'start', sessionId: latest.sessionId, restriction: restriction() })
+            lockSettings(true)
+            send({
+                type: 'start', sessionId: latest.sessionId, settings: simulationControls.settings(),
+                restriction: restriction(),
+            })
         } else send({ type: 'prepare', restriction: restriction() })
     }
     controls.append(action,download)
     const status = document.createElement('div')
-    status.style.marginBlock = '8px'
     const details = document.createElement('details')
     const heading = document.createElement('summary')
-    heading.style.cssText = 'cursor:pointer;color:#65f1fa;padding:6px 0'
     const report = document.createElement('div')
-    report.style.cssText = 'margin-bottom:10px;white-space:pre-wrap'
+    report.style.whiteSpace = 'pre-wrap'
     details.append(heading,report)
-    panel.append(label,chart,smoothing.row,peakLimit.row,details,rates,status,controls)
+    const statistics = document.createElement('details')
+    const statisticsHeading = document.createElement('summary')
+    statisticsHeading.textContent = 'Частоты и задержки'
+    statistics.append(statisticsHeading,rates)
+    panel.append(label,chart,previewControls.group,details,simulationControls.group,status,controls,statistics)
 
-    function configure() {
-        const amount = smoothing.input.valueAsNumber
-        const rate = previewRate(amount)
-        const limit = peakLimit.input.valueAsNumber || Infinity
-        smoothing.caption.textContent = 'Предпросмотр · сглаживание ' + amount + '%' +
-            (amount ? ' · ' + rate.toFixed(1) + ' Н·м/с' : ' · выкл.')
-        peakLimit.caption.textContent = 'Предел предпросмотра · ' + (limit === Infinity ? 'выкл.' : limit + ' Н·м')
+    function labelLimit() {
+        const limit = peakLimit.input.valueAsNumber
+        peakLimit.caption.textContent = 'Предел предпросмотра · ' + (limit ? limit + ' Н·м' : 'выкл.')
+    }
+
+    function lockSettings(active: boolean) {
+        previewControls.lock(active)
+        simulationControls.lock(active)
     }
 
     function updatePreview() {
-        configure()
-        send({ type: 'preview', smoothingPercent: smoothing.input.valueAsNumber, limitNm: peakLimit.input.valueAsNumber || null })
+        if (previewControls.group.disabled) return
+        send({ type: 'preview', settings: previewControls.settings(), limitNm: peakLimit.input.valueAsNumber || null })
         lastRequest = -Infinity
     }
 
-    smoothing.input.oninput = peakLimit.input.oninput = updatePreview
-    configure()
+    peakLimit.input.oninput = labelLimit
+    previewControls.group.onchange = updatePreview
+    labelLimit()
 
     function stop(reason: string) {
         send({ type: 'stop', reason })
@@ -137,8 +188,9 @@ export function createTorqueMonitor(restriction: () => string | undefined,
 
     function reset() {
         latest = undefined
+        lockSettings(false)
         context.clearRect(0,0,chart.width,chart.height)
-        for (const item of [calculated,result,limitedLabel,commandLabel,outputLabel,status,rates,heading,report]) {
+        for (const item of [scaleLabel,calculated,result,limitedLabel,commandLabel,outputLabel,status,rates,heading,report]) {
             item.textContent = ''
         }
         action.textContent = 'Проверить условия'
@@ -147,6 +199,15 @@ export function createTorqueMonitor(restriction: () => string | undefined,
 
     function receive(reply: TorqueResponse) {
         if (reply.type === 'frame') {
+            const active = reply.data.state === 'Включено'
+            if (active !== previewControls.group.disabled) lockSettings(active)
+            if (active && latest?.state !== 'Включено') {
+                const { previewSettings, metrics } = reply.data
+                previewControls.restore(previewSettings)
+                peakLimit.input.valueAsNumber = previewSettings.limitNm ?? 0
+                labelLimit()
+                if (metrics.settings) simulationControls.restore(metrics.settings)
+            }
             latest = reply.data
             display(latest)
             return
@@ -184,6 +245,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     function displayMetrics(simulation: TorqueFrame) {
         const { metrics: m, physicsHz, pollingHz, frameHz } = simulation
         const session = m.sessionRates?.actual
+        const limits = m.limits
         const format = (value: number | null) => value === null ? '—' : value.toFixed(1)
         rates.textContent = [
             'Физика ' + physicsHz + ' Гц · Опрос руля ' + pollingHz + ' Гц',
@@ -203,13 +265,21 @@ export function createTorqueMonitor(restriction: () => string | undefined,
             'Возраст при отправке ' + format(m.ageMs) + ' мс',
             'Сред. ' + format(m.meanAgeMs) + ' · макс. ' + format(m.maxAgeMs) + ' мс',
             'Пропуски ' + m.skipped + ' · Ошибки ' + m.errors,
-            'На ограничителе ' + (m.limitedPercent === null ? '—' : format(m.limitedPercent) + '%'),
-        ].join('\n')
+            m.settings && 'Настройки сеанса · ' + m.settings.gainPercent + '% · сглаживание ' +
+                smoothingLabel(m.settings.smoothingPercent),
+            ...(limits ? [
+                'Ограничения · % команд / % времени',
+                'Модуль · ' + format(limits.magnitude.commandPercent) + ' / ' + format(limits.magnitude.timePercent),
+                'Скорость · ' + format(limits.slew.commandPercent) + ' / ' + format(limits.slew.timePercent),
+                'Оба · ' + format(limits.both.commandPercent) + ' / ' + format(limits.both.timePercent),
+                'Хотя бы одно · ' + format(limits.either.commandPercent) + ' / ' + format(limits.either.timePercent),
+            ] : []),
+        ].filter(Boolean).join('\n')
         status.textContent = [
             'FFB заблокирован · шкала и остановка не подтверждены. Измерений на валу нет.',
             'Имитация · ' + simulation.state,
             simulation.reason,
-            'Только в памяти · ' + simulationLimits.maxNm + ' Н·м · ' + simulationLimits.slewNmPerSecond + ' Н·м/с',
+            'Пределы · ±' + simulationLimits.maxNm + ' Н·м · ' + simulationLimits.slewNmPerSecond + ' Н·м/с',
         ].filter(Boolean).join('\n')
         action.textContent = simulation.state === 'Готово' ? 'Запустить имитацию'
             : simulation.state === 'Включено' ? 'Остановить'
@@ -238,18 +308,21 @@ export function createTorqueMonitor(restriction: () => string | undefined,
             for (const value of data) if (Number.isFinite(value)) peak = Math.max(peak,Math.abs(value))
         }
         context.clearRect(0,0,chart.width,chart.height)
+        peak = Math.ceil(peak)
+        const scale = (chart.height / 2 - 2) / peak
+        scaleLabel.textContent = '±' + peak + ' Н·м'
         context.fillStyle = '#829ab4'
         context.fillRect(0,chart.height / 2 - 1,chart.width,2)
         context.lineWidth = 3
         context.lineCap = 'round'
         context.lineJoin = 'round'
-        plot(raw,cursor,calculated.style.color,60/peak)
-        plot(preview,cursor,result.style.color,60/peak)
-        plot(limited,cursor,limitedLabel.style.color,60/peak)
+        plot(raw,cursor,calculated.style.color,scale)
+        plot(preview,cursor,result.style.color,scale)
+        plot(limited,cursor,limitedLabel.style.color,scale)
         context.setLineDash([9,6])
-        plot(sent,cursor,commandLabel.style.color,60/peak)
+        plot(sent,cursor,commandLabel.style.color,scale)
         context.setLineDash([3,7])
-        plot(output,cursor,outputLabel.style.color,60/peak)
+        plot(output,cursor,outputLabel.style.color,scale)
         context.setLineDash([])
     }
 

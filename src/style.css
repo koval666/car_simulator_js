@@ -168,6 +168,20 @@ section > #model-loading {
 .keys { bottom: 0; padding: 25px 0 8px; background: linear-gradient(transparent,#091321ba); color: white; width: 100%; font-size: 12px; line-height: 1.65; text-shadow: 0 1px 3px #000 }
 .keys span { display: block }
 aside { max-height: 100%; overflow: auto; padding-right: 5px }
+.torque-monitor { font: 12px/1.5 monospace; margin-top: 12px; white-space: pre-line }
+.torque-monitor canvas { height: auto; grid-area: auto; touch-action: auto; background: #060e19; margin: 8px 0 }
+.torque-monitor fieldset {
+    min-width: 0; margin: 8px 0; padding: 6px 10px 4px;
+    border: 1px solid #344963; border-radius: 7px; background: #101f31;
+    font: 13px/1.45 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+    --signal: #ffb157
+}
+.torque-monitor fieldset.simulation { --signal: #87ee99 }
+.torque-monitor legend { color: var(--signal); font-weight: 600; padding: 0 5px }
+.torque-monitor fieldset div { color: #b0c4d9; font-size: 12px; margin-bottom: 6px }
+.torque-monitor input { display: block; width: 100%; height: 24px; margin: 0 0 4px; accent-color: var(--signal) }
+.torque-monitor summary { cursor: pointer; color: #65f1fa; padding: 8px 0 }
+.torque-monitor .actions { flex-wrap: wrap; margin: 8px 0 0 }
 #body-data, #wheel-data { font-size: 12px; line-height: 1.55; white-space: pre-wrap; color: #c3daee; margin: 12px 0 0 }
 .options { display: flex; gap: 14px }
 label, select { cursor: pointer }

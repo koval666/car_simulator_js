@@ -10,7 +10,7 @@ export type StepTiming = {
     first: boolean
 }
 
-export type TorqueCommand = {
+export type IssuedCommand = {
     session: number
     step: number | null
     inputMs: number
@@ -18,15 +18,20 @@ export type TorqueCommand = {
     atMs: number
     deadlineMs: number
     rawNm: number
+    scaledNm: number
+    requestedNm: number
     sentMs: number
+    targetNm: number
     limitedNm: number
     logical: number
-    acknowledgedMs: number
+    acknowledgedMs?: number
     startSentMs?: number
     startMs?: number
     expiresMs?: number
     startAcknowledgedMs?: number
 }
+
+export type TorqueCommand = IssuedCommand & { acknowledgedMs: number }
 
 class Distribution {
     private readonly counts = new Map<number, number>()
@@ -57,8 +62,8 @@ class Distribution {
     }
 }
 
-type SkipReason = 'timer' | 'noSample' | 'pendingMagnitude' | 'pendingStart' | 'expired' | 'foreignSession'
-type Skip = { reason: SkipReason, count: number, atMs: number, deadlineMs: number }
+export type SkipReason = 'timer' | 'stop' | 'noSample' | 'pendingMagnitude' | 'pendingStart' | 'expired' | 'foreignSession'
+export type Skip = { reason: SkipReason, count: number, atMs: number, deadlineMs: number }
 type Interval = {
     intervalMs: number
     before: TorqueCommand
@@ -66,7 +71,47 @@ type Interval = {
     events: Skip[]
 }
 
+class LimitMetrics {
+    private readonly counts = { magnitude: 0, slew: 0, both: 0, either: 0 }
+    private readonly durations = { magnitude: 0, slew: 0, both: 0, either: 0 }
+    private elapsedMs = 0
+    private last?: TorqueCommand
+
+    record(command: TorqueCommand) {
+        if (command.step !== null) this.accumulate(this.counts, command, 1)
+        if (this.last) {
+            const elapsedMs = command.sentMs - this.last.sentMs
+            this.elapsedMs += elapsedMs
+            this.accumulate(this.durations, this.last, elapsedMs)
+        }
+        this.last = command
+    }
+
+    private accumulate(totals: typeof this.counts, command: TorqueCommand, amount: number) {
+        const magnitude = Math.abs(command.requestedNm - command.targetNm) > 1e-9
+        const slew = Math.abs(command.targetNm - command.limitedNm) > 1e-9
+        if (magnitude) totals.magnitude += amount
+        if (slew) totals.slew += amount
+        if (magnitude && slew) totals.both += amount
+        if (magnitude || slew) totals.either += amount
+    }
+
+    summary(freshCommands: number) {
+        const elapsedMs = this.elapsedMs
+        const group = (key: keyof typeof this.counts) => ({
+            commands: this.counts[key], ms: this.durations[key],
+            commandPercent: freshCommands ? 100 * this.counts[key] / freshCommands : null,
+            timePercent: elapsedMs ? 100 * this.durations[key] / elapsedMs : null,
+        })
+        return {
+            freshCommands, elapsedMs,
+            magnitude: group('magnitude'), slew: group('slew'), both: group('both'), either: group('either'),
+        }
+    }
+}
+
 export class FfbMetrics {
+    private readonly limitMetrics = new LimitMetrics()
     private readonly interval = new Distribution()
     private readonly step = new Distribution()
     private readonly pair = new Distribution()
@@ -76,7 +121,7 @@ export class FfbMetrics {
     private readonly inputAge = new Distribution()
     private readonly lag = new Distribution()
     private readonly skippedBy = {
-        timer: 0, noSample: 0, pendingMagnitude: 0, pendingStart: 0, expired: 0, foreignSession: 0,
+        timer: 0, stop: 0, noSample: 0, pendingMagnitude: 0, pendingStart: 0, expired: 0, foreignSession: 0,
     }
     private readonly longestIntervals: Interval[] = []
     private readonly longestGaps: (Interval & { gapMs: number })[] = []
@@ -127,6 +172,7 @@ export class FfbMetrics {
         const event = { reason, count, atMs, deadlineMs }
         this.events.push(event)
         this.playbackEvents.push(event)
+        return event
     }
 
     issue() {
@@ -134,7 +180,12 @@ export class FfbMetrics {
         this.consecutive = 0
     }
 
+    limits() {
+        return this.limitMetrics.summary(this.fresh)
+    }
+
     command(command: TorqueCommand) {
+        this.limitMetrics.record(command)
         if (command.step === null) return
         this.fresh++
         this.late.record(command.sentMs - command.deadlineMs)

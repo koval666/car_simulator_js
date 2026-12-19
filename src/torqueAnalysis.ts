@@ -1,17 +1,14 @@
 import { stepsPerSecond } from './clock'
 import type { WheelTorque } from './steeringTorque'
+import { defaultPreviewSettings, responseMs, scaleTorque, smoothTorque, type TorqueSettings } from './torqueSignal'
 
 export const chartSeconds = 3
 const signThresholdNm = .01
-const chartSteps = chartSeconds * stepsPerSecond
-const radiusSteps = 12
+export const chartSteps = chartSeconds * stepsPerSecond
+export const radiusSteps = 12
 const spikeThresholdNm = 1
 const comparisonMs = 4
 const comparisonSteps = comparisonMs * stepsPerSecond / 1000
-
-export function previewRate(amount: number) {
-    return amount ? 30 * (110-amount) / (1.2*amount) : Infinity
-}
 
 type FrontContact = WheelTorque & {
     loadN: number
@@ -20,6 +17,7 @@ type FrontContact = WheelTorque & {
 }
 
 type TorqueSample = {
+    sessionId: number | null
     atMs: number
     inputMs: number
     dueMs: number
@@ -34,7 +32,7 @@ type TorqueSample = {
 
 type RecordedSample = TorqueSample & { step: number }
 
-function windowSpan(samples: RecordedSample[]) {
+function windowSpan(samples: { step: number }[]) {
     if (!samples.length) return null
 
     const firstStep = samples[0].step
@@ -97,6 +95,80 @@ class IsolatedSpikes {
 
 function direction(value: number) {
     return Math.abs(value) >= signThresholdNm ? Math.sign(value) : 0
+}
+
+type ComparedSample = {
+    step: number
+    rawNm: number
+    previewNm: number
+    details: RecordedSample | null
+}
+
+type OppositeRun = {
+    before: ComparedSample | null
+    start: ComparedSample
+    end: ComparedSample
+    after: ComparedSample | null
+    samples: ComparedSample[]
+}
+
+function signalPair(sample: ComparedSample | null) {
+    if (!sample) return null
+    const { step, rawNm, previewNm } = sample
+    return { step, rawNm, previewNm }
+}
+
+class OppositeSigns {
+    private readonly recent = new Array<ComparedSample>(radiusSteps)
+    private current: OppositeRun | null = null
+    private longest: OppositeRun | null = null
+
+    get currentStep() { return this.current?.start.step ?? null }
+    get longestStep() { return this.longest?.start.step ?? null }
+    get durationMs() {
+        return this.longest ? 1000 * (this.longest.end.step - this.longest.start.step + 1) / stepsPerSecond : 0
+    }
+
+    record(sample: ComparedSample) {
+        const { step, rawNm, previewNm } = sample
+        if (this.longest && step <= this.longest.start.step + radiusSteps) this.longest.samples.push(sample)
+        if (direction(rawNm) * direction(previewNm) < 0) {
+            if (!this.current) {
+                const samples = []
+                for (let i = Math.max(1, step - radiusSteps); i < step; i++) {
+                    const previous = this.recent[i % radiusSteps]
+                    if (previous) samples.push(previous)
+                }
+                this.current = { before: samples.at(-1) ?? null, start: sample, end: sample, after: null, samples }
+            }
+            this.current.end = sample
+            if (this.current !== this.longest && step <= this.current.start.step + radiusSteps) {
+                this.current.samples.push(sample)
+            }
+            if (!this.longest || step - this.current.start.step > this.longest.end.step - this.longest.start.step) {
+                this.longest = this.current
+            }
+        } else if (this.current) {
+            this.current.after = sample
+            this.current = null
+        }
+        this.recent[step % radiusSteps] = sample
+    }
+
+    summary() {
+        if (!this.longest) return null
+        const { before, start, end, after } = this.longest
+        return {
+            startStep: start.step, endStep: end.step, durationMs: this.durationMs,
+            before: signalPair(before), start: signalPair(start), end: signalPair(end), after: signalPair(after),
+        }
+    }
+
+    window() {
+        return this.longest?.samples.map(({ details, ...pair }) => details
+            ? { ...details, previewNm: pair.previewNm }
+            : { ...pair, missingDetails: 'outsideHistory' }) ?? []
+    }
 }
 
 class SignalStats {
@@ -163,11 +235,9 @@ export class TorqueAnalysis {
     private filtered = new SignalStats()
     private skippedSteps = 0
     private clippedSteps = 0
-    private slewSteps = 0
-    private oppositeSteps = 0
-    private longestOppositeSteps = 0
-    private lastPreviewNm = 0
-    private delta = Infinity
+    private opposite = new OppositeSigns()
+    private lastFilteredNm = 0
+    private settings: TorqueSettings = defaultPreviewSettings
     private limit = Infinity
 
     get cursor() { return this.steps % chartSteps }
@@ -188,13 +258,21 @@ export class TorqueAnalysis {
         this.skippedSteps = Math.max(0,this.steps - this.history.length)
         this.reference = this.skippedSteps ? new SignalStats() : this.total
         this.filtered = new SignalStats()
-        this.clippedSteps = this.slewSteps = this.oppositeSteps = this.longestOppositeSteps = 0
-        this.lastPreviewNm = 0
+        this.clippedSteps = 0
+        this.opposite = new OppositeSigns()
+        this.lastFilteredNm = 0
     }
 
-    configure(limitNm: number, rateNmPerSecond: number) {
-        this.limit = limitNm
-        this.delta = rateNmPerSecond / stepsPerSecond
+    get previewSettings() {
+        return {
+            ...this.settings, responseMs: responseMs(this.settings.smoothingPercent),
+            limitNm: Number.isFinite(this.limit) ? this.limit : null,
+        }
+    }
+
+    configure(settings: TorqueSettings, limitNm: number | null) {
+        this.settings = settings
+        this.limit = limitNm ?? Infinity
         this.resetComparison()
         for (let i = this.skippedSteps; i < this.steps; i++) {
             this.compare(this.history[i % this.history.length], i + 1)
@@ -244,29 +322,36 @@ export class TorqueAnalysis {
         window.push(current)
     }
 
+    commandCenters() {
+        return {
+            peak: this.total.peakStep || null, jump: this.total.jumpStep || null,
+            opposite: this.opposite.longestStep, currentOpposite: this.opposite.currentStep,
+        }
+    }
+
     extremumWindows() {
+        const opposite = this.opposite.window()
         return {
             radiusSteps, radiusMs: 1000 * radiusSteps / stepsPerSecond,
             peak: this.peak.slice(), peakSpan: windowSpan(this.peak),
             jump: this.jump.slice(), jumpSpan: windowSpan(this.jump),
+            opposite, oppositeSpan: windowSpan(opposite),
             isolatedSpikes: this.isolatedSpikes.strongest(),
         }
     }
 
     private compare(value: number, step: number) {
         if (this.reference !== this.total) this.reference.record(value,step)
-        const target = Math.max(-this.limit,Math.min(this.limit,value))
-        const change = target - this.lastPreviewNm
-        const limited = Math.abs(change) > this.delta
-        const result = limited ? this.lastPreviewNm + Math.sign(change) * this.delta : target
+        const scaled = scaleTorque(value, this.settings.gainPercent)
+        const filtered = smoothTorque(scaled, this.lastFilteredNm, this.settings.smoothingPercent)
+        this.lastFilteredNm = Number.isFinite(filtered) ? filtered : 0
+        const result = Math.max(-this.limit, Math.min(this.limit, filtered))
+        if (Math.abs(filtered) > this.limit) this.clippedSteps++
         this.preview[(step - 1) % chartSteps] = result
         this.filtered.record(result,step)
-        this.lastPreviewNm = Number.isFinite(result) ? result : 0
 
-        if (Math.abs(value) > this.limit) this.clippedSteps++
-        if (limited) this.slewSteps++
-        this.oppositeSteps = direction(value) * direction(result) < 0 ? this.oppositeSteps + 1 : 0
-        this.longestOppositeSteps = Math.max(this.longestOppositeSteps,this.oppositeSteps)
+        const details = this.recent[(step - 1) % chartSteps]
+        this.opposite.record({ step, rawNm: value, previewNm: result, details: details.step === step ? details : null })
     }
 
     summary() {
@@ -286,8 +371,9 @@ export class TorqueAnalysis {
                 raw: this.reference === this.total ? raw : this.reference.summary(),
                 preview,
                 clippedPercent: percent(this.clippedSteps),
-                slewLimitedPercent: percent(this.slewSteps),
-                longestOppositeMs: 1000 * this.longestOppositeSteps / stepsPerSecond,
+                slewLimitedPercent: percent(0),
+                longestOppositeMs: this.opposite.durationMs,
+                longestOpposite: this.opposite.summary(),
             },
         }
     }

@@ -2,15 +2,16 @@ import { nowMs, stepsPerSecond } from './clock'
 import type { Dynamics } from './dynamics'
 import type { StepTiming } from './ffbMetrics'
 import { FfbSimulation, simulationLimits } from './ffbSimulation'
-import { previewRate, TorqueAnalysis } from './torqueAnalysis'
+import { TorqueAnalysis } from './torqueAnalysis'
+import { validTorqueSettings, type TorqueSettings } from './torqueSignal'
 
 declare const __GAME_VERSION__: string
 
 export type TorqueRequest =
     | { type: 'prepare', restriction?: string }
-    | { type: 'start', sessionId: number, restriction?: string }
+    | { type: 'start', sessionId: number, settings: TorqueSettings, restriction?: string }
     | { type: 'stop', reason: string }
-    | { type: 'preview', smoothingPercent: number, limitNm: number | null }
+    | { type: 'preview', settings: TorqueSettings, limitNm: number | null }
     | { type: 'frame' | 'log' }
 
 export type TorqueResponse =
@@ -28,8 +29,6 @@ class TorqueDiagnostics {
     private readonly limited = new Float64Array(this.analysis.raw.length).fill(NaN)
     private readonly sent = new Float64Array(this.analysis.raw.length).fill(NaN)
     private readonly output = new Float64Array(this.analysis.raw.length).fill(NaN)
-    private smoothingPercent = 50
-    private previewLimitNm: number | null = null
     private source = 'Свободный заезд'
     private startMs = nowMs()
     private steps = 0
@@ -40,14 +39,10 @@ class TorqueDiagnostics {
     private frameHz = 0
     originMs?: number
 
-    constructor() {
-        this.configure(this.smoothingPercent, this.previewLimitNm)
-    }
-
-    configure(amount: number, limitNm: number | null) {
-        this.smoothingPercent = amount
-        this.previewLimitNm = limitNm
-        this.analysis.configure(limitNm ?? Infinity, previewRate(amount))
+    configure(settings: TorqueSettings, limitNm: number | null, simulation: FfbSimulation) {
+        if (!validTorqueSettings(settings) || (limitNm !== null && (!Number.isFinite(limitNm) || limitNm <= 0))) return
+        this.analysis.configure(settings, limitNm)
+        simulation.captureWindows(this.analysis.commandCenters())
     }
 
     reset(source: string) {
@@ -59,7 +54,7 @@ class TorqueDiagnostics {
         this.startMs = nowMs()
     }
 
-    clearOutput() {
+    private clearOutput() {
         this.limited.fill(NaN)
         this.sent.fill(NaN)
         this.output.fill(NaN)
@@ -75,15 +70,16 @@ class TorqueDiagnostics {
         const { totalNm } = car.steeringTorque
         this.originMs = timing.dueMs - timing.step * 1000 / stepsPerSecond
         this.analysis.sample({
+            sessionId: simulation.state === 'Включено' ? simulation.sessionId : null,
             atMs: timing.completedMs, inputMs: timing.inputMs, dueMs: timing.dueMs,
             rawNm: totalNm, rawAxis, steering, firstInBatch: timing.first, speedMps: car.speed,
             left: contactSample(car,0), right: contactSample(car,1),
         })
-        simulation.sample(totalNm, timing)
+        const outputNm = simulation.sample(totalNm, timing, this.analysis.commandCenters())
         const command = simulation.command
         this.limited[cursor] = simulation.limitedNm ?? NaN
         this.sent[cursor] = command ? command.logical / simulationLimits.unitsPerNm : NaN
-        this.output[cursor] = simulation.outputNm ?? NaN
+        this.output[cursor] = outputNm ?? NaN
         this.steps++
     }
 
@@ -103,7 +99,7 @@ class TorqueDiagnostics {
         const command = simulation.command
         return {
             source: this.source, summary: this.analysis.summary(), cursor, raw, preview,
-            limited: this.limited, sent: this.sent, output: this.output,
+            previewSettings: this.analysis.previewSettings, limited: this.limited, sent: this.sent, output: this.output,
             sessionId: simulation.sessionId, state: simulation.state, reason: simulation.reason,
             limitedNm: simulation.limitedNm, sentNm: command ? command.logical / simulationLimits.unitsPerNm : null,
             physicsHz: this.physicsHz, pollingHz: this.pollingHz, frameHz: this.frameHz,
@@ -113,20 +109,21 @@ class TorqueDiagnostics {
 
     log(simulation: FfbSimulation) {
         this.rates(nowMs())
-        const { count, cursor, raw, preview, recent } = this.analysis
+        const { count, cursor, raw, preview, recent, previewSettings } = this.analysis
+        const finite = (value: number) => Number.isFinite(value) ? value : null
         const samples = Array.from({ length: count }, (_, i) => {
             const index = (cursor+raw.length-count+i) % raw.length
-            const { step, atMs, inputMs, dueMs, rawAxis, steering, firstInBatch, speedMps } = recent[index]
+            const { step, sessionId, atMs, inputMs, dueMs, rawAxis, steering, firstInBatch, speedMps } = recent[index]
             return {
-                step, atMs, inputMs, dueMs, rawAxis, steering, firstInBatch, speedMps,
-                rawNm: raw[index], previewNm: preview[index],
-                limitedNm: this.limited[index], sentNm: this.sent[index], outputNm: this.output[index],
+                step, sessionId, atMs, inputMs, dueMs, rawAxis, steering, firstInBatch, speedMps,
+                rawNm: finite(raw[index]), previewNm: finite(preview[index]),
+                limitedNm: finite(this.limited[index]), sentNm: finite(this.sent[index]), outputNm: finite(this.output[index]),
             }
         })
         return {
             gameVersion: typeof __GAME_VERSION__ === 'string' ? __GAME_VERSION__ : 'неизвестна',
             physicsHz: this.physicsHz, pollingHz: this.pollingHz, frameHz: this.frameHz,
-            smoothingPercent: this.smoothingPercent, previewLimitNm: this.previewLimitNm,
+            previewSettings, smoothingPercent: previewSettings.smoothingPercent, previewLimitNm: previewSettings.limitNm,
             source: this.source, summary: this.analysis.summary(), samples,
             extremumWindows: this.analysis.extremumWindows(), simulation: simulation.snapshot(),
         }
@@ -162,13 +159,14 @@ export function createTorqueWorker(send: (reply: TorqueResponse) => void, restri
                 break
             case 'start':
                 if (request.restriction) inputRestriction = request.restriction
-                if (simulation.tryStart(diagnostics.originMs!, request.sessionId)) diagnostics.clearOutput()
+                simulation.tryStart(diagnostics.originMs!, request.sessionId, request.settings)
                 break
             case 'stop':
                 simulation.stop(request.reason)
                 break
             case 'preview':
-                diagnostics.configure(request.smoothingPercent, request.limitNm)
+                if (simulation.state === 'Включено') break
+                diagnostics.configure(request.settings, request.limitNm, simulation)
                 return
             case 'log':
                 send({ type: 'log', data: diagnostics.log(simulation) })

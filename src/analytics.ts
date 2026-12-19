@@ -1,6 +1,6 @@
 type Properties = Record<string, string | number>
 type Tracker = { track(name?: string, data?: Properties): Promise<unknown> }
-type GameEvent = 'game_start' | 'track_loaded' | 'track_load_error' | 'model_load_error' | 'lap_completed'
+type GameEvent = 'game_start' | 'track_load_error' | 'model_load_error' | 'lap_completed'
 
 function loadTracker() {
     return new Promise<Tracker | undefined>(resolve => {
@@ -27,7 +27,9 @@ async function send(name?: string, data?: Properties) {
     if (!tracker) return
     try {
         const client = await tracker
-        await client?.track(name, data)
+        if (!client) return
+        await client.track(name, data)
+        return true
     } catch {}
 }
 
@@ -35,6 +37,21 @@ void send()
 
 export function recordGameEvent(name: GameEvent, data: Properties) {
     void send(name, data)
+}
+
+const loadedTracks = new Set<string>()
+
+export async function recordFirstTrackLoad(track: string) {
+    if (!tracker || loadedTracks.has(track)) return
+    loadedTracks.add(track)
+    const key = 'yaGonka.trackLoaded.' + track
+    try {
+        if (sessionStorage.getItem(key)) return
+    } catch {}
+
+    if (await send('track_loaded', { track })) {
+        try { sessionStorage.setItem(key, '1') } catch {}
+    }
 }
 
 let seconds = 0

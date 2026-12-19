@@ -1,5 +1,5 @@
 import { createMixer } from './mixer'
-import { recordDrivingInterval, recordGameEvent } from './analytics'
+import { recordDrivingInterval, recordFirstTrackLoad, recordGameEvent } from './analytics'
 import { Sound } from './sound'
 import { createTrials, type TrialReport } from './trials'
 import { createGarage } from './garage'
@@ -474,9 +474,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     updateInput()
     const free = freeDrive(mode)
     const track = free ? area.track : undefined
-    if (mode.kind === 'drive' && oldView !== track?.view) {
-        recordGameEvent('track_loaded', { track: track?.entry.slug ?? 'parking' })
-    }
+    if (mode.kind === 'drive' && (track || oldView)) void recordFirstTrackLoad(track?.entry.slug ?? 'parking')
     if (track) cachedTrack = track.start
     const parking = !track && (free || mode.kind === 'trial')
     activeSetup = message.setup

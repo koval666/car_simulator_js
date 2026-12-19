@@ -68,16 +68,26 @@
                     <label>Сглаживание в заезде · <span id="force-response">выкл.</span>
                         <input type="range" min="0" max="10" value="0" step="1" autocomplete="off" id="force-smoothing">
                     </label>
+                    <label>Рост усилия · <span id="force-rise-value">выкл.</span>
+                        <input type="range" min="0" max="2500" value="0" step="50" autocomplete="off" id="force-rise">
+                    </label>
+                    <small>Ограничивает только нарастание в заезде. При смене знака отсчёт от нуля.</small>
                     <button id="force-drive">Включить в заезде</button>
                 </fieldset>
                 <div class="force-trace">
                     <label>Предел пика <strong id="force-limit-value"></strong>
                         <input id="force-limit" type="range" min="0" max="100" value="100" step="1" autocomplete="off">
                     </label>
-                    <div class="force-title">До ограничения <span>последние 3 с</span></div>
+                    <div class="force-title">Модуль усилия <span>последние 3 с</span></div>
+                    <div class="force-lines">
+                        <label><input id="force-raw" type="checkbox" checked> Расчёт</label>
+                        <label><input id="force-request" type="checkbox" checked> Запрос</label>
+                        <label><input id="force-capped" type="checkbox" checked> После пика</label>
+                        <label><input id="force-output" type="checkbox" checked> Выход HID</label>
+                    </div>
                     <canvas id="force-chart" width="540" height="240"></canvas>
                     <div class="force-key"><span>┄ Предел</span><span>━ Превышение</span></div>
-                    <div>Пик расчёта <strong id="force-requested-peak">—</strong></div>
+                    <div>Пик запроса <strong id="force-requested-peak">—</strong></div>
                     <div>Пик на выходе <strong id="force-peak">—</strong></div>
                     <div>Последняя команда <strong id="force-latest">—</strong></div>
                     <label>Max Strength, Н·м

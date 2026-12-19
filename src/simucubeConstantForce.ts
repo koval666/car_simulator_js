@@ -75,8 +75,12 @@ export class SimucubeConstantForce {
         }
     }
 
+    private checkLiveBlock() {
+        if (this.phase !== 'live' || !this.device.opened) throw new Error('Блок не готов.')
+    }
+
     configure(durationMs: 50 | 100) {
-        if (this.phase !== 'live') throw new Error('Блок не готов.')
+        this.checkLiveBlock()
         const data = this.blockReport()
         data[1] = 1
         data[2] = durationMs
@@ -87,7 +91,8 @@ export class SimucubeConstantForce {
     }
 
     setMagnitude(units: number) {
-        if (this.phase !== 'live' || !Number.isInteger(units) || Math.abs(units) > hidFullScale) {
+        this.checkLiveBlock()
+        if (!Number.isInteger(units) || Math.abs(units) > hidFullScale) {
             throw new Error('Недопустимая команда усилия.')
         }
         const data = this.blockReport()
@@ -96,7 +101,7 @@ export class SimucubeConstantForce {
     }
 
     start() {
-        if (this.phase !== 'live') throw new Error('Блок не готов.')
+        this.checkLiveBlock()
         const data = this.blockReport()
         data[1] = data[2] = 1
         return this.device.sendReport(10, data)

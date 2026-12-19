@@ -11,7 +11,14 @@
 #live-force fieldset { margin: 10px 0 0; padding: 0; border: 0; min-width: 0 }
 #live-force label, #live-force select { display: block; margin: 8px 0; width: 100% }
 #live-force select { max-width: none; padding: 6px }
-#force-strength, #force-smoothing { display: block; width: 100%; margin: 6px 0 }
+#force-strength, #force-smoothing, #force-rise { display: block; width: 100%; margin: 6px 0 }
+#live-force fieldset small { display: block; color: #b0c4d9; margin-bottom: 8px }
+#live-force .force-lines { display: grid; grid-template-columns: 1fr 1fr; font-size: 12px; margin-top: 6px }
+#live-force .force-lines label { justify-content: start; margin: 0; cursor: pointer; accent-color: currentColor }
+.force-lines label:nth-child(1) { color: #c4adff }
+.force-lines label:nth-child(2) { color: #85c4ff }
+.force-lines label:nth-child(3) { color: #ffcc81 }
+.force-lines label:nth-child(4) { color: #63e2db }
 #force-metrics { font-size: 12px; white-space: pre-line; color: #b0c4d9 }
 #force-level { font-weight: 700; color: #ffcc81 }
 #live-force button { font-size: 13px; padding: 8px }

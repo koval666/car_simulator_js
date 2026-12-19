@@ -1,7 +1,9 @@
 import { Distribution } from './ffbMetrics'
 import type { Display } from './simulationProtocol'
 
-export type LiveCommand = Partial<NonNullable<Display['forceTiming']>> & {
+export type ForceLevels = { scaledUnits: number, requestedUnits: number, peakLimitedUnits: number, units: number }
+
+export type LiveCommand = ForceLevels & Partial<NonNullable<Display['forceTiming']>> & {
     publishedMs?: number
     receivedMs?: number
     ackSentMs?: number
@@ -14,9 +16,6 @@ export type LiveCommand = Partial<NonNullable<Display['forceTiming']>> & {
     forceDetails?: Display['forceDetails']
     dueMs: number
     deadlineMs: number
-    scaledUnits: number
-    requestedUnits: number
-    units: number
     sentMs: number
     magnitudeDoneMs?: number
     startSentMs?: number
@@ -94,6 +93,8 @@ export class LiveForceMetrics {
     private readonly largestGap = new EventWindow()
     private readonly largestDrop = new EventWindow()
     private readonly largestExcess = new EventWindow()
+    private readonly largestChange = new EventWindow()
+    private riseLimited = 0
     private readonly highestTorque = new EventWindow()
     private readonly timeline: LiveCommand[] = []
     private nextSampleMs = 0
@@ -165,7 +166,9 @@ export class LiveForceMetrics {
         this.first ??= command
         this.commands.push(command)
         if (this.commands.length > 500) this.commands.shift()
-        const excess = Math.abs(command.requestedUnits) - Math.abs(command.units)
+        const excess = Math.abs(command.requestedUnits) - Math.abs(command.peakLimitedUnits)
+        if (command.units !== command.peakLimitedUnits) this.riseLimited++
+        if (previous) this.largestChange.observe(this.commands, Math.abs(command.units - previous.units))
         if (excess > 0) this.clipped++
         this.largestExcess.observe(this.commands, excess)
         this.largestGap.observe(this.commands, previous ? ms - previous.startMs! : 0)
@@ -204,6 +207,7 @@ export class LiveForceMetrics {
             inputAge: this.inputAge.summary(), stepAge: this.stepAge.summary(),
             missedPeriods: this.missedPeriods, unchanged: this.unchanged, late: this.late,
             clipped: this.clipped, clippedFraction: output.count ? this.clipped / output.count : null,
+            riseLimited: this.riseLimited, largestChangeUnits: this.largestChange.summary(),
             incomplete: this.pending, largestGapMs: this.largestGap.summary(),
             largestDropNm40ms: this.largestDrop.summary(), largestExcessUnits: this.largestExcess.summary(),
             highestTorqueNm: this.highestTorque.summary(), timeline: this.timeline,

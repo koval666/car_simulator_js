@@ -1,5 +1,5 @@
 import { forceHz, nowMs, stepsPerSecond } from './clock'
-import { LiveForceMetrics } from './liveForceMetrics'
+import { LiveForceMetrics, type ForceLevels } from './liveForceMetrics'
 import { filterTorque } from './torqueSignal'
 import { HidAccess } from './hidAccess'
 import type { HidDevice } from './hidReport'
@@ -7,10 +7,26 @@ import { hidFullScale, SimucubeConstantForce } from './simucubeConstantForce'
 import type { Display } from './simulationProtocol'
 
 export type ForceMode = 'drive' | 'positive' | 'negative'
-type LiveSettings = { mode: ForceMode, invert: boolean, gainPercent: number, peakPercent: number, smoothingMs: number }
+type LiveSettings = {
+    mode: ForceMode
+    invert: boolean
+    gainPercent: number
+    peakPercent: number
+    smoothingMs: number
+    risePercentPerSecond: number
+}
 const stepsPerPeriod = stepsPerSecond / forceHz
 const referenceNm = 5
 const pulseUnits = 200
+
+function limitRise(target: number, previous: number, percentPerSecond: number, elapsedMs: number) {
+    if (!percentPerSecond || !target) return target
+    const direction = Math.sign(target)
+    const initial = Math.max(0, direction * previous)
+    const period = Math.max(0, Math.min(elapsedMs, 1000 / forceHz))
+    const increase = Math.floor(hidFullScale * percentPerSecond * period / 100000)
+    return direction * Math.min(Math.abs(target), initial + increase)
+}
 
 export function isPulse(mode: ForceMode) {
     return mode === 'positive' || mode === 'negative'
@@ -79,10 +95,10 @@ export async function runLiveForce(device: HidDevice,
     restriction: () => string | undefined,
     frames: LiveFrames,
     show: (message: string) => void,
-    record: (at: number, requestedUnits: number, units: number) => void) {
+    record: (at: number, levels: ForceLevels) => void) {
 
     const { metrics } = frames
-    const { mode, invert, gainPercent, peakPercent, smoothingMs } = settings
+    const { mode, invert, gainPercent, peakPercent, smoothingMs, risePercentPerSecond } = settings
     const driving = mode === 'drive'
     const limit = Math.round(hidFullScale * peakPercent / 100)
     const unitsPerNm = hidFullScale / referenceNm * (gainPercent / 100) * (invert ? -1 : 1)
@@ -114,7 +130,12 @@ export async function runLiveForce(device: HidDevice,
         sample?: ReturnType<LiveFrames['take']>) {
         check()
         if (!Number.isFinite(requestedUnits)) throw new Error('Некорректный расчёт момента')
-        const units = Math.max(-limit, Math.min(limit, requestedUnits))
+        const sentMs = nowMs()
+        const previous = commands.at(-1)
+        const peakLimitedUnits = Math.max(-limit, Math.min(limit, requestedUnits))
+        const units = driving ? limitRise(peakLimitedUnits, previous?.units ?? 0, risePercentPerSecond,
+            previous ? sentMs - previous.sentMs : 1000 / forceHz) : peakLimitedUnits
+        const levels = { scaledUnits, requestedUnits, peakLimitedUnits, units }
         stage = 'Output 5 · ' + units
         const frame = sample?.frame
         metrics.begin({
@@ -122,7 +143,7 @@ export async function runLiveForce(device: HidDevice,
             ackSentMs: sample?.ackSentMs, selectedMs: sample?.selectedMs,
             step: frame?.current.step, inputMs: frame?.steeringInputMs, steeringNm: frame?.steeringNm,
             steering: frame?.current.pose.steering, forceDetails: frame?.forceDetails,
-            dueMs, deadlineMs: deadline, scaledUnits, requestedUnits, units, sentMs: nowMs(),
+            dueMs, deadlineMs: deadline, ...levels, sentMs,
         })
         await effect.setMagnitude(units)
         metrics.magnitudeDone(nowMs())
@@ -135,7 +156,7 @@ export async function runLiveForce(device: HidDevice,
         starts++
         peak = Math.max(peak, Math.abs(units))
         requestedPeak = Math.max(requestedPeak, Math.abs(requestedUnits))
-        record(startMs, requestedUnits, units)
+        record(startMs, levels)
         check()
         if (nowMs() - lastStatus > 150) {
             const rate = metrics.output.hz
@@ -204,7 +225,7 @@ export async function runLiveForce(device: HidDevice,
                     await send()
                     cleanupLog.push({ name, sentMs, doneMs: nowMs() })
                     cleanup.push(name)
-                    if (name === 'ноль') record(nowMs(), 0, 0)
+                    if (name === 'ноль') record(nowMs(), { scaledUnits: 0, requestedUnits: 0, peakLimitedUnits: 0, units: 0 })
                 } catch (error) {
                     cleanupLog.push({ name, sentMs, doneMs: nowMs(), error: String(error) })
                     errors.push(name)
@@ -218,6 +239,10 @@ export async function runLiveForce(device: HidDevice,
     }
 
     try {
+        if (driving && (!Number.isInteger(risePercentPerSecond) || risePercentPerSecond < 0 ||
+            risePercentPerSecond > 2500 || risePercentPerSecond % 50 !== 0)) {
+            throw new Error('Недопустимый предел роста FFB')
+        }
         if (driving && (!Number.isInteger(smoothingMs) || smoothingMs < 0 || smoothingMs > 10)) {
             throw new Error('Недопустимое сглаживание FFB')
         }
@@ -275,6 +300,7 @@ export async function runLiveForce(device: HidDevice,
     function snapshot(success: boolean) {
         return {
             success, mode, invert, gainPercent: driving ? gainPercent : null, peakPercent, requestedPeak,
+            risePercentPerSecond: driving ? risePercentPerSecond : null,
             smoothingMs: driving ? smoothingMs : null, metrics: metrics.summary(), cleanupLog, cleanupFailed,
             stopReason: stopReason ?? (signal.aborted ? String(signal.reason) : success ? null : result),
             unitsPerNm: driving ? unitsPerNm : null, result, starts, peak, commands, cleanup,

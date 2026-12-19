@@ -1,4 +1,5 @@
 import { hidFullScale } from './simucubeConstantForce'
+import type { ForceLevels } from './liveForceMetrics'
 
 const windowMs = 3000
 
@@ -9,7 +10,18 @@ export function setupLiveForceChart(panel: HTMLElement) {
     const peak = panel.querySelector<HTMLElement>('#force-peak')!
     const requestedPeak = panel.querySelector<HTMLElement>('#force-requested-peak')!
     const limitLabel = panel.querySelector<HTMLElement>('#force-limit-value')!
-    const samples: { at: number, requestedUnits: number, units: number }[] = []
+    const samples: (ForceLevels & { at: number })[] = []
+    const lines = [
+        { key: 'scaledUnits', id: 'raw', color: '#c4adff' },
+        { key: 'requestedUnits', id: 'request', color: '#85c4ff' },
+        { key: 'peakLimitedUnits', id: 'capped', color: '#ffcc81' },
+        { key: 'units', id: 'output', color: '#63e2db' },
+    ] as const
+    const traces = lines.map(line => {
+        const toggle = panel.querySelector<HTMLInputElement>('#force-' + line.id)!
+        toggle.onchange = draw
+        return { ...line, toggle }
+    })
     let peakPercent = 100
     let requestedPeakUnits = 0
     let maximumNm: number | undefined
@@ -38,7 +50,15 @@ export function setupLiveForceChart(panel: HTMLElement) {
         const bottom = chart.height - 42
         const height = bottom - 24
         let visiblePeak = hidFullScale
-        for (const sample of samples) visiblePeak = Math.max(visiblePeak, Math.abs(sample.requestedUnits))
+        let filtered = false
+        let clipped = false
+        let rising = false
+        for (const sample of samples) {
+            visiblePeak = Math.max(visiblePeak, Math.abs(sample.requestedUnits), Math.abs(sample.scaledUnits))
+            filtered ||= Math.round(sample.scaledUnits) !== sample.requestedUnits
+            clipped ||= sample.requestedUnits !== sample.peakLimitedUnits
+            rising ||= sample.peakLimitedUnits !== sample.units
+        }
         const step = Math.ceil(visiblePeak / hidFullScale * 5) * 5
         const top = step * 4
         const ordinate = (percent: number) => bottom - height * percent / top
@@ -67,38 +87,53 @@ export function setupLiveForceChart(panel: HTMLElement) {
         context.setLineDash([])
         if (!last) return
         lastDraw = last.at
-        const normal = new Path2D()
         const excess = new Path2D()
-        let previous: { at: number, x: number, y: number, path: Path2D } | undefined
-        for (const { at, requestedUnits } of samples) {
-            const x = right - (last.at - at) / windowMs * (right - left)
-            const y = ordinate(Math.abs(requestedUnits) * 100 / hidFullScale)
-            const path = y < boundary ? excess : normal
-            if (!previous || at - previous.at > 50) {
-                path.moveTo(x, y)
-            } else if (previous.path !== path) {
-                const cross = previous.x + (x - previous.x) * (boundary - previous.y) / (y - previous.y)
-                previous.path.lineTo(cross, boundary)
-                path.moveTo(cross, boundary)
-            }
-            path.lineTo(x, y)
-            previous = { at, x, y, path }
-        }
         context.lineWidth = 5
         context.lineCap = 'round'
         context.lineJoin = 'round'
-        context.strokeStyle = '#63e2db'
-        context.stroke(normal)
+        const [, request, capped, output] = traces
+        const showCapped = capped.toggle.checked || (!rising && output.toggle.checked)
+        const showRequest = request.toggle.checked || (!clipped && showCapped)
+        for (const { key, toggle, color } of traces) {
+            if (!toggle.checked) continue
+            if (key === 'scaledUnits' && !filtered && showRequest) continue
+            if (key === 'requestedUnits' && !clipped && showCapped && requestedPeakUnits <= limit) continue
+            if (key === 'peakLimitedUnits' && !rising && output.toggle.checked) continue
+            const normal = new Path2D()
+            let previousPath: Path2D | undefined
+            let previousX = 0
+            let previousY = 0
+            let previousAt = 0
+            for (const sample of samples) {
+                const x = right - (last.at - sample.at) / windowMs * (right - left)
+                const y = ordinate(Math.abs(sample[key]) * 100 / hidFullScale)
+                const path = key === 'requestedUnits' && y < boundary ? excess : normal
+                if (!previousPath || sample.at - previousAt > 50) {
+                    path.moveTo(x, y)
+                } else if (previousPath !== path) {
+                    const cross = previousX + (x - previousX) * (boundary - previousY) / (y - previousY)
+                    previousPath.lineTo(cross, boundary)
+                    path.moveTo(cross, boundary)
+                }
+                path.lineTo(x, y)
+                previousPath = path
+                previousX = x
+                previousY = y
+                previousAt = sample.at
+            }
+            context.strokeStyle = color
+            context.stroke(normal)
+        }
         context.strokeStyle = '#ff454f'
         context.stroke(excess)
         context.lineCap = 'butt'
     }
 
-    function record(at: number, requestedUnits: number, units: number, visible: boolean) {
-        samples.push({ at, requestedUnits, units })
+    function record(at: number, levels: ForceLevels, visible: boolean) {
+        samples.push({ at, ...levels })
         while (samples[0].at < at - windowMs) samples.shift()
-        requestedPeakUnits = Math.max(requestedPeakUnits, Math.abs(requestedUnits))
-        peakUnits = Math.max(peakUnits, Math.abs(units))
+        requestedPeakUnits = Math.max(requestedPeakUnits, Math.abs(levels.requestedUnits))
+        peakUnits = Math.max(peakUnits, Math.abs(levels.units))
         if (visible && at - lastDraw >= 75) draw()
     }
 

@@ -21,6 +21,8 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     const level = panel.querySelector('#force-level')!
     const smoothing = panel.querySelector<HTMLInputElement>('#force-smoothing')!
     const response = panel.querySelector('#force-response')!
+    const rise = panel.querySelector<HTMLInputElement>('#force-rise')!
+    const riseValue = panel.querySelector('#force-rise-value')!
     const summary = panel.querySelector<HTMLElement>('#force-metrics')!
     const limit = panel.querySelector<HTMLInputElement>('#force-limit')!
     const driver = panel.querySelector<HTMLInputElement>('#force-driver')!
@@ -50,6 +52,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         positive.disabled = negative.disabled = muted
         level.textContent = percent + '% · ×' + (percent / 100).toFixed(2)
         response.textContent = smoothing.valueAsNumber ? smoothing.value + ' мс' : 'выкл.'
+        riseValue.textContent = rise.valueAsNumber ? rise.value + '% HID/с' : 'выкл.'
         warning.hidden = false
         warning.textContent = muted ? 'Предел пика 0% · все команды усилия выключены.'
             : percent === 0 ? 'Выход в заезде выключен. Доступны только импульсы.'
@@ -63,6 +66,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         pulses.clear()
         strength.value = strength.defaultValue
         smoothing.value = smoothing.defaultValue
+        rise.value = rise.defaultValue
         sign.value = ''
         update()
     }
@@ -112,13 +116,13 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         let watchdog: number | undefined
         const settings = {
             mode, invert: sign.value === 'right', gainPercent: strength.valueAsNumber, peakPercent,
-            smoothingMs: smoothing.valueAsNumber,
+            smoothingMs: smoothing.valueAsNumber, risePercentPerSecond: rise.valueAsNumber,
         }
         const metrics = new LiveForceMetrics()
         const frames = new LiveFrames(metrics)
         if (!isPulse(mode)) activeFrames = frames
         const log = await runLiveForce(device, settings, session.signal,
-            () => restriction(mode), frames, message => {
+            () => panel.open ? restriction(mode) : 'Панель закрыта', frames, message => {
                 window.clearTimeout(timeout)
                 window.clearTimeout(watchdog)
                 watchdog = window.setTimeout(() => {
@@ -126,10 +130,10 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
                     show('WebHID не отвечает. Нажмите Torque Off.')
                 }, 500)
                 show(message)
-            }, (at, requested, units) => {
+            }, (at, levels) => {
                 const before = nowMs()
                 const visible = !panel.closest('main.clean')
-                chart.record(at, requested, units, visible)
+                chart.record(at, levels, visible)
                 metrics.recordChart(at, visible, nowMs() - before)
             })
         activeFrames = undefined
@@ -145,9 +149,15 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
                 `Физика ${number(physicsHz)} · опрос ${number(polls.hz)} · Start ${number(output.hz)} Гц`,
                 'Медиана / p95 / p99 / макс. в мс',
                 'Интервал Start · ' + times(output.intervals),
-                'Получено снимков · ' + number(log.metrics.snapshots.hz) + ' Гц · заменено до выдачи ' + log.metrics.superseded,
+                'Данные открыты · ' + times(log.metrics.visibleIntervals),
+                'Данные скрыты · ' + times(log.metrics.hiddenIntervals),
+                'Возраст расчёта · ' + times(log.metrics.stepAge),
                 'Возраст ввода · ' + times(inputAge),
-                `Ограничено ${clipped} из ${output.count} · пропущено периодов ${missedPeriods} · поздних ответов Start ${late}`,
+                'Запись величины · ' + times(log.metrics.magnitudeTime),
+                'Запуск эффекта · ' + times(log.metrics.startTime),
+                'Получено снимков · ' + number(log.metrics.snapshots.hz) + ' Гц · заменено до выдачи ' + log.metrics.superseded,
+                `Команд ${output.count} · отсечка пика ${clipped} · ограничение роста ${log.metrics.riseLimited}`,
+                `Пропущено периодов ${missedPeriods} · поздних ответов Start ${late}`,
             ].join('\n')
             summary.hidden = false
         }
@@ -179,7 +189,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     positive.onclick = event => start(event, 'positive')
     negative.onclick = event => start(event, 'negative')
     drive.onclick = event => start(event, 'drive')
-    strength.oninput = smoothing.oninput = update
+    strength.oninput = smoothing.oninput = rise.oninput = update
     driver.oninput = limit.oninput = updateScale
     sign.onchange = update
     stopButton.onclick = () => stop('Ручная остановка')

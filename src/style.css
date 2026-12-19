@@ -325,7 +325,8 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 @media (max-width: 420px) { .track-list { grid-template-columns: 1fr } }
 #track-menu [data-track] strong { font-size: 16px; font-weight: 600 }
 #track-menu [data-track] span { grid-column: 1; color: #b6cbe0; font-size: 13px }
-#track-menu [data-track]::after { content: '›'; grid-column: 2; grid-row: 1 / 3; font-size: 23px; color: #91acc4 }
+#track-menu [data-track]::after { content: '›'; grid-column: 2; grid-row: 1; font-size: 23px; color: #91acc4 }
+#track-menu [data-track="parking"]::after { grid-row: 1 / 3 }
 #track-menu [data-track]:disabled { opacity: 1; background: #123441; border-color: #429da6; color: #78f7ff; cursor: default }
 #track-menu [data-track]:disabled::after { content: '✓'; font-size: 18px; color: inherit }
 #track-menu p { color: #abc1d9; margin: 14px 0 0; font-size: 13px; line-height: 1.4 }

@@ -10,8 +10,8 @@ import { prepareLap } from './lap.mjs'
 
 const root = 'references/ddm_gts_tsukuba'
 const layouts = {
-    full: {id: 'tsukuba-full', exitIndex: 450, min: 2000, max: 2100},
-    short: {id: 'tsukuba-short', exitIndex: 398, min: 1500, max: 1600}
+    full: {id: 'tsukuba-full', min: 2000, max: 2100},
+    short: {id: 'tsukuba-short', min: 1500, max: 1600}
 }
 const layout = process.argv[2] ?? 'full'
 if (!Object.hasOwn(layouts, layout) || process.argv.length > 3) throw new Error('Укажите full или short')
@@ -274,8 +274,9 @@ function convert() {
     const summary = models.map(model => convertModel(model, materials, output))
     const transforms = summary.flatMap(model => model.transforms)
     const grid = transforms.find(t => t.name === 'AC_START_0')
-    if (!grid || !output.walls.length || !output.surface.length || !output.scene.length) {
-        throw new Error('Отсутствует AC_START_0, покрытие, ограждения или сцена')
+    const pitBox = transforms.find(t => t.name === 'AC_PIT_0')
+    if (!grid || !pitBox || !output.walls.length || !output.surface.length || !output.scene.length) {
+        throw new Error('Отсутствует AC_START_0, AC_PIT_0, покрытие, ограждения или сцена')
     }
     const forward = new Vector3().fromArray(grid.world, 8)
     const direction = new Vector3(line.points[1].x - line.points[0].x, 0, line.points[1].z - line.points[0].z).normalize()
@@ -287,7 +288,7 @@ function convert() {
     }))
     const left = readLimit('l')
     const right = readLimit('r')
-    const {start, gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pit, settings.exitIndex, left, right)
+    const {start, gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pitBox, pit, left, right)
     removeDuplicateFaces(output.scene, output.textures)
     mkdirSync(target, {recursive: true})
     const scenery = output.textures.encodeScenery()

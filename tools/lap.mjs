@@ -124,17 +124,19 @@ function paintGrid(scene, transforms, height, gates) {
     }
 }
 
-export function prepareLap(output, points, transforms, grid, pit, exitIndex, left, right) {
+function startPose({world}, height) {
+    const x = world[12], z = world[14]
+    return {x, y: height(x, z), z, yaw: Math.atan2(-world[8], -world[10])}
+}
+
+export function prepareLap(output, points, transforms, grid, pitBox, pit, left, right) {
     const audit = {coincident: 0, minGap: Infinity, close: 0, overlaps: 0, examples: [], materials: {}}
     const height = heightSampler(new Float32Array(output.surface), audit)
     const lap = {...measureLap(points, height), audit}
     for (const {x, z} of pit) height(x, z)
-    const exit = pit[exitIndex]
-    const next = pit[exitIndex + 1]
-    const start = {...exit, y: height(exit.x, exit.z), yaw: Math.atan2(exit.x - next.x, exit.z - next.z)}
     lap.pitSamples = pit.length
-    const x = grid.world[12], z = grid.world[14]
-    const gridStart = {x, y: height(x, z), z, yaw: Math.atan2(-grid.world[8], -grid.world[10])}
+    const start = startPose(pitBox, height)
+    const gridStart = startPose(grid, height)
     for (const side of [left, right]) {
         for (let i = 0; i < side.length; i += 2) height(side[i], side[i + 1])
     }

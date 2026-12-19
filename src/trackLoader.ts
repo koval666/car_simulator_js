@@ -4,7 +4,6 @@ import catalog from './tracks.json'
 
 type Entry = typeof catalog[number]
 type Position = 'parking' | Entry
-export const startLabel = 'Выезд с питов'
 export type Choice = Position | Quality
 
 const selectors = document.querySelectorAll<HTMLSelectElement>('.track-quality select')
@@ -31,23 +30,27 @@ export function initialPosition(): Position {
     return choice.hidden ? 'parking' : positionFor(query.get('track'))
 }
 
-function createMenuButton(name: string, label: string, position: Position) {
+function createMenuButton(position: Position) {
     const button = document.createElement('button')
     button.dataset.track = position === 'parking' ? position : position.slug
     const title = document.createElement('strong')
-    title.textContent = name
-    const start = document.createElement('span')
-    start.textContent = label
-    button.append(title, start)
+    title.textContent = position === 'parking' ? 'Парковка' : position.name
+    button.append(title)
+
+    if (position === 'parking') {
+        const details = document.createElement('span')
+        details.textContent = '120 × 120 м · Испытательные полосы'
+        button.append(details)
+    }
     options.set(button, position)
     return button
 }
 
 const list = menu.querySelector('.track-list')!
-list.append(createMenuButton('Парковка', '120 × 120 м · Испытательные полосы', 'parking'))
+list.append(createMenuButton('parking'))
 for (const entry of catalog) {
     locationChoice.add(new Option(entry.name, entry.slug))
-    list.append(createMenuButton(entry.name, startLabel, entry))
+    list.append(createMenuButton(entry))
 }
 
 export function setupTrackChoice(select: (position?: Choice) => void) {

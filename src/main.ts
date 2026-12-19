@@ -23,7 +23,7 @@ import { createStand } from './scene'
 import { modelFailureReason } from './gr86'
 import { createModelLoading, type ModelPart } from './modelLoading'
 import {
-    changeQuality, displayTrack, initialPosition, prepareArea, requestPosition, setupTrackChoice, startLabel, type Choice
+    changeQuality, displayTrack, initialPosition, prepareArea, requestPosition, setupTrackChoice, type Choice
 } from './trackLoader'
 
 const parkingArea = { position: 'parking', track: undefined } as const
@@ -473,8 +473,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
     if (oldView && oldView !== area.track?.view) oldView.dispose()
     displayTrack(free ? area.position : 'parking', mode.kind === 'drive')
-    const title = track && (track.entry.name + ' · ' + startLabel)
-    element('site').textContent = title?.toUpperCase() ?? (parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М')
+    element('site').textContent = track?.entry.name.toUpperCase() ?? (parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М')
     element('size').textContent = mode.kind === 'trial' ? message.title
         : (track ? track.entry.name + ' ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
     document.querySelector<HTMLElement>('.keys')!.hidden = mode.kind === 'trial'

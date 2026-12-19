@@ -474,7 +474,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     updateInput()
     const free = freeDrive(mode)
     const track = free ? area.track : undefined
-    if (mode.kind === 'drive' && (track || oldView)) void recordFirstTrackLoad(track?.entry.slug ?? 'parking')
+    if (!startScreen.open && mode.kind === 'drive') void recordFirstTrackLoad(track?.entry.slug ?? 'parking')
     if (track) cachedTrack = track.start
     const parking = !track && (free || mode.kind === 'trial')
     activeSetup = message.setup
@@ -697,8 +697,10 @@ function startDriving(model: 'full' | 'fallback') {
     startScreen.close()
     canvas.after(modelLoading.panel)
     resume()
+    const track = area.track?.entry.slug ?? 'parking'
+    void recordFirstTrackLoad(track)
     recordGameEvent('game_start', {
-        track: area.track?.entry.slug ?? 'parking',
+        track,
         quality: area.track?.view.quality ?? 'default',
         input: steeringSource(),
         model,

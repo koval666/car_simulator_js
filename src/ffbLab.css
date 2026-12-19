@@ -1,3 +1,19 @@
+#live-force {
+    margin-bottom: 10px;
+    padding: 10px;
+    border: 1px solid #89683a;
+    border-radius: 8px;
+    background: #201d1b;
+    font-size: 13px;
+    line-height: 1.45;
+}
+#live-force summary { color: #ffcc81; font-weight: 650; cursor: pointer }
+#live-force fieldset { margin: 10px 0 0; padding: 0; border: 0; min-width: 0 }
+#live-force label, #live-force select { display: block; margin: 8px 0; width: 100% }
+#live-force button { font-size: 13px; padding: 8px }
+#live-force p { margin: 8px 0 }
+#force-stop { position: fixed; right: 14px; top: 34dvh; z-index: 4; background: #ae3333; color: white }
+#force-status { color: #ffcc81; overflow-wrap: anywhere }
 #open-ffb-lab {
     width: 100%;
     margin: 0 0 14px;

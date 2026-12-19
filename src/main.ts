@@ -5,6 +5,7 @@ import { createGarage } from './garage'
 import { defaultSetup } from './setup'
 import { createTorqueMonitor } from './torqueMonitor'
 import { setupFfbLab } from './ffbLab'
+import { setupLiveForcePanel } from './liveForcePanel'
 import { createWheelInput } from './wheelInput'
 import { setupHidPanel } from './hidPanel'
 import { Vector3 } from 'three'
@@ -82,11 +83,23 @@ function ffbRestriction(): string | undefined {
 
 const torque = createTorqueMonitor(ffbRestriction, data => send({ type: 'torque', data }))
 const ffbLab = setupFfbLab(torque.readSignal)
-element('audio').addEventListener('click', () => torque.stop('Настройки звука'))
+element('audio').addEventListener('click', () => {
+    liveForce.stop('Настройки звука')
+    torque.stop('Настройки звука')
+})
 document.querySelector('aside')!.append(torque.panel)
 const wheel = createWheelInput(() => {
+    liveForce.stop('Состав устройств изменился')
     if (wheelEnabled) torque.stop('Состав устройств изменился')
 })
+const liveForce = setupLiveForcePanel(forceMode => {
+    if (document.hidden || !document.hasFocus() || document.querySelector('dialog[open]')) return 'Окно игры неактивно'
+    if (pending || failed || mode.kind !== 'drive') return 'Нужен свободный заезд'
+    if (torque.keyboardDemo.selected) return 'Отключите имитацию «Клавиатура → руль»'
+    if (forceMode !== 'drive') return paused ? undefined : 'Для импульса поставьте игру на паузу'
+    if (!wheelEnabled || !wheel.simucubeSteering) return 'Назначьте A0 Simucube 2 Pro и включите руль'
+    return ffbRestriction()
+}, () => frame)
 element('assignments').append(wheel.panel)
 setupHidPanel(wheel.startProfileObservation)
 const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
@@ -104,6 +117,7 @@ function clearInput() {
 }
 
 function updateInput() {
+    liveForce.stop('Смена ввода')
     torque.stop('Смена ввода')
     torque.keyboardDemo.setAvailable(mode.kind === 'drive' && !wheelEnabled && !touchEnabled)
     clearInput()
@@ -241,6 +255,7 @@ full.onclick = async () => {
     }
 }
 element('diagnostics').onclick = () => {
+    if (diagnostics) liveForce.stop('Данные скрыты')
     diagnostics = !diagnostics
     document.querySelector('main')!.classList.toggle('clean', !diagnostics)
     element('diagnostics').classList.toggle('active', diagnostics)
@@ -337,6 +352,7 @@ function displayClock() {
 }
 
 function pause() {
+    liveForce.stop('Пауза')
     if (pending) pending.resume = false
     torque.stop('Пауза')
     clearInput()
@@ -352,6 +368,7 @@ function pauseForInterruption() {
 }
 
 function resume() {
+    liveForce.stop('Возобновление заезда')
     if (pending) {
         pending.resume = true
         return
@@ -489,6 +506,7 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
             break
         case 'state':
             if (message.request < stateRequest) break
+            if (message.paused) liveForce.stop('Симуляция остановлена')
             paused = message.paused
             sound.pause(paused)
             if (message.reason) {
@@ -498,6 +516,7 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
             }
             break
         case 'finished':
+            liveForce.stop('Заезд завершён')
             finished = paused = true
             report = message.result
             sound.pause(true)
@@ -590,6 +609,7 @@ element('resume').onclick = () => {
     }
 }
 element('step').onclick = () => {
+    liveForce.stop('Пошаговый режим')
     torque.stop('Пошаговый режим')
     if (!finished && !pending) {
         const data = sampleInput()

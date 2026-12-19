@@ -38,7 +38,7 @@ export type HidDevice = EventTarget & {
     open(): Promise<void>
     receiveFeatureReport(reportId: number): Promise<DataView>
     sendFeatureReport(reportId: 5, data: Uint8Array): Promise<void>
-    sendReport(reportId: 5 | 11, data: Uint8Array): Promise<void>
+    sendReport(reportId: 1 | 5 | 10 | 11, data: Uint8Array): Promise<void>
     close(): Promise<void>
 }
 

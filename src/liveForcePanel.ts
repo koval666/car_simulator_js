@@ -1,0 +1,128 @@
+import { requestHidReport, type HidDevice, type HidNavigator } from './hidReport'
+import { runLiveForce, type ForceMode } from './liveForce'
+import type { Display } from './simulationProtocol'
+
+declare const __GAME_VERSION__: string
+
+export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | undefined,
+    readFrame: () => Display | undefined) {
+
+    const panel = document.querySelector<HTMLDetailsElement>('#live-force')!
+    const select = panel.querySelector<HTMLButtonElement>('#force-select')!
+    const controls = panel.querySelector('fieldset')!
+    const ready = panel.querySelector('input')!
+    const sign = panel.querySelector('select')!
+    const drive = panel.querySelector<HTMLButtonElement>('#force-drive')!
+    const stopButton = panel.querySelector<HTMLButtonElement>('#force-stop')!
+    const status = panel.querySelector('#force-status')!
+    const download = panel.querySelector<HTMLButtonElement>('#force-log')!
+    const hid = (navigator as HidNavigator).hid
+    let device: HidDevice | undefined
+    let session: AbortController | undefined
+    const pulses = new Set<ForceMode>()
+
+    function show(message: string) {
+        status.textContent = message
+    }
+
+    function update() {
+        select.disabled = !hid || !navigator.locks || !!session
+        controls.disabled = !device || !!session
+        sign.disabled = pulses.size !== 2
+        drive.disabled = sign.disabled || !sign.value
+        stopButton.hidden = !session
+    }
+
+    function clear() {
+        ready.checked = false
+        pulses.clear()
+        sign.value = ''
+        update()
+    }
+
+    function stop(reason: string) {
+        if (!session || session.signal.aborted) return
+        session.abort(new Error(reason))
+        show(reason + ' · ожидаем остановку. Если усилие осталось, нажмите Torque Off.')
+    }
+
+    select.onclick = async () => {
+        if (!hid || session) return
+        device = undefined
+        clear()
+        select.disabled = true
+        try {
+            const result = await requestHidReport(hid)
+            device = result?.matchedDevice
+            show(device ? 'Simucube 2 Pro · поставьте игру на паузу для импульсов.' : result?.summary ?? 'Выбор отменён')
+        } catch (error) {
+            show(String(error))
+        } finally {
+            update()
+        }
+    }
+
+    async function start(event: Event, mode: ForceMode) {
+        if (!event.isTrusted || session || !device || !panel.open) return
+        if (!ready.checked) return show('Подтвердите готовность базы.')
+        if (mode === 'drive' && (sign.disabled || !sign.value)) return
+        const reason = restriction(mode)
+        if (reason) return show(reason)
+        session = new AbortController()
+        update()
+        show('Подключение к базе…')
+        download.hidden = true
+        const timeout = window.setTimeout(() => stop('WebHID не отвечает'), 3500)
+        let watchdog: number | undefined
+        const log = await runLiveForce(device, mode, sign.value === 'right', session.signal,
+            () => restriction(mode), readFrame, message => {
+                window.clearTimeout(timeout)
+                window.clearTimeout(watchdog)
+                watchdog = window.setTimeout(() => {
+                    stop('Задержка WebHID')
+                    show('WebHID не отвечает. Нажмите Torque Off.')
+                }, 500)
+                show(message)
+            })
+        window.clearTimeout(timeout)
+        window.clearTimeout(watchdog)
+        session = undefined
+        download.hidden = false
+        download.onclick = () => {
+            const link = document.createElement('a')
+            const json = JSON.stringify({ gameVersion: __GAME_VERSION__, ...log }, null, 2)
+            link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
+            link.download = 'ffb-live.json'
+            link.click()
+            window.setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+        }
+        if (log.success && mode !== 'drive') {
+            pulses.add(mode)
+            sign.value = ''
+        } else if (mode !== 'drive' || log.cleanup.length !== 3) {
+            clear()
+        } else {
+            ready.checked = false
+        }
+        update()
+    }
+
+    panel.querySelector<HTMLButtonElement>('#force-plus')!.onclick = event => start(event, 'positive')
+    panel.querySelector<HTMLButtonElement>('#force-minus')!.onclick = event => start(event, 'negative')
+    drive.onclick = event => start(event, 'drive')
+    sign.onchange = update
+    stopButton.onclick = () => stop('Ручная остановка')
+    panel.ontoggle = () => { if (!panel.open) stop('Панель закрыта') }
+    window.addEventListener('keydown', event => { if (event.code === 'Escape') stop('Esc') })
+    window.addEventListener('pagehide', () => stop('Страница закрыта'))
+    hid?.addEventListener('disconnect', event => {
+        if ((event as Event & { device: HidDevice }).device !== device) return
+        stop('База отключена')
+        device = undefined
+        clear()
+        show('База отключена. Проверьте Torque Off.')
+    })
+    clear()
+    if (select.disabled) show('Нужны WebHID и Web Locks · Chrome на HTTPS или localhost')
+    return { stop }
+}

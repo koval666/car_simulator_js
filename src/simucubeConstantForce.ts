@@ -1,6 +1,7 @@
 import type { HidDevice } from './hidReport'
 
-type Phase = 'idle' | 'requested' | 'received' | 'allocated' | 'releaseOnly' | 'closed'
+type Phase = 'idle' | 'requested' | 'received' | 'allocated' | 'live' | 'releaseOnly' | 'closed'
+export const maxForceUnits = 200
 export type ProbeMode = 'allocationOnly' | 'writeZero'
 
 export function describeBlockLoad(bytes: number[]) {
@@ -23,7 +24,7 @@ export class SimucubeConstantForce {
     private response?: number[]
     private reply?: DataView
 
-    constructor(private readonly device: HidDevice, private readonly mode: ProbeMode) {}
+    constructor(private readonly device: HidDevice, private readonly mode: ProbeMode | 'live') {}
 
     snapshot() {
         return { block: this.block, blockLoad: this.response?.slice() }
@@ -56,7 +57,7 @@ export class SimucubeConstantForce {
         const { block, error } = describeBlockLoad(this.response)
         if (block === undefined) throw new Error(error)
         this.block = block
-        this.phase = this.mode === 'writeZero' ? 'allocated' : 'releaseOnly'
+        this.phase = this.mode === 'allocationOnly' ? 'releaseOnly' : 'allocated'
     }
 
     private blockReport() {
@@ -70,8 +71,43 @@ export class SimucubeConstantForce {
         try {
             await this.device.sendReport(5, this.blockReport())
         } finally {
-            this.phase = 'releaseOnly'
+            this.phase = this.mode === 'live' ? 'live' : 'releaseOnly'
         }
+    }
+
+    configure(durationMs: 50 | 100) {
+        if (this.phase !== 'live') throw new Error('Блок не готов.')
+        const data = this.blockReport()
+        data[1] = 1
+        data[2] = durationMs
+        data[8] = 255
+        data[10] = 2
+        data[11] = 45
+        return this.device.sendReport(1, data)
+    }
+
+    setMagnitude(units: number) {
+        if (this.phase !== 'live' || !Number.isInteger(units) || Math.abs(units) > maxForceUnits) {
+            throw new Error('Недопустимая команда усилия.')
+        }
+        const data = this.blockReport()
+        new DataView(data.buffer).setInt16(1, units, true)
+        return this.device.sendReport(5, data)
+    }
+
+    start() {
+        if (this.phase !== 'live') throw new Error('Блок не готов.')
+        const data = this.blockReport()
+        data[1] = data[2] = 1
+        return this.device.sendReport(10, data)
+    }
+
+    stop() {
+        this.requirePhase('live')
+        this.phase = 'releaseOnly'
+        const data = this.blockReport()
+        data[1] = 3
+        return this.device.sendReport(10, data)
     }
 
     release() {

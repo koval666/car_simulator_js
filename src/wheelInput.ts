@@ -324,7 +324,10 @@ export function createWheelInput(onDevicesChanged: () => void) {
         onDevicesChanged()
     }
 
+    let simucubeAxis: string | undefined
     function updateSources(pads: Gamepad[]) {
+        const bases = pads.filter(pad => /16d0.*0d60/i.test(pad.id))
+        simucubeAxis = bases.length === 1 ? gamepadIdentity(bases[0]) + ':0' : undefined
         sources.clear()
         keys.clear()
         buttons.clear()
@@ -453,5 +456,6 @@ export function createWheelInput(onDevicesChanged: () => void) {
         get connected() { return connected },
         get steering() { return hasSample && profile.steering.source ? axes[0].value : null },
         get steeringConfirmed() { return connected && !!profile.steering.source },
+        get simucubeSteering() { return connected && !!simucubeAxis && profile.steering.source === simucubeAxis },
     }
 }

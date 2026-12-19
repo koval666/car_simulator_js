@@ -46,6 +46,27 @@
             </div>
         </section>
         <aside>
+            <details id="live-force">
+                <summary>Реальный FFB · Simucube 2 Pro</summary>
+                <p>Эксперимент · руль может резко повернуться. Знак и остановка при зависании не проверены. При неожиданном усилии нажмите Torque Off.</p>
+                <button id="force-select">Выбрать базу WebHID</button>
+                <fieldset disabled>
+                    <label><input type="checkbox" autocomplete="off" id="force-ready"> Крепление проверено, Safe Torque Mode включён, Torque Off под рукой</label>
+                    <p>Проверка на паузе · 100 мс, 2% шкалы команды</p>
+                    <div><button id="force-plus">Импульс +</button> <button id="force-minus">Импульс −</button></div>
+                    <label>После двух импульсов
+                        <select id="force-sign" autocomplete="off" disabled>
+                            <option value="">Проверьте знак и остановку</option>
+                            <option value="left">+ влево, − вправо, снятие есть</option>
+                            <option value="right">+ вправо, − влево, снятие есть</option>
+                        </select>
+                    </label>
+                    <button id="force-drive">Включить в заезде</button>
+                </fieldset>
+                <button id="force-stop" hidden>Стоп FFB · Esc</button>
+                <p id="force-status"></p>
+                <button id="force-log" hidden>Скачать журнал FFB</button>
+            </details>
             <button id="open-ffb-lab">Виртуальная база FFB</button>
             <div class="heading">
                 <small>ПОДВЕСКА</small>

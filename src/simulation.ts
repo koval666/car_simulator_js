@@ -177,6 +177,7 @@ export class Simulation {
         const { clock } = this
         const data = {
             previous: this.previous, current: this.current,
+            steeringNm: this.car.steeringTorque.totalNm, steeringInputMs: this.controls.timeMs,
             acceleration: this.acceleration.toArray(), stepMs: clock.stepMs, lagMs: clock.lag(nowMs()),
             recordedSteps: this.recording.steps,
             instruments: captureInstruments(this.car, this.handbrake, diagnostics),

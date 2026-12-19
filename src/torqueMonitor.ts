@@ -341,7 +341,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
             ] : []),
         ].filter(Boolean).join('\n')
         status.textContent = [
-            'FFB заблокирован · шкала и остановка не подтверждены. Измерений на валу нет.',
+            'Имитация не управляет рулём. Измерений на валу нет.',
             'Имитация · ' + simulation.state,
             simulation.reason,
             'Пределы · ±' + simulationLimits.maxNm + ' Н·м · ' + simulationLimits.slewNmPerSecond + ' Н·м/с',

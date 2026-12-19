@@ -34,6 +34,8 @@ export type Button = { code: string, pressed: boolean }
 export type Snapshot = { pose: PoseData, step: number, dueMs: number }
 export type ChaseStep = { orientation: number[], height: number, velocity: number[], acceleration: number }
 export type Display = {
+    steeringNm: number
+    steeringInputMs: number
     previous: Snapshot
     current: Snapshot
     instruments: Instruments

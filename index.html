@@ -264,13 +264,15 @@
                 <button id="hid-scan">Диагностика FFB</button>
                 <span>WebHID · Запись отключена</span>
             </div>
-            <p id="hid-message">Выберите рулевую базу в окне Chrome. Команды на устройство не отправляются.</p>
+            <p id="hid-message">Выберите рулевую базу в окне Chrome. Команды усилия не отправляются.</p>
             <div id="hid-result" hidden>
                 <p id="hid-access"></p>
                 <div class="wheel-actions">
                     <button id="hid-open" disabled>Открыть без записи</button>
+                    <button id="hid-pool" disabled>Прочитать PID Pool</button>
                     <button id="hid-close" disabled>Закрыть интерфейс</button>
                 </div>
+                <p>PID Pool показывает объём памяти и число одновременных эффектов. Чтение не создаёт и не запускает эффект.</p>
                 <p id="hid-observation"></p>
                 <p id="hid-guide">Оставьте Torque Off нажатой. До открытия WebHID, во время чтения, после закрытия и после возврата руля проверьте вручную центр, направление (в игре влево — плюс), диапазон, педали и лепестки. Если ввод пропал при чтении, закройте интерфейс и остановите проверку. До скачивания протокола не меняйте и не сохраняйте профиль.</p>
             </div>

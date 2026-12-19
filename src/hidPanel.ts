@@ -35,6 +35,7 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
     setupHidEnvironment(form)
 
     const open = document.querySelector<HTMLButtonElement>('#hid-open')!
+    const pool = document.querySelector<HTMLButtonElement>('#hid-pool')!
     const close = document.querySelector<HTMLButtonElement>('#hid-close')!
     const status = document.getElementById('hid-access')!
     const activity = document.getElementById('hid-observation')!
@@ -79,6 +80,7 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
         if (transition === 'closed') observation?.closed(!!access?.closedByUser)
         scan.disabled = !!access?.active
         open.disabled = !access?.canOpen
+        pool.disabled = !access?.canReadPool
         close.disabled = !access?.canClose
         showMeasurements()
     }
@@ -109,6 +111,9 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
         if (dialog.open && !document.hidden) void access?.open()
     }
     close.onclick = () => access?.close('user')
+    pool.onclick = () => {
+        if (dialog.open && !document.hidden) void access?.requestPool()
+    }
     hid.addEventListener('disconnect', event => access?.disconnect((event as Event & { device: HidDevice }).device))
     dialog.addEventListener('close', () => interrupt('dialogClosed'))
     dialog.addEventListener('toggle', startPolling)
@@ -126,7 +131,7 @@ export function setupHidPanel(startProfileObservation: () => ProfileObservation)
         selectionInterrupted = false
         access = undefined
         observation = undefined
-        scan.disabled = open.disabled = close.disabled = true
+        scan.disabled = open.disabled = pool.disabled = close.disabled = true
         result.hidden = description.hidden = true
         description.open = false
         report.value = ''

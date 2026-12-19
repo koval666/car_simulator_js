@@ -2,6 +2,35 @@ import type { HidDevice } from './hidReport'
 
 type InputReport = Event & { reportId: number, data: DataView }
 
+function readPool(data: DataView) {
+    const offset = data.byteLength === 5 && data.getUint8(0) === 7 ? 1 : 0
+    if (data.byteLength - offset !== 4) throw new Error('Неожиданный размер или номер отчёта PID Pool')
+
+    const flags = data.getUint8(offset + 3)
+    return {
+        ramPoolBytes: data.getUint16(offset, true),
+        maxSimultaneousEffects: data.getUint8(offset + 2),
+        deviceManaged: !!(flags & 1),
+        sharedBlocks: !!(flags & 2),
+        includesReportId: offset === 1,
+    }
+}
+
+type PoolRead = { state: 'pending' | 'cancelled' } |
+    { state: 'failed', reason: string } |
+    { state: 'received', pool: ReturnType<typeof readPool> }
+
+function describePool(result?: PoolRead) {
+    if (!result) return ''
+    if (result.state === 'failed') return 'PID Pool · ' + result.reason
+    if (result.state === 'received') {
+        const { ramPoolBytes, maxSimultaneousEffects, deviceManaged } = result.pool
+        return `PID Pool · ${ramPoolBytes} байт · одновременно до ${maxSimultaneousEffects} эффектов · ` +
+            (deviceManaged ? 'памятью управляет база' : 'памятью управляет компьютер')
+    }
+    return result.state === 'pending' ? 'Чтение PID Pool…' : 'Чтение PID Pool прервано.'
+}
+
 function describeState(data: DataView) {
     const flags = data.getUint8(0)
     const effect = data.getUint8(1)
@@ -22,6 +51,7 @@ export class HidAccess {
     private input4Count = 0
     private invalidInputCount = 0
     private lastPidState = ''
+    private poolRead?: PoolRead
 
     constructor(private readonly device: HidDevice,
         private readonly changed: (transition?: 'opened' | 'closed') => void) {}
@@ -42,6 +72,26 @@ export class HidAccess {
     get canClose() {
         return this.phase === 'open' || this.phase === 'closeFailed' ||
             this.phase === 'opening' && !this.closeReason
+    }
+
+    get canReadPool() {
+        return this.phase === 'open' && this.device.opened && !this.disconnected && !this.poolRead
+    }
+
+    async requestPool() {
+        if (!this.canReadPool) return
+        this.poolRead = { state: 'pending' }
+        this.changed()
+        let result: PoolRead
+        try {
+            const report = await this.device.receiveFeatureReport(7)
+            result = { state: 'received', pool: readPool(report) }
+        } catch (error) {
+            result = { state: 'failed', reason: error instanceof Error ? error.message : 'Ошибка чтения' }
+        }
+        if (this.poolRead.state !== 'pending') return
+        this.poolRead = result
+        this.changed()
     }
 
     private describePhase() {
@@ -69,6 +119,7 @@ export class HidAccess {
     summary() {
         return [
             this.describePhase(),
+            describePool(this.poolRead),
             this.disconnected && 'Выбранный интерфейс WebHID был отключён.',
             this.error,
             this.openedAt && `Input 2 · ${this.input2Count} · Input 4 · ${this.input4Count}`,
@@ -82,6 +133,7 @@ export class HidAccess {
     snapshot() {
         return {
             phase: this.phase, disconnected: this.disconnected,
+            pidPool: this.poolRead ?? null,
             requestedAt: this.requestedAt, openedAt: this.openedAt, closedAt: this.closedAt,
             closeReason: this.closeReason, error: this.error,
             input2Count: this.input2Count, input4Count: this.input4Count,
@@ -134,6 +186,7 @@ export class HidAccess {
         if (!this.canClose) return
 
         this.closeReason ??= reason
+        if (this.poolRead?.state === 'pending') this.poolRead = { state: 'cancelled' }
         if (this.phase === 'opening') {
             this.changed()
             return

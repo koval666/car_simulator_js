@@ -34,6 +34,8 @@ export class CommandWindows {
     private latest?: OutputSample
     private outputOpposite: number | null = null
     private currentOutputOpposite: number | null = null
+    private outputEnd: number | null = null
+    private stopped = false
 
     sample(timing: StepTiming,
         session: number | null,
@@ -62,7 +64,9 @@ export class CommandWindows {
         this.retainWindows()
     }
 
-    captureOutputOpposite(longest: number | null, current: number | null) {
+    captureOutputOpposite(longest: number | null, end: number | null, current: number | null) {
+        this.outputEnd = end
+        this.stopped = false
         if (this.outputOpposite === longest && this.currentOutputOpposite === current) return
 
         this.outputOpposite = longest
@@ -70,16 +74,30 @@ export class CommandWindows {
         this.retainWindows()
     }
 
+    stopSession() {
+        this.stopped = true
+        this.retainWindows()
+    }
+
+    private get endMoving() {
+        return this.outputOpposite !== null && this.outputOpposite === this.currentOutputOpposite
+    }
+
+    private collect(center: number) {
+        const rows: OutputSample[] = []
+        for (let step = Math.max(1, center - radiusSteps); step <= center + radiusSteps; step++) {
+            const row = this.find(step)
+            if (row) rows.push(row)
+        }
+        return rows
+    }
+
     private retainWindows() {
         const selected = new Set([...Object.values(this.centers), this.outputOpposite, this.currentOutputOpposite])
+        if (!this.endMoving || this.stopped) selected.add(this.outputEnd)
         for (const center of selected) {
             if (!center || this.windows.has(center)) continue
-            const rows: OutputSample[] = []
-            for (let step = Math.max(1, center - radiusSteps); step <= center + radiusSteps; step++) {
-                const row = this.find(step)
-                if (row) rows.push(row)
-            }
-            this.windows.set(center, rows)
+            this.windows.set(center, this.collect(center))
         }
         for (const center of this.windows.keys()) {
             if (!selected.has(center)) this.windows.delete(center)
@@ -117,7 +135,7 @@ export class CommandWindows {
     }
 
     private window(centerStep: number | null, sameSession = false) {
-        const retained = centerStep ? this.windows.get(centerStep) ?? [] : []
+        const retained = centerStep ? this.windows.get(centerStep) ?? this.collect(centerStep) : []
         const center = retained.find(row => row.step === centerStep)
         const rows = sameSession ? retained.filter(row => row.session === center?.session) : retained
         const commands = new Set<IssuedCommand>()
@@ -140,11 +158,32 @@ export class CommandWindows {
         }
     }
 
+    private endWindow() {
+        const end = this.outputEnd
+        const window = this.window(end, true)
+        const center = window.outputs.find(row => row.step === end)
+        const targetSign = Math.sign(center?.rawNm ?? 0)
+        const command = center && window.commands.find(item =>
+            item.step !== null && item.step >= center.step && item.startAcknowledgedMs !== undefined &&
+            item.logical * targetSign > 0)
+        const output = center && window.outputs.find(row =>
+            row.step > center.step && row.outputNm !== null && row.outputNm * targetSign > 0)
+        const state = end === null ? 'noEvent' : this.endMoving
+            ? this.stopped ? 'interrupted' : 'active'
+            : 'ended'
+        return {
+            ...window, state, targetSign,
+            confirmedStep: command?.step ?? null, confirmedMs: command?.startAcknowledgedMs ?? null,
+            returnedStep: output?.step ?? null, returnedMs: output?.outputMs ?? null,
+        }
+    }
+
     snapshot() {
         return {
             radiusSteps, peak: this.window(this.centers.peak), jump: this.window(this.centers.jump),
             curb: this.window(this.centers.curb), opposite: this.window(this.centers.opposite),
             outputOpposite: this.window(this.outputOpposite, true),
+            outputOppositeEnd: this.endWindow(),
         }
     }
 }

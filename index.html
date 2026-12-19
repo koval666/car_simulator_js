@@ -92,6 +92,7 @@
             </div>
             <div class="controls">
                 <button id="pause">Пауза</button>
+                <button id="open-assists" hidden>Помощники</button>
                 <button id="step">+1 шаг</button>
                 <button id="reset">Сброс</button>
                 <button id="replay">Повтор</button>
@@ -102,6 +103,11 @@
     </main>
     <button id="stop-ffb" hidden>Остановить FFB</button>
     <button id="resume" hidden>Продолжить</button>
+    <dialog id="assist-panel">
+        <h2>Помощники</h2>
+        <div id="assist-settings"></div>
+        <form method="dialog"><button>Готово</button></form>
+    </dialog>
     <dialog id="tilt-panel">
         <div class="tilt-grid">
             <div class="tilt-preview">

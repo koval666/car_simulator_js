@@ -94,6 +94,9 @@ const useWheel = document.querySelector<HTMLButtonElement>('#use-wheel')!
 let wheelEnabled = false
 const legend = document.querySelector('.legend')!
 const assistOptions = legend.querySelector('.options')!
+const assistPanel = document.querySelector<HTMLDialogElement>('#assist-panel')!
+const openAssists = element('open-assists')
+const landscape = matchMedia('(orientation: landscape)')
 const touch = createTouch(button)
 document.querySelector('section')!.append(touch.panel)
 const tilt = new TiltPanel(pauseForInterruption, () => touch.setTilt(tilt.active))
@@ -102,6 +105,14 @@ function clearInput() {
     wheel.clear()
     touch.clear()
 }
+
+function placeAssistOptions() {
+    const useMenu = touchEnabled && mode.kind === 'drive' && landscape.matches
+    openAssists.hidden = !useMenu
+    const container = useMenu || assistPanel.open ? element('assist-settings') : touchEnabled ? touch.layout : legend
+    if (assistOptions.parentElement !== container) container.prepend(assistOptions)
+}
+landscape.addEventListener('change', placeAssistOptions)
 
 function updateInput() {
     torque.stop('Смена ввода')
@@ -114,8 +125,7 @@ function updateInput() {
     }
     touch.panel.hidden = !useTouch
     element('steering-option').hidden = wheelEnabled
-    const optionsContainer = touchEnabled ? touch.layout : legend
-    if (assistOptions.parentElement !== optionsContainer) optionsContainer.prepend(assistOptions)
+    placeAssistOptions()
 
     document.querySelector('main')!.classList.toggle('touch-mode', touchEnabled)
     element('wheel').classList.toggle('active',wheelEnabled)
@@ -534,6 +544,15 @@ runs.onchange = () => {
 }
 
 let resumeOnClose = false
+openAssists.onclick = () => {
+    resumeOnClose = !paused
+    pause()
+    assistPanel.showModal()
+}
+assistPanel.onclose = () => {
+    placeAssistOptions()
+    if (resumeOnClose) resume()
+}
 element('open-ffb-lab').onclick = () => {
     resumeOnClose = !paused
     pause()

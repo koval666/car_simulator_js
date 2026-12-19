@@ -37,6 +37,22 @@
 }
 .touch-layout .options input { margin: 0; width: 16px; height: 16px }
 .touch-layout .options label:has(:checked) { border-color: #65f1fa; color: #65f1fa }
+#assist-panel { width: min(360px, 94vw); padding: 14px }
+#assist-panel h2 { margin: 0 0 10px; font-size: 18px }
+#assist-panel .options { display: grid; gap: 6px }
+#assist-panel label {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    padding: 0 12px;
+    background: #101f31;
+    border: 1px solid #344963;
+    border-radius: 8px;
+}
+#assist-panel label:has(:checked) { border-color: #65f1fa; color: #65f1fa }
+#assist-panel input { margin: 0; width: 20px; height: 20px }
+#assist-panel button { width: 100%; margin-top: 12px; background: #65f1fa; color: #091321; font-weight: 700 }
 .touch-gears, .touch-pedals { display: flex; gap: 4px }
 .touch-gears { grid-area: gears }
 .touch-pedals { grid-area: pedals }

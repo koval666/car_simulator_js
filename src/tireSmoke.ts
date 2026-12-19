@@ -54,9 +54,11 @@ export function createTireSmoke() {
                 center.xz += drift * age * .48;
                 center.y += .14 + age * .95;
                 vec4 view = modelViewMatrix * vec4(center, 1.);
-                opacity = strength * .32 * (1. - age) * (1. - age)
+                float density = smoothstep(.15, .9, strength);
+                float fade = 1. - smoothstep(.0, 1., age);
+                opacity = strength * mix(.48, 1., density) * fade
                     * smoothstep(.6, 3., -view.z) * (1. - smoothstep(45., 75., -view.z));
-                vec2 offset = position.xy * (.64 + 2.1 * age);
+                vec2 offset = position.xy * (.64 + .38 * density + 2.1 * age);
                 height = center.y - originTime.y + dot(viewMatrix[1].xy, offset);
                 view.xy += offset;
                 cloudUv = mat2(drift.x, drift.y, -drift.y, drift.x) * (uv - .5) + .5;

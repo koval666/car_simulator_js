@@ -53,19 +53,21 @@
             </div>
             <button id="drive-again" hidden>За руль</button>
             <div id="key-hint" hidden></div>
-            <div id="circuit-map" hidden>
-                <svg>
-                    <path id="map-route" />
-                    <use href="#map-route" />
-                    <circle fill="#ffc26b" /><circle /><circle />
-                    <path id="map-car" d="M0 -11L8 8L0 5L-8 8Z" />
-                </svg>
-            </div>
-            <div id="lap-panel" hidden>
-                <div><b id="lap-number"></b><strong id="lap-clock"></strong><span id="lap-state"></span></div>
-                <div id="lap-splits"><span></span><span></span><span></span></div>
-                <div id="lap-results"><span id="lap-last"></span><span id="lap-best"></span></div>
-                <div id="lap-reference"><span id="lap-record"></span><b id="lap-delta"></b></div>
+            <div class="timing">
+                <div id="lap-panel" hidden>
+                    <div><b id="lap-number"></b><span id="lap-clock"></span></div>
+                    <div id="lap-reference" hidden><b id="lap-delta"></b><i></i></div>
+                    <div id="lap-splits" hidden><span></span><span></span><span></span></div>
+                    <div id="lap-state"></div>
+                </div>
+                <div id="circuit-map" hidden>
+                    <svg>
+                        <path id="map-route" />
+                        <use href="#map-route" />
+                        <circle fill="#ffc26b" /><circle /><circle />
+                        <path id="map-car" d="M0 -11L8 8L0 5L-8 8Z" />
+                    </svg>
+                </div>
             </div>
             <button id="starter" hidden>
                 Заглох · Запустить двигатель
@@ -174,6 +176,8 @@
             <div class="pause-primary">
                 <h2 id="pause-title">Пауза</h2>
                 <div id="pause-location"></div>
+                <div id="trip"></div>
+                <button id="open-laps" hidden>Круги</button>
                 <button id="resume" class="primary">Продолжить</button>
                 <div class="menu-grid">
                     <button id="reset">Начать заново</button>
@@ -188,6 +192,15 @@
             </div>
         </div>
     </div>
+    <dialog id="laps" class="game-menu">
+        <form method="dialog" class="heading"><h2>Круги</h2><button>‹ Назад</button></form>
+        <div id="laps-title"></div>
+        <div class="lap-bests"><div>Лучший в заезде<b id="session-best"></b></div>
+            <div><span id="record-kind"></span><b id="personal-best"></b></div>
+        </div>
+        <div class="lap-columns"><span>Круг</span><span>S1</span><span>S2</span><span>S3</span><span>Итог</span></div>
+        <div id="lap-list"></div>
+    </dialog>
     <dialog id="touch-settings" class="game-menu">
         <h2>Кнопки на экране</h2>
         <p>Выберите, что показывать дополнительно. Нужные для езды кнопки появляются автоматически.</p>

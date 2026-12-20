@@ -114,32 +114,28 @@
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
-    bottom: var(--edge);
-    flex-wrap: wrap-reverse;
-    width: min(40%, 290px);
-}
-.touch-actions button { padding-inline: 5px }
-.tilting .touch-actions { width: min(43%, 340px) }
-@container (width < 370px) {
-    .touch-panel { --pedal: 13cqw }
-    .touch-panel:not(.tilting) .steering { width: 42% }
-}
-.touch-panel .touch-actions {
-    top: var(--top); bottom: auto; flex-wrap: wrap;
+    top: var(--top);
+    flex-wrap: wrap;
     width: min(44%,340px);
 }
+.touch-actions button { padding-inline: 5px }
 .tilting .steering-meter { bottom: calc(max(4cqh,var(--bottom)) + clamp(28px,min(10cqh,5cqw),46px) * 1.27 + 13px) }
 .touch-panel :is(.throttle,.brake,.handbrake,.clutch) { font: italic 900 clamp(11px,2cqw,17px) var(--display) }
 @container (width < 760px) {
     .touch-panel .handbrake { font-size: 10px }
     .touch-panel .touch-actions { left: auto; right: var(--right); transform: none; top: calc(var(--top) + 50px); width: 60%; justify-content: end }
 }
-@container (width < 620px) and (height < 370px) {
+@container (width >= 540px) and (width < 760px) {
     .touch-panel .touch-actions { top: var(--top); right: calc(var(--right) + 150px); width: calc(100cqw - 312px) }
+    .touch-actions:has(> button:not([hidden])) .touch-direction { position: absolute; top: 50px; right: -150px }
 }
-@container (width < 520px) {
+@container (width < 540px) {
     .touch-panel .touch-actions { width: 50% }
     .tilting .steering-meter { --range: 10cqw }
+}
+@container (width < 370px) {
+    .touch-panel { --pedal: 13cqw }
+    .touch-panel:not(.tilting) .steering { width: 42% }
 }
 :is(#assist-panel, #touch-settings) { width: min(360px, 94vw); padding: 14px }
 :is(#assist-panel, #touch-settings) h2 { margin: 0 0 10px; font-size: 18px }

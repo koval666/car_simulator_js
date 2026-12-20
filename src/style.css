@@ -168,10 +168,6 @@ section > #model-loading {
 #map-route { fill: none; stroke-linejoin: round; stroke: inherit; vector-effect: non-scaling-stroke }
 #circuit-map use { stroke: #d7e5ef; stroke-width: 3px }
 #map-car { stroke-width: 2px; stroke-linejoin: round; vector-effect: non-scaling-stroke; fill: #55fff5 }
-#lap-reference { border-top: 1px solid #344c63; margin-top: 3px; padding-top: 3px }
-#lap-record { color: #ffc879 }
-#lap-delta.ahead { color: #88ffc5 }
-#lap-delta.behind { color: #ff9c90 }
 .ghost-option { display: flex; align-items: center; gap: 8px; padding: 12px 0 0; cursor: pointer }
 #lap-ghost { accent-color: #65f1fa; width: 18px; height: 18px }
 @container (max-width: 875px) or (max-height: 420px) {
@@ -184,31 +180,47 @@ section > #model-loading {
 @container (max-width: 405px) {
     #circuit-map { top: 6px }
 }
+.timing { pointer-events: none }
 #lap-panel {
-    position: absolute; pointer-events: none; top: 70px; left: 12px;
-    background: #081423e8; border: 1px solid #30445a; border-radius: 12px; padding: 6px 12px;
-    font: 600 12px/1.4 monospace; white-space: nowrap; color: #c9d5e5;
+    position: absolute; top: var(--top); left: var(--left);
+    width: 220px; padding: 10px 14px; background: linear-gradient(110deg,#06111cf2,#06111cc9);
+    color: white; font: italic 900 20px/1.15 var(--display);
+    border-radius: 9px; font-variant-numeric: tabular-nums;
 }
-#lap-panel > div { display: flex; align-items: center; justify-content: space-between; gap: 12px }
-#lap-panel strong { font-size: 18px; color: white }
-#lap-number, #lap-best { color: #80efed }
-#lap-state { color: #ffcc80 }
-#lap-panel.invalid #lap-clock, #lap-panel.invalid #lap-state { color: #ff9696 }
-#lap-splits span { border-top: 2px solid #435567; margin-top: 3px; padding-top: 2px }
-#lap-splits .done { border-color: #75efac; color: #a3efc1 }
-#lap-splits .active { border-color: #65f1fa; color: white }
-#lap-results { margin-top: 3px; font-size: .91em }
-@container (max-width: 875px) or (max-height: 420px) {
-    #lap-panel { font-size: 10px; padding: 4px 7px }
-    #lap-panel strong { font-size: 13px }
-    #lap-panel > div { gap: 6px }
+#lap-panel > div:not([hidden],:empty) { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+#lap-number { color: var(--accent); font-size: .85em }
+#lap-reference { margin-top: 4px }
+#lap-delta { min-width: 6ch }
+#lap-reference.ahead { color: #70ffa0 }
+#lap-reference.behind { color: #ff897a }
+#lap-reference i { flex: 1; position: relative; background: #ffffff50; height: 5px }
+#lap-reference i::before, #lap-reference i::after { content: ''; position: absolute; left: 50% }
+#lap-reference i::before { width: var(--delta); height: 100%; background: currentColor }
+#lap-reference.ahead i::before { transform: translateX(-100%) }
+#lap-reference i::after { width: 2px; transform: translateX(-50%); background: white; inset-block: -4px }
+#lap-splits { margin-top: 9px }
+#lap-splits span { flex: 1; height: 3px; background: #ffffff42 }
+#lap-splits .done { background: #75efac }
+#lap-splits .active { background: var(--accent) }
+#lap-state:not(:empty) { font: 700 .76em/1.25 system-ui; padding-top: 4px; color: #ffe0a6 }
+#lap-panel.invalid :is(#lap-number,#lap-state) { color: #ff9686 }
+#circuit-map { right: var(--right); top: calc(var(--top) + 52px) }
+.touch-mode .timing {
+    position: absolute; top: var(--top); left: var(--left); display: grid; justify-items: start; gap: 6px;
 }
-@container (max-height: 340px) {
-    #circuit-map { width: 92px }
-    #map-car { stroke-width: 1px }
+.touch-mode #lap-panel, .touch-mode #circuit-map { position: static }
+.touch-mode #lap-panel { padding: 7px 9px; font-size: 15px; width: 158px }
+.touch-mode #lap-splits { display: none !important }
+.touch-mode #circuit-map { width: clamp(60px,18cqh,100px); padding: 1px }
+@container (width < 650px) or (height < 400px) {
+    #lap-panel, .touch-mode #lap-panel { padding: 6px 8px; font-size: 14px; width: 148px }
+    #lap-state:not(:empty) { font-size: 11px }
+    main:not(.touch-mode) #circuit-map { width: min(20cqw,88px) }
 }
-@container (max-height: 245px) {
-    #lap-panel #lap-splits { display: none }
+@container (width < 330px) {
+    .timing #lap-panel { width: 43cqw; font-size: 12px }
+    .touch-mode #circuit-map { width: 76px }
+    .touch-mode:has(.tilting .clutch:not([hidden])) .hud { left: 54% }
 }
 #starter {
     position: absolute;
@@ -225,6 +237,10 @@ section > #model-loading {
     font: 700 15px system-ui;
     white-space: nowrap;
     touch-action: manipulation;
+}
+section:has(#starter:not([hidden]),#lap-state:not(:empty),#engine:not(:empty)) .steering-hint { visibility: hidden }
+@container (width >= 540px) and (width < 760px) {
+    .touch-mode #starter { top: calc(var(--top) + 102px); padding: 5px 10px; font-size: 13px }
 }
 #starter:disabled { background: #081423ef; color: #ffbf71; opacity: 1; cursor: default }
 #starter-hint { display: none }
@@ -340,14 +356,13 @@ main:not(.clean) .drive-actions > #open-pause { display: none }
 .keys span { white-space: nowrap }
 #key-hint {
     pointer-events: none; left: var(--left); transform: none;
-    max-width: min(1060px,calc(97cqw - 290px)); padding: 9px 13px;
+    max-width: min(750px,100cqw - 340px); padding: 9px 13px; border-radius: 5px; background: #07111dc9;
 }
 #key-hint .keys { margin: 0; font-size: 12px; gap: 4px 12px }
 @container (width < 810px) {
     section #key-hint { max-width: calc(100cqw - 180px); bottom: var(--bottom) }
     #key-hint .keys { font-size: 10px; gap: 1px 6px }
 }
-#key-hint { border-radius: 5px; background: #07111dc9; max-width: min(750px, 100cqw - 340px) }
 #key-hint b { color: white }
 #key-hint .keys span:nth-child(n+6):not(:nth-child(9)) { display: none }
 @container (width < 600px) {
@@ -409,22 +424,42 @@ main:not(.clean) .drive-actions > #open-pause { display: none }
     .touch-mode .hud, .touch-mode .hud.cockpit { --size: min(7cqw,28px) }
     .touch-mode:has(.touch-right .clutch:not([hidden])) .hud { left: 38%; --size: 5cqw }
     #drive-again { bottom: calc(var(--bottom) + 75px) }
-    .touch-mode #starter { top: calc(var(--top) + 150px) }
+    .touch-mode #starter { top: calc(var(--top) + 160px) }
 }
-#lap-panel { top: var(--top); left: var(--left) }
-#circuit-map { right: var(--right); top: calc(var(--top) + 52px) }
-@container (width < 810px) or (height < 440px) {
-    .clean #lap-panel :is(#lap-splits,#lap-results,#lap-record) { display: none }
-    .clean #lap-panel strong { min-width: 0 }
-    .clean #lap-panel > div:first-child { flex-wrap: wrap; gap: 1px 6px }
-    .clean #lap-panel { width: min(132px, 32cqw); white-space: normal }
-    .clean #lap-reference:has(#lap-delta:empty) { display: none }
-    .clean #circuit-map { width: min(20cqw, 88px) }
+#laps { width: min(720px,95vw); padding: clamp(12px,3vw,28px); overflow-y: auto }
+#laps .heading { color: var(--text) }
+#laps h2 { margin: 0; font-size: 30px }
+#laps-title { color: var(--secondary); margin-block: 4px 16px }
+#open-laps { width: 100%; margin-bottom: 10px; text-align: left; padding-inline: 12px }
+#open-laps:enabled::after { content: '›'; float: right; color: var(--accent) }
+#pause-menu #pause-location { margin-bottom: 3px }
+#trip { margin-bottom: 10px; color: var(--accent); font-weight: 700 }
+.lap-bests { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px }
+.lap-bests div { padding: 10px; background: var(--surface); font-size: 13px; color: var(--secondary) }
+.lap-bests b { display: block; margin-top: 4px; font: italic 900 clamp(19px,4vw,28px) var(--display); color: white }
+.lap-bests #session-best { color: var(--accent) }
+.lap-columns, #lap-list summary {
+    display: grid; grid-template-columns: .7fr repeat(3,1fr) 1.85fr; text-align: right;
+    align-items: center; padding: 12px 10px; gap: 4px;
 }
-@container (width >= 1px) {
-    .touch-mode #circuit-map { left: var(--left); right: auto; top: calc(var(--top) + 76px); width: 68px }
+.lap-columns { color: var(--secondary) }
+.lap-columns span:first-child, #lap-list summary b:first-child { text-align: left }
+#lap-list details { border-top: 1px solid var(--line) }
+#lap-list summary { list-style: none; pointer-events: none }
+#lap-list summary::-webkit-details-marker { display: none }
+#lap-list .best { color: var(--accent); background: #52e5df14 }
+#lap-list .best b:first-child::after { content: ' ★' }
+#lap-list .invalid b:last-child { color: #ff9789 }
+#lap-list details > div { display: none }
+@media (max-width: 570px) {
+    .lap-columns, #lap-list summary { grid-template-columns: auto 1fr auto }
+    .lap-columns { padding-right: 34px }
+    .lap-columns span:not(:first-child,:last-child), #lap-list summary span { display: none }
+    #lap-list summary { pointer-events: auto; cursor: pointer; min-height: 46px }
+    #lap-list summary::after { content: '+'; width: 20px; color: var(--accent) }
+    #lap-list details[open] summary::after { content: '−' }
+    #lap-list details[open] > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; padding: 0 8px 12px; font-size: 12px }
 }
-
 
 dialog {
     inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);

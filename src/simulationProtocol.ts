@@ -38,6 +38,8 @@ export type Snapshot = { pose: PoseData, step: number, dueMs: number }
 export type ChaseStep = { orientation: number[], height: number, velocity: number[], acceleration: number }
 export type Display = {
     completedLap?: LapSample[]
+    distance: number
+    results?: ReturnType<LapTimer['takeResults']>
     timing?: ReturnType<LapTimer['snapshot']>
     forceTiming?: {
         completedMs: number

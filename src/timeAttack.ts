@@ -1,6 +1,7 @@
 import { Vector3 } from 'three'
 import { courseMap } from './courseMap'
 import { LapComparison } from './lapComparison'
+import { displayDelta } from './lapPanel'
 import { LapRecord } from './lapRecord'
 import type { Course } from './lapTimer'
 import type { Pose } from './poses'
@@ -8,7 +9,6 @@ import type { Display, TrackStart } from './simulationProtocol'
 
 const map = document.getElementById('circuit-map')!
 const arrow = document.getElementById('map-car')!
-const delta = document.getElementById('lap-delta')!
 const enabled = document.querySelector<HTMLInputElement>('#lap-ghost')!
 const direction = new Vector3()
 const preference = 'timeAttack.ghost'
@@ -80,8 +80,7 @@ export class TimeAttack {
         const reference = timing.lap && !timing.invalid && time >= 0 ? this.comparison : undefined
         const difference = reference?.delta(time, pose, velocity, timing.sectors.length === 2)
         const ms = difference === undefined ? undefined : Math.round(difference * 1000)
-        delta.textContent = ms === undefined ? 'Δ ––.–––' : 'Δ ' + (ms > 0 ? '+' : '') + (ms / 1000).toFixed(3)
-        delta.className = !ms ? '' : ms < 0 ? 'ahead' : 'behind'
+        displayDelta(ms)
         if (enabled.checked && difference !== undefined) return reference?.pose(time)
     }
 }

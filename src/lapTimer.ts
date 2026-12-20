@@ -57,17 +57,24 @@ class TrackLimits {
     }
 }
 
+export type LapResult = {
+    lap: number
+    sectors: number[]
+    time?: number
+    invalid: string
+    improved: boolean
+}
+
 export class LapTimer {
     private readonly gates: Gate[]
     private readonly previous: Point
     private readonly hub = new Vector3()
     private readonly limits: TrackLimits
     private start = 0
-    private last?: number
+    private results?: LapResult[]
     private best?: number
     private split = 0
     private sectors: number[] = []
-    private previousSectors: number[] = []
     private lap = 0
     private invalid = ''
 
@@ -113,11 +120,16 @@ export class LapTimer {
         }
 
         let improved = false
-        if (this.lap > 0 && !this.invalid && this.sectors.length === 2) {
-            this.last = time - this.start
-            improved = this.last < (this.best ?? Infinity)
-            if (improved) this.best = this.last
-            this.previousSectors = [...this.sectors, time - this.split]
+        if (this.lap > 0) {
+            const invalid = this.invalid || (this.sectors.length === 2 ? '' : 'Пропуск сектора')
+            const duration = invalid ? undefined : time - this.start
+            if (duration !== undefined) {
+                this.sectors.push(time - this.split)
+                improved = duration < (this.best ?? Infinity)
+                if (improved) this.best = duration
+            }
+            this.results ??= []
+            this.results.push({ lap: this.lap, sectors: this.sectors, time: duration, invalid, improved })
         }
         this.start = this.split = time
         this.sectors = []
@@ -141,11 +153,17 @@ export class LapTimer {
         return finish
     }
 
+    takeResults() {
+        const results = this.results
+        this.results = undefined
+        return results
+    }
+
     snapshot(elapsed: number) {
         return {
             lap: this.lap, current: elapsed - this.start,
-            last: this.last, best: this.best, invalid: this.invalid,
-            sectors: this.sectors.slice(), previousSectors: this.previousSectors
+            best: this.best, invalid: this.invalid,
+            sectors: this.sectors.slice()
         }
     }
 }

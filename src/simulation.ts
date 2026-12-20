@@ -119,6 +119,7 @@ export class Simulation {
     private readonly inverse = new Quaternion()
     private previous: Snapshot
     private current: Snapshot
+    private distance = 0
     private handbrake = 0
     private frames: Frame[] = []
     private chase: ChaseStep[] = []
@@ -172,7 +173,9 @@ export class Simulation {
         if (!this.replay) this.recording.append(command)
         this.handbrake = command.handbrake
         this.acceleration.copy(car.linear)
+        const { x, z } = car.center
         car.step(dt, command)
+        this.distance += Math.hypot(car.center.x - x, car.center.z - z)
         const finish = this.timer?.step(car, clock.steps * dt, dt)
         this.frames.push(this.audio.step(car, dt))
         this.measurement?.sample(car, clock.steps)
@@ -192,6 +195,7 @@ export class Simulation {
         const data = {
             previous: this.previous, current: this.current,
             completedLap: this.trace?.takeCompleted(),
+            distance: this.distance, results: this.timer?.takeResults(),
             timing: this.timer?.snapshot(clock.steps * dt),
             steeringNm: car.steeringTorque.totalNm, steeringInputMs: this.controls.timeMs,
             forceDetails: this.controls.liveForce ? {

@@ -25,7 +25,7 @@ import { createStand } from './scene'
 import { modelFailureReason } from './gr86'
 import { createModelLoading, type ModelPart } from './modelLoading'
 import { changeQuality, prepareArea } from './trackLoader'
-import { lapTime } from './lapRecord'
+import { LapPanel } from './lapPanel'
 import { displayTrackButton, initialChoice, locationName, requestTrackChoice, saveChoice } from './trackMenu'
 
 const choice = initialChoice()
@@ -380,28 +380,15 @@ function requestEngineStart() {
 }
 starter.onclick = requestEngineStart
 
-const splits = document.querySelectorAll<HTMLElement>('#lap-splits span')
+const laps = new LapPanel()
 
 element('key-hint').append(document.querySelector('.keys')!.cloneNode(true))
 
-function displayLap(timing: Display['timing']) {
-    element('lap-panel').hidden = !timing
-    if (!timing) return
-
-    const { lap, current, sectors, previousSectors, invalid, last, best } = timing
-    element('lap-panel').classList.toggle('invalid', !!invalid)
-    element('lap-number').textContent = lap ? 'КРУГ ' + lap : 'ВЫЕЗД'
-    element('lap-clock').textContent = lapTime(current)
-    element('lap-state').textContent = invalid || (lap ? 'Сектор ' + (sectors.length + 1) : 'До линии')
-    element('lap-last').textContent = 'Пред. ' + lapTime(last)
-    element('lap-best').textContent = 'Лучший ' + lapTime(best)
-    element('lap-record').textContent = (timeAttack.temporary ? 'Вкладка ' : 'Рекорд ') + lapTime(timeAttack.personalBest)
-    splits.forEach((cell, i) => {
-        const active = lap > 0 && !invalid && i === sectors.length
-        const time = sectors[i] ?? previousSectors[i]
-        cell.className = invalid ? '' : active ? 'active' : i < sectors.length ? 'done' : ''
-        cell.textContent = 'S' + (i + 1) + ' ' + (time === undefined ? '––.–––' : time.toFixed(3))
-    })
+function displayTrip(data: Display) {
+    const seconds = Math.floor(data.current.step * dt)
+    const duration = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+    const distance = data.distance < 1000 ? Math.round(data.distance) + ' м' : (data.distance / 1000).toFixed(2) + ' км'
+    element('trip').textContent = duration + '   ·   ' + distance
 }
 
 function displayPauseMenu() {
@@ -412,7 +399,10 @@ function displayPauseMenu() {
         document.querySelector('main')!.inert = visible
         pauseMenu.scrollTop = 0
         cameras.open = false
-        if (visible) element('resume').focus({ preventScroll: true })
+        if (visible && frame) {
+            displayTrip(frame)
+            element('resume').focus({ preventScroll: true })
+        }
     }
     if (hidden) return
 
@@ -428,7 +418,6 @@ function displayClock() {
     const replay = mode.kind !== 'drive'
     const { drive } = frame.instruments
     const steps = frame.current.step
-    displayLap(frame.timing)
     starter.hidden = paused || replay || !drive.stalled
     starter.disabled = !drive.canStartEngine
     displayPauseMenu()
@@ -512,7 +501,10 @@ function restart(next: Mode,
 }
 
 function acceptDisplay(data: Display) {
-    timeAttack.accept(data.completedLap)
+    const previous = timeAttack.personalBest
+    if (mode.kind === 'drive') timeAttack.accept(data.completedLap)
+    laps.accept(data, timeAttack, previous)
+    if (paused) displayTrip(data)
     frame = data
     if (data.instruments.wheels) contactFrame = data
     current = restorePose(data.current.pose)
@@ -553,6 +545,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     const title = free ? locationName(area.position) : message.title
     const names = { trial: 'Испытание', maneuver: 'Манёвр', replay: 'Повтор' }
     rideName = mode.kind === 'drive' ? title : names[mode.kind] + ' · ' + title
+    laps.start(rideName, !!track, mode.kind === 'replay')
     element('site').textContent = track?.entry.title.toUpperCase() ?? (parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М')
     element('size').textContent = mode.kind === 'trial' ? message.title
         : (track ? track.entry.title + ' ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
@@ -628,9 +621,10 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
     switch (message.type) {
         case 'snapshots': {
             const receivedMs = nowMs()
-            const timing = message.data.timing
-            if (mode.kind === 'drive' && area.track && timing?.last !== undefined && timing.last !== frame?.timing?.last) {
-                recordGameEvent('lap_completed', { track: area.track.entry.slug })
+            if (mode.kind === 'drive' && area.track && message.data.results) {
+                for (const result of message.data.results) {
+                    if (!result.invalid) recordGameEvent('lap_completed', { track: area.track.entry.slug })
+                }
             }
             acceptDisplay(message.data)
             send({ type: 'received' })

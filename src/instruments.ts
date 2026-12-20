@@ -1,8 +1,10 @@
 import { Euler, type Quaternion } from 'three'
 import type { Instruments } from './telemetry'
-import { revLimit } from './powertrain'
+import { revLimit, topGear } from './powertrain'
 
 const angles = new Euler()
+const hud = document.querySelector<HTMLElement>('.hud')!
+const engine = document.getElementById('engine')!
 const tach = document.querySelector<HTMLElement>('.tach')!
 const absSignal = document.getElementById('abs-signal')!
 const tcSignal = document.getElementById('tc-signal')!
@@ -62,18 +64,23 @@ function decimal(value: number) {
     return (Math.round(value * 10) / 10).toFixed(1).replace('.', ',')
 }
 
-export function updateInstruments(car: Instruments) {
+export function showCockpit(inside: boolean) {
+    hud.classList.toggle('cockpit', inside)
+}
+
+export function updateInstruments(car: Instruments, showStarter: boolean) {
     const { drive } = car
     display(gear, drive.gear < 0 ? 'R' : drive.gear === 0 ? 'N' : String(drive.gear))
     display(speed, String(Math.round(Math.hypot(car.linear[0], car.linear[2]) * 3.6)))
-    display(direction, Math.abs(car.speed) < .05 ? '·' : car.speed > 0 ? '↑' : '↓')
+    display(direction, car.speed < -.05 ? '↓' : '')
     const fraction = Math.min(1, drive.omega * 30 / Math.PI / revLimit)
     tach.style.setProperty('--revs', Math.round(fraction * 100) + '%')
-    tach.classList.toggle('shift-now', fraction >= .94)
-    absSignal.hidden = !car.absActive
-    tcSignal.hidden = !car.tcActive
-    const engineStatus = drive.cranking ? 'Запуск…' : drive.stalled ? 'Заглох' : Math.round(drive.omega * 30 / Math.PI) + ' об/мин'
-    display(rpm, engineStatus)
+    tach.classList.toggle('limit', fraction >= .94)
+    hud.classList.toggle('shift-now', fraction >= .94 && drive.gear > 0 && drive.gear < topGear)
+    absSignal.classList.toggle('active', car.absActive)
+    tcSignal.classList.toggle('active', car.tcActive)
+    display(engine, drive.cranking ? 'Запуск…' : drive.stalled && !showStarter ? 'Заглох' : '')
+    display(rpm, Math.round(drive.omega * 30 / Math.PI) + ' об/мин')
     display(hand, car.handbrake ? 'Ручник' : '')
 }
 

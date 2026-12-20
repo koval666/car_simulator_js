@@ -23,6 +23,7 @@ const engagementTime = .27
 const shiftDuration = shiftDelay + engagementTime
 export const finalDrive = 4.1
 const gearRatios = [-3.438, 0, 3.626, 2.189, 1.541, 1.213, 1, 0.767]
+export const topGear = gearRatios.length - 2
 export const revLimit = 7400
 
 function ratioFor(gear: number) {
@@ -137,7 +138,7 @@ export class Powertrain {
         const requested = input.gear
         const reverseAllowed = requested !== -1 || Math.abs(speed) <= 0.5
         const forwardAllowed = requested <= 0 || speed >= -0.5
-        const validGear = Number.isInteger(requested) && requested >= -1 && requested <= 6
+        const validGear = Number.isInteger(requested) && requested >= -1 && requested <= topGear
         this.shifted = requested !== this.gear && validGear && reverseAllowed && forwardAllowed
         if (this.shifted) {
             this.shiftTime = requested > 0 && this.gear > 0 ? 0 : shiftDuration

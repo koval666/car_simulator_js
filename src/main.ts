@@ -20,7 +20,7 @@ import { coupe } from './coupe'
 import SimulationWorker from './simulation-worker?worker'
 import type { Display, FromSimulation, Input, Mode, Request, ToSimulation } from './simulationProtocol'
 import { restorePose } from './telemetry'
-import { updateDiagnostics, updateInstruments } from './instruments'
+import { showCockpit, updateDiagnostics, updateInstruments } from './instruments'
 import { createStand } from './scene'
 import { modelFailureReason } from './gr86'
 import { createModelLoading, type ModelPart } from './modelLoading'
@@ -965,6 +965,7 @@ function draw(alpha: number) {
     snapshots.interpolate(displayPose, alpha)
     const ghost = frame && timeAttack.update(displayPose, frame.timing, frame.instruments.linear, (1 - alpha) * dt)
     const { camera, inside, fixed } = stand.draw(displayPose, alpha, ghost)
+    showCockpit(inside)
     sound.view(camera, inside, fixed)
 }
 
@@ -987,7 +988,7 @@ function render(time: number) {
     sendCurrentInput()
     if (!touch.panel.hidden) {
         const { speed, drive } = frame.instruments
-        touch.updateButtons(autoShift.checked, autoClutch.checked, Math.abs(speed) <= .5, drive.stalled)
+        touch.updateButtons(autoShift.checked, autoClutch.checked, Math.abs(speed) <= .5, drive.stalled || drive.cranking)
         touch.showSteering(frame.current.pose.steering, tilt.active ? tilt.target : undefined)
     }
     if (report && !document.querySelector('dialog[open]')) {
@@ -999,7 +1000,7 @@ function render(time: number) {
     const { instruments } = frame
     garage.indicate(instruments.absActive, instruments.tcActive)
     torque.frame(time, diagnostics)
-    updateInstruments(instruments)
+    updateInstruments(instruments, !starter.hidden)
     if (diagnostics && contactFrame) {
         const { instruments, acceleration, current } = contactFrame
         updateDiagnostics(instruments, acceleration, restorePose(current.pose).orientation)

@@ -6,6 +6,7 @@ import { createNavigation } from './app/navigation'
 import { setupKeyboardShortcuts } from './app/keyboardShortcuts'
 import { createCameraControls } from './app/cameraControls'
 import { setupScreen } from './ui/screen'
+import { revealHome } from './ui/startup'
 import { createRenderLoop } from './app/renderLoop'
 import { createInputController } from './app/inputController'
 import { SimulationClient } from './app/simulationClient'
@@ -276,8 +277,9 @@ try {
     client.start(receive, failWorker)
     updateInput()
     showHome()
-    void cameraControls.loadExterior()
-    requestAnimationFrame(render)
+    void revealHome(mainMenu, canvas, cameraControls.loadExterior(), stand.showroom.draw)
+        .then(() => requestAnimationFrame(render))
+        .catch(failWorker)
 } catch {
     failWorker()
 }

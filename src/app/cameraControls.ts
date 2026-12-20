@@ -42,7 +42,7 @@ export function createCameraControls(stand: ReturnType<typeof createStand>,
     }
 
     async function loadModel(part: ModelPart, refresh = false) {
-        if (loadingModel) return
+        if (loadingModel) return false
         loadingModel = true
         const report = modelLoading.start(part)
         try {
@@ -51,9 +51,9 @@ export function createCameraControls(stand: ReturnType<typeof createStand>,
         } catch (error) {
             recordGameEvent('model_load_error', { part })
             console.error('Не удалось загрузить GR86', part, error)
-            if (part === 'interior' && !waitingForInterior) return
+            if (part === 'interior' && !waitingForInterior) return false
             modelLoading.fail(part, modelFailureReason(error), part === 'exterior', () => loadModel(part, true))
-            return
+            return false
         } finally {
             loadingModel = false
         }
@@ -61,6 +61,7 @@ export function createCameraControls(stand: ReturnType<typeof createStand>,
         modelLoading.panel.hidden = true
         if (part === 'exterior') allowStart()
         else if (waitingForInterior) requestView('driver')
+        return true
     }
 
     for (const id of views) element(id).onclick = () => {

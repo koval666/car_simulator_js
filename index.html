@@ -10,9 +10,11 @@
     <link rel="apple-touch-icon" href="/yagonka.png?v=2">
     <link rel="icon" href="/yagonka.png?v=2">
     <link rel="icon" type="image/svg+xml" sizes="any" href="/src/ui/favicon.svg">
+    <style>html { background: #020509 } body:has(#start-screen.startup:not(.reveal)) main { visibility: hidden }</style>
     <link rel="stylesheet" href="/src/ui/style.css">
 </head>
 <body>
+    <template data-fragment="home"></template>
     <main>
         <template data-fragment="driving"></template>
         <template data-fragment="telemetry"></template>
@@ -28,7 +30,6 @@
     <button id="force-stop" hidden>Стоп FFB · Esc</button>
     <template data-fragment="pause"></template>
     <template data-fragment="touch"></template>
-    <template data-fragment="home"></template>
     <script type="application/json" id="track-previews"></script>
     <template data-fragment="tracks"></template>
     <template data-fragment="settings"></template>

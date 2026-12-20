@@ -4,8 +4,8 @@
     color: #fff; text-shadow: 0 1px 4px #080910;
 }
 #start-screen::backdrop {
-    background: linear-gradient(155deg,#060810b8,transparent 46%),
-        linear-gradient(#08091073,transparent 36%,transparent 72%,#0809109c);
+    background: radial-gradient(ellipse 52% 35% at 0 0,#060810b8,transparent),
+        linear-gradient(#08091038,transparent 24%,transparent 76%,#08091070);
 }
 #showroom { flex: 1; touch-action: none; cursor: grab }
 #showroom:active { cursor: grabbing }
@@ -18,14 +18,69 @@
     font: italic 900 min(6.5vw,10dvh)/1 var(--display);
 }
 .wordmark {
-    display: flex; align-items: end; gap: .36em; width: max-content;
-    font-size: .52em; letter-spacing: -.06em; transform: skewX(-14deg) scaleX(1.24);
-    transform-origin: left bottom;
+    display: flex; align-items: center; width: max-content; color: white;
+    font-size: .52em; letter-spacing: .012em; transform: skewX(-13deg) scaleX(1.35);
+    transform-origin: left center;
 }
-.wordmark::after {
-    content: ''; width: 5.8em; height: .42em; transform: skewX(-24deg);
-    background: linear-gradient(var(--accent) 0 0) left bottom / 74% .08em no-repeat,
-        repeating-linear-gradient(90deg,var(--accent) 0 24%,transparent 24% 33.33%) right / 24% 100% no-repeat;
+.load-line {
+    width: 1.96em; height: .6em; margin-left: .07em; background: #16edd9;
+    --track: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 196 60'%3E%3Crect y='37' width='118' height='5.5'/%3E%3Cpath transform='translate(136 0) skewX(-10)' d='M0 0h15v60H0Z M22 0h15v60H22Z M44 0h15v60H44Z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+    -webkit-mask: var(--track);
+    mask: var(--track);
+}
+#start-screen.startup {
+    display: flex; position: fixed; overflow: hidden; z-index: 2;
+}
+.startup::before {
+    content: ''; position: fixed; inset: 0; z-index: 1;
+    background: radial-gradient(ellipse at center, #06202c, #020810 50%, #010305);
+}
+.startup .brand { z-index: 2; filter: none }
+.startup .wordmark {
+    position: fixed; top: 0; left: 0; font-size: min(9.6vw,11dvh);
+    transform: translate3d(calc(50vw - 67.5%), calc(50dvh - 50%), 0) skewX(-13deg) scaleX(1.35);
+    will-change: transform;
+}
+.startup .brand { padding-top: .52em }
+.startup :is(.brand h1,.build-version,.home-tools,#home-card) { opacity: 0 }
+.load-glint { display: none }
+.startup .load-line { position: relative; background: #29424a }
+.startup .load-glint {
+    display: block; width: 1.3em; height: 100%;
+    will-change: transform; animation: sweep 1.2s ease-in-out infinite alternate;
+}
+.startup .load-glint::before {
+    content: ''; display: block; height: 100%;
+    background: linear-gradient(90deg, transparent, #16edd9 32%, #cafffa, #16edd9 68%, transparent);
+}
+.reveal .load-line { --fill-time: clamp(220ms, calc(.18 * var(--intro)), 450ms) }
+.reveal .load-glint { animation-play-state: paused }
+.reveal .load-glint::before { animation: spread var(--fill-time) ease-out both }
+.reveal .load-line::after {
+    content: ''; position: absolute; inset: 0; background: #16edd9;
+    animation: settle var(--fill-time) both;
+}
+@keyframes spread {
+    from { transform: scaleX(1) }
+    to { transform: scaleX(4.5) }
+}
+@keyframes settle {
+    0%, 24% { opacity: 0 }
+    100% { opacity: 1 }
+}
+@keyframes sweep {
+    from { transform: translate3d(-.61em,0,0) }
+    to { transform: translate3d(1.23em,0,0) }
+}
+.reveal::before { animation: unveil var(--intro) both }
+.reveal :is(.brand h1,.build-version,.home-tools,#home-card) { animation: controls-in var(--intro) both }
+@keyframes unveil {
+    0%, 14% { opacity: 1 }
+    45%, 100% { opacity: 0 }
+}
+@keyframes controls-in {
+    0%, 72% { opacity: 0 }
+    100% { opacity: 1 }
 }
 .brand h1 {
     margin: .3em 0 0; font: inherit; letter-spacing: -.055em;
@@ -111,7 +166,6 @@
 @media (orientation: portrait), (max-width: 540px) {
     .brand { font-size: min(10.5vw,8dvh) }
     .brand h1 { max-width: 94vw }
-    .wordmark::after { width: 2.5em }
     .home-actions { grid-template-columns: minmax(0,1fr); --bar: clamp(46px,7dvh,78px) }
     #home-card :where(.home-actions > button, #continue)::before { transform: none; border: 0 }
     #home-card #tracks { font-size: 22px }

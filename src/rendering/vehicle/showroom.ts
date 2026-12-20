@@ -1,64 +1,32 @@
 import * as T from 'three'
 import { hubs } from '../../vehicle/coupe'
-import grid from './starting-grid.jpg'
-
-function reflections(renderer: T.WebGLRenderer, image: HTMLImageElement) {
-    const sky = document.createElement('canvas')
-    sky.width = 512
-    sky.height = 256
-    const context = sky.getContext('2d')!
-    context.drawImage(image, 0, 0, 256, 256)
-    context.translate(512, 0)
-    context.scale(-1, 1)
-    context.drawImage(image, 0, 0, 256, 256)
-    const texture = new T.CanvasTexture(sky)
-    texture.colorSpace = T.SRGBColorSpace
-    const generator = new T.PMREMGenerator(renderer)
-    const result = generator.fromEquirectangular(texture)
-    generator.dispose()
-    texture.dispose()
-    return result.texture
-}
+import { setupPaddockLighting } from './studio'
 
 export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
     const scene = new T.Scene()
     const camera = new T.PerspectiveCamera(31, 1, .1, 100)
-    scene.background = new T.Color(0x485064)
-    const floor = new T.Mesh(new T.CircleGeometry(80, 96),
-        new T.MeshStandardMaterial({ color: 0x34333b, roughness: .85 }))
-    floor.rotation.x = -Math.PI / 2
-    const key = new T.DirectionalLight(0xd2dfff, 1.75)
-    key.position.set(-3, 5, -4)
-    const rim = new T.DirectionalLight(0xffae7b, 3.4)
-    rim.position.set(3, 2, 4)
-    const turntable = new T.Group()
+    const illuminate = setupPaddockLighting(renderer, scene)
+    const vehicle = new T.Group()
     const contact = shadow.clone()
     contact.geometry = shadow.geometry.clone()
     contact.position.y = .005
-    contact.scale.set(1.16, 1, 1.12)
-    turntable.add(contact)
+    contact.scale.set(.88, 1, .92)
+    vehicle.add(contact)
     for (const [x, , z] of hubs) {
         const patch = contact.clone()
         patch.scale.set(.2, 1, .13)
         patch.position.set(x, .006, z)
-        turntable.add(patch)
+        vehicle.add(patch)
     }
-    turntable.visible = false
-    scene.add(floor, turntable, key, rim, new T.HemisphereLight(0xfff0ed, 0x72667e, 1.25))
+    vehicle.visible = false
+    scene.add(vehicle)
     const orbit = document.getElementById('showroom')!
     let dirty = true
 
-    new T.TextureLoader().load(grid, background => {
-        background.colorSpace = T.SRGBColorSpace
-        scene.background = background
-        floor.visible = false
-        scene.environment = reflections(renderer, background.image)
-        invalidate()
-    })
     const inspection = document.getElementById('garage-view')!
     const rearWheel = new T.Vector3(...hubs[3])
     let homeAngle: number | undefined
-    let view = { angle: -.88, zoom: 1, x: 0, y: .64 }
+    let view = { angle: -.82, zoom: 1, x: 0, y: .64 }
     let motion: { start: number, from: typeof view, to: typeof view } | undefined
     let drag: { id: number, x: number, angle: number } | undefined
 
@@ -128,50 +96,56 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
             if (clone instanceof T.MeshStandardMaterial) {
                 if (clone.name === 'brake_lights') clone.emissiveIntensity = .03
                 if (clone.name === 'running_lights') clone.emissiveIntensity = 2
-                if (clone.name === 'ext_body' || clone.name === 'ext_glass_windows') {
-                    clone.envMap = null
-                    clone.envMapIntensity = 1.5
+                clone.envMap = null
+                if (clone.name === 'ext_body') {
+                    clone.roughness = .24
+                    clone.metalness = .38
                 }
             }
             return clone
         }
         car.traverse(node => {
             if (!(node instanceof T.Mesh)) return
+            node.castShadow = true
             node.material = Array.isArray(node.material) ? node.material.map(copy) : copy(node.material)
         })
-        turntable.add(car)
-        turntable.visible = true
+        vehicle.add(car)
+        vehicle.visible = true
         invalidate()
     }
 
-    function draw() {
-        if (!dirty && !motion) return
+    let lightLevel = 1
+
+    function draw(light = 1) {
+        if (!dirty && !motion && light === lightLevel) return true
         animate()
         const { clientWidth: w, clientHeight: h } = renderer.domElement
         const inspecting = homeAngle !== undefined
         const box = (inspecting ? inspection : orbit).getBoundingClientRect()
-        if (!box.width || !box.height) return
+        if (!box.width || !box.height) return false
+        lightLevel = light
+        illuminate(light)
         dirty = false
         const distance = 7.4
         const halfWidth = inspecting ? Math.max(2.75 * w / box.width, 1.15 * w / box.height) / view.zoom
             : Math.max(2.6, Math.min(2.83, 1.58 * w / h), 1.02 * w / box.height)
         camera.fov = 2 * Math.atan(halfWidth * h / (distance * w)) * 180 / Math.PI
-        camera.position.set(view.x, .98, -distance)
-        camera.lookAt(view.x, view.y, 0)
-        const { angle } = view
-        turntable.rotation.y = angle
+        const { angle, x } = view
+        const sin = Math.sin(angle)
+        const cos = Math.cos(angle)
+        camera.position.set(x * cos + distance * sin, inspecting ? .98 : .78, x * sin - distance * cos)
+        camera.lookAt(x * cos, view.y, x * sin)
         const center = inspecting ? box.top + box.height * .5 : box.top + box.height * .53 + Math.max(0, box.height - w * .6) * .17
-        const offset = inspecting ? (w - box.width) / 2 - box.left : w * .043 * Math.sin(2 * angle)
+        const offset = inspecting ? (w - box.width) / 2 - box.left : w * .035 * Math.sin(2 * angle)
         camera.setViewOffset(w, h, offset, h / 2 - center, w, h)
-        const background = scene.background
-        if (background instanceof T.Texture) {
-            const aspect = background.image.width / background.image.height
-            const frameHeight = box.height * 1.08
-            const height = Math.max(w / aspect, frameHeight)
-            background.repeat.set(w / (height * aspect), h / height)
-            background.offset.set((1 - background.repeat.x) / 2, (.5 * (height + frameHeight) - h + box.top) / height)
+        const shadows = renderer.shadowMap.enabled
+        renderer.shadowMap.enabled = true
+        try {
+            renderer.render(scene, camera)
+        } finally {
+            renderer.shadowMap.enabled = shadows
         }
-        renderer.render(scene, camera)
+        return true
     }
 
     return { displayCar, invalidate, draw, inspect, endInspection }

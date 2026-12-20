@@ -18,6 +18,7 @@
             <option value="virtual">Модель сети</option>
             <option value="rtc">WebRTC на этом ПК</option>
         </select>
+        <label title="Повторить каждое решение при получении водителем"><input id="repeat" type="checkbox"> Дубли решений</label>
         <button class="primary" id="run">Сравнить</button>
     </div>
     <fieldset id="params">
@@ -38,6 +39,10 @@
                         <option value="predict">Прогноз</option>
                         <option value="adaptive" selected>Гибрид</option>
                         <option value="wait">Ожидание хоста</option>
+                    </select>
+                    <select id="contacts" title="Обработка контактов">
+                        <option value="episodes">Все эпизоды</option>
+                        <option value="first">Первый удар</option>
                     </select>
                     <label><input id="reference" type="checkbox" checked> Эталон</label>
                     <label><input id="actual" type="checkbox"> Позы владельцев</label>
@@ -80,7 +85,23 @@
                 <h2>Хронология</h2>
                 <p id="verdict"></p>
                 <dl id="timeline"></dl>
+            </section>
+        </div>
+        <div class="layout" id="analysis">
+            <section class="panel">
+                <h2>Отклонение от эталона</h2>
+                <table>
+                    <thead><tr><th>Ошибка</th><th>Первый удар</th><th>Все эпизоды</th></tr></thead>
+                    <tbody id="errors"></tbody>
+                </table>
                 <p id="detail"></p>
+            </section>
+            <section class="panel">
+                <h2>Эпизоды хоста</h2>
+                <p id="summary"></p>
+                <div id="episodes"></div>
+                <p id="referenceSummary"></p>
+                <div id="starts"></div>
             </section>
         </div>
         <footer><p id="help"></p><button id="save">Скачать JSON</button></footer>

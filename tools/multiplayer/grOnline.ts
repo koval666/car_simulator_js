@@ -1,14 +1,16 @@
 import { grScenarios, runGrScenario } from './grRun'
 import { grDetectionReport, grGap } from './grDetect'
 import { drawScene, drawTrace } from './grView'
-import { runGrNetwork, runGrRtc, type GrMode, type GrNetworkRun } from './grNetwork'
+import { runGrNetwork, runGrRtc, type GrMode, type GrNetworkRun, type GrScope } from './grNetwork'
 import type { GrLinkOptions } from './grLink'
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const select = (id: string) => get<HTMLSelectElement>(id)
 const scenario = select('scenario')
 const transport = select('transport')
+const repeat = get<HTMLInputElement>('repeat')
 const mode = select('mode')
+const scopeSelect = select('contacts')
 const driver = select('driver')
 const sample = select('sample')
 const phase = select('phase')
@@ -28,8 +30,10 @@ const track = get<HTMLCanvasElement>('track')
 const trace = get<HTMLCanvasElement>('trace')
 const notice = get('notice')
 const result = get('result')
+const episodeList = get('episodes')
 const names = { predict: 'Прогноз', adaptive: 'Гибрид', wait: 'Хост' }
 const modes: GrMode[] = ['predict', 'adaptive', 'wait']
+const scopes: GrScope[] = ['episodes', 'first']
 const format = (n: number, digits = 1) => n.toFixed(digits).replace('.', ',')
 const time = (ms: number | null) => ms === null ? '—' : format(ms, 0) + ' мс'
 function distance(meters: number) {
@@ -41,7 +45,7 @@ function describeGap(gap: number) {
     return (gap >= 0 ? 'зазор ' : 'перекрытие ') + distance(Math.abs(gap))
 }
 
-let runs: GrNetworkRun[] = []
+const runs: Record<GrScope, GrNetworkRun[]> = { first: [], episodes: [] }
 let controller: AbortController | undefined
 let animation = 0
 let previous = 0
@@ -55,7 +59,7 @@ function pause() {
 }
 
 function current() {
-    return runs[mode.selectedIndex]
+    return runs[scopeSelect.value as GrScope][mode.selectedIndex]
 }
 
 type View = GrNetworkRun['owners'][number]
@@ -68,6 +72,26 @@ function metrics(owner: View) {
     return forecast.value === 'baseline' ? owner.baseline : owner.predicted
 }
 
+function showRows(id: string, rows: string[][], column: number) {
+    get(id).innerHTML = rows.map(row => '<tr>' + row.map((value, i) =>
+        '<td' + (i === column ? ' class="active"' : '') + '>' + value + '</td>').join('') + '</tr>').join('')
+}
+
+function compareErrors(index: number) {
+    const first = runs.first[mode.selectedIndex].owners[index]
+    const episodes = runs.episodes[mode.selectedIndex].owners[index]
+    const angle = (view: View) => format(view.maxYawErrorRad * 180 / Math.PI) + '°'
+    const torque = (view: View) => format(view.maxTorqueErrorNm, 2) + ' Н·м'
+    showRows('errors', [
+        ['Позиция в конце', distance(first.finalErrorM), distance(episodes.finalErrorM)],
+        ['Позиция, пик', distance(first.maxErrorM), distance(episodes.maxErrorM)],
+        ['Курс, пик', angle(first), angle(episodes)],
+        ['Момент на руле, пик', torque(first), torque(episodes)],
+    ], scopeSelect.value === 'first' ? 1 : 2)
+    get('detail').textContent = driver.value + ' · ' + names[current().mode] +
+        '. Сравниваем движение у владельца с локальной физикой за 3 с. Переключение прогноза соперника на эти ошибки не влияет.'
+}
+
 function compareViews(owner: View, hasContact: boolean) {
     const { baseline, predicted } = owner
     const rows = [
@@ -77,11 +101,39 @@ function compareViews(owner: View, hasContact: boolean) {
         ['Макс. скачок', distance(baseline.maxCorrectionM), distance(predicted.maxCorrectionM)],
     ]
     if (!hasContact) rows.push(['Ложный сдвиг от импульса', distance(baseline.falseShiftM), distance(predicted.falseShiftM)])
-    const column = forecast.value === 'baseline' ? 1 : 2
-    get('views').innerHTML = rows.map(row => '<tr>' + row.map((value, i) =>
-        '<td' + (i === column ? ' class="active"' : '') + '>' + value + '</td>').join('') + '</tr>').join('')
+    showRows('views', rows, forecast.value === 'baseline' ? 1 : 2)
     baselinePeak.disabled = baseline.peakMs === null
     peak.disabled = metrics(owner).peakMs === null
+}
+
+function showEpisodes(run: GrNetworkRun, owner: View) {
+    const skipped = owner.events.filter(event => event.status === 'skipped').length
+    const corrected = owner.events.filter(event => event.status === 'corrected').length
+    const steps = run.episodes.reduce((sum, episode) => sum + episode.steps, 0)
+    get('summary').textContent = 'Эпизодов ' + run.episodes.length + ', шагов с контактом ' + steps +
+        '. У ' + driver.value + ' получено шагов ' + owner.events.length + ', уточнено ' + corrected +
+        ', пропущено ' + skipped + '. Дублей отброшено ' + owner.duplicates + '.'
+    const buttons = run.episodes.map(episode => {
+        const button = document.createElement('button')
+        const duration = episode.startMs === episode.endMs ? time(episode.startMs)
+            : episode.startMs + '–' + time(episode.endMs)
+        button.textContent = '№' + episode.id + ' · ' + duration + ' · шагов ' + episode.steps
+        button.title = 'Суммарный нормальный импульс ' + format(episode.normalImpulse) +
+            ' Н·с, сумма модулей касательных импульсов ' + format(episode.tangentImpulse) + ' Н·с'
+        button.onclick = () => seek(episode.startMs)
+        return button
+    })
+    episodeList.replaceChildren(...buttons)
+
+    const contactFrames = run.reference.filter(frame => frame.contacts.length)
+    const starts = contactFrames.filter(frame => frame.contacts.some(contact => contact.started))
+    get('referenceSummary').textContent = 'Эталон · эпизодов ' + starts.length + ', шагов с контактом ' + contactFrames.length
+    get('starts').replaceChildren(...starts.map(frame => {
+        const button = document.createElement('button')
+        button.textContent = time(frame.ms)
+        button.onclick = () => seek(frame.ms)
+        return button
+    }))
 }
 
 function show(step: number) {
@@ -93,6 +145,9 @@ function show(step: number) {
     drawScene(track, frames, step, reference.checked ? run.reference : undefined, flags)
     drawTrace(trace, overlap, step)
     const frame = frames[step]
+    run.episodes.forEach((episode, i) => {
+        episodeList.children[i].classList.toggle('current', frame.ms >= episode.startMs && frame.ms <= episode.endMs)
+    })
     get('time').textContent = time(frame.ms)
     const speeds = frame.cars.map((car, i) =>
         'AB'[i] + ' · ' + format(car.speed * 3.6) + ' км/ч' + (flags[i] ? ' · призрак' : ''))
@@ -119,7 +174,7 @@ function describe() {
     const scene = grScenarios.find(item => item.id === run.id)!
     get('title').textContent = scene.title + ' · ' + 'AB'[i]
     get('description').textContent = scene.description
-    get('comparison').innerHTML = runs.map(item => {
+    get('comparison').innerHTML = runs[run.scope].map(item => {
         const view = item.owners[i]
         const delay = view.reactionMs === null || item.referenceMs === null
             ? (view.reactionMs === null ? '—' : 'Ложный')
@@ -131,24 +186,23 @@ function describe() {
     get('caption').textContent = 'Отклик относительно первого касания эталона. Перекрытие — пик для прогноза «' +
         forecast.selectedOptions[0].text + '».'
     const timeline = [
-        ['Касание эталона', time(run.referenceMs)],
-        ['Заявка водителя', time(owner.claimMs)],
-        ['Касание по оценке хоста', time(run.contactMs)],
-        ['Решение хоста', time(run.hostMs)],
-        ['Получен ответ', time(owner.decisionMs)],
+        ['Первое касание эталона', time(run.referenceMs)],
+        ['Первая заявка водителя', time(owner.claimMs)],
+        ['Первое касание по хосту', time(run.contactMs)],
+        ['Первое решение хоста', time(run.hostMs)],
+        ['Первый ответ', time(owner.decisionMs)],
         ['Первый отклик', time(owner.reactionMs)],
         ['Зазор при отклике', owner.gapM === null ? '—' : distance(owner.gapM)],
-        ['Сдвиг при коррекции', distance(owner.correctionM)],
+        ['Макс. сдвиг при коррекции', distance(owner.correctionM)],
         ['Без контактов у пары', time(owner.ghostMs)],
     ]
     get('timeline').innerHTML = timeline.map(([title, value]) =>
         '<div><dt>' + title + '</dt><dd>' + value + '</dd></div>').join('')
     get('verdict').textContent = run.hostStatus + ' · ' + owner.status
-    get('detail').textContent = 'Ошибка позиции до ' + distance(owner.maxErrorM) + ', в конце ' + distance(owner.finalErrorM) +
-        '. Максимальное отклонение курса ' + format(owner.maxYawErrorRad * 180 / Math.PI) +
-        '°, момента на руле ' + format(owner.maxTorqueErrorNm, 2) + ' Н·м.'
+    compareErrors(i)
+    showEpisodes(run, owner)
     const stats = run.stats
-    get('help').textContent = 'Пунктир — локальный эталон. Только первая реакция пары. ' +
+    get('help').textContent = 'Пунктир — локальный эталон. ' +
         'Отправлено пакетов ' + stats.sent + ', получено ' + stats.received +
         ', отброшено снимков ' + stats.dropped + ', повторов событий ' + stats.retries + '.'
     contact.disabled = run.referenceMs === null
@@ -174,6 +228,7 @@ function settings(): GrLinkOptions {
         lossPercent: Number(select('loss').value),
         seed: seed.valueAsNumber,
         phaseMs: Number(phase.value),
+        repeatDecisions: repeat.checked,
         cut: direction === 'none' ? undefined : {
             owner: 0, fromMs: 500, toMs: 1300, direction: direction as 'up' | 'down' | 'both'
         }
@@ -192,21 +247,28 @@ async function startComparison() {
     const rtc = transport.value === 'rtc'
     const pending = new AbortController()
     controller = pending
-    params.disabled = scenario.disabled = transport.disabled = true
+    params.disabled = scenario.disabled = transport.disabled = repeat.disabled = true
     compare.textContent = 'Отменить'
     result.hidden = true
-    runs = []
+    for (const scope of scopes) runs[scope] = []
     try {
-        for (const key of modes) {
-            notice.textContent = transport.selectedOptions[0].text + ' · ' + names[key] + ' · ' + (runs.length + 1) + ' из 3…'
-            await new Promise<void>(resolve => setTimeout(resolve, 16))
-            pending.signal.throwIfAborted()
-            runs.push(rtc ? await runGrRtc(id, key, options, pending.signal) : runGrNetwork(id, key, options))
+        let count = 0
+        for (const scope of scopes) {
+            const label = scope === 'first' ? 'Первый удар' : 'Все эпизоды'
+            for (const key of modes) {
+                notice.textContent = [transport.selectedOptions[0].text, label, names[key],
+                    ++count + ' из ' + scopes.length * modes.length + '…'].join(' · ')
+                await new Promise<void>(resolve => setTimeout(resolve, 16))
+                pending.signal.throwIfAborted()
+                const run = rtc ? await runGrRtc(id, key, options, pending.signal, scope)
+                    : runGrNetwork(id, key, options, scope)
+                runs[scope].push(run)
+            }
         }
         pending.signal.throwIfAborted()
         notice.textContent = rtc
-            ? 'Три отдельных прогона WebRTC на этом ПК. Заданные задержки и потери добавлены программно.'
-            : 'Модель сети · три способа реакции при одинаковых настройках. Положение отправляется раз в 20 мс.'
+            ? 'Шесть отдельных проездов WebRTC на этом ПК. Задержки и потери добавлены программно. Время доставки может различаться.'
+            : 'Модель сети · два режима контактов и три способа реакции. Снимки отправляются раз в 20 мс.'
         result.hidden = false
         position.max = String(current().reference.length - 1)
         position.valueAsNumber = 0
@@ -216,7 +278,7 @@ async function startComparison() {
         notice.textContent = pending.signal.aborted ? 'Сравнение остановлено.' : 'Ошибка опыта. ' + String(error)
     } finally {
         controller = undefined
-        params.disabled = scenario.disabled = transport.disabled = false
+        params.disabled = scenario.disabled = transport.disabled = repeat.disabled = false
         compare.textContent = 'Сравнить'
     }
 }
@@ -236,12 +298,12 @@ for (const item of grScenarios) {
     if (item.drivers.length === 2) scenario.add(new Option(item.title, item.id))
     if (item.drivers.length >= 2) sample.add(new Option(item.title, item.id))
 }
-scenario.value = 'rear'
+scenario.value = 'spin'
 sample.value = 'touch'
 for (let ms = 0; ms < 20; ms += 2) phase.add(new Option(String(ms)))
 phase.value = '12'
 for (const id of 'AB') driver.add(new Option('Водитель ' + id, id))
-for (const field of [scenario, params, transport]) field.onchange = () => {
+for (const field of [scenario, params, transport, repeat]) field.onchange = () => {
     pause()
     result.hidden = true
     notice.textContent = 'Настройки изменены. Нажмите «Сравнить» для нового расчёта.'
@@ -263,7 +325,7 @@ trace.onclick = event => {
     pause()
     show(Math.round(event.offsetX / trace.clientWidth * Number(position.max)))
 }
-mode.onchange = driver.onchange = reference.onchange = actual.onchange = describe
+scopeSelect.onchange = mode.onchange = driver.onchange = reference.onchange = actual.onchange = describe
 play.onclick = () => {
     if (animation) return pause()
     cursor = position.value === position.max ? 0 : position.valueAsNumber
@@ -272,7 +334,7 @@ play.onclick = () => {
     animation = requestAnimationFrame(advance)
 }
 get('save').onclick = () => {
-    const blob = new Blob([JSON.stringify({ transport: transport.value, runs })], { type: 'application/json' })
+    const blob = new Blob([JSON.stringify({ transport: transport.value, runs: scopes.flatMap(scope => runs[scope]) })], { type: 'application/json' })
     const link = document.createElement('a')
     link.download = 'gr86-' + scenario.value + '-' + transport.value + '.json'
     link.href = URL.createObjectURL(blob)

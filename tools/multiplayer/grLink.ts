@@ -6,6 +6,7 @@ export type GrLinkOptions = {
     lossPercent: number
     seed: number
     phaseMs: number
+    repeatDecisions?: boolean
     cut?: { owner: number, fromMs: number, toMs: number, direction: 'up' | 'down' | 'both' }
 }
 
@@ -74,7 +75,10 @@ function createLink<P, D>(owners: number,
         if ('event' in packet) {
             stats.eventsReceived++
             if (to === host) events.claim(from, packet.event)
-            else events.decision(to, packet.event)
+            else {
+                events.decision(to, packet.event)
+                if (options.repeatDecisions) events.decision(to, packet.event)
+            }
         } else if (to === host) {
             events.hostPose(from, packet.pose)
             for (let i = 0; i < owners; i++) {

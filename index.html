@@ -4,7 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <title>GR86 · Стенд динамики</title>
-    <link rel="icon" href="data:,">
+    <meta name="theme-color" content="#091321">
+    <meta name="apple-mobile-web-app-title" content="yaGonka">
+    <link rel="manifest" href="/game.webmanifest">
+    <link rel="apple-touch-icon" href="/yagonka.png">
+    <link rel="icon" href="/yagonka.png">
     <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
@@ -219,6 +223,17 @@
             <button id="model-fallback" hidden>Ехать на упрощённой модели</button>
         </div>
         <button id="start" hidden>Старт</button>
+        <button id="install-game" hidden>Установить игру</button>
+    </dialog>
+    <dialog id="install-guide">
+        <h2>yaGonka на экране «Домой»</h2>
+        <ol>
+            <li>Откройте игру в Safari и нажмите <b>«Поделиться»</b>. Если кнопки не видно, откройте меню страницы.</li>
+            <li>Выберите <b>«На экран „Домой“»</b>.</li>
+            <li>Если есть переключатель <b>«Открыть как веб-приложение»</b>, включите его и нажмите «Добавить». Если его нет, сразу нажмите «Добавить».</li>
+        </ol>
+        <p>Запускайте игру со значка yaGonka без панелей Safari. Для загрузки нужен интернет.</p>
+        <form method="dialog"><button>Понятно</button></form>
     </dialog>
     <dialog id="track-menu">
         <div class="heading">

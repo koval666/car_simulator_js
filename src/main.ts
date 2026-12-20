@@ -697,6 +697,17 @@ element('reset').onclick = () => reset()
 element('tilt').onclick = () => reset(Math.PI / 60)
 element('drop').onclick = () => reset(0, .15)
 startScreen.oncancel = event => event.preventDefault()
+
+const installGame = element('install-game')
+const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+const standalone = matchMedia('(display-mode: standalone)').matches ||
+    ('standalone' in navigator && navigator.standalone === true)
+if (appleMobile && !standalone) {
+    installGame.hidden = false
+    installGame.onclick = () => document.querySelector<HTMLDialogElement>('#install-guide')!.showModal()
+}
+
 function startDriving(model: 'full' | 'fallback') {
     mixer.start()
     startScreen.close()

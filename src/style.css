@@ -328,6 +328,13 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #start-screen { width: fit-content; background: transparent; border: 0; padding: 8px; transform: translateY(-9dvh) }
 #start-screen::backdrop { background: radial-gradient(ellipse, #06111f45, #030912ae) }
 #start { width: 100% }
+#install-game { width: 100%; margin-top: 8px; color: #78f7ff; background: #071424ed; border-radius: 12px }
+#install-guide { width: min(420px, 95vw); line-height: 1.45; overflow: auto }
+#install-guide h2 { margin: 0; font-size: 19px }
+#install-guide ol { padding-left: 22px }
+#install-guide li + li { margin-top: 8px }
+#install-guide p { color: #c3d6e9 }
+#install-guide button { width: 100%; color: #041322; background: #69e1e9 }
 #track-choice:not([hidden]), .track-quality {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 6px 10px; font-size: 14px; color: #c3d6e9;

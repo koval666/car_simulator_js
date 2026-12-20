@@ -1,0 +1,13 @@
+{
+    "name": "yaGonka",
+    "short_name": "yaGonka",
+    "lang": "ru",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "background_color": "#091321",
+    "theme_color": "#091321",
+    "icons": [
+        { "src": "yagonka.png", "sizes": "512x512", "type": "image/png" }
+    ]
+}

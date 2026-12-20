@@ -36,6 +36,10 @@ export default defineConfig(({ mode, command }) => {
                 : html
         },
         generateBundle() {
+            for (const fileName of ['game.webmanifest', 'yagonka.png']) {
+                this.emitFile({ type: 'asset', fileName, source: readFileSync('public/' + fileName) })
+            }
+
             for (const { name, source } of model.files) {
                 this.emitFile({ type: 'asset', fileName: model.directory + name, source })
             }

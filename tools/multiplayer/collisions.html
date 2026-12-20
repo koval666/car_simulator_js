@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Столкновения · yaGonka</title>
+    <link rel="stylesheet" href="./lab.css">
+    <link rel="stylesheet" href="./collisions.css">
+</head>
+<body>
+<main>
+    <header><strong><i></i>yaGonka</strong><a href="./">← Связи участников</a><small>TRACK DAY · МОДЕЛЬ СЕТИ</small></header>
+    <div class="bar">
+        <h1>Столкновения</h1>
+        <div class="legend"><span>Машина A</span><span>Машина B</span><span>Эталон без задержки</span></div>
+    </div>
+    <form id="setup">
+        <label>Сценарий
+            <select id="scenario">
+                <option value="rear">Удар сзади</option>
+                <option value="side">Боковой контакт</option>
+                <option value="headOn">Лобовой удар</option>
+                <option value="miss">Разминовение</option>
+            </select>
+        </label>
+        <label>Пинг до хоста
+            <select id="rtt"><option value="20">20 мс</option><option value="50">50 мс</option><option value="100" selected>100 мс</option><option value="200">200 мс</option></select>
+        </label>
+        <label>Доля потерь
+            <select id="loss"><option value="0">0%</option><option value="1">1%</option><option value="5" selected>5%</option><option value="10">10%</option></select>
+        </label>
+        <label>Отключение хоста
+            <select id="cut">
+                <option value="none">Без обрыва</option>
+                <option value="before">До решения</option>
+                <option value="between">Между доставками</option>
+                <option value="after">После доставки обоим</option>
+            </select>
+        </label>
+        <label>Серия потерь<input id="seed" type="number" value="1" min="1" max="99999" step="1"></label>
+        <label>Направление<select id="direction"><option value="all">Во все стороны</option><option value="one">Только от A</option></select></label>
+        <label>Маршрут<select id="relay"><option value="0">Напрямую</option><option value="20">+20 мс</option><option value="50">+50 мс</option></select></label>
+        <label>Прогноз соперника<select id="forecast"><option value="speed">По скорости</option><option value="acceleration">С ускорением</option></select></label>
+    </form>
+    <div class="bar view">
+        <h2>Вид с клиента</h2>
+        <div class="toggle"><button id="driverA" aria-pressed="true">Водитель A</button><button id="driverB" aria-pressed="false">Водитель B</button></div>
+    </div>
+    <div class="pair">
+        <section><h2>Локальный прогноз</h2><canvas></canvas><div class="readout"></div></section>
+        <section><h2>Ожидание хоста</h2><canvas></canvas><div class="readout"></div></section>
+    </div>
+    <div class="controls">
+        <button id="play" class="primary">Смотреть</button>
+        <select id="rate"><option value=".1">× 0,1</option><option value=".25" selected>× 0,25</option><option value=".5">× 0,5</option><option value="1">× 1</option></select>
+        <input id="clock" type="range" min="0" step="1" value="0">
+        <output id="stamp"></output>
+        <button id="impact">К контакту</button>
+        <button id="peak">Пик ошибки</button>
+    </div>
+    <section class="panel">
+        <h2>Итоги заезда</h2>
+        <p id="finding"></p>
+        <div class="scroll"><table>
+            <thead><tr><th>Способ</th><th>Клиент</th><th>Отклик</th><th>Решение</th><th>Зазор</th><th>Коррекция</th><th>Пик ошибки</th><th>В конце</th></tr></thead>
+            <tbody id="results"></tbody>
+        </table></div>
+        <p>Ноль на шкале — момент касания или максимального сближения в эталоне. Отклик показывает первый толчок, решение — получение ответа хоста. Отрицательное время означает ранний отклик, отрицательный зазор — перекрытие при отклике. Коррекция указана в сантиметрах и миллисекундах. Нажмите событие ниже, чтобы перейти к нему.</p>
+    </section>
+    <div class="pair logs"></div>
+    <p>Модель с виртуальным временем. Два водителя и отдельный хост, одинаковые начальные условия в обоих окнах. Номер серии задаёт воспроизводимые потери. Задержка обходного маршрута добавляется в каждую сторону. Машины одинаковой массы, без вращения и трения. Пунктир показывает положение без сетевых задержек.</p>
+</main>
+<script type="module" src="./collisions.js"></script>
+</body>
+</html>

@@ -1,7 +1,3 @@
-import { readText, trySaveText } from '../storage/preferences'
-
-const seenKey = 'yaGonka.intro.v1'
-
 function dockLogo(menu: HTMLDialogElement, duration: number) {
     const brand = menu.querySelector<HTMLElement>('.brand')!
     const logo = brand.querySelector<HTMLElement>('.wordmark')!
@@ -38,8 +34,7 @@ export async function revealHome(menu: HTMLDialogElement,
     loading: Promise<boolean>,
     draw: (light: 0 | 1) => boolean) {
 
-    const first = !readText(seenKey)
-    const duration = first ? 2500 : 700
+    const duration = 700
     const nextFrame = () => new Promise<number>(resolve => requestAnimationFrame(resolve))
     let silhouette: HTMLCanvasElement | undefined
     let animation: Animation | undefined
@@ -65,7 +60,6 @@ export async function revealHome(menu: HTMLDialogElement,
             { opacity: 0, offset: 1 }
         ], { duration, fill: 'both' })
         await animation.finished
-        if (first && menu.open) trySaveText(seenKey, '1')
     } finally {
         silhouette?.remove()
         animation?.cancel()

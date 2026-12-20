@@ -35,6 +35,10 @@ npm run dev
 
 **KazanRing Canyon** входит в сборку. Race и Winter открываются через `?track=kazan` и `?track=kazan-winter`. Зимнее сцепление настроено в игре. Для пересборки используйте `npm run track -- <slug>` по [инструкции](docs/TRACK_IMPORT.md#казань).
 
+**Moscow Raceway** доступна по ссылкам [GP](https://ya-gonka.teadev.ru/?track=moscow), [Race](https://ya-gonka.teadev.ru/?track=moscow-race) и [Sprint](https://ya-gonka.teadev.ru/?track=moscow-sprint). Для пересборки используйте `npm run track -- moscow`, `npm run track -- moscow-race` и `npm run track -- moscow-sprint`. [Инструкция](docs/TRACK_IMPORT.md#moscow-raceway).
+
+Автор исходного мода Moscow Raceway — [SMP Racing](https://smpracing.ru/). [SMP Esports](https://smpesports.ru/ru/), [SMP Racing ВКонтакте](https://vk.com/smp_racing), [SMP Esports ВКонтакте](https://vk.com/smpesports), [официальный комплект](https://disk.yandex.ru/d/ocqaKlO0sRLfEw), [условия использования](public/licenses/SMP-Racing-MoscowRaceway.txt).
+
 В гравийных ловушках Казани и Tsukuba автомобиль замедляется даже без тормоза. Если в ловушку попали колёса с одной стороны, машину тянет в эту сторону. На Winter снежные валы могут перекрывать прямой возврат на трассу. С версии физики 26-v2 рекорды и призраки ведутся отдельно от старой модели.
 
 Автор исходного мода KazanRing Canyon — [SMP Racing](https://smpracing.ru/). [SMP Esports](https://smpesports.ru/ru/), [SMP Racing ВКонтакте](https://vk.com/smp_racing), [SMP Esports ВКонтакте](https://vk.com/smpesports), [официальный комплект](https://disk.yandex.ru/d/ocqaKlO0sRLfEw), [условия использования](public/licenses/SMP-Racing-KazanRing.txt).

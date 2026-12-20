@@ -14,5 +14,14 @@
             { "slug": "kazan", "id": "kazan-race", "name": "Race", "length": 3476 },
             { "slug": "kazan-winter", "id": "kazan-winter", "name": "Winter", "length": 3476 }
         ]
+    },
+    {
+        "id": "moscow",
+        "name": "Moscow Raceway",
+        "configurations": [
+            { "slug": "moscow", "id": "moscow-gp", "name": "GP", "length": 3899 },
+            { "slug": "moscow-race", "id": "moscow-race", "name": "Race", "length": 3877 },
+            { "slug": "moscow-sprint", "id": "moscow-sprint", "name": "Sprint", "length": 2594 }
+        ]
     }
 ]

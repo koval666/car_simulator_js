@@ -4,6 +4,11 @@ node_modules/
 dist/
 dist-track/
 /references/
+/public/tracks/moscow*/*
+!/public/tracks/moscow*/manifest.json
+!/public/tracks/moscow*/*.bin
+!/public/tracks/moscow*/*.jpg
+!/public/tracks/moscow*/*.ktx2
 /public/tracks/kazan*/*
 !/public/tracks/kazan*/manifest.json
 !/public/tracks/kazan*/*.bin

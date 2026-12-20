@@ -1,11 +1,11 @@
-async function revealLogo(logo: HTMLElement) {
-    const { fontStyle, fontWeight, fontSize, fontFamily } = getComputedStyle(logo)
+async function revealLogoText(text: HTMLElement) {
+    const { fontStyle, fontWeight, fontSize, fontFamily } = getComputedStyle(text)
     const font = `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`
-    const loaded = document.fonts.load(font, logo.textContent!.trim()).then(faces => faces.length > 0, () => false)
+    const loaded = document.fonts.load(font, text.textContent!).then(faces => faces.length > 0, () => false)
     const timeout = new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2000))
 
-    if (!await Promise.race([loaded, timeout])) logo.style.fontFamily = 'Arial, sans-serif'
-    logo.classList.add('visible')
+    if (!await Promise.race([loaded, timeout])) text.style.fontFamily = 'Arial, sans-serif'
+    text.classList.add('visible')
 }
 
 function dockLogo(menu: HTMLDialogElement, logo: HTMLElement, duration: number) {
@@ -50,7 +50,7 @@ export async function revealHome(menu: HTMLDialogElement,
 
     try {
         const logo = menu.querySelector<HTMLElement>('.wordmark')!
-        const logoReady = revealLogo(logo)
+        const textReady = revealLogoText(logo.querySelector<HTMLElement>('.wordmark-text')!)
         if (!await loading || !menu.open) return
         while (menu.open && !draw(0)) await nextFrame()
         if (!menu.open) return
@@ -58,7 +58,7 @@ export async function revealHome(menu: HTMLDialogElement,
         silhouette = captureSilhouette(canvas)
         if (silhouette) canvas.after(silhouette)
         while (menu.open && !draw(1)) await nextFrame()
-        await logoReady
+        await textReady
         await nextFrame()
         await nextFrame()
         if (!menu.open) return

@@ -92,11 +92,13 @@ export async function convertSmp(profile, slug) {
         const layer = mapped ? output.textures.register(file, mesh, foliage, masked) : undefined
         if (!draw && !key) return
         const decor = !key && mapped && !foliage && !marking && !blended
+        if (decor) profile.adjustDecor?.(mesh)
         if (decor && profile.selectFaces) indices = profile.selectFaces(mesh)
         if (decor && indices.length > 900 && !profile.preserveUV?.has(material.name)) {
+            const error = profile.materialErrors?.[material.name] ?? profile.maxError ?? .035
             const target = Math.floor(indices.length * simplify / 3) * 3
             const [simplified] = MeshoptSimplifier.simplifyWithAttributes(new Uint32Array(indices),
-                new Float32Array(vertices), 3, mesh.uv, 2, [.02, .02], null, target, profile.maxError ?? .035,
+                new Float32Array(vertices), 3, mesh.uv, 2, [.02, .02], null, target, error,
                 ['ErrorAbsolute', 'Permissive'])
             indices = simplified
         }

@@ -1,3 +1,4 @@
+import { Vector3 } from 'three'
 import { convertSmp } from './smp.mjs'
 import { readCenterline, limitByWalls, smoothSections } from './roadSections.mjs'
 
@@ -15,6 +16,39 @@ const skip = new Set(['PHY', 'groove', 'van_4', 'mat_kamaz5490', 'Material #714'
 
 const preserveUV = new Set(['sponsors', 'sponsors_fix', 'sponsors_fence', 'brigde_banner1',
     'banner_fij', 'banner_fij_fix', 'banner_siniy', 'banner_dlinnyi', 'banner_ramp', 'banner_svetofor'])
+
+function separatePanels(mesh) {
+    const {indices, vertices, material, name} = mesh
+    const race = material.name === 'sponsors' && name === 'Plane.059'
+    if (!race && material.name !== 'banner_siniy') return
+    if (race && indices.length !== 36612) throw new Error('Проверьте разбиение ' + name)
+
+    // У Plane.059 за лицевыми гранями идут изнанка и торцы. На швах UV вершины продублированы.
+    // При допуске стен 25 мм край бетона заходит в щит Race на 30 мм, в Short на 8 мм.
+    const offset = race ? .045 : .025
+    const end = race ? 9552 : indices.length
+    const offsets = new Map()
+    const point = i => new Vector3().fromArray(vertices, 3 * indices[i])
+    const key = p => [p.x, p.y, p.z].join()
+    for (let i = 0; i < end; i += 3) {
+        const a = point(i), b = point(i + 1), c = point(i + 2)
+        const normal = b.clone().sub(a).cross(c.clone().sub(a))
+        // Узкие торцы между секциями не должны отклонять щит вбок.
+        if (race && normal.lengthSq() < .64) continue
+        normal.normalize()
+        for (const p of [a, b, c]) {
+            const id = key(p)
+            if (!offsets.has(id)) offsets.set(id, new Vector3())
+            offsets.get(id).add(normal)
+        }
+    }
+    const p = new Vector3()
+    for (let i = 0; i < vertices.length; i += 3) {
+        p.fromArray(vertices, i)
+        const normal = offsets.get(key(p))
+        if (normal) p.addScaledVector(normal.normalize(), offset).toArray(vertices, i)
+    }
+}
 
 function selectFaces({material, name, indices}) {
     if (material.name !== 'brigde_banner1') return indices
@@ -74,5 +108,6 @@ await convertSmp({
     meters: short ? 2286 : 5783, direction: 'clockwise',
     skip, masks: new Set(['line', 'logo2', 'marks']), transparent: new Set(['fence', 'fence_b', 'glass_t']),
     trees: '2.kn5', asphaltName: 'road_main', grassNames: ['grass'], surfaceKeys: {BUMP: 'KERB'},
+    adjustDecor: separatePanels, materialErrors: {SCI_walls: .025},
     readLine, prepareSections, smoothSections, adjustMap, selectFaces, preserveUV, simplify: .06, maxError: .15
 }, slug)

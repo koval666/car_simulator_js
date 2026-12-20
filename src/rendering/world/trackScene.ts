@@ -6,7 +6,29 @@ import wasm from 'three/examples/jsm/libs/basis/basis_transcoder.wasm?url'
 import type { TrackPackage, Quality } from '../../world/tracks/trackPackage'
 import type { TrackSurface } from '../../world/tracks/trackSurface'
 
-function buildTrackMesh(triangles: Float32Array, grass: T.Texture, gravel: T.Texture) {
+function projectContactShadow(shader: T.WebGLProgramParametersWithUniforms, worldToCar: T.Matrix4) {
+    shader.uniforms.worldToCar = { value: worldToCar }
+    shader.vertexShader = 'uniform mat4 worldToCar; varying vec4 contactPoint;\n' +
+        shader.vertexShader.replace('#include <begin_vertex>', `
+            #include <begin_vertex>
+            contactPoint = worldToCar * vec4(position, 1.0);
+            contactPoint.w *= abs(normal.y);
+        `)
+    shader.fragmentShader = 'varying vec4 contactPoint;\n' +
+        shader.fragmentShader.replace('#include <colorspace_fragment>', `
+            #include <colorspace_fragment>
+            float radius = length(contactPoint.xz / vec2(1.625, 3.0));
+            float shade = mix(0.813, 0.667, min(radius / 0.65, 1.0));
+            shade *= 1.0 - smoothstep(0.65, 1.0, radius);
+            shade *= 1.0 - smoothstep(0.25, 0.65, abs(contactPoint.y));
+            gl_FragColor.rgb *= 1.0 - shade * smoothstep(0.3, 0.6, contactPoint.w);
+        `)
+}
+
+function buildTrackMesh(triangles: Float32Array,
+    grass: T.Texture,
+    gravel: T.Texture,
+    worldToCar: T.Matrix4) {
     const positions = new Float32Array(triangles.length / 10 * 9)
     const colors = new Float32Array(positions.length)
     const terrain = new Float32Array(positions.length / 3)
@@ -28,6 +50,7 @@ function buildTrackMesh(triangles: Float32Array, grass: T.Texture, gravel: T.Tex
     geometry.computeVertexNormals()
     const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })
     material.onBeforeCompile = shader => {
+        projectContactShadow(shader, worldToCar)
         shader.uniforms.grassDetail = { value: grass }
         shader.uniforms.gravelDetail = { value: gravel }
         shader.vertexShader = 'attribute float terrain; varying vec3 ground;\n' +
@@ -79,7 +102,8 @@ function trackTexture(bitmap: ImageBitmap, detail: boolean) {
 
 function buildAsphalt(data: Float32Array,
     indices: Uint32Array,
-    maps: T.Texture[]) {
+    maps: T.Texture[],
+    worldToCar: T.Matrix4) {
 
     const geometry = new T.BufferGeometry()
     const vertices = new T.InterleavedBuffer(data, 8)
@@ -101,6 +125,7 @@ function buildAsphalt(data: Float32Array,
     })
     material.color.setRGB(2.42, 2.57, 2.94)
     material.onBeforeCompile = shader => {
+        projectContactShadow(shader, worldToCar)
         shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
             vec3 stone = texture2D(roughnessMap, vRoughnessMapUv).rgb;
             float rubber = 1.0 - smoothstep(0.05, 0.11, diffuseColor.g);
@@ -170,7 +195,8 @@ function buildScenery(data: Float32Array,
     maps: T.CompressedArrayTexture,
     { foliageStart, blendedVertices }: TrackPackage['manifest'],
     multisampled: boolean,
-    groundHeight: number) {
+    groundHeight: number,
+    worldToCar: T.Matrix4) {
     const sampler = { value: maps }
     const split = data.length - blendedVertices * 6
     if (split < 0) throw new Error('Неверное число полупрозрачных вершин трассы')
@@ -206,6 +232,7 @@ function buildScenery(data: Float32Array,
     depth.onBeforeCompile = bindLayers
     material.onBeforeCompile = (shader, renderer) => {
         bindLayers(shader, renderer)
+        projectContactShadow(shader, worldToCar)
         shader.uniforms.firstTree = { value: foliageStart }
         shader.uniforms.groundHeight = { value: groundHeight }
         shader.vertexShader = 'varying float elevation;\n' + shader.vertexShader.replace(
@@ -344,10 +371,11 @@ export async function createTrackScene(data: TrackPackage,
     const point = new T.Vector3()
     for (let i = 0; i < road.length; i += 8) bounds.expandByPoint(point.fromArray(road, i))
     let surroundings: ReturnType<typeof buildScenery>
+    const worldToCar = new T.Matrix4().multiplyScalar(0)
     try {
         signal.throwIfAborted()
         const multisampled = renderer.getContext().getContextAttributes()?.antialias === true
-        surroundings = buildScenery(scenery, maps, data.manifest, multisampled, bounds.getCenter(point).y)
+        surroundings = buildScenery(scenery, maps, data.manifest, multisampled, bounds.getCenter(point).y, worldToCar)
         mesh.add(surroundings.mesh)
         if (surroundings.blended) mesh.add(surroundings.blended)
         for (const buffer of data.textures) {
@@ -356,8 +384,8 @@ export async function createTrackScene(data: TrackPackage,
             textures.push(trackTexture(image, textures.length > 0))
         }
         signal.throwIfAborted()
-        const ground = buildTrackMesh(plain, textures[3], textures[4])
-        const asphalt = buildAsphalt(road, indices, textures)
+        const ground = buildTrackMesh(plain, textures[3], textures[4], worldToCar)
+        const asphalt = buildAsphalt(road, indices, textures, worldToCar)
         ground.castShadow = surroundings.mesh.castShadow = true
         ground.receiveShadow = surroundings.mesh.receiveShadow = asphalt.receiveShadow = true
         mesh.add(ground, asphalt)
@@ -395,6 +423,9 @@ export async function createTrackScene(data: TrackPackage,
 
     return {
         mesh, heightAt, limitCamera, walls: surface.walls, quality,
+        updateContactShadow(position: T.Vector3, orientation: T.Quaternion) {
+            worldToCar.makeRotationFromQuaternion(orientation).setPosition(position).invert()
+        },
         replaceScenery(next: T.CompressedArrayTexture, level: Quality) {
             surroundings.sampler.value.dispose()
             surroundings.sampler.value = next

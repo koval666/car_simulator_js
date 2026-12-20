@@ -219,6 +219,7 @@ export function createStand(canvas: HTMLCanvasElement) {
         track = typeof area === 'object' ? area : undefined
         if (track) scene.add(track.mesh)
         renderer.shadowMap.enabled = !!track
+        shadow.visible = !track
         sun.visible = ambient.visible = !track
         resize()
         scene.fog = track ? trackFog : parkingFog
@@ -487,6 +488,24 @@ export function createStand(canvas: HTMLCanvasElement) {
         }
     }
 
+    function updateContactShadow() {
+        if (track) {
+            track.updateContactShadow(car.position, car.quaternion)
+            return
+        }
+
+        shadow.position.copy(car.position)
+        shadow.position.y += .009
+        shadow.rotation.y = Math.atan2(-forward.x,-forward.z)
+        const points = shadow.geometry.attributes.position
+        for (let i = 0; i < points.count; i++) {
+            const x = points.getX(i), z = points.getZ(i)
+            const level = heightAt(car.position.x-x*forward.z-z*forward.x, car.position.z+x*forward.x-z*forward.z)
+            points.setY(i, Number.isFinite(level) ? level - car.position.y : -1)
+        }
+        points.needsUpdate = true
+    }
+
     function draw(pose: Pose,
         alpha: number,
         reference?: Pick<Pose, 'position' | 'orientation'>) {
@@ -501,16 +520,7 @@ export function createStand(canvas: HTMLCanvasElement) {
         }
         center.position.y = massCenter[1] + totalTravel * coupe.wheelMass / coupe.mass
         forward.set(0,0,-1).applyQuaternion(pose.orientation).setY(0).normalize()
-        shadow.position.copy(car.position)
-        shadow.position.y += .009
-        shadow.rotation.y = Math.atan2(-forward.x,-forward.z)
-        const points = shadow.geometry.attributes.position
-        for (let i = 0; i < points.count; i++) {
-            const x = points.getX(i), z = points.getZ(i)
-            const level = heightAt(car.position.x-x*forward.z-z*forward.x, car.position.z+x*forward.x-z*forward.z)
-            points.setY(i, Number.isFinite(level) ? level - car.position.y : -1)
-        }
-        points.needsUpdate = true
+        updateContactShadow()
         target.copy(car.position)
         const inside = view === 'driver'
         const steering = pose.steering * T.MathUtils.degToRad(steeringLock)

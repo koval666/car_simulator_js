@@ -10,6 +10,25 @@ export function locationName(position: Position) {
     return position === 'parking' ? 'Парковка' : position.title
 }
 
+function displayRoute(map: SVGSVGElement, position: Position) {
+    const preview = position === 'parking' ? undefined : previews[position.slug]
+    map.classList.toggle('parking', !preview)
+    map.setAttribute('viewBox', preview?.viewBox ?? '0 0 160 160')
+    map.querySelector('path')!.setAttribute('d', preview?.path ?? 'M20 20H140V140H20Z')
+}
+
+function distanceLabel(position: Position) {
+    return position === 'parking' ? '120 × 120 м' : position.length.toLocaleString('ru') + ' м'
+}
+
+export function displayTrackButton(position: Position) {
+    const parking = position === 'parking'
+    displayRoute(document.querySelector<SVGSVGElement>('#tracks svg')!, position)
+    document.getElementById('venue-name')!.textContent = parking ? 'Парковка' : position.trackName
+    document.getElementById('configuration-name')!.textContent =
+        (parking ? '' : position.name + ' · ') + distanceLabel(position)
+}
+
 export function initialChoice(): Choice {
     const query = new URLSearchParams(location.search)
     let slug = query.get('track')
@@ -69,23 +88,17 @@ export function requestTrackChoice(initial: Position) {
         variants.hidden = parking
         const length = menu.querySelector('#distance')!
         const best = menu.querySelector('#best-time')!
-        const path = map.querySelector('path')!
-        const start = map.querySelector('circle')!
-        map.classList.toggle('parking', parking)
+        displayRoute(map, position)
+        length.textContent = distanceLabel(position)
         if (parking) {
-            map.setAttribute('viewBox', '0 0 160 160')
-            path.setAttribute('d', 'M20 20H140V140H20Z')
-            length.textContent = '120 × 120 м'
             best.textContent = 'Свободная площадка'
             return
         }
-        const { viewBox, path: route, x, z, scale, physicsVersion } = previews[position.slug]
-        map.setAttribute('viewBox', viewBox)
-        path.setAttribute('d', route)
+        const start = map.querySelector('circle')!
+        const { x, z, scale, physicsVersion } = previews[position.slug]
         start.setAttribute('cx', String(x))
         start.setAttribute('cy', String(z))
         start.setAttribute('r', String(scale * 4))
-        length.textContent = position.length.toLocaleString('ru') + ' м'
         const record = new LapRecord({ id: position.id, physicsVersion })
         best.textContent = (record.samples && !record.saved ? 'Вкладка' : 'Личный рекорд') +
             '  ·  ' + (record.time === undefined ? 'Нет времени' : lapTime(record.time))

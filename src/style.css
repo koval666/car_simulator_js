@@ -1,3 +1,25 @@
+@font-face {
+    font-family: 'Exo 2'; font-style: italic; font-weight: 900; font-display: swap;
+    src: url('@fontsource/exo-2/files/exo-2-latin-900-italic.woff2') format('woff2');
+}
+@font-face {
+    font-family: 'Exo 2'; font-style: italic; font-weight: 900; font-display: swap;
+    src: url('@fontsource/exo-2/files/exo-2-cyrillic-900-italic.woff2') format('woff2');
+    unicode-range: U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;
+}
+:root {
+    --graphite: #101114;
+    --surface: #191b20;
+    --line: #454850;
+    --text: #f5f5f5;
+    --secondary: #b8bbc4;
+    --accent: #52e5df;
+    --ink: #061314;
+    --display: 'Exo 2', Arial, sans-serif;
+    --icon: clamp(22px,2.5vw,42px);
+    --space: clamp(10px,1.5vw,24px);
+    --slant: -25deg;
+}
 * { box-sizing: border-box }
 body { margin: 0; background: #091321; color: #edf6ff; font: 14px system-ui, sans-serif }
 main {
@@ -299,8 +321,8 @@ main.clean { display: block; min-height: 0; height: 100dvh; padding: 0 }
 .drive-actions svg { width: 23px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round }
 #open-pause svg { stroke-width: 4 }
 #fullscreen svg { stroke-linecap: round }
-:root:not(:fullscreen) #fullscreen path:last-child,
-:root:fullscreen #fullscreen path:first-child { display: none }
+:root:not(:fullscreen) :is(#fullscreen,#home-full) path:last-child,
+:root:fullscreen :is(#fullscreen,#home-full) path:first-child { display: none }
 #cameras[open] summary, .drive-actions summary:hover { color: #69e1e9 }
 #cameras > div {
     position: absolute; right: 0; top: 50px; background: #081422f5;
@@ -398,29 +420,166 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     inset: 0; width: 100%; height: 100dvh; max-height: none; max-width: none;
     margin: 0; padding: 0; border: none; border-radius: 0; background: transparent;
 }
-#start-screen[open] { display: flex; align-items: center }
-#start-screen::backdrop { background: linear-gradient(90deg,#031020b0,transparent 62%) }
-#showroom { flex: 1; order: 1; height: 100%; touch-action: none; cursor: grab }
+#start-screen[open] {
+    display: flex; flex-direction: column;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    color: var(--text);
+}
+.game-menu {
+    color: var(--text); background: var(--graphite); border: 1px solid var(--line);
+    border-top: 2px solid var(--accent); border-radius: 4px;
+    font-variant-numeric: tabular-nums;
+}
+.game-menu h2 {
+    font-family: var(--display); font-weight: 900; font-style: italic; letter-spacing: -.025em;
+}
+.game-menu :is(button,select) {
+    border-radius: 3px; background: var(--surface); border-color: var(--line); color: var(--text);
+}
+.game-menu button:enabled:hover {
+    border-color: var(--accent); color: var(--accent);
+}
+.game-menu button.active {
+    background: #163639; border-color: var(--accent); color: var(--accent);
+}
+:is(#track-menu,#settings) .heading button::before { content: '‹'; margin-right: .5em; color: var(--accent) }
+.game-menu button.primary, #track-menu #apply-track {
+    color: var(--ink); background: var(--accent); border: none;
+    font: italic 900 18px/1.1 var(--display);
+}
+.game-menu button.primary:enabled:hover, #track-menu #apply-track:enabled:hover {
+    background: #96fff9; color: var(--ink);
+}
+:is(#start-screen,.game-menu) button:focus-visible {
+    outline: 2px solid currentColor; outline-offset: -5px;
+}
+:is(#start-screen,.game-menu) button:enabled:active {
+    filter: brightness(.82);
+}
+@media (prefers-reduced-motion: no-preference) {
+    :is(#start-screen,.game-menu) button {
+        transition: filter 80ms, color 80ms, border-color 80ms;
+    }
+}
+#start-screen::backdrop {
+    background: linear-gradient(155deg,#060810b8,transparent 46%),
+        linear-gradient(#08091073,transparent 36%,transparent 72%,#0809109c);
+}
+#showroom { flex: 1; touch-action: none; cursor: grab }
 #showroom:active { cursor: grabbing }
+.brand, .home-tools {
+    position: absolute; top: calc(env(safe-area-inset-top) + 1.5dvh);
+    filter: drop-shadow(0 2px 5px #090a1040);
+}
+.brand {
+    left: max(3vw,env(safe-area-inset-left)); pointer-events: none;
+    font: italic 900 min(6.5vw,10dvh)/1 var(--display);
+}
+.wordmark {
+    display: flex; align-items: end; gap: .36em; width: max-content;
+    font-size: .52em; letter-spacing: -.06em; transform: skewX(-14deg) scaleX(1.24);
+    transform-origin: left bottom;
+}
+.wordmark::after {
+    content: ''; width: 5.8em; height: .42em; transform: skewX(-24deg);
+    background: linear-gradient(var(--accent) 0 0) left bottom / 74% .08em no-repeat,
+        repeating-linear-gradient(90deg,var(--accent) 0 24%,transparent 24% 33.33%) right / 24% 100% no-repeat;
+}
+.brand h1 { margin: .3em 0 0; font: inherit; letter-spacing: -.055em }
+.brand h1::after {
+    content: ''; display: block; margin-top: .16em; height: max(2px,.04em);
+    background: linear-gradient(100deg,var(--accent) 13%,transparent 13% 24%,var(--accent) 24%,transparent);
+}
+.home-tools { right: max(2vw,env(safe-area-inset-right)); display: flex; gap: 4px }
+.home-tools button {
+    width: max(44px,1.8 * var(--icon)); min-height: 44px; padding: 6px;
+    background: transparent; border: 0; border-radius: 0;
+}
+#home-full { border-left: 1px solid #ffffff70 }
+#start-screen svg { display: block; width: var(--icon); margin: auto; fill: none; stroke: currentColor; stroke-width: 2.4 }
 #home-card {
-    margin-left: max(5vw,env(safe-area-inset-left)); width: min(380px,42vw);
-    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-    padding: clamp(14px,2.2vw,26px); overflow: auto; scrollbar-width: thin;
-    border-radius: 22px; background: #071320ed; border: 1px solid #ffffff30;
+    --bar: clamp(64px,13dvh,140px);
+    max-height: 66dvh; overflow: hidden auto; scrollbar-width: thin;
 }
-#home-card > small { display: block; color: #a6bacd; margin: 16px 0 7px; text-transform: uppercase; letter-spacing: .12em }
-#home-card :is(button,select), #settings button, #track-menu button {
-    min-width: 0; max-width: none; width: 100%; min-height: 44px; border-radius: 11px;
-    font-size: 14px; padding: 6px 10px; overflow-wrap: anywhere;
+.home-actions {
+    display: grid; grid-template-columns: 36fr 36fr 28fr; overflow: clip;
+    padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    background: var(--graphite); border-block: 2px solid var(--accent);
 }
-#home-card #tracks { text-align: left; font-weight: 700; font-size: 17px; background: #273d52 }
-#tracks::after { content: '›'; float: right; color: #69e1e9; font-size: 20px }
-#continue { margin-top: 12px; text-wrap: balance }
-#continue > span { line-height: 1.1 }
-#continue-ride { display: block; margin-top: 2px; font: 600 clamp(13px, .58em, 16px)/1.1 system-ui }
-#home-card #next-setup { background: transparent; border: none; color: #bdd5e9 }
-#home-card .menu-grid { margin-top: 12px }
-#home-settings:has(+ #home-full[hidden]) { grid-column: 1/-1 }
+#home-card :where(.home-actions > button, #continue) {
+    position: relative; isolation: isolate; min-width: 0; border: 0; border-radius: 0;
+    min-height: var(--bar); padding: 6px var(--space); touch-action: manipulation;
+    background: transparent; font: italic 900 clamp(16px,2.1vw,40px)/1.1 var(--display);
+}
+#home-card :where(.home-actions > button, #continue):not([hidden]) { display: flex; align-items: center; justify-content: center; gap: var(--space) }
+#home-card :where(.home-actions > button, #continue)::before {
+    position: absolute; content: ''; inset: 0; pointer-events: none; transform: skewX(var(--slant)); z-index: -1;
+    border-right: 2px solid var(--accent);
+}
+#home-card #tracks { text-align: left; font-size: clamp(19px,2.65vw,48px) }
+#tracks svg { width: min(10vw,17dvh); height: calc(var(--bar) * .72); margin: 0 }
+#tracks path { vector-effect: non-scaling-stroke; stroke-width: clamp(2px,.25vw,5px); stroke-linejoin: round }
+#venue-name::after { content: '›'; margin-left: .4em; color: var(--accent) }
+#configuration-name, #continue-ride { display: block; margin-top: 3px; font: 600 clamp(13px,1.45vw,26px)/1.2 system-ui }
+#configuration-name { color: var(--secondary) }
+#home-card #next-setup svg { flex: none; margin: 0; color: var(--accent) }
+#home-card :is(#start,#continue) {
+    --fill: var(--accent);
+    text-transform: uppercase; color: var(--ink); font-size: clamp(17px,2.6vw,46px);
+}
+#home-card #start { background: linear-gradient(90deg,transparent 50%,var(--fill) 50%) }
+#home-card #start::before { right: 25% }
+#home-card #continue {
+    margin: 0 0 6px max(2.5vw,env(safe-area-inset-left)); padding-inline: max(3vw,24px); min-height: 54px;
+    max-width: 92%;
+}
+#home-card #continue-ride { text-transform: none }
+#continue[hidden] + .home-actions #start { font-size: clamp(24px,4.5vw,80px) }
+#home-card :is(#start,#continue)::before { background: var(--fill); border: 0 }
+#home-card :is(#start,#continue)::after {
+    order: -1; content: ''; border-block: .38em solid transparent; border-left: .62em solid;
+    transform: skewX(-9deg);
+}
+#home-card :is(#start,#continue):hover { --fill: #96fff9 }
+#home-card :is(#start,#continue):active { --fill: #2cc5be }
+#home-card #model-loading {
+    align-self: center; min-width: 0; background: var(--surface); border-radius: 3px; overflow-wrap: anywhere;
+}
+.home-actions:has(#model-loading:not([hidden])) > button::before { transform: none }
+@media (orientation: landscape) and (min-width: 541px) {
+    .home-actions:has(#model-loading:not([hidden]) progress[hidden]) { grid-template-columns: 1fr 1fr }
+}
+#home-card #model-loading:not([hidden]):has(progress[hidden]) {
+    grid-row: 1; grid-column: 1/-1; width: 100%; border-color: #ffab79;
+    display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
+}
+#home-card #model-loading button { min-height: 44px; margin: 0; width: auto }
+#settings button, #track-menu button {
+    min-width: 0; max-width: none; width: 100%; min-height: 44px; padding: 6px 10px;
+    font-size: 14px; overflow-wrap: anywhere;
+}
+@media (max-width: 800px) {
+    #home-card #next-setup svg { display: none }
+    #home-card #next-setup { padding-inline: 3vw }
+    #home-card #start { padding-left: 3vw }
+}
+@media (orientation: portrait), (max-width: 540px) {
+    .brand { font-size: min(11vw,8dvh) }
+    .wordmark::after { width: 2.5em }
+    .home-actions { grid-template-columns: minmax(0,1fr); --bar: clamp(46px,7dvh,78px) }
+    #home-card :where(.home-actions > button, #continue)::before { transform: none; border: 0 }
+    #home-card #tracks { font-size: 22px }
+    #tracks svg { width: 18vw }
+    #home-card #next-setup svg { display: block }
+    #home-card #next-setup { border-top: 1px solid var(--line) }
+    #home-card #continue { width: 100%; max-width: none; margin: 0 }
+    #home-card #start::before { right: 0 }
+    #home-card #start { min-height: max(54px,9dvh) }
+    #home-card #model-loading { width: 100% }
+}
+@media (max-width: 420px) {
+    .brand h1 { margin-top: max(.3em,calc(48px - .52em)) }
+}
 #engineering-runs:not([hidden]) { display: flex; gap: 6px }
 #runs { padding-inline: 8px; text-overflow: ellipsis }
 #settings #engineering-runs { margin-top: 8px }
@@ -430,9 +589,6 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #settings .menu-grid small { display: block; margin-top: 4px; color: #8edddc; font: 12px system-ui }
 #settings h2 { margin: 8px 0 16px }
 #home-engineering { margin-top: 14px }
-.brand small { font: italic 800 17px system-ui; letter-spacing: -.04em }
-.brand h1 { font-size: 34px; font-weight: 300 }
-.brand b { font-weight: 800 }
 #pause-menu {
     position: fixed; inset: 0; z-index: 3; overflow: auto; background: #020b1799;
     backdrop-filter: blur(6px);
@@ -440,17 +596,17 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 }
 #pause-menu:not([hidden]) { display: flex }
 .pause-card {
-    margin: auto; width: min(700px,100%); background: #081523f5; border: 1px solid #ffffff24;
-    border-radius: 22px; padding: clamp(14px, 3vw, 30px); display: grid;
+    margin: auto; width: min(700px,100%);
+    padding: clamp(14px, 3vw, 30px); display: grid;
     grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(14px, 3vw, 32px);
 }
 .pause-card h2 { font-size: clamp(22px,4vw,34px); letter-spacing: -.04em; margin: 3px 0 14px }
 .pause-card small { font-size: 10px }
 .menu-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px }
 .pause-options { align-self: center; display: grid; gap: 12px }
-.pause-card :is(button,select), #input-settings button { min-height: 44px; border-radius: 10px; padding: 6px; font-size: 14px }
-#resume { background: #73eee8; color: #041522; width: 100%; font-weight: 750; font-size: 17px; margin-bottom: 8px; min-height: 52px }
-#resume:hover { background: #a5fffb }
+.pause-card :is(button,select), #input-settings button { min-height: 44px; padding: 6px; font-size: 14px }
+#resume { width: 100%; margin-bottom: 8px; min-height: 52px }
+
 
 #setup { display: flex; align-items: center; gap: 7px; padding-inline: 12px }
 #diff-name { margin-left: auto }
@@ -476,33 +632,13 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     .pause-options { gap: 7px }
     .pause-card :is(button,select) { font-size: 13px }
     .pause-card h2 { margin: 0 0 6px; font-size: 21px }
-    .brand { margin-bottom: 8px }
-    .brand h1 { font-size: 26px }
 }
-
-@media (orientation: portrait) {
-    #start-screen[open] { flex-direction: column }
-    #showroom { width: 100%; order: 0 }
-    #home-card { width: min(440px,96vw); margin: 0 auto max(8px,env(safe-area-inset-bottom)); max-height: 63dvh }
-    #start-screen::backdrop { background: linear-gradient(0deg,#031020b0,transparent 60%) }
-}
-@media (max-height: 600px) {
-    #home-card { padding: 10px; border-radius: 14px }
-    #home-card > small { margin: 4px 0 }
-    #home-card .menu-grid { margin-top: 6px; gap: 4px }
-    #home-card :is(button,select) { min-height: 40px; font-size: 12px; padding: 4px }
-    #home-card .brand { display: flex; align-items: center; justify-content: space-between; margin: 0 }
-    #home-card .brand h1 { font-size: 19px }
-    #home-card .brand small { font-size: 13px }
-    #home-card :is(#start, #continue) { min-height: 46px; font-size: 18px }
-}
-#install-game { width: 100%; margin-top: 8px; color: #78f7ff; background: #071424ed; border-radius: 12px }
 #install-guide { width: min(420px, 95vw); line-height: 1.45; overflow: auto }
 #install-guide h2 { margin: 0; font-size: 19px }
 #install-guide ol { padding-left: 22px }
 #install-guide li + li { margin-top: 8px }
 #install-guide p { color: #c3d6e9 }
-#install-guide button { width: 100%; color: #041322; background: #69e1e9 }
+#install-guide button { width: 100% }
 .track-quality { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; gap: 8px }
 .track-quality select { max-width: 60% }
 #track-loading { width: min(390px, 94vw); padding: 24px }
@@ -516,11 +652,11 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #venues button { flex: none; text-align: left }
 #variants:not([hidden]) { display: flex; gap: 6px; overflow: auto }
 #variants button { flex: 1 0 80px }
-#track-menu .active { background: #123942; border-color: #69e1e9; color: #87fff6 }
+
 .preview { min-width: 0; display: flex; flex-direction: column; gap: 10px }
 .preview svg {
-    display: block; width: 100%; height: min(37dvh,315px); border-radius: 14px;
-    background: radial-gradient(ellipse,#183144,#091521);
+    display: block; width: 100%; height: min(37dvh,315px); border-radius: 3px;
+    background: radial-gradient(ellipse,#292d34,var(--graphite));
 }
 .preview path { fill: none; stroke: #86f3ed; stroke-width: 5; vector-effect: non-scaling-stroke; stroke-linejoin: round }
 .preview circle { fill: #ffac5c }
@@ -540,28 +676,6 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     .preview svg { height: calc(100dvh - 214px) }
     .course-info { font-size: 12px }
 }
-:is(#start, #continue):not([hidden]) {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 14px;
-    min-width: 0;
-    min-height: 68px;
-    border: 1px solid #acfaff;
-    border-radius: 14px;
-    background: #69e1e9;
-    color: #041322;
-    font: 700 26px system-ui;
-    touch-action: manipulation;
-}
-:is(#start, #continue)::before {
-    content: '';
-    border-block: 10px solid transparent;
-    border-left: 16px solid currentColor;
-}
-:is(#start, #continue):hover { background: #93f7fc }
-:is(#start, #continue):focus-visible { outline: 2px solid #e0fcff; outline-offset: 3px }
-:is(#start, #continue):active { background: #50c6d0 }
 #audio { grid-column: 1 / -1 }
 #audio.silent { text-decoration: line-through }
 #mixer { width: min(440px, 95vw) }

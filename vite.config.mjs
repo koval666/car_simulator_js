@@ -58,6 +58,10 @@ export default defineConfig(({ mode, command }) => {
                 JSON.stringify(previews).replaceAll('<', '\\u003c'))
         },
         generateBundle() {
+            this.emitFile({
+                type: 'asset', fileName: 'licenses/Exo-2.txt',
+                source: readFileSync('node_modules/@fontsource/exo-2/LICENSE')
+            })
             for (const fileName of ['game.webmanifest', 'yagonka.png']) {
                 this.emitFile({ type: 'asset', fileName, source: readFileSync('public/' + fileName) })
             }

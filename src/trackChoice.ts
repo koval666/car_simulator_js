@@ -6,6 +6,7 @@ export const tracks = catalog.map(track => ({
     configurations: track.configurations.map(configuration => ({
         ...configuration,
         trackId: track.id,
+        trackName: track.name,
         title: track.name + ' · ' + configuration.name
     }))
 }))

@@ -26,7 +26,7 @@ import { modelFailureReason } from './gr86'
 import { createModelLoading, type ModelPart } from './modelLoading'
 import { changeQuality, prepareArea } from './trackLoader'
 import { lapTime } from './lapRecord'
-import { initialChoice, locationName, requestTrackChoice, saveChoice } from './trackMenu'
+import { displayTrackButton, initialChoice, locationName, requestTrackChoice, saveChoice } from './trackMenu'
 
 const choice = initialChoice()
 const parkingArea = { position: 'parking' as const, track: undefined, quality: choice.quality }
@@ -277,7 +277,7 @@ stand.setDiagnostics(false)
 const full = element('fullscreen')
 const homeFull = element('home-full')
 function updateScreen() {
-    homeFull.textContent = full.title = document.fullscreenElement ? 'В окно' : 'На весь экран'
+    homeFull.title = full.title = document.fullscreenElement ? 'В окно' : 'На весь экран'
 }
 updateScreen()
 homeFull.hidden = full.hidden = !document.fullscreenEnabled
@@ -729,7 +729,7 @@ function showHome() {
     element('continue-action').textContent = finished ? 'Ещё раз' : 'Продолжить'
     element('continue-ride').textContent = rideName
     start.textContent = generation ? 'Новый заезд' : 'Ехать'
-    element('tracks').textContent = locationName(choice.position)
+    displayTrackButton(choice.position)
     stand.resize()
 }
 
@@ -752,7 +752,7 @@ element('tracks').onclick = async () => {
     const selected = await requestTrackChoice(choice.position)
     if (!selected) return
     choice.position = selected
-    element('tracks').textContent = locationName(selected)
+    displayTrackButton(selected)
 }
 
 const replace = document.querySelector<HTMLDialogElement>('#replace')!

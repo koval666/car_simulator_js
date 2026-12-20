@@ -129,6 +129,13 @@
     .touch-panel .touch-actions { top: var(--top); right: calc(var(--right) + 150px); width: calc(100cqw - 312px) }
     .touch-actions:has(> button:not([hidden])) .touch-direction { position: absolute; top: 50px; right: -150px }
 }
+@container (width >= 540px) {
+    section:has(#lap-panel:not([hidden])) .touch-actions {
+        top: calc(var(--top) + 50px); left: auto; right: var(--right); transform: none;
+        width: min(60%,340px); justify-content: end;
+    }
+    section:has(#lap-panel:not([hidden])) .touch-direction { position: static; order: -1 }
+}
 @container (width < 540px) {
     .touch-panel .touch-actions { width: 50% }
     .tilting .steering-meter { --range: 10cqw }

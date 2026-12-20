@@ -189,15 +189,40 @@ section > #model-loading {
 }
 #lap-panel > div:not([hidden],:empty) { display: flex; align-items: center; justify-content: space-between; gap: 8px }
 #lap-number { color: var(--accent); font-size: .85em }
-#lap-reference { margin-top: 4px }
-#lap-delta { min-width: 6ch }
+#lap-reference {
+    position: absolute; top: var(--top); left: 50%; transform: translateX(-50%);
+    width: min(36cqw, 510px, 100cqw - 2 * (max(var(--left),var(--right)) + 232px));
+    color: white; pointer-events: none; text-align: center;
+    font: italic 900 clamp(16px,2cqw,24px)/1.1 var(--display);
+    font-variant-numeric: tabular-nums;
+}
+#lap-delta {
+    display: inline-block; margin-top: 4px; padding: 2px .55em 4px;
+    border-radius: 5px; background: #06111ce8; min-width: 7ch;
+}
+@container (width < 650px) or (height < 400px) {
+    #lap-reference {
+        width: min(36cqw, 100cqw - 2 * (max(var(--left),var(--right)) + 158px));
+        font-size: 15px;
+    }
+}
+@container (width < 540px) {
+    #lap-reference { width: 55cqw }
+    section:has(#lap-panel:not([hidden])) :is(.timing,.drive-actions,.touch-actions,#starter,#circuit-map,#lap-panel) {
+        --top: max(56px, env(safe-area-inset-top) + 46px);
+    }
+}
 #lap-reference.ahead { color: #70ffa0 }
 #lap-reference.behind { color: #ff897a }
-#lap-reference i { flex: 1; position: relative; background: #ffffff50; height: 5px }
+#lap-reference i {
+    display: block; position: relative; height: clamp(9px,1.6cqh,14px);
+    background: #06111cdb; border: 2px solid #06111c; border-radius: 4px;
+    box-shadow: 0 1px 4px #0005;
+}
 #lap-reference i::before, #lap-reference i::after { content: ''; position: absolute; left: 50% }
 #lap-reference i::before { width: var(--delta); height: 100%; background: currentColor }
 #lap-reference.ahead i::before { transform: translateX(-100%) }
-#lap-reference i::after { width: 2px; transform: translateX(-50%); background: white; inset-block: -4px }
+#lap-reference i::after { width: 2px; transform: translateX(-50%); background: white; inset-block: -2px }
 #lap-splits { margin-top: 9px }
 #lap-splits span { flex: 1; height: 3px; background: #ffffff42 }
 #lap-splits .done { background: #75efac }

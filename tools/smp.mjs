@@ -91,7 +91,9 @@ export async function convertSmp(profile, slug) {
         const masked = foliage || blended || marking || material.alphaTest || material.shader.startsWith('ksPerPixelAT')
         const layer = mapped ? output.textures.register(file, mesh, foliage, masked) : undefined
         if (!draw && !key) return
-        if (!key && mapped && !foliage && !marking && !blended && indices.length > 900) {
+        const decor = !key && mapped && !foliage && !marking && !blended
+        if (decor && profile.selectFaces) indices = profile.selectFaces(mesh)
+        if (decor && indices.length > 900 && !profile.preserveUV?.has(material.name)) {
             const target = Math.floor(indices.length * simplify / 3) * 3
             const [simplified] = MeshoptSimplifier.simplifyWithAttributes(new Uint32Array(indices),
                 new Float32Array(vertices), 3, mesh.uv, 2, [.02, .02], null, target, profile.maxError ?? .035,

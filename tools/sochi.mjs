@@ -13,6 +13,31 @@ const expected = ['sochi_autodrom', 'layout_' + variant, '1', '2', 'sa_flags_ani
 const skip = new Set(['PHY', 'groove', 'van_4', 'mat_kamaz5490', 'Material #714', 'hino', 'light_glow',
     'helicopter', 'Props_pitlane', 'DRIVER_Suit', 'Pannello_Skin_00'])
 
+const preserveUV = new Set(['sponsors', 'sponsors_fix', 'sponsors_fence', 'brigde_banner1',
+    'banner_fij', 'banner_fij_fix', 'banner_siniy', 'banner_dlinnyi', 'banner_ramp', 'banner_svetofor'])
+
+function selectFaces({material, name, indices}) {
+    if (material.name !== 'brigde_banner1') return indices
+    // На Short поверх штатных щитов установлены панели из phygital.kn5.
+    if (short && ['Cube.031', 'Most.009', 'banner_constr_SUB1', 'banner_constr.001_SUB1'].includes(name)) return []
+
+    // Двусторонний материал показывает зеркальную изнанку в 1–17 см от лицевой стороны.
+    // У сечения 1112 стоят две рамы подряд. Оставляем только наружные панели пары.
+    if (name === 'bridge1_banner01.001_SUB0') {
+        if (indices.length !== 288) throw new Error('Проверьте панели ' + name)
+        return indices.filter((_, i) => i >= 36 && i < 90 || i >= 198 && i < 252)
+    }
+    if (name === 'bridge1_frame03.002_SUB1') {
+        if (indices.length !== 144) throw new Error('Проверьте рамы ' + name)
+        return indices.filter((_, i) => i % 72 < 36)
+    }
+    if (/^banner_constr(?:\.00[123])?_SUB1$/.test(name)) {
+        if (indices.length !== (name === 'banner_constr.003_SUB1' ? 144 : 72)) throw new Error('Проверьте щит ' + name)
+        return indices.filter((_, i) => i % 72 < 12 || i % 72 >= 24)
+    }
+    return indices
+}
+
 function readLine(data, lane) {
     const count = lane === 'fast' ? (short ? 1474 : 3702) : (short ? 819 : 1154)
     return readCenterline(data, lane, count)
@@ -49,5 +74,5 @@ await convertSmp({
     meters: short ? 2286 : 5783, direction: 'clockwise',
     skip, masks: new Set(['line', 'logo2', 'marks']), transparent: new Set(['fence', 'fence_b', 'glass_t']),
     trees: '2.kn5', asphaltName: 'road_main', grassNames: ['grass'], surfaceKeys: {BUMP: 'KERB'},
-    readLine, prepareSections, smoothSections, adjustMap, simplify: .06, maxError: .15
+    readLine, prepareSections, smoothSections, adjustMap, selectFaces, preserveUV, simplify: .06, maxError: .15
 }, slug)

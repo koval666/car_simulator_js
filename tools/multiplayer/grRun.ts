@@ -65,22 +65,40 @@ export const grScenarios: Scenario[] = [
         drivers: [{ x: 0, z: 0, speed: 25 }, { x: coupe.width + .02, z: -6, speed: 20 }],
     },
     {
+        id: 'avoid', title: 'Уклонение при обгоне',
+        description: 'B смещается влево к обгоняющей A, затем поворачивает вправо. Минимальный зазор 1,39 см.',
+        drivers: [
+            { x: 0, z: 0, speed: 25 },
+            {
+                x: 3, z: -2, speed: 22, yaw: .08,
+                steer: ms => -.16 * Math.max(0, Math.min(1, (ms - 400) / 140, (750 - ms) / 140)),
+            },
+        ],
+    },
+    {
         id: 'solo', title: 'Одиночное торможение',
         description: 'Машина повторяет команды B из сценария удара сзади на свободной дороге.',
         drivers: [lead],
     },
 ]
 
-function start(driver: Driver) {
+export function startGrDriver(driver: Driver) {
     const car = new Dynamics()
     car.startRolling(driver.x, driver.z, driver.yaw ?? 0, driver.speed)
     const command: Command = { steering: 0, gear: 0, throttle: 0, clutch: 1, handbrake: 0, brake: 0 }
     return { car, command, driver }
 }
 
-function sample({ car, command }: ReturnType<typeof start>) {
+export function updateGrCommand({ command, driver }: ReturnType<typeof startGrDriver>, ms: number) {
+    command.steering = driver.steer?.(ms) ?? 0
+    command.brake = driver.brake?.(ms) ?? 0
+}
+
+export function sampleGrDriver({ car, command }: ReturnType<typeof startGrDriver>) {
     return {
         ...grPose(car),
+        vx: car.linear.x,
+        vz: car.linear.z,
         speed: Math.hypot(car.linear.x, car.linear.z),
         yawRate: car.angular.clone().applyQuaternion(car.orientation).y,
         steering: command.steering,
@@ -89,9 +107,9 @@ function sample({ car, command }: ReturnType<typeof start>) {
     }
 }
 
-type Frame = {
+export type Frame = {
     ms: number
-    cars: ReturnType<typeof sample>[]
+    cars: ReturnType<typeof sampleGrDriver>[]
     contacts: GrContact[]
 }
 
@@ -100,26 +118,23 @@ export function runGrScenario(id: string, collisions = true) {
     if (!scenario) throw new Error('Неизвестный сценарий GR86')
 
     const begin = performance.now()
-    const entries = scenario.drivers.map(start)
+    const entries = scenario.drivers.map(startGrDriver)
     const cars = entries.map(entry => entry.car)
     const solver = collisions && cars.length > 1 ? new GrContacts() : undefined
-    const frames: Frame[] = [{ ms: 0, cars: entries.map(sample), contacts: [] }]
+    const frames: Frame[] = [{ ms: 0, cars: entries.map(sampleGrDriver), contacts: [] }]
     const stepMs = dt * 1000
     const costs = new Float64Array(3 * stepsPerSecond)
 
     for (let i = 0; i < costs.length; i++) {
         const ms = i * stepMs
-        for (const { command, driver } of entries) {
-            command.steering = driver.steer?.(ms) ?? 0
-            command.brake = driver.brake?.(ms) ?? 0
-        }
+        for (const entry of entries) updateGrCommand(entry, ms)
 
         const before = performance.now()
         for (const { car, command } of entries) car.step(dt, command)
         const contacts = solver?.solve(cars) ?? []
         costs[i] = performance.now() - before
 
-        frames.push({ ms: ms + stepMs, cars: entries.map(sample), contacts })
+        frames.push({ ms: ms + stepMs, cars: entries.map(sampleGrDriver), contacts })
     }
 
     costs.sort()

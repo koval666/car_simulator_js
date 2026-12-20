@@ -1,0 +1,210 @@
+import { RtcLink } from './rtcLink.js'
+
+export type GrLinkOptions = {
+    delayMs: number
+    jitterMs: number
+    lossPercent: number
+    seed: number
+    phaseMs: number
+    cut?: { owner: number, fromMs: number, toMs: number, direction: 'up' | 'down' | 'both' }
+}
+
+export type GrLinkEvents<P, D> = {
+    hostPose(owner: number, pose: P): void
+    remotePose(to: number, owner: number, pose: P): void
+    claim(owner: number, claim: D): void
+    decision(owner: number, decision: D): void
+}
+
+export type GrLinkStats = {
+    sent: number
+    received: number
+    eventsSent: number
+    eventsReceived: number
+    dropped: number
+    retries: number
+}
+
+export type GrLink<P, D> = {
+    stats: GrLinkStats
+    sendPose(owner: number, pose: P): void
+    sendClaim(owner: number, claim: D): void
+    sendDecision(owner: number, decision: D): void
+    advance(ms: number): void
+    close(): void
+}
+
+const host = -1
+
+type Packet<P, D> = { owner: number, pose: P } | { event: D }
+type Delivery = { at: number, run(): void }
+
+function createChannel(seed: number, route: string) {
+    let state = seed
+    for (const char of route) state = Math.imul(state ^ char.charCodeAt(0), 16777619)
+    return {
+        pending: [] as { ready: boolean, send(): void }[],
+        random() {
+            state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+            return state / 2 ** 32
+        },
+    }
+}
+
+function createLink<P, D>(owners: number,
+    options: GrLinkOptions,
+    events: GrLinkEvents<P, D>,
+    peers?: RtcLink[]) {
+    const stats = { sent: 0, received: 0, eventsSent: 0, eventsReceived: 0, dropped: 0, retries: 0 }
+    const channels = new Map<string, ReturnType<typeof createChannel>>()
+    const queue: Delivery[] = []
+    const encoder = new TextEncoder()
+    const { delayMs, jitterMs, lossPercent, seed, cut } = options
+    let now = 0
+    let closed = false
+
+    function schedule(at: number, run: () => void) {
+        let index = queue.length
+        while (index > 0 && queue[index - 1].at > at) index--
+        queue.splice(index, 0, { at, run })
+    }
+
+    function receive(from: number, to: number, packet: Packet<P, D>) {
+        stats.received++
+        if ('event' in packet) {
+            stats.eventsReceived++
+            if (to === host) events.claim(from, packet.event)
+            else events.decision(to, packet.event)
+        } else if (to === host) {
+            events.hostPose(from, packet.pose)
+            for (let i = 0; i < owners; i++) {
+                if (i !== from) send(host, i, packet)
+            }
+        } else {
+            events.remotePose(to, packet.owner, packet.pose)
+        }
+    }
+
+    function transmit(from: number, to: number, packet: Packet<P, D>) {
+        if (peers) {
+            const peer = peers[from === host ? to : from]
+            if ('event' in packet) {
+                if (!peer.sendEvent(from, packet)) throw new Error('Канал решений WebRTC закрыт')
+            } else if (!peer.sendSnapshot(from, encoder.encode(JSON.stringify(packet)))) {
+                stats.dropped++
+                return
+            }
+        }
+        stats.sent++
+        if ('event' in packet) stats.eventsSent++
+        if (!peers) receive(from, to, packet)
+    }
+
+    function send(from: number, to: number, packet: Packet<P, D>) {
+        if (closed) return
+        const reliable = 'event' in packet
+        const route = `${from}:${to}:${reliable ? 'events' : packet.owner}`
+        if (!channels.has(route)) channels.set(route, createChannel(seed, route))
+        const channel = channels.get(route)!
+        const pending = { ready: false, send: () => transmit(from, to, packet) }
+        if (reliable) channel.pending.push(pending)
+
+        function attempt() {
+            const direction = from === host ? 'down' : 'up'
+            const owner = from === host ? to : from
+            const blocked = cut && cut.owner === owner && now >= cut.fromMs && now < cut.toMs
+                && (cut.direction === direction || cut.direction === 'both')
+            const lost = channel.random() * 100 < lossPercent
+            const delay = Math.max(0, delayMs + jitterMs * (2 * channel.random() - 1))
+            if (blocked || lost) {
+                if (!reliable) {
+                    stats.dropped++
+                    return
+                }
+                schedule(blocked ? cut.toMs : now + Math.max(2, 2 * delayMs), () => {
+                    stats.retries++
+                    attempt()
+                })
+                return
+            }
+
+            schedule(now + delay, () => {
+                if (!reliable) return pending.send()
+                pending.ready = true
+                while (channel.pending[0]?.ready) channel.pending.shift()!.send()
+            })
+        }
+
+        attempt()
+    }
+
+    const link: GrLink<P, D> = {
+        stats,
+        sendPose: (owner, pose) => send(owner, host, { owner, pose: structuredClone(pose) }),
+        sendClaim: (owner, claim) => send(owner, host, { event: structuredClone(claim) }),
+        sendDecision: (owner, decision) => send(host, owner, { event: structuredClone(decision) }),
+        advance(ms) {
+            if (ms < now) throw new RangeError('Время модели не может идти назад')
+            while (queue[0]?.at <= ms) {
+                const delivery = queue.shift()!
+                now = delivery.at
+                delivery.run()
+            }
+            now = ms
+        },
+        close() {
+            closed = true
+            queue.length = 0
+            channels.clear()
+            peers?.forEach(peer => peer.close())
+        },
+    }
+
+    function enqueue(from: number, to: number, packet: Packet<P, D>) {
+        if (!closed) schedule(now, () => receive(from, to, packet))
+    }
+
+    return { link, enqueue }
+}
+
+export function createVirtualLink<P, D>(owners: number,
+    options: GrLinkOptions,
+    events: GrLinkEvents<P, D>): GrLink<P, D> {
+    return createLink(owners, options, events).link
+}
+
+export async function openRtcLink<P, D>(owners: number,
+    options: GrLinkOptions,
+    events: GrLinkEvents<P, D>,
+    signal?: AbortSignal): Promise<GrLink<P, D>> {
+    signal?.throwIfAborted()
+    const peers: RtcLink[] = []
+    const { link, enqueue } = createLink(owners, options, events, peers)
+    const decoder = new TextDecoder()
+    const metrics = { bytes: 0, reliable: 0, skipped: 0, peakBufferedAmount: 0 }
+
+    function receive(from: number, to: number, data: ArrayBuffer | { event: D }) {
+        enqueue(from, to, data instanceof ArrayBuffer ? JSON.parse(decoder.decode(data)) : data)
+    }
+
+    const localSignal = (_from: number, _to: number, sdp: RTCSessionDescriptionInit) => sdp
+    let cancel: () => void
+    const cancelled = new Promise<never>((_, reject) => {
+        cancel = () => reject(signal?.reason)
+        signal?.addEventListener('abort', cancel)
+    })
+    try {
+        for (let owner = 0; owner < owners; owner++) {
+            peers.push(new RtcLink(owner, host, owner, metrics, receive))
+        }
+        await Promise.race([Promise.all(peers.map(peer => peer.connect(localSignal))), cancelled])
+        signal?.throwIfAborted()
+        return link
+    } catch (error) {
+        link.close()
+        signal?.throwIfAborted()
+        throw error
+    } finally {
+        signal?.removeEventListener('abort', cancel!)
+    }
+}

@@ -4,13 +4,13 @@ import { coupe, hubs, massCenter, sprungCenter, sprungInertia, sprungMass } from
 
 const halfLength = coupe.length / 2
 const halfWidth = coupe.width / 2
-const boxOffset = halfLength - coupe.wheelbase / 2 - coupe.frontOverhang - sprungCenter[2]
+export const boxOffset = halfLength - coupe.wheelbase / 2 - coupe.frontOverhang - sprungCenter[2]
 const massOffset = massCenter[2] - sprungCenter[2]
 const yawInertia = sprungInertia[1] + sprungMass * massOffset ** 2
     + hubs.reduce((sum, [x, , z]) => sum + coupe.wheelMass * (x ** 2 + (z - massCenter[2]) ** 2), 0)
 const friction = .35
 const restitution = .12
-const releaseGap = .005
+export const releaseGap = .005
 const penetrationTolerance = .0001
 
 export type GrContact = {
@@ -41,24 +41,28 @@ function perpendicular(axis: Vector3) {
     return new Vector3(axis.z, 0, -axis.x)
 }
 
-class Body {
-    readonly back: Vector3
+class GrBox {
     readonly right: Vector3
-    readonly center: Vector3
+
+    constructor(readonly center: Vector3, readonly back: Vector3) {
+        this.right = perpendicular(back)
+    }
+
+    radius(axis: Vector3) {
+        return halfLength * Math.abs(this.back.dot(axis)) + halfWidth * Math.abs(this.right.dot(axis))
+    }
+}
+
+class Body extends GrBox {
     readonly massPosition: Vector3
     readonly shift = new Vector3()
     private readonly yawAxis: Vector3
 
     constructor(readonly car: Dynamics) {
-        this.back = rearAxis(car)
-        this.right = perpendicular(this.back)
-        this.center = car.center.clone().addScaledVector(this.back, boxOffset)
+        const back = rearAxis(car)
+        super(car.center.clone().addScaledVector(back, boxOffset), back)
         this.massPosition = car.center.clone().addScaledVector(this.back, massOffset)
         this.yawAxis = new Vector3(0, 1, 0).applyQuaternion(car.orientation.clone().invert())
-    }
-
-    radius(axis: Vector3) {
-        return halfLength * Math.abs(this.back.dot(axis)) + halfWidth * Math.abs(this.right.dot(axis))
     }
 
     pointSpeed(axis: Vector3, lever: number) {
@@ -73,7 +77,7 @@ class Body {
     }
 }
 
-function separatingAxis(a: Body, b: Body) {
+function separatingAxis(a: GrBox, b: GrBox) {
     const delta = b.center.clone().sub(a.center)
     let depth = Infinity
     let normal = a.right
@@ -90,6 +94,16 @@ function separatingAxis(a: Body, b: Body) {
         }
     }
     return { depth, normal, reference }
+}
+
+type BoxPose = ReturnType<typeof grPose>
+
+function grBox({ x, z, yaw }: BoxPose) {
+    return new GrBox(new Vector3(x, 0, z), new Vector3(Math.sin(yaw), 0, Math.cos(yaw)))
+}
+
+export function grGap(a: BoxPose, b: BoxPose) {
+    return -separatingAxis(grBox(a), grBox(b)).depth
 }
 
 function contactPoints(reference: Body, incident: Body, outward: Vector3) {

@@ -27,7 +27,11 @@ export function drawTrace(canvas: HTMLCanvasElement, impulses: number[], index: 
     ctx.fillRect(index * dx, 0, 1, height)
 }
 
-export function drawScene(canvas: HTMLCanvasElement, frames: Frames, index: number, reference?: Frames) {
+export function drawScene(canvas: HTMLCanvasElement,
+    frames: Frames,
+    index: number,
+    reference?: Frames,
+    ghosts?: readonly boolean[]) {
     const { ctx, width, height } = surface(canvas)
     const { cars, contacts } = frames[index]
     const xs = cars.map(car => car.x)
@@ -79,6 +83,7 @@ export function drawScene(canvas: HTMLCanvasElement, frames: Frames, index: numb
     })
     cars.forEach((car, i) => {
         ctx.save()
+        if (ghosts?.[i]) ctx.globalAlpha = .33
         ctx.translate(-car.z, car.x)
         ctx.rotate(-car.yaw)
         ctx.fillStyle = colors[i]

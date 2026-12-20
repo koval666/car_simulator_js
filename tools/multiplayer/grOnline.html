@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>GR86 · Сетевые столкновения</title>
+    <link rel="stylesheet" href="./lab.css">
+    <link rel="stylesheet" href="./gr86.css">
+    <link rel="stylesheet" href="./grOnline.css">
+</head>
+<body>
+<main>
+    <header><strong><i></i>yaGonka</strong><a href="./gr86.html">← Физика GR86</a><small>TRACK DAY · ОТДЕЛЬНЫЙ ХОСТ</small></header>
+    <div class="bar">
+        <h1>GR86 по сети</h1>
+        <select id="scenario" title="Сценарий"></select>
+        <select id="transport" title="Доставка">
+            <option value="virtual">Модель сети</option>
+            <option value="rtc">WebRTC на этом ПК</option>
+        </select>
+        <button class="primary" id="run">Сравнить</button>
+    </div>
+    <fieldset id="params">
+        <label>RTT до хоста, мс<select id="rtt"><option>20</option><option>50</option><option selected>100</option><option>200</option></select></label>
+        <label>Разброс, мс<select id="jitter"><option>0</option><option selected>5</option><option>10</option><option>20</option></select></label>
+        <label>Потери, %<select id="loss"><option selected>0</option><option>1</option><option>5</option><option>10</option></select></label>
+        <label>Фаза, мс<select id="phase"></select></label>
+        <label>Серия<input id="seed" type="number" min="1" max="99999" value="1"></label>
+        <label>Обрыв 0,5–1,3 с<select id="cut"><option value="none">Нет</option><option value="up">От A к хосту</option><option value="down">От хоста к A</option><option value="both">Оба пути A</option></select></label>
+    </fieldset>
+    <p id="notice">Подготовка записей GR86…</p>
+    <div id="result" hidden>
+        <div class="layout">
+            <section class="map">
+                <div class="bar">
+                    <select id="driver" title="Водитель"></select>
+                    <select id="mode" title="Способ реакции">
+                        <option value="predict">Прогноз</option>
+                        <option value="adaptive" selected>Гибрид</option>
+                        <option value="wait">Ожидание хоста</option>
+                    </select>
+                    <label><input id="reference" type="checkbox" checked> Эталон</label>
+                    <label><input id="actual" type="checkbox"> Позы владельцев</label>
+                </div>
+                <canvas id="track"></canvas>
+                <div class="bar">
+                    <button id="play" class="primary">Старт</button>
+                    <button id="contact">К касанию</button>
+                    <button id="reaction">К отклику</button>
+                    <button id="peak">К пику</button>
+                    <select id="rate" title="Скорость воспроизведения"><option value=".1">×0,1</option><option value=".25" selected>×0,25</option><option value="1">×1</option></select>
+                    <output id="time"></output>
+                </div>
+                <canvas id="trace" title="Перекрытие кузовов без призраков"></canvas>
+                <input id="position" type="range" min="0" value="0" title="Шаг физики">
+                <footer id="status"></footer>
+                <p id="physical"></p>
+                <p>Оранжевый график показывает видимое перекрытие без призраков за 3 с. «К пику» открывает максимум. Переключите «Позы владельцев», чтобы увидеть, где обе машины находились у своих водителей.</p>
+            </section>
+            <section class="panel">
+                <h2 id="title"></h2>
+                <p id="description"></p>
+                <table>
+                    <thead><tr><th>Реакция</th><th>Отклик</th><th>Перекрытие</th></tr></thead>
+                    <tbody id="comparison"></tbody>
+                </table>
+                <p id="caption"></p>
+                <h2>Хронология</h2>
+                <p id="verdict"></p>
+                <dl id="timeline"></dl>
+                <p id="detail"></p>
+            </section>
+        </div>
+        <footer><p id="help"></p><button id="save">Скачать JSON</button></footer>
+    </div>
+    <details id="diagnostics">
+        <summary>Контакты между снимками · проверка без задержки и потерь</summary>
+        <div class="bar">
+            <select id="sample" title="Запись для проверки"></select>
+            <h2 id="count"></h2>
+        </div>
+        <div id="phases"></div>
+        <p id="explanation"></p>
+    </details>
+</main>
+<script type="module" src="./grOnline.ts"></script>
+</body>
+</html>

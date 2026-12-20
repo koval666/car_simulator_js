@@ -1,0 +1,26 @@
+fieldset { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px; border:0; padding:0; margin:0 }
+fieldset label { display:grid; grid-template-columns:100%; gap:6px }
+fieldset select, input[type=number] { width:100%; min-width:0; margin:0; border-radius:6px; border:1px solid #394855; background:#202931; padding:8px; color:var(--text); font:inherit }
+.map .bar:first-child { margin-top:0 }
+.map label { margin-left:auto }
+.map .bar { flex-wrap:wrap }
+#track { height:clamp(250px,36vh,430px) }
+#notice { margin:12px 0 }
+#status { min-height:22px; color:var(--blue) }
+#caption { margin-bottom:20px }
+td,th { padding:7px 0; border-bottom:1px solid var(--line) }
+th { color:var(--muted) }
+th:first-child { text-align:left }
+tr.selected td { color:var(--lime) }
+details { border-top:1px solid var(--line); padding:14px 0 }
+summary { cursor:pointer; color:var(--blue) }
+#phases { overflow-x:auto }
+#phases table { min-width:460px }
+@media(max-width:850px) { fieldset { grid-template-columns:repeat(3,minmax(0,1fr)) } }
+@media(max-width:540px) {
+    fieldset { grid-template-columns:repeat(2,minmax(0,1fr)) }
+    .map label { margin-left:0 }
+    .panel { padding:12px }
+    .map .bar { flex-wrap:wrap }
+    #time { margin-left:0 }
+}

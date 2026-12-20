@@ -3,7 +3,7 @@ import type { createDriveController } from './driveController'
 import type { createEngineering } from './engineering'
 import type { setupLiveForcePanel } from '../ui/diagnostics/liveForcePanel'
 import type { Sound } from '../audio/sound'
-import type { Display, FromSimulation } from '../simulation/simulationProtocol'
+import type { Display, FromSimulation, Interruption } from '../simulation/simulationProtocol'
 import { nowMs } from '../simulation/clock'
 import { recordGameEvent } from './analytics'
 
@@ -12,7 +12,7 @@ type Events = {
     acceptDisplay(data: Display): void
     clearInput(): void
     restoreInterface(): void
-    showError(reason: string, title?: string): void
+    showError(reason: string, title?: string, interruption?: Interruption): void
 }
 
 export function simulationEvents(session: Session,
@@ -69,10 +69,10 @@ export function simulationEvents(session: Session,
                 if (message.paused) liveForce.stop('Симуляция остановлена')
                 session.receiveState(message.paused)
                 sound.pause(session.paused)
-                if (message.reason) {
+                if (message.interruption) {
                     clearInput()
                     engineering.preventPanelResume()
-                    showError(message.reason)
+                    showError(message.interruption.reason, undefined, message.interruption)
                 }
                 break
             case 'finished':

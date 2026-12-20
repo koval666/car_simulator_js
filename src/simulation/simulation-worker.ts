@@ -4,7 +4,7 @@ import { maneuvers } from '../scenarios/maneuvers'
 import type { Course } from '../world/tracks/course'
 import { TrackSurface } from '../world/tracks/trackSurface'
 import { createTorqueWorker } from '../ffb/torqueWorker'
-import type { FromSimulation, Response, ToSimulation } from './simulationProtocol'
+import type { FromSimulation, Interruption, Response, ToSimulation } from './simulationProtocol'
 
 const maxInterruptionMs = 250
 const catchUpBudgetMs = 4
@@ -84,14 +84,22 @@ function cancelWake() {
     wake++
 }
 
-function pause(run: Simulation, reason?: string) {
+function pause(run: Simulation, interruption?: Interruption) {
     cancelWake()
     resetWakePolicy()
     run.clock.paused = true
     run.controls.clear()
-    torque.stop(reason ?? 'Пауза')
+    torque.stop(interruption?.reason ?? 'Пауза')
     publish(run)
-    send({ type: 'state', paused: true, reason })
+    send({ type: 'state', paused: true, interruption })
+}
+
+function interrupt(run: Simulation, reason: string, detectedMs: number) {
+    pause(run, {
+        reason, detectedMs, lastInputMs, inputAgeMs: detectedMs - lastInputMs,
+        lagMs: run.clock.lag(detectedMs), thresholdMs: maxInterruptionMs,
+        wheels: run.countOutsideWheels()
+    })
 }
 
 function step(run: Simulation, dueMs: number, first: boolean) {
@@ -128,8 +136,8 @@ function tick() {
     const start = nowMs()
     const rate = clock.playbackRate
     if (rate > 1) clock.limitLag(start, maxPlaybackLagMs)
-    else if (clock.lag(start) > maxInterruptionMs) return pause(run, 'Симуляция не успевает за временем')
-    if (start - lastInputMs > maxInterruptionMs) return pause(run, 'Прервано обновление ввода')
+    else if (clock.lag(start) > maxInterruptionMs) return interrupt(run, 'Симуляция не успевает за временем', start)
+    if (start - lastInputMs > maxInterruptionMs) return interrupt(run, 'Прервано обновление ввода', start)
 
     observeWake(start)
     const before = clock.steps

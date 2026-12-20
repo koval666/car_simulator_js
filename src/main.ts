@@ -18,7 +18,9 @@ import { createGarage } from './ui/garage'
 import { setupLiveForcePanel } from './ui/diagnostics/liveForcePanel'
 import { isPulse } from './ffb/liveForce'
 import { Vector3 } from 'three'
-import type { Display, FromSimulation } from './simulation/simulationProtocol'
+import type { Display, FromSimulation, Interruption } from './simulation/simulationProtocol'
+import { nowMs } from './simulation/clock'
+import { FrameHistory } from './app/frameHistory'
 import { updateInstruments } from './ui/instruments'
 import { createStand } from './rendering/scene'
 import { initialChoice, savePosition } from './ui/tracks/trackMenu'
@@ -30,6 +32,8 @@ const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
 const sound = new Sound()
 const stand = createStand(canvas)
+declare const __GAME_VERSION__: string
+const frameHistory = new FrameHistory()
 const timeAttack = new TimeAttack()
 const start = document.querySelector<HTMLButtonElement>('#start')!
 const mixer = createMixer(sound)
@@ -116,9 +120,11 @@ const { cameras, laps, displayTrip, displayClock, displayPauseMenu, requestEngin
 const cameraControls = createCameraControls(stand, canvas, cameras, restoreInterface, () => navigation.allowStart(), () => start.click())
 const { cancelInteriorView } = cameraControls
 function acceptDisplay(data: Display) {
+    const finishStart = data.results ? nowMs() : undefined
     const previous = timeAttack.personalBest
     if (session.mode.kind === 'drive') timeAttack.accept(data.completedLap)
     laps.accept(data, timeAttack, previous)
+    if (finishStart !== undefined) frameHistory.recordFinish(nowMs() - finishStart)
     if (session.paused) displayTrip(data)
     frame = data
     engineering.accept(data)
@@ -131,6 +137,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     if (!transition) return
     const { oldView, fromMenu } = transition
     const first = !frame
+    frameHistory.reset()
     preparation.close()
     cancelInteriorView()
     updateInput()
@@ -161,7 +168,20 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     displayClock()
 }
 
-function showError(reason: string, title = 'СИМУЛЯЦИЯ ПРИОСТАНОВЛЕНА') {
+function showError(reason: string,
+    title = 'СИМУЛЯЦИЯ ПРИОСТАНОВЛЕНА',
+    interruption?: Interruption) {
+
+    const reportedMs = nowMs()
+    console.error(title, reason, {
+        version: __GAME_VERSION__, track: session.track?.entry.slug ?? 'parking',
+        mode: session.mode.kind, input: steeringSource(), reportedMs, interruption,
+        visibility: document.visibilityState, focused: document.hasFocus(),
+        fps: renderLoop.fps, ...frameHistory.snapshot(interruption?.detectedMs ?? reportedMs),
+        step: frame?.current.step, stepMs: frame?.stepMs, timing: frame?.timing,
+        lastDisplayedDeltaMs: timeAttack.deltaMs, center: frame?.instruments.center,
+        speedMps: frame?.instruments.speed
+    })
     replayError.querySelector('small')!.textContent = title
     replayError.querySelector('p')!.textContent = reason
     if (!replayError.open) replayError.showModal()
@@ -188,7 +208,10 @@ const drive = createDriveController(session, choice, garage, stand, sound, {
     sampleInput, clearInput, stopForce: liveForce.stop, stopTorque,
     preventPanelResume: engineering.preventPanelResume,
     restoreInterface, toggleInterface, openPauseMenu, closePauseMenu, displayPauseMenu, displayClock,
-    resetTiming: renderLoop.resetTiming
+    resetTiming() {
+        frameHistory.reset()
+        renderLoop.resetTiming()
+    }
 })
 const { pauseForInterruption, resume, togglePause, restart, reset, launch,
     preparation } = drive
@@ -232,6 +255,7 @@ function render(time: number) {
         return
     }
     if (!frame) return
+    const startMs = nowMs()
     renderLoop.measure(time)
     sendCurrentInput()
     input.displayTouch(frame)
@@ -241,6 +265,7 @@ function render(time: number) {
     updateInstruments(instruments, display.starterVisible)
     engineering.frame(time)
     renderLoop.draw(frame)
+    if (!session.paused) frameHistory.record(startMs, frame, timeAttack.deltaMs)
     if (session.takeStart()) resume()
 }
 

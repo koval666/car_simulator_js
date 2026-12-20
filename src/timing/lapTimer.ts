@@ -89,7 +89,7 @@ export class LapTimer {
         this.previous = { x: position.x, z: position.z }
     }
 
-    private checkCourse(car: Dynamics) {
+    countOutsideWheels(car: Dynamics) {
         let outside = 0
         let pits = 0
         for (const wheel of car.wheels) {
@@ -101,6 +101,11 @@ export class LapTimer {
             outside++
             if (key === 'PITS') pits++
         }
+        return { outside, pits }
+    }
+
+    private checkCourse(car: Dynamics) {
+        const { outside, pits } = this.countOutsideWheels(car)
         if (pits >= 3) return 'Пит-лейн'
         return outside >= 3 ? 'Срезка' : ''
     }

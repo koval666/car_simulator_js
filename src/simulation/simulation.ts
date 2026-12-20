@@ -170,6 +170,10 @@ export class Simulation {
     }
 
     get finished() { return !!this.replay && this.clock.steps >= this.replay.run.steps }
+
+    countOutsideWheels() {
+        return this.timer?.countOutsideWheels(this.car)
+    }
     get fallen() { return !this.replay && this.surface && this.car.center.y < this.surface.minimumHeight - 3 }
     get steering() { return this.current.pose.steering }
 

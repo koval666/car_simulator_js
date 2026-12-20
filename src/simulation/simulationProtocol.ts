@@ -80,12 +80,22 @@ export type Request =
     | { type: 'button', data: Button }
     | { type: 'torque', data: TorqueRequest }
 
+export type Interruption = {
+    reason: string
+    detectedMs: number
+    lastInputMs: number
+    inputAgeMs: number
+    lagMs: number
+    thresholdMs: number
+    wheels?: ReturnType<LapTimer['countOutsideWheels']>
+}
+
 export type Response =
     | { type: 'maneuvers', names: string[] }
     | { type: 'prepared' }
     | { type: 'ready', title: string, setup: VehicleSetup, surface?: 'split' | 'slippery', data: Display }
     | { type: 'snapshots', data: Display, paused: boolean }
-    | { type: 'state', paused: boolean, reason?: string }
+    | { type: 'state', paused: boolean, interruption?: Interruption }
     | { type: 'finished', result?: TrialReport }
     | { type: 'reset' }
     | { type: 'error', reason: string }

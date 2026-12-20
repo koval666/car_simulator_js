@@ -33,6 +33,7 @@ function drawMap(course: Course) {
 }
 
 export class TimeAttack {
+    deltaMs?: number
     private record?: LapRecord
     private course?: Course
     private comparison?: LapComparison
@@ -41,6 +42,7 @@ export class TimeAttack {
     start(track?: { start: TrackStart, geometry: { course: Course } }) {
         map.hidden = !track
         this.comparison = undefined
+        this.deltaMs = undefined
         this.record = undefined
         this.course = track?.geometry.course
         if (!track) return
@@ -72,8 +74,8 @@ export class TimeAttack {
         const time = timing.current - interpolationDelay
         const reference = timing.canCompare && time >= 0 ? this.comparison : undefined
         const difference = reference?.delta(time, pose, velocity, timing.sectors.length === 2)
-        const ms = difference === undefined ? undefined : Math.round(difference * 1000)
-        displayDelta(ms)
+        this.deltaMs = difference === undefined ? undefined : Math.round(difference * 1000)
+        displayDelta(this.deltaMs)
         if (enabled.checked && difference !== undefined) return reference?.pose(time)
     }
 }

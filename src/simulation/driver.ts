@@ -1,0 +1,251 @@
+import type { Command, Dynamics } from '../physics/dynamics'
+import { availableAxleTorque, coupledRpm, revLimit } from '../physics/powertrain'
+import type { SteeringAssist } from '../assists/steeringAssist'
+
+function approach(value: number, target: number, delta: number) {
+    return value + Math.max(-delta, Math.min(delta, target - value))
+}
+
+const controls = new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight',
+    'ShiftLeft','ShiftRight','Space','KeyQ','KeyE','KeyR','KeyN','KeyF'])
+
+export function requestedGear(key: string | undefined, gear: number) {
+    if (key === 'KeyQ') return Math.max(0, gear - 1)
+    if (key === 'KeyE') return Math.min(6, gear + 1)
+    if (key === 'KeyN') return 0
+    if (key === 'KeyR') return -1
+    if (key === 'KeyF') return 1
+    return undefined
+}
+
+function keyboardSteering(current: number, turn: number, speed: number, dt: number) {
+    if (!turn || current * turn < 0) return approach(current, 0, 3.2 * dt)
+
+    const initialRate = 1.6 / (1 + (speed / 8) ** 2)
+    const rate = Math.min(1.6, initialRate + 3 * Math.abs(current))
+    return approach(current, turn, rate * dt)
+}
+
+export class Keyboard {
+    private readonly held = new Set<string>()
+    private steering = 0
+    private throttle = 0
+    private brake = 0
+    private clutch = 0
+    private readonly selections: string[] = []
+
+    press(code: string) {
+        if (!controls.has(code)) return false
+        if (['KeyQ','KeyE','KeyR','KeyN','KeyF'].includes(code)) this.selections.push(code)
+        this.held.add(code)
+        return true
+    }
+
+    release(code: string) {
+        this.held.delete(code)
+    }
+
+    resetSteering() {
+        this.steering = 0
+    }
+
+    clear() {
+        this.held.clear()
+        this.selections.length = 0
+        this.resetSteering()
+        this.throttle = this.brake = this.clutch = 0
+    }
+
+    sample(dt: number, car: Dynamics, offset: number, assist?: SteeringAssist) {
+        const held = this.held
+        const left = held.has('KeyA') || held.has('ArrowLeft')
+        const right = held.has('KeyD') || held.has('ArrowRight')
+        const gas = held.has('KeyW') || held.has('ArrowUp')
+        const brake = held.has('KeyS') || held.has('ArrowDown')
+        const clutch = held.has('ShiftLeft') || held.has('ShiftRight')
+        const turn = Number(left) - Number(right)
+        const next = keyboardSteering(this.steering, turn, car.speed, dt)
+        if (assist && turn && turn * this.steering >= 0) {
+            this.steering = assist.limit(next, car, dt, offset)
+        } else {
+            this.steering = next
+            assist?.reset(next)
+        }
+
+        this.throttle = approach(this.throttle, Number(gas), dt * (gas ? 1.2 : 4))
+        this.brake = approach(this.brake, Number(brake), dt * (brake ? 2 : 5))
+        this.clutch = approach(this.clutch, Number(clutch), dt * (clutch ? 12 : 1.4))
+
+        const key = this.selections.shift()
+        const requested = requestedGear(key, car.drive.gear)
+        return { steering: this.steering, throttle: this.throttle, brake: this.brake,
+            handbrake: Number(held.has('Space')), clutch: this.clutch, requested }
+    }
+}
+
+type Pedals = Omit<Command, 'gear' | 'startEngine'> & { requested?: number }
+
+function axleSpeed(car: Dynamics, acceleration: number) {
+    const [, , left, right] = car.wheels
+    const omega = (left.omega + right.omega) / 2
+    const radius = (left.rollingRadius + right.rollingRadius) / 2
+    const road = car.speed / radius
+    const projected = Math.max(omega, road + .3 * Math.max(0, acceleration) / radius)
+    const slip = Math.max(Math.abs(left.solvedSlipRatio), Math.abs(right.solvedSlipRatio))
+    const grounded = left.load > 0 && right.load > 0
+    const reliable = grounded && slip < .18 && Math.abs(omega - road) < Math.max(4, .15 * road)
+    return { omega, road, projected, reliable, grounded, slip }
+}
+
+type AxleSpeed = ReturnType<typeof axleSpeed>
+type Shift = { gear: number, up: boolean, elapsed: number, blip: boolean }
+
+function kickdown(current: number, axle: AxleSpeed, throttle: number, upshiftRpm: number) {
+    const rpm = coupledRpm(current, axle.omega)
+    let best = current
+    let required = availableAxleTorque(current, rpm, throttle) * (1.45 - .32 * throttle)
+    const ceiling = upshiftRpm - 1150
+    for (let gear = current - 1; gear > 0; gear--) {
+        const projected = coupledRpm(gear, axle.projected)
+        if (projected > ceiling || (gear === 1 && projected > 4800)) break
+
+        const torque = availableAxleTorque(gear, projected, throttle)
+        if (torque > required) {
+            best = gear
+            required = torque
+        }
+    }
+    return best
+}
+
+export class DriverAssists {
+    autoShift = true
+    autoClutch = true
+    private engineStartRequested = false
+    private neutralSelected = false
+    private manualHold = 0
+    private hold = 0
+    private braking = 0
+    private lift = 0
+    private demand = 0
+    private recentThrottle = 0
+    private previousSpeed?: number
+    private release = 1
+    private shift?: Shift
+
+    requestEngineStart() {
+        this.engineStartRequested = true
+    }
+
+    cancelEngineStart() {
+        this.engineStartRequested = false
+    }
+
+    private sportGear(car: Dynamics, input: Pedals, axle: AxleSpeed) {
+        const { gear, shifting } = car.drive
+        const { throttle, brake, handbrake } = input
+        if (gear < 0 || car.speed < -.5 || shifting || this.shift) return gear
+        if (!gear) return throttle > 0 ? 1 : 0
+        if (handbrake || !axle.grounded) return gear
+
+        const rpm = coupledRpm(gear, axle.omega)
+        const upshiftRpm = 3450 + 3700 * throttle + 2200 * throttle * (1 - throttle)
+        const nearLimit = rpm >= revLimit - 250 && axle.slip < .23 && coupledRpm(gear, axle.road) > 5600
+        const cornering = Math.abs(input.steering) > .09 && throttle < .5
+        const lifting = this.recentThrottle > throttle + .05
+        const ready = axle.reliable && rpm >= upshiftRpm && !this.hold && !cornering && !lifting
+        if (gear < 6 && throttle > .08 && !brake && (nearLimit || ready)) return gear + 1
+        if (gear === 1 || this.hold || !axle.reliable) return gear
+
+        const lowerRpm = coupledRpm(gear - 1, axle.projected)
+        if (lowerRpm >= revLimit - 650) return gear
+        if (!brake && (this.demand >= .12 || throttle >= .85)) {
+            const best = kickdown(gear, axle, throttle, upshiftRpm)
+            if (best !== gear) return best
+        }
+        if (rpm < 1550) return gear - 1
+        if (brake > .08) {
+            const limit = gear === 2 ? 3300 : 5500
+            return this.braking >= .12 && lowerRpm < limit ? gear - 1 : gear
+        }
+        if (this.lift >= .65 && rpm < 2100) return gear - 1
+        return gear
+    }
+
+    command(dt: number, input: Pedals, car: Dynamics): Command {
+        const { requested, steering, brake, throttle, handbrake, clutch } = input
+        const { drive } = car
+        const rpm = drive.omega * 30 / Math.PI
+        const current = drive.gear
+        let gear = current
+        const axle = axleSpeed(car, (car.speed - (this.previousSpeed ?? car.speed)) / dt)
+        this.previousSpeed = car.speed
+
+        this.manualHold = Math.max(0, this.manualHold - dt)
+        this.hold = Math.max(0, this.hold - dt)
+        this.braking = brake > .08 ? this.braking + dt : 0
+        this.lift = throttle <= .08 ? this.lift + dt : 0
+        this.demand = throttle >= .45 && !brake ? this.demand + dt : 0
+        this.recentThrottle = Math.max(throttle, this.recentThrottle - dt)
+
+        if (!this.autoShift || drive.stalled || requested !== undefined || (this.shift && this.shift.gear !== current)) {
+            this.shift = undefined
+            this.hold = 0
+        }
+        if (requested !== undefined) {
+            this.neutralSelected = requested === 0
+            if (requested === 0 || (requested < 0 ? Math.abs(car.speed) <= .5 : car.speed >= -.5)) gear = requested
+            this.manualHold = 1.2
+        } else if (this.autoShift && !this.neutralSelected && !this.manualHold && !drive.stalled) {
+            gear = this.sportGear(car, input, axle)
+        }
+
+        if (gear !== current) {
+            this.release = 1
+            if (requested === undefined && current > 0) {
+                this.shift = { gear, up: gear > current, elapsed: 0, blip: gear < current }
+                this.hold = .55
+            }
+        }
+        const opening = gear === 0 ? 1 : Math.max(0, Math.min(1, (1600 - rpm) / 750))
+        const rate = this.shift ? (this.shift.up ? 3.6 : 5) : 2.5
+        this.release = Math.max(opening, this.release - dt * rate)
+        const gas = this.shift ? this.shiftThrottle(this.shift, dt, input, drive, axle, rpm) : throttle
+        const startEngine = this.engineStartRequested
+        this.engineStartRequested = false
+        return { gear, steering, startEngine, throttle: gas, brake, handbrake,
+            clutch: this.autoClutch ? Math.max(clutch, this.release) : clutch }
+    }
+
+    private shiftThrottle(shift: Shift,
+        dt: number,
+        input: Pedals,
+        drive: Dynamics['drive'],
+        axle: AxleSpeed,
+        rpm: number) {
+        const engaged = drive.gear === shift.gear && !drive.shifting
+        shift.elapsed += dt
+        if (shift.up) {
+            const slip = Math.max(0, drive.clutchSlip)
+            if ((engaged && slip < 1) || shift.elapsed > .5) {
+                this.shift = undefined
+                return input.throttle
+            }
+            return input.throttle * Math.max(0, 1 - slip / 80)
+        }
+
+        const target = coupledRpm(shift.gear, axle.omega)
+        const deficit = target - rpm
+        if (shift.blip && axle.reliable && target < revLimit - 300 && deficit > 60 &&
+            shift.elapsed < .45 && (this.autoClutch || input.clutch === 1)) {
+            this.release = 1
+            return Math.min(1, .22 + deficit / 450)
+        }
+
+        shift.blip = false
+        if ((engaged && this.release < .05) || shift.elapsed > .7) {
+            this.shift = undefined
+        }
+        return this.autoClutch ? input.throttle * (1 - this.release) : input.throttle
+    }
+}

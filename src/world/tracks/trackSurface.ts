@@ -1,0 +1,149 @@
+import { Vector3 } from 'three'
+import { TrackWalls } from './trackWalls'
+import type { Surface, SurfaceMaterial } from '../../physics/tires/patch'
+
+type TrackMaterial = { key: string, friction: number }
+
+const cellSize = 1
+const edgeTolerance = 1e-8
+
+function cell(value: number) {
+    return Math.floor(value / cellSize)
+}
+
+function triangle(data: Float32Array, offset: number, material: TrackMaterial) {
+    const x = data[offset]
+    const y = data[offset + 1]
+    const z = data[offset + 2]
+    const bx = data[offset + 3] - x
+    const by = data[offset + 4] - y
+    const bz = data[offset + 5] - z
+    const cx = data[offset + 6] - x
+    const cy = data[offset + 7] - y
+    const cz = data[offset + 8] - z
+    const determinant = bx * cz - bz * cx
+    if (Math.abs(determinant) < 1e-10) return
+
+    const slopeX = (by * cz - bz * cy) / determinant
+    const slopeZ = (bx * cy - by * cx) / determinant
+    if (slopeX ** 2 + slopeZ ** 2 > 3) return
+
+    const kind: SurfaceMaterial = material.key === 'KERB' || material.key === 'CURB' ? 'curb'
+        : material.key === 'GRASS' ? 'grass' : material.key === 'GRAVEL' ? 'gravel' : 'asphalt'
+    return {
+        offset, x, y, z, slopeX, slopeZ, material,
+        contact: { material: kind, friction: material.friction },
+        ux: cz / determinant, uz: -cx / determinant,
+        vx: -bz / determinant, vz: bx / determinant
+    }
+}
+
+type Triangle = NonNullable<ReturnType<typeof triangle>>
+
+function height(face: Triangle, x: number, z: number) {
+    return face.y + face.slopeX * (x - face.x) + face.slopeZ * (z - face.z)
+}
+
+export class TrackSurface implements Surface {
+    readonly walls?: TrackWalls
+    readonly minimumHeight = Infinity
+    private readonly faces: Triangle[] = []
+    private readonly minX = Infinity
+    private readonly minZ = Infinity
+    private readonly width: number
+    private readonly offsets: Uint32Array
+    private readonly indices: Uint32Array
+
+    constructor(data: Float32Array, materials: TrackMaterial[], walls?: Float32Array) {
+        if (walls) this.walls = new TrackWalls(walls)
+        if (data.length % 10 || !data.every(Number.isFinite)) throw new Error('Повреждена сетка покрытия')
+
+        let maxX = -Infinity
+        let maxZ = -Infinity
+        for (let i = 0; i < data.length; i += 10) {
+            const material = materials[data[i + 9]]
+            if (!material || !Number.isFinite(material.friction) || material.friction < 0) {
+                throw new Error('Неизвестный материал покрытия')
+            }
+            const face = triangle(data, i, material)
+            if (!face) continue
+
+            this.faces.push(face)
+            this.minimumHeight = Math.min(this.minimumHeight, face.y, data[i + 4], data[i + 7])
+            this.minX = Math.min(this.minX, cell(face.x), cell(data[i + 3]), cell(data[i + 6]))
+            this.minZ = Math.min(this.minZ, cell(face.z), cell(data[i + 5]), cell(data[i + 8]))
+            maxX = Math.max(maxX, cell(face.x), cell(data[i + 3]), cell(data[i + 6]))
+            maxZ = Math.max(maxZ, cell(face.z), cell(data[i + 5]), cell(data[i + 8]))
+        }
+        if (!this.faces.length) throw new Error('В сетке нет опоры для колёс')
+
+        this.width = maxX - this.minX + 1
+        const cells = this.width * (maxZ - this.minZ + 1)
+        this.offsets = new Uint32Array(cells + 1)
+        this.visitCells(data, index => this.offsets[index]++)
+
+        let count = 0
+        for (let i = 0; i <= cells; i++) {
+            count += this.offsets[i]
+            this.offsets[i] = count
+        }
+
+        this.indices = new Uint32Array(count)
+        this.visitCells(data, (index, face) => this.indices[--this.offsets[index]] = face)
+    }
+
+    private visitCells(data: Float32Array, visit: (index: number, face: number) => void) {
+        for (let f = this.faces.length - 1; f >= 0; f--) {
+            const { offset: i, x, z } = this.faces[f]
+            const left = cell(Math.min(x, data[i + 3], data[i + 6])) - this.minX
+            const right = cell(Math.max(x, data[i + 3], data[i + 6])) - this.minX
+            const first = cell(Math.min(z, data[i + 5], data[i + 8])) - this.minZ
+            const last = cell(Math.max(z, data[i + 5], data[i + 8])) - this.minZ
+            for (let row = first; row <= last; row++) {
+                for (let col = left; col <= right; col++) visit(row * this.width + col, f)
+            }
+        }
+    }
+
+    private faceAt(x: number, z: number) {
+        const column = cell(x) - this.minX
+        if (column < 0 || column >= this.width) return
+        const index = (cell(z) - this.minZ) * this.width + column
+        if (index < 0 || index >= this.offsets.length - 1) return
+
+        let top: Triangle | undefined
+        for (let i = this.offsets[index]; i < this.offsets[index + 1]; i++) {
+            const face = this.faces[this.indices[i]]
+            const dx = x - face.x
+            const dz = z - face.z
+            const u = dx * face.ux + dz * face.uz
+            if (u < -edgeTolerance) continue
+            const v = dx * face.vx + dz * face.vz
+            if (v < -edgeTolerance || u + v > 1 + edgeTolerance) continue
+            if (!top || height(face, x, z) > height(top, x, z)) top = face
+        }
+        return top
+    }
+
+    materialAt(x: number, z: number) {
+        return this.faceAt(x, z)?.material.key
+    }
+
+    heightAt(x: number, z: number) {
+        const face = this.faceAt(x, z)
+        return face ? height(face, x, z) : -Infinity
+    }
+
+    contactAt(x: number, z: number, normal: Vector3) {
+        const face = this.faceAt(x, z)
+        if (!face) return
+        normal.set(-face.slopeX, 1, -face.slopeZ).normalize()
+        return face.contact
+    }
+
+    sample(x: number, z: number) {
+        const face = this.faceAt(x, z)
+        if (!face) return
+        return { height: height(face, x, z), normal: new Vector3(-face.slopeX, 1, -face.slopeZ).normalize(), material: face.material }
+    }
+}

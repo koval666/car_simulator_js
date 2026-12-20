@@ -1,9 +1,9 @@
-import { courseMap } from './src/courseMap.ts'
+import { courseMap } from './src/timing/courseMap.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { defineConfig, loadEnv } from 'vite'
 
-const tracks = JSON.parse(readFileSync('src/tracks.json', 'utf8'))
+const tracks = JSON.parse(readFileSync('src/world/tracks/tracks.json', 'utf8'))
 const trackIds = new Set(['parking'])
 for (const { id, name, configurations } of tracks) {
     if (!id || !name || trackIds.has(id) || !Array.isArray(configurations) || !configurations.length) {

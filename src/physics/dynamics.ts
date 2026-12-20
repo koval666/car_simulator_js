@@ -1,0 +1,179 @@
+import { defaultSetup, type VehicleSetup } from '../vehicle/setup'
+import { measureSuspension } from './suspension'
+import { SlipControl } from '../assists/slipControl'
+import type { TrackWalls } from '../world/tracks/trackWalls'
+import { type BarrierContacts, GroundContacts, ParkingContacts, TrackContacts } from './collision'
+import { parkingSurface } from '../world/parking/parking'
+import type { Surface, SurfaceFriction } from './tires/patch'
+import { Quaternion, Vector3 } from 'three'
+import { steeringAngle, Wheel } from './contact'
+import { captureSteeringTorque } from './steeringTorque'
+import { coupe, gravity, hubs, sprungCenter, sprungInertia } from '../vehicle/coupe'
+import { addScaled, Inertia } from './inertia'
+import { brakeLimit, Powertrain, wheelInertia, type DriveInput } from './powertrain'
+
+export type Command = DriveInput & { steering: number }
+const neutral: Command = { steering: 0, gear: 0, clutch: 1, throttle: 0, brake: 0, handbrake: 0 }
+
+export class Dynamics {
+    readonly center = new Vector3().fromArray(sprungCenter)
+    readonly orientation = new Quaternion()
+    readonly linear = new Vector3()
+    readonly angular = new Vector3()
+    readonly wheels: Wheel[]
+    steeringTorque: ReturnType<typeof captureSteeringTorque>
+    readonly drive = new Powertrain()
+    private readonly slipControl = new SlipControl()
+    private readonly ground: GroundContacts
+    readonly barriers?: BarrierContacts
+    private readonly inverse = new Quaternion()
+    private readonly up = new Vector3()
+    private readonly normal = new Vector3()
+    private readonly velocity = new Float64Array(10)
+    private readonly forces = new Float64Array(10)
+    private readonly inertia = new Inertia()
+    private readonly scratch = new Vector3()
+    private readonly axis = new Vector3()
+    private readonly rotation = new Quaternion()
+    private reverseOrder = false
+    private readonly rollingResistance: number
+
+    constructor(roll = 0,
+        lift = 0,
+        rollingResistance: number = coupe.rollingResistance,
+        frictionAt?: SurfaceFriction,
+        ground: boolean | (Surface & { walls?: TrackWalls }) = false,
+        readonly setup: VehicleSetup = defaultSetup) {
+        const surface = typeof ground === 'boolean' ? (ground ? parkingSurface : undefined) : ground
+        this.ground = new GroundContacts(surface)
+        if (ground === true) this.barriers = new ParkingContacts()
+        else if (ground && ground.walls) this.barriers = new TrackContacts(ground.walls)
+        this.wheels = hubs.map((_, i) => new Wheel(i, frictionAt, surface, setup.pressure))
+        this.steeringTorque = captureSteeringTorque(this.wheels)
+        this.rollingResistance = rollingResistance
+        this.orientation.setFromAxisAngle(this.axis.set(0,0,1), roll)
+        this.center.y += lift
+        if (roll) {
+            this.ground.separate(this.center, this.orientation)
+            for (const wheel of this.wheels) {
+                const [x,y] = hubs[wheel.index]
+                const travel = (y - this.center.y - x * Math.sin(roll)) / Math.cos(roll) - (y - sprungCenter[1])
+                wheel.travel = Math.max(-coupe.droop, Math.min(coupe.bump, travel))
+            }
+        }
+        this.refresh()
+    }
+
+    get absActive() { return this.slipControl.absActive }
+    get tcActive() { return this.slipControl.tcActive }
+    get roll() { return Math.atan2(this.normal.x, this.normal.y) }
+    get speed() { return -this.velocity[2] }
+
+    startRolling(x: number, z: number, yaw: number, speed: number) {
+        this.center.x = x
+        this.center.z = z
+        this.orientation.setFromAxisAngle(this.axis.set(0,1,0), yaw)
+        this.linear.set(0,0,-speed).applyQuaternion(this.orientation)
+        this.refresh()
+        for (const wheel of this.wheels) wheel.omega = speed / wheel.rollingRadius
+    }
+
+    private refresh() {
+        this.inverse.copy(this.orientation).invert()
+        this.normal.set(0,1,0).applyQuaternion(this.inverse)
+        this.up.set(0,1,0).applyQuaternion(this.orientation)
+        this.scratch.copy(this.linear).applyQuaternion(this.inverse).toArray(this.velocity)
+        this.angular.toArray(this.velocity, 3)
+        for (const w of this.wheels) this.velocity[6 + w.index] = w.speed
+        measureSuspension(this.wheels)
+        for (const w of this.wheels) {
+            w.locate(this.center, this.orientation, this.up, this.inverse, this.velocity)
+        }
+    }
+
+    private predict(dt: number, force?: Vector3, arm?: Vector3) {
+        this.inertia.reset()
+        this.forces.fill(0)
+        const omega = this.angular
+        const torque = this.scratch.set(...sprungInertia).multiply(omega).cross(omega)
+        if (force) {
+            force.toArray(this.forces)
+            if (arm) torque.add(this.axis.crossVectors(arm, force))
+        }
+        torque.toArray(this.forces, 3)
+        for (const w of this.wheels) {
+            const bias = this.scratch.crossVectors(omega, w.arm)
+            bias.y += 2 * w.speed
+            bias.crossVectors(omega, bias)
+            this.inertia.addWheel(w.index, w.arm, bias, this.forces)
+            w.addForces(this.forces, this.inverse)
+        }
+        this.inertia.factor()
+        this.inertia.solve(this.forces, this.forces)
+        this.scratch.fromArray(this.forces).addScaledVector(this.normal, -gravity).toArray(this.forces)
+        addScaled(this.velocity, this.forces, dt)
+    }
+
+    private solveContacts(dt: number, input: Command) {
+        for (const wheel of this.wheels) {
+            const brake = this.slipControl.serviceBrake(input, wheel.index)
+            const limit = brakeLimit(brake, input.handbrake, wheel.index < 2)
+            wheel.prepare(this.inertia, this.velocity, dt, limit, this.rollingResistance)
+        }
+        this.ground.prepare(this.center, this.orientation, this.inverse, this.inertia, dt)
+        this.barriers?.prepare(this.center, this.orientation, this.inertia, this.velocity, dt)
+        const [, , left, right] = this.wheels
+        for (let iteration = 0; iteration < 32; iteration++) {
+            const impulse = this.drive.solveClutch(left.omega, right.omega)
+            left.omega += impulse / wheelInertia
+            right.omega += impulse / wheelInertia
+            for (let i = 0; i < 4; i++) {
+                const index = iteration % 2 === 0 ? i : 3 - i
+                this.wheels[this.reverseOrder ? index ^ 1 : index].solve(this.velocity, dt)
+            }
+            const transfer = this.drive.solveDifferential(this.setup, left.omega, right.omega)
+            left.omega += transfer / wheelInertia
+            right.omega -= transfer / wheelInertia
+            this.barriers?.solve(this.velocity)
+            this.ground.solve(this.velocity)
+        }
+        left.driveTorque = this.drive.axleTorque / 2 + this.drive.lockingTorque
+        right.driveTorque = this.drive.axleTorque / 2 - this.drive.lockingTorque
+        for (const wheel of this.wheels) wheel.updateTire(this.velocity, dt)
+        this.reverseOrder = !this.reverseOrder
+    }
+
+    private integrate(dt: number) {
+        this.linear.fromArray(this.velocity).applyQuaternion(this.orientation)
+        this.center.addScaledVector(this.linear, dt)
+        this.angular.fromArray(this.velocity, 3)
+        const angle = this.angular.length() * dt
+        if (angle > 0) {
+            this.rotation.setFromAxisAngle(this.axis.copy(this.angular).normalize(), angle)
+            this.orientation.multiply(this.rotation).normalize()
+        }
+        for (const wheel of this.wheels) {
+            wheel.speed = this.velocity[6 + wheel.index]
+            wheel.travel += wheel.speed * dt
+            wheel.spin += wheel.omega * dt
+        }
+    }
+
+    step(dt: number, input = neutral, bodyForce?: Vector3, bodyArm?: Vector3) {
+        for (const w of this.wheels) {
+            const steer = steeringAngle(input.steering, w.index)
+            w.steeringRate = (steer - w.steer) / dt
+            w.steer = steer
+        }
+        this.refresh()
+        const throttle = this.slipControl.update(input, this.setup, this.wheels, this.speed, dt)
+        this.drive.begin(dt, input, this.speed, throttle)
+        this.predict(dt, bodyForce, bodyArm)
+        this.solveContacts(dt, input)
+        this.steeringTorque = captureSteeringTorque(this.wheels)
+        this.integrate(dt)
+        this.barriers?.separate(this.center)
+        this.ground.separate(this.center, this.orientation)
+        this.refresh()
+    }
+}

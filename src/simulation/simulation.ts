@@ -1,0 +1,221 @@
+import { LapTrace } from '../timing/lapTrace'
+import { Quaternion, Vector3 } from 'three'
+import { Dynamics } from '../physics/dynamics'
+import { DriverAssists, Keyboard } from './driver'
+import { SteeringAssist } from '../assists/steeringAssist'
+import { SteeringGyro } from '../assists/steeringGyro'
+import { tiltTarget } from '../input/tiltInput'
+import { startLane } from '../world/parking/lanes'
+import { Recording, Replay, type Run } from './recording'
+import { maneuvers } from '../scenarios/maneuvers'
+import { Measurement, Trial } from '../scenarios/trials'
+import { Signals, type Frame } from '../audio/signals'
+import { captureForceContact, captureInstruments, capturePose } from './telemetry'
+import { SimulationClock, dt, nowMs } from './clock'
+import { LapTimer, type Course } from '../timing/lapTimer'
+import type { TrackSurface } from '../world/tracks/trackSurface'
+import type { ChaseStep, Display, Input, Selection, Snapshot, ToSimulation } from './simulationProtocol'
+
+type Control = Extract<ToSimulation, { type: 'input' | 'resume' | 'singleStep' | 'button' }>
+
+class Controls {
+    readonly queue: Control[] = []
+    private readonly keys = new Keyboard()
+    private readonly assists = new DriverAssists()
+    private readonly steeringAssist = new SteeringAssist()
+    private readonly gyro = new SteeringGyro()
+    private input?: Input
+    private previousSteering = 0
+    private steering = 0
+    private durationMs = 0
+    timeMs = 0
+
+    clear() {
+        this.queue.length = 0
+        this.keys.clear()
+        this.steeringAssist.reset()
+        this.gyro.reset()
+        this.assists.cancelEngineStart()
+        this.input = undefined
+        this.timeMs = this.steering = this.durationMs = 0
+    }
+
+    get axis() { return this.input?.rawAxis ?? null }
+    get liveForce() { return this.input?.liveForce }
+
+    private wheelAt(timeMs: number, target: number) {
+        const elapsedMs = timeMs - this.timeMs
+        if (elapsedMs >= this.durationMs) return target
+        return this.previousSteering + (target - this.previousSteering) * elapsedMs / this.durationMs
+    }
+
+    private apply(event: Control) {
+        if (event.type === 'button') {
+            const { code, pressed } = event.data
+            if (code === 'KeyI' && pressed) this.assists.requestEngineStart()
+            else if (pressed) this.keys.press(code)
+            else this.keys.release(code)
+            return
+        }
+
+        const wheel = this.input?.steeringSource === 'wheel'
+        if (wheel && this.input?.axes) {
+            this.previousSteering = this.wheelAt(event.timeMs, this.input.axes.steering)
+        }
+        const sourceChanged = this.input?.steeringSource !== event.data.steeringSource
+        if (sourceChanged || this.input?.steeringGyro !== event.data.steeringGyro) this.gyro.reset()
+        if (sourceChanged) {
+            this.keys.resetSteering()
+            this.steeringAssist.reset()
+            this.steering = 0
+        }
+        this.durationMs = event.type === 'input' && wheel ? Math.min(40, event.timeMs - this.timeMs) : 0
+        this.input = event.data
+        this.timeMs = event.timeMs
+        this.assists.autoClutch = event.data.autoClutch
+        this.assists.autoShift = event.data.autoShift
+    }
+
+    command(car: Dynamics, dueMs: number) {
+        while (this.queue.length && this.queue[0].timeMs <= dueMs) this.apply(this.queue.shift()!)
+        const input = this.input
+        const source = input?.steeringSource
+        const axes = input?.axes
+        const touch = !!axes && (source === 'touch' || source === 'tilt')
+        const canAssist = source === 'keyboard' || touch
+        const assist = canAssist && input?.steeringAssist ? this.steeringAssist : undefined
+        const offset = this.gyro.offset
+        const keyboard = this.keys.sample(dt, car, offset, source === 'keyboard' ? assist : undefined)
+        const controls = axes ? { ...axes, requested: keyboard.requested } : keyboard
+        if (axes && source === 'wheel') {
+            controls.steering = this.wheelAt(dueMs, axes.steering)
+            controls.handbrake = keyboard.handbrake
+        } else if (touch) {
+            const tilt = input.tilt
+            const target = tilt ? tiltTarget(axes.steering, car.speed, tilt) : axes.steering
+            const t = tilt?.smoothing ? -Math.expm1(-dt * 1000 / tilt.smoothing) : 1
+            this.steering += (target - this.steering) * t
+            controls.steering = assist ? assist.limit(this.steering, car, dt, offset) : this.steering
+        }
+
+        if (!assist) this.steeringAssist.reset(controls.steering)
+        if (canAssist && input?.steeringGyro) {
+            controls.steering = this.gyro.correct(controls.steering, car, dt)
+        }
+        return this.assists.command(dt, controls, car)
+    }
+}
+
+export class Simulation {
+    readonly clock = new SimulationClock()
+    readonly controls = new Controls()
+    readonly car: Dynamics
+    readonly recording: Recording
+    readonly replay?: Replay
+    readonly title: string
+    private readonly timer?: LapTimer
+    private readonly trace?: LapTrace
+    private readonly surface?: TrackSurface
+    private readonly measurement?: Measurement
+    private readonly audio = new Signals()
+    private readonly acceleration = new Vector3()
+    private readonly inverse = new Quaternion()
+    private previous: Snapshot
+    private current: Snapshot
+    private distance = 0
+    private handbrake = 0
+    private frames: Frame[] = []
+    private chase: ChaseStep[] = []
+
+    constructor(selection: Selection,
+        previousRecording?: Recording,
+        circuit?: { surface: TrackSurface, course: Course }) {
+
+        this.surface = circuit?.surface
+
+        const { mode, track } = selection
+        const run: Run | undefined = mode.kind === 'replay' ? previousRecording
+            : mode.kind === 'maneuver' ? maneuvers[mode.index]
+            : mode.kind === 'trial' ? new Trial(mode.lane, mode.speed) : undefined
+        this.title = mode.kind === 'maneuver' ? maneuvers[mode.index].name
+            : run instanceof Trial ? run.title : run ? 'Повтор' : 'Свободный заезд'
+        if (run) this.replay = new Replay(run)
+        const setup = this.replay?.setup ?? selection.setup
+        const { roll = 0, lift = 0 } = run instanceof Recording ? run : mode.kind === 'drive' ? mode : {}
+        this.recording = run && previousRecording ? previousRecording : new Recording(roll, lift, setup, track)
+        const friction = run?.surface === 'split' ? (x: number) => x < 0 ? .25 : 1
+            : run?.surface === 'slippery' ? () => .45 : undefined
+        const start = track?.start
+        this.car = new Dynamics(roll, start?.y ?? lift, run instanceof Trial ? 0 : undefined, friction,
+            this.surface ?? (mode.kind !== 'maneuver'), setup)
+        if (start) this.car.startRolling(start.x, start.z, start.yaw, 0)
+        if (circuit && track) {
+            this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center)
+            if (!this.replay) this.trace = new LapTrace()
+        }
+        if (run instanceof Trial) {
+            startLane(this.car, run.lane, run.speed)
+            this.measurement = new Measurement(run)
+        }
+        this.previous = this.current = { pose: capturePose(this.car), step: 0, dueMs: nowMs() }
+    }
+
+    get finished() { return !!this.replay && this.clock.steps >= this.replay.run.steps }
+    get fallen() { return !this.replay && this.surface && this.car.center.y < this.surface.minimumHeight - 3 }
+    get steering() { return this.current.pose.steering }
+
+    result() {
+        if (!this.measurement) return
+        const { lane, speed, title } = this.measurement.trial
+        return { lane, speed, title, rows: this.measurement.rows() }
+    }
+
+    step(dueMs: number) {
+        const { car, clock } = this
+        const command = this.replay ? this.replay.command(clock.steps) : this.controls.command(car, dueMs)
+        if (!this.replay) this.recording.append(command)
+        this.handbrake = command.handbrake
+        this.acceleration.copy(car.linear)
+        const { x, z } = car.center
+        car.step(dt, command)
+        this.distance += Math.hypot(car.center.x - x, car.center.z - z)
+        const finish = this.timer?.step(car, clock.steps * dt, dt)
+        this.frames.push(this.audio.step(car, dt))
+        this.measurement?.sample(car, clock.steps)
+        this.acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(this.inverse.copy(car.orientation).invert())
+        const pose = capturePose(car, command)
+        this.trace?.record(this.current.pose, pose, clock.steps * dt, dt, finish)
+        this.previous = this.current
+        this.current = { step: ++clock.steps, dueMs, pose }
+        this.chase.push({
+            orientation: pose.orientation, height: pose.position[1],
+            velocity: car.linear.toArray(), acceleration: -this.acceleration.z
+        })
+    }
+
+    takeDisplay(diagnostics: boolean): Display {
+        const { clock, car } = this
+        const data = {
+            previous: this.previous, current: this.current,
+            completedLap: this.trace?.takeCompleted(),
+            distance: this.distance, results: this.timer?.takeResults(),
+            timing: this.timer?.snapshot(clock.steps * dt),
+            steeringNm: car.steeringTorque.totalNm, steeringInputMs: this.controls.timeMs,
+            forceDetails: this.controls.liveForce ? {
+                left: captureForceContact(car.wheels[0], car.steeringTorque.left),
+                right: captureForceContact(car.wheels[1], car.steeringTorque.right),
+                rearSlipRad: [car.wheels[2].slipAngle, car.wheels[3].slipAngle],
+                rearUtilization: [car.wheels[2].appliedUtilization, car.wheels[3].appliedUtilization],
+                speedMps: car.speed, yawRadPerSec: car.angular.y, lateralMps2: this.acceleration.x,
+                axis: this.controls.axis,
+            } : undefined,
+            acceleration: this.acceleration.toArray(), stepMs: clock.stepMs, lagMs: clock.lag(nowMs()),
+            recordedSteps: this.recording.steps,
+            instruments: captureInstruments(this.car, this.handbrake, diagnostics),
+            first: clock.steps - this.frames.length + 1, signals: this.frames, chase: this.chase
+        }
+        this.frames = []
+        this.chase = []
+        return data
+    }
+}

@@ -43,10 +43,10 @@
 </main>
 <script type="module">
 import * as T from 'three'
-import { createTrackChoice, findConfiguration } from '../src/trackChoice.ts'
-import { readTrack } from '../src/trackPackage.ts'
-import { TrackSurface } from '../src/trackSurface.ts'
-import { createTrackScene } from '../src/trackScene.ts'
+import { createTrackChoice, findConfiguration } from '../src/world/tracks/trackChoice.ts'
+import { readTrack } from '../src/world/tracks/trackPackage.ts'
+import { TrackSurface } from '../src/world/tracks/trackSurface.ts'
+import { createTrackScene } from '../src/rendering/world/trackScene.ts'
 
 const get = id => document.getElementById(id)
 const status = document.querySelector('output')

@@ -17,7 +17,7 @@ const layouts = {
 const layout = process.argv[2] ?? 'full'
 if (!Object.hasOwn(layouts, layout) || process.argv.length > 3) throw new Error('Укажите full или short')
 const settings = layouts[layout]
-const tracks = JSON.parse(readFileSync('src/tracks.json', 'utf8'))
+const tracks = JSON.parse(readFileSync('src/world/tracks/tracks.json', 'utf8'))
 const tsukuba = tracks.find(track => track.id === 'tsukuba')
 const entry = tsukuba?.configurations.find(item => item.id === settings.id)
 if (!entry || !entry.slug || !/^[a-z0-9-]+$/.test(entry.slug) || tracks.some(track =>

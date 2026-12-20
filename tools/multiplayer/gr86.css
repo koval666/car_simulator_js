@@ -1,0 +1,28 @@
+body { font-variant-numeric:tabular-nums }
+header a { text-decoration:none }
+.layout { grid-template-columns:minmax(0,1fr) 365px }
+label { color:var(--muted); font-size:14px }
+input[type=checkbox] { width:auto; margin:0 }
+canvas { width:100%; display:block }
+.map { background:#141b22; overflow:hidden }
+#track { height:clamp(270px,43vh,510px); border-radius:6px }
+#trace { height:46px; background:#0f1519; cursor:crosshair }
+.map .bar { margin:12px 0 }
+#time { margin-left:auto }
+#play { min-width:92px }
+#position { margin:4px 0 8px; cursor:pointer }
+footer { color:var(--muted); gap:14px; font-size:13px }
+footer button { white-space:nowrap; margin:10px 0 }
+dl,table { font-size:14px }
+table { width:100%; border-collapse:collapse; margin-top:10px }
+td,th { text-align:right; font-weight:600; padding:4px 0 }
+td:first-child { color:var(--muted); text-align:left }
+p { line-height:1.45; margin:8px 0 }
+@media(max-width:930px) {
+    .layout { grid-template-columns:1fr }
+    .bar { gap:6px }
+    button,select { padding:8px; max-width:100% }
+    #play { min-width:70px }
+    #track { height:300px }
+    footer { flex-wrap:wrap; gap:0 }
+}

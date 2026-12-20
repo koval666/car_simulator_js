@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>GR86 · Физика контакта</title>
+    <link rel="stylesheet" href="./lab.css">
+    <link rel="stylesheet" href="./gr86.css">
+</head>
+<body>
+<main>
+    <header><strong><i></i>yaGonka</strong><a href="./collisions.html">← Модель сети</a><small>GR86 · ЛОКАЛЬНАЯ ФИЗИКА</small></header>
+    <div class="bar">
+        <h1>Контакт кузовов</h1>
+        <select id="scenario" title="Сценарий"></select>
+        <label><input type="checkbox" id="reference" checked> След без столкновений</label>
+    </div>
+    <div class="layout">
+        <section class="map">
+            <canvas id="track"></canvas>
+            <div class="bar">
+                <button class="primary" id="play">Старт</button>
+                <button id="impact">К удару</button>
+                <button id="next">Следующий контакт</button>
+                <select id="rate" title="Скорость воспроизведения">
+                    <option value=".1">×0,1</option><option value=".25" selected>×0,25</option>
+                    <option value=".5">×0,5</option><option value="1">×1</option>
+                </select>
+                <output id="time"></output>
+            </div>
+            <canvas id="trace" title="Суммарный нормальный импульс за шаг"></canvas>
+            <input id="position" type="range" min="0" value="0" title="Шаг физики">
+            <footer>Импульс за шаг, Н·с <output id="impulse"></output></footer>
+        </section>
+        <section class="panel">
+            <h2>Весь манёвр</h2>
+            <p id="description"></p>
+            <dl id="summary"></dl>
+            <h2>Текущий шаг</h2>
+            <table><thead id="head"></thead><tbody id="values"></tbody></table>
+            <p id="status"></p>
+        </section>
+    </div>
+    <footer><p>Пунктир показывает путь при тех же командах без ударов. Δ показывает разницу с этим проездом. Момент рассчитан без подключения руля.</p>
+        <button id="save">Скачать JSON</button></footer>
+</main>
+<script type="module" src="./gr86.ts"></script>
+</body>
+</html>

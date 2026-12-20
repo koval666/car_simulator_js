@@ -63,7 +63,7 @@
                 <button id="play-hide" title="Скрыть интерфейс · H"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l18 18M9 5Q16 3 22 12l-3 4M6 7l-4 5q6 9 14 6"/><path d="M9 9a4 4 0 0 0 6 6"/></svg></button>
                 <button id="play-drive">За руль</button>
             </div>
-            <div id="play-hint">Коснитесь экрана, чтобы вернуть интерфейс</div>
+            <div id="play-hint">Вернуть интерфейс · касание, клик или H</div>
             <div id="key-hint" hidden></div>
             <div id="lap-reference" hidden><i></i><b id="lap-delta"></b></div>
             <div class="timing">
@@ -199,6 +199,7 @@
             <div class="pause-options">
                 <button id="setup">Автомобиль <span id="diff-name"></span><span id="abs-state">ABS</span><span id="tc-state">TC</span></button>
                 <button id="pause-settings">Настройки</button>
+                <button id="pause-hide" title="Скрыть интерфейс · H">Скрыть интерфейс</button>
                 <button id="home">В главное меню</button>
                 <button id="diagnostics">Инженерный режим · F3</button>
             </div>
@@ -341,6 +342,7 @@
             <nav>
                 <button id="controls-menu" data-page="input-settings">Управление<small></small></button>
                 <button id="open-assists" data-page="assist-panel">Помощники<small></small></button>
+                <button id="hud-menu" data-page="hud-settings">Интерфейс<small></small></button>
                 <button id="graphics-menu" data-page="graphics">Графика<small></small></button>
                 <button id="audio" data-page="mixer">Звук<small></small></button>
                 <button id="engineering-tab" data-page="engineering-settings">Инженерный режим<small></small></button>
@@ -372,6 +374,15 @@
                     <label id="steering-option"><input type="checkbox" id="steering-assist" checked> Помощь при рулении</label>
                     <label id="gyro-option"><input type="checkbox" id="steering-gyro" checked> Автоконтрруление</label>
                 </div>
+            </div>
+            <div id="hud-settings" class="settings-page" hidden>
+                <h3>Интерфейс</h3>
+                <label><input type="checkbox" name="instruments" checked> Приборы</label>
+                <label><input type="checkbox" name="map" checked> Карта трассы</label>
+                <label><input type="checkbox" name="timing" checked> Хронометраж и дельта</label>
+                <label><input type="checkbox" name="keys" checked> Памятка клавиатуры</label>
+                <button id="hud-reset">Восстановить по умолчанию</button>
+                <p>Для снимка выберите «Скрыть интерфейс» в меню паузы. Коснитесь экрана или нажмите H, чтобы вернуться.</p>
             </div>
             <div id="graphics" class="settings-page" hidden>
                 <h3>Графика</h3>

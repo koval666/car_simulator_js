@@ -306,13 +306,14 @@ function playbackTime(steps: number) {
     return Math.floor(tenths / 600) + ':' + String(seconds).padStart(2, '0') + '.' + tenths % 10
 }
 
-function restorePlaybackUI() {
-    scene.classList.remove('film')
+function restoreInterface() {
+    if (scene.classList.contains('film')) toggleInterface()
 }
 
-function togglePlaybackUI() {
+function toggleInterface() {
     cameras.open = false
     scene.classList.toggle('film')
+    displayPauseMenu()
 }
 
 function displayPlayback(steps: number, duration: number) {
@@ -328,9 +329,10 @@ function displayPlayback(steps: number, duration: number) {
 }
 
 function toggleDiagnostics() {
-    restorePlaybackUI()
+    restoreInterface()
     menuRequested = false
     diagnostics = !diagnostics
+    element('pause-hide').hidden = diagnostics
     engineeringRuns.hidden = !diagnostics
     document.querySelector('main')!.classList.toggle('clean', !diagnostics)
     element('diagnostics').classList.toggle('active', diagnostics)
@@ -410,7 +412,7 @@ canvas.onpointerdown = event => {
     for (const id of ['side','orbit']) element(id).classList.remove('active')
 }
 canvas.onclick = event => {
-    if (Math.hypot(event.clientX - pressX, event.clientY - pressY) < 8) restorePlaybackUI()
+    if (Math.hypot(event.clientX - pressX, event.clientY - pressY) < 8) restoreInterface()
 }
 
 const mm = (value: number) => Math.round(value * 1000)
@@ -435,7 +437,7 @@ function displayTrip(data: Display) {
 
 function displayPauseMenu() {
     const automatic = !diagnostics && mode.kind !== 'replay'
-    const visible = paused && !starting && !pending && (automatic || menuRequested) && !failed && !mainMenu.open
+    const visible = paused && !scene.classList.contains('film') && !starting && !pending && (automatic || menuRequested) && !failed && !mainMenu.open
     const hidden = !visible
     if (pauseMenu.hidden !== hidden) {
         pauseMenu.hidden = hidden
@@ -480,7 +482,7 @@ function displayClock() {
 }
 
 function pause() {
-    restorePlaybackUI()
+    restoreInterface()
     starting = false
     liveForce.stop('Пауза')
     if (pending) pending.resume = false
@@ -503,6 +505,7 @@ function resume() {
     if (!paused || finished || failed || document.hidden || !document.hasFocus()) return
     const data = sampleInput()
     if (!data) return
+    restoreInterface()
     menuRequested = false
     paused = false
     displayPauseMenu()
@@ -695,7 +698,7 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
             }
             break
         case 'finished':
-            restorePlaybackUI()
+            restoreInterface()
             liveForce.stop('Заезд завершён')
             finished = paused = true
             report = message.result
@@ -729,6 +732,36 @@ preparation.oncancel = event => {
 }
 
 const settings = document.querySelector<HTMLDialogElement>('#settings')!
+function setupHudPreferences() {
+    const key = 'hud.v1'
+    const panel = element('hud-settings')
+    const options = Array.from(panel.querySelectorAll('input'))
+    try {
+        const saved = JSON.parse(localStorage.getItem(key) ?? '{}')
+        for (const option of options) option.checked = saved?.[option.name] !== false
+    } catch {}
+
+    function apply() {
+        for (const option of options) scene.classList.toggle('hide-' + option.name, !option.checked)
+        const count = options.filter(option => option.checked).length
+        element('hud-menu').querySelector('small')!.textContent = 'Включено ' + count + ' из ' + options.length
+    }
+
+    function save() {
+        apply()
+        const values = Object.fromEntries(options.map(option => [option.name, option.checked]))
+        try { localStorage.setItem(key, JSON.stringify(values)) } catch {}
+    }
+
+    panel.onchange = save
+    element('hud-reset').onclick = () => {
+        for (const option of options) option.checked = option.defaultChecked
+        save()
+    }
+    apply()
+}
+setupHudPreferences()
+
 const quality = settings.querySelector<HTMLSelectElement>('#graphics select')!
 quality.value = choice.quality
 quality.onchange = async () => {
@@ -940,7 +973,7 @@ element('pause').onclick = togglePause
 element('open-pause').onclick = () => mode.kind === 'replay' ? openPauseMenu() : togglePause()
 playToggle.onclick = togglePause
 element('play-restart').onclick = () => restart(mode, area, true)
-element('play-hide').onclick = togglePlaybackUI
+element('pause-hide').onclick = element('play-hide').onclick = toggleInterface
 element('resume').onclick = togglePause
 element('drive-again').onclick = element('play-drive').onclick = () => reset()
 element('step').onclick = () => {
@@ -996,6 +1029,11 @@ window.addEventListener('keydown', event => {
     if (!pauseMenu.hidden && code === 'Space' && event.target instanceof HTMLButtonElement) return
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
+    const playbackControls = mode.kind === 'replay' && pauseMenu.hidden && !pending && !starting
+    if (code === 'KeyH' && !diagnostics && (playbackControls || !pauseMenu.hidden || scene.classList.contains('film'))) {
+        return toggleInterface()
+    }
+    if (code === 'Escape' && scene.classList.contains('film') && element('force-stop').hidden) return restoreInterface()
     if (!pauseMenu.hidden && code === 'Escape' && element('force-stop').hidden) {
         if (mode.kind === 'replay') {
             menuRequested = false
@@ -1003,13 +1041,8 @@ window.addEventListener('keydown', event => {
         } else if (!finished) resume()
         return
     }
-    if (mode.kind === 'replay' && pauseMenu.hidden && !pending && !starting) {
-        if (code === 'Escape' && element('force-stop').hidden) {
-            if (scene.classList.contains('film')) restorePlaybackUI()
-            else openPauseMenu()
-            return
-        }
-        if (code === 'KeyH' && !diagnostics) return togglePlaybackUI()
+    if (playbackControls) {
+        if (code === 'Escape' && element('force-stop').hidden) return openPauseMenu()
         if (code === 'Space') return togglePause()
     }
     if (code === 'F3') {

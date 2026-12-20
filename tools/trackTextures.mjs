@@ -51,10 +51,10 @@ export class TrackTextures {
         this.groundNames = [txDetailR, txDetailB]
     }
 
-    register(file, mesh, foliage) {
+    register(file, mesh, foliage, masked) {
         const name = mesh.material.textures.txDiffuse
-        const key = file + '/' + name
-        if (!this.layers.has(key)) this.layers.set(key, {index: this.layers.size, name, foliage})
+        const key = file + '/' + name + (masked ? '/mask' : '/opaque')
+        if (!this.layers.has(key)) this.layers.set(key, {index: this.layers.size, name, foliage, masked})
         return this.layers.get(key).index
     }
 
@@ -81,13 +81,26 @@ export class TrackTextures {
             if (!bytes) throw new Error('Нет текстуры ' + layer.name)
             const {width, height, data} = decode(bytes)
             const image = new PNG({width: size, height: size})
+            const dx = width / size, dy = height / size
             for (let y = 0; y < size; y++) {
-                const row = Math.floor((y + .5) * height / size)
                 for (let x = 0; x < size; x++) {
-                    const i = 4 * (row * width + Math.floor((x + .5) * width / size))
+                    let red = 0, green = 0, blue = 0, alpha = 0, count = 0
+                    for (let v = Math.floor(y * dy); v < (y + 1) * dy; v++) {
+                        for (let u = Math.floor(x * dx); u < (x + 1) * dx; u++) {
+                            const i = (v * width + u) * 4
+                            const weight = layer.masked ? data[i + 3] : 255
+                            red += data[i] * weight
+                            green += data[i + 1] * weight
+                            blue += data[i + 2] * weight
+                            alpha += weight
+                            count++
+                        }
+                    }
                     const j = 4 * (y * size + x)
-                    for (let k = 0; k < 3; k++) image.data[j + k] = data[i + k] & 252
-                    image.data[j + 3] = layer.foliage ? data[i + 3] : 255
+                    image.data[j] = Math.round(red / (alpha || 1))
+                    image.data[j + 1] = Math.round(green / (alpha || 1))
+                    image.data[j + 2] = Math.round(blue / (alpha || 1))
+                    image.data[j + 3] = Math.round(alpha / count)
                 }
             }
             layer.image = image

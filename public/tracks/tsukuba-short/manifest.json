@@ -1,7 +1,8 @@
 {
   "id": "tsukuba-short",
-  "formatVersion": 7,
-  "foliageStart": 58,
+  "formatVersion": 8,
+  "foliageStart": 151,
+  "blendedVertices": 28746,
   "physicsVersion": "44a0d5a5e30125f6937cd3830ec3d077e1d05286206ef41fdffe8a797bc1893b",
   "start": {
     "x": -39.965,
@@ -94,8 +95,8 @@
     },
     "scene": {
       "path": "scene.bin",
-      "bytes": 5048222,
-      "sha256": "b75d06b6f2c91abd4eefc0afd07af2c14a47e7dc1a384178582df87b4880bf79"
+      "bytes": 5375430,
+      "sha256": "861d3a56e10d07e628e86f735826d10b1d7ff724f2702d45b289229fb512176a"
     },
     "wear": {
       "path": "wear.jpg",
@@ -124,13 +125,13 @@
     },
     "high": {
       "path": "high.ktx2",
-      "bytes": 810898,
-      "sha256": "2594ee681ee5c75009042f19cfbbe22ac03ab3616f8d35b69a137a449500c8ac"
+      "bytes": 1744238,
+      "sha256": "0a442089ff29463f626293ff1c4f353d520bd1ada958ea1a1f43ae1449b11d63"
     },
     "compact": {
       "path": "compact.ktx2",
-      "bytes": 249872,
-      "sha256": "2d282c3ab588bd5f6033f68d104184c14fe9e8c23dbf6b1b3ce33e43a6e5d1e3"
+      "bytes": 538665,
+      "sha256": "8ffa48c174cdbaee066c422a877451e5fd81a08f4f8a6d021b9a38210c65afc5"
     }
   },
   "course": {

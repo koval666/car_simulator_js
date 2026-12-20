@@ -17,7 +17,8 @@ type StartPose = { x: number, y: number, z: number, yaw: number }
 
 interface Manifest {
     id: string
-    formatVersion: 7
+    formatVersion: 8
+    blendedVertices: number
     foliageStart: number
     course: Course
     physicsVersion: string
@@ -41,7 +42,8 @@ function validPose(start: StartPose) {
 }
 
 function validate(manifest: Manifest, expectedId: string) {
-    if (manifest?.id !== expectedId || manifest.formatVersion !== 7 ||
+    if (manifest?.id !== expectedId || manifest.formatVersion !== 8 ||
+        !Number.isSafeInteger(manifest.blendedVertices) || manifest.blendedVertices < 0 || manifest.blendedVertices % 3 ||
         !Number.isInteger(manifest.foliageStart) || manifest.foliageStart < 0 || manifest.foliageStart > 256 ||
         ![manifest.course?.left, manifest.course?.right].every(side =>
             Array.isArray(side) && side.length >= 6 && side.length % 2 === 0 && side.every(Number.isFinite)) ||

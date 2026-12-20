@@ -44,8 +44,10 @@ function buildTrackMesh(triangles: Float32Array, grass: T.Texture, gravel: T.Tex
             vec2 p = ground.xy;
             vec2 rotated = mat2(.8, -.6, .6, .8) * p;
             if (ground.z > .5 && ground.z < 1.5) {
-                vec3 blades = texture2D(grassDetail, p / 5.0).rgb;
-                float patchTone = texture2D(grassDetail, rotated / 38.0).g;
+                vec2 fieldTone = texture2D(grassDetail, rotated / 38.0).rg;
+                vec3 blades = mix(texture2D(grassDetail, p / 5.).rgb,
+                    texture2D(grassDetail, rotated / 6.7).rgb, smoothstep(.08, .23, fieldTone.r));
+                float patchTone = fieldTone.g;
                 float dry = smoothstep(.12, .26, patchTone);
                 vec3 tint = mix(vec3(.57, .68, .77), vec3(.94, .83, .80), dry);
                 diffuseColor.rgb *= tint * mix(vec3(1.), clamp(blades / vec3(.162, .19, .076), .35, 1.85), .67);
@@ -164,14 +166,24 @@ export async function decodeScenery(buffer: ArrayBuffer, renderer: T.WebGLRender
     }
 }
 
-function buildScenery(data: Float32Array, maps: T.CompressedArrayTexture, foliageStart: number) {
+function buildScenery(data: Float32Array,
+    maps: T.CompressedArrayTexture,
+    { foliageStart, blendedVertices }: TrackPackage['manifest'],
+    multisampled: boolean,
+    groundHeight: number) {
     const sampler = { value: maps }
-    const vertices = new T.InterleavedBuffer(data, 6)
-    const geometry = new T.BufferGeometry()
-    geometry.setAttribute('position', new T.InterleavedBufferAttribute(vertices, 3, 0))
-    geometry.setAttribute('layerUv', new T.InterleavedBufferAttribute(vertices, 3, 3))
-    geometry.computeVertexNormals()
-    const material = new T.MeshLambertMaterial({ side: T.DoubleSide, alphaTest: .4, alphaToCoverage: true })
+    const split = data.length - blendedVertices * 6
+    if (split < 0) throw new Error('Неверное число полупрозрачных вершин трассы')
+    function geometry(values: Float32Array) {
+        const vertices = new T.InterleavedBuffer(values, 6)
+        const result = new T.BufferGeometry()
+        result.setAttribute('position', new T.InterleavedBufferAttribute(vertices, 3, 0))
+        result.setAttribute('layerUv', new T.InterleavedBufferAttribute(vertices, 3, 3))
+        result.computeVertexNormals()
+        return result
+    }
+
+    const material = new T.MeshLambertMaterial({ side: T.DoubleSide, alphaToCoverage: multisampled })
     const depth = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.DoubleSide })
     const bindLayers: T.MeshLambertMaterial['onBeforeCompile'] = shader => {
         shader.uniforms.trackMaps = sampler
@@ -180,7 +192,13 @@ function buildScenery(data: Float32Array, maps: T.CompressedArrayTexture, foliag
         shader.fragmentShader = 'uniform highp sampler2DArray trackMaps; varying vec3 trackUv;\n' +
             shader.fragmentShader.replace('#include <map_fragment>', `
                 vec4 texel = texture(trackMaps, trackUv);
-                if (texel.a < .36) discard;
+                #ifdef BLENDED_SCENERY
+                    if (texel.a < .01) discard;
+                #elif defined(ALPHA_TO_COVERAGE)
+                    if (texel.a < .08) discard;
+                #else
+                    if (texel.a < .4) discard;
+                #endif
                 diffuseColor *= texel;
             `)
     }
@@ -189,24 +207,34 @@ function buildScenery(data: Float32Array, maps: T.CompressedArrayTexture, foliag
     material.onBeforeCompile = (shader, renderer) => {
         bindLayers(shader, renderer)
         shader.uniforms.firstTree = { value: foliageStart }
-        shader.fragmentShader = 'uniform float firstTree;\n' +
+        shader.uniforms.groundHeight = { value: groundHeight }
+        shader.vertexShader = 'varying float elevation;\n' + shader.vertexShader.replace(
+            '#include <begin_vertex>', '#include <begin_vertex>\n elevation = position.y;')
+        shader.fragmentShader = 'uniform float firstTree, groundHeight; varying float elevation;\n' +
             shader.fragmentShader.replace('#include <normal_fragment_begin>', `
                 #include <normal_fragment_begin>
                 if (trackUv.z >= firstTree) {
                     normal = normalize(mat3(viewMatrix) * vec3(0., 1., 0.) + .18 * normal);
-                    diffuseColor.rgb *= vec3(.92, 1.05, .90) * mix(.66, 1.04, smoothstep(.0, .78, trackUv.y));
+                    diffuseColor.rgb *= vec3(.91, 1.02, .88) * mix(.57, 1.13, smoothstep(0., 10., elevation - groundHeight));
                 }
             `)
     }
-    const mesh = new T.Mesh(geometry, material)
+    const mesh = new T.Mesh(geometry(data.subarray(0, split)), material)
     mesh.customDepthMaterial = depth
-    return { mesh, sampler }
+    if (!blendedVertices) return { mesh, sampler }
+
+    const net = new T.MeshLambertMaterial({ side: T.DoubleSide, transparent: true, depthWrite: false })
+    net.forceSinglePass = true
+    net.onBeforeCompile = (shader, renderer) => {
+        bindLayers(shader, renderer)
+        shader.fragmentShader = '#define BLENDED_SCENERY\n' + shader.fragmentShader
+    }
+    const blended = new T.Mesh(geometry(data.subarray(split)), net)
+    blended.receiveShadow = true
+    return { mesh, sampler, blended }
 }
 
-function addDaylight(group: T.Group, road: Float32Array) {
-    const bounds = new T.Box3()
-    const point = new T.Vector3()
-    for (let i = 0; i < road.length; i += 8) bounds.expandByPoint(point.fromArray(road, i))
+function addDaylight(group: T.Group, bounds: T.Box3) {
     const sun = new T.DirectionalLight(0xffebce, 2.45)
     const radius = bounds.getBoundingSphere(new T.Sphere()).radius + 35
     bounds.getCenter(sun.target.position)
@@ -215,11 +243,11 @@ function addDaylight(group: T.Group, road: Float32Array) {
     const shadow = sun.shadow
     shadow.camera = new T.OrthographicCamera(-radius, radius, radius, -radius, 1, radius * 3)
     shadow.mapSize.set(2048, 2048)
-    shadow.bias = -.00032
-    shadow.normalBias = .12
+    shadow.bias = -.00015
+    shadow.normalBias = .09
     shadow.autoUpdate = false
     shadow.needsUpdate = true
-    shadow.intensity = .72
+    shadow.intensity = .79
     group.add(sun, sun.target, new T.HemisphereLight(0xd7ebff, 0xa69c83, 1.6))
 
     const sky = new T.Mesh(new T.SphereGeometry(1, 32, 16), new T.ShaderMaterial({
@@ -231,13 +259,54 @@ function addDaylight(group: T.Group, road: Float32Array) {
                 gl_Position = (projectionMatrix * vec4(mat3(viewMatrix) * position, 1.)).xyww;
             }
         `,
+        uniforms: {
+            sunlight: { value: sun.position.clone().sub(sun.target.position).normalize() },
+            horizon: { value: new T.Color(0xdbeaf5) }
+        },
         fragmentShader: `
             varying vec3 direction;
+            uniform vec3 sunlight;
+            uniform vec3 horizon;
+
+            float hashCell(vec2 cell) {
+                vec3 p = fract(cell.xyx * vec3(.1031, .1030, .0973));
+                p += dot(p, p.yzx + 33.33);
+                return fract((p.x + p.y) * p.z);
+            }
+
+            float noise2d(vec2 p) {
+                vec2 cell = floor(p);
+                vec2 t = fract(p);
+                t = t * t * (3. - 2. * t);
+                return mix(mix(hashCell(cell), hashCell(cell + vec2(1., 0.)), t.x),
+                           mix(hashCell(cell + vec2(0., 1.)), hashCell(cell + 1.), t.x), t.y);
+            }
+
+            float cloudField(vec2 p) {
+                float density = 0.;
+                float weight = .52;
+                for (int i = 0; i < 5; ++i) {
+                    density += weight * noise2d(p);
+                    p = mat2(1.67, 1.26, -1.26, 1.67) * p;
+                    weight *= .5;
+                }
+                return density;
+            }
+
             void main() {
                 vec3 ray = normalize(direction);
-                vec3 color = mix(vec3(.71, .82, .91), vec3(.105, .355, .71), smoothstep(-.06, .52, ray.y));
-                float glow = max(dot(ray, normalize(vec3(-.62, .83, .55))), 0.);
-                gl_FragColor = vec4(color + vec3(1., .83, .56) * pow(glow, 12.) * .48, 1.);
+                float glow = max(dot(ray, sunlight), 0.);
+                vec3 color = mix(horizon, vec3(.08, .30, .64), smoothstep(.0, .68, ray.y));
+                color += vec3(1., .86, .66) * (.32 * pow(glow, 12.) + .7 * pow(glow, 280.));
+                if (ray.y > .015) {
+                    vec2 p = ray.xz * vec2(1.35, 1.95) / (ray.y + .12);
+                    float density = cloudField(p);
+                    float cover = smoothstep(.48, .66, density) * smoothstep(.015, .20, ray.y);
+                    float thickness = smoothstep(.54, .76, density);
+                    vec3 cloud = mix(vec3(1., .985, .965), vec3(.57, .665, .78), thickness);
+                    color = mix(color, cloud + .24 * pow(glow, 8.), cover);
+                }
+                gl_FragColor = vec4(color, 1.);
                 #include <colorspace_fragment>
             }
         `
@@ -271,11 +340,16 @@ export async function createTrackScene(data: TrackPackage,
         }
     }
 
+    const bounds = new T.Box3()
+    const point = new T.Vector3()
+    for (let i = 0; i < road.length; i += 8) bounds.expandByPoint(point.fromArray(road, i))
     let surroundings: ReturnType<typeof buildScenery>
     try {
         signal.throwIfAborted()
-        surroundings = buildScenery(scenery, maps, data.manifest.foliageStart)
+        const multisampled = renderer.getContext().getContextAttributes()?.antialias === true
+        surroundings = buildScenery(scenery, maps, data.manifest, multisampled, bounds.getCenter(point).y)
         mesh.add(surroundings.mesh)
+        if (surroundings.blended) mesh.add(surroundings.blended)
         for (const buffer of data.textures) {
             signal.throwIfAborted()
             const image = await createImageBitmap(new Blob([buffer], { type: 'image/jpeg' }), { colorSpaceConversion: 'none' })
@@ -293,7 +367,7 @@ export async function createTrackScene(data: TrackPackage,
         throw error
     }
 
-    const shadow = addDaylight(mesh, road)
+    const shadow = addDaylight(mesh, bounds)
     const walls = data.walls
     const barriers = new T.BufferGeometry()
     barriers.setAttribute('position', new T.BufferAttribute(walls, 3))

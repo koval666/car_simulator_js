@@ -1,6 +1,5 @@
 import { coupe } from '../../vehicle/coupe'
-
-export type WallDirection = { x: number, z: number }
+import type { WallDirection, WallSegment, Walls } from '../obstacles'
 
 const cellSize = 8
 const reach = Math.hypot(coupe.length, coupe.height, coupe.width) / 2 + .5
@@ -40,8 +39,6 @@ function segment(data: Float32Array, i: number) {
     }
 }
 
-export type WallSegment = NonNullable<ReturnType<typeof segment>>
-
 function matches(a: WallSegment, b: WallSegment) {
     if (a.top < b.bottom || b.top < a.bottom) return false
     if (Math.abs(a.length - b.length) > 2 * tolerance) return false
@@ -51,7 +48,7 @@ function matches(a: WallSegment, b: WallSegment) {
     return start <= tolerance && end <= tolerance
 }
 
-export class TrackWalls {
+export class TrackWalls implements Walls {
     private readonly rows = new Map<number, Map<number, WallSegment[]>>()
 
     constructor(data: Float32Array) {

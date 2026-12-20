@@ -1,3 +1,4 @@
+import { facade } from '../world/parking/parking'
 import type { Input, Mode, Request } from '../simulation/simulationProtocol'
 import type { VehicleSetup } from '../vehicle/setup'
 import type { prepareArea } from './trackLoader'
@@ -34,6 +35,18 @@ export class Session {
 
     send(request: Request) {
         this.client.send(request, this.generation)
+    }
+
+    get track() {
+        return freeDrive(this.mode) ? this.area.track : undefined
+    }
+
+    get parking() {
+        return !this.track && this.mode.kind !== 'maneuver'
+    }
+
+    get reflector() {
+        return this.parking ? facade : this.track?.view.walls
     }
 
     get canLaunch() {

@@ -266,8 +266,7 @@ function acceptDisplay(data: Display) {
     frame = data
     if (data.instruments.wheels) contactFrame = data
     const current = renderLoop.accept(data)
-    const parking = session.mode.kind === 'trial' || (freeDrive(session.mode) && !session.area.track)
-    sound.append(data.first, data.signals, data.instruments, current.orientation, parking, freeDrive(session.mode) ? session.area.track?.view.walls : undefined)
+    sound.append(data.first, data.signals, data.instruments, current.orientation, session.reflector)
 }
 
 function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
@@ -286,9 +285,9 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     cancelInteriorView()
     updateInput()
     const free = freeDrive(session.mode)
-    const track = free ? session.area.track : undefined
+    const track = session.track
     if (session.mode.kind === 'drive') void recordFirstTrackLoad(track?.entry.slug ?? 'parking')
-    const parking = !track && (free || session.mode.kind === 'trial')
+    const parking = session.parking
     activeSetup = message.setup
     garage.display(activeSetup)
     timeAttack.start(track)

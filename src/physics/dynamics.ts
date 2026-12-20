@@ -1,9 +1,7 @@
 import { defaultSetup, type VehicleSetup } from '../vehicle/setup'
 import { measureSuspension } from './suspension'
 import { SlipControl } from '../assists/slipControl'
-import type { TrackWalls } from '../world/tracks/trackWalls'
-import { type BarrierContacts, GroundContacts, ParkingContacts, TrackContacts } from './collision'
-import { parkingSurface } from '../world/parking/parking'
+import { type BarrierContacts, GroundContacts } from './collision'
 import type { Surface, SurfaceFriction } from '../world/surface'
 import { Quaternion, Vector3 } from 'three'
 import { steeringAngle, Wheel } from './contact'
@@ -42,12 +40,12 @@ export class Dynamics {
         lift = 0,
         rollingResistance: number = coupe.rollingResistance,
         frictionAt?: SurfaceFriction,
-        ground: boolean | (Surface & { walls?: TrackWalls }) = false,
+        environment?: { surface: Surface, barriers?: BarrierContacts },
         readonly setup: VehicleSetup = defaultSetup) {
-        const surface = typeof ground === 'boolean' ? (ground ? parkingSurface : undefined) : ground
+
+        const surface = environment?.surface
         this.ground = new GroundContacts(surface)
-        if (ground === true) this.barriers = new ParkingContacts()
-        else if (ground && ground.walls) this.barriers = new TrackContacts(ground.walls)
+        this.barriers = environment?.barriers
         this.wheels = hubs.map((_, i) => new Wheel(i, frictionAt, surface, setup.pressure))
         this.steeringTorque = captureSteeringTorque(this.wheels)
         this.rollingResistance = rollingResistance

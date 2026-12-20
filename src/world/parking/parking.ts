@@ -3,6 +3,7 @@ import { edgeRamp, halfWidth, laneEdge, lanes } from './lanes'
 
 export const bounds = 60
 export const storeBox = { minX: -44, maxX: 44, minZ: -60, maxZ: -44 }
+export const facade = { minX: storeBox.minX, maxX: storeBox.maxX, z: storeBox.maxZ, height: 7.6 }
 export const rows = [-34, -23, 23, 34]
 export const curbs = [
     { x: 0, z: -26, height: .035 },

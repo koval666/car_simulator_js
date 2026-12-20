@@ -3,8 +3,7 @@ import { coupe, sprungCenter } from '../vehicle/coupe'
 import { Constraint, dot, type Inertia } from './inertia'
 import type { Surface } from '../world/surface'
 import { AsphaltRay } from './tires/patch'
-import type { TrackWalls, WallDirection, WallSegment } from '../world/tracks/trackWalls'
-import { bounds, storeBox } from '../world/parking/parking'
+import type { Box, Walls, WallDirection, WallSegment } from '../world/obstacles'
 
 const halfWidth = coupe.width / 2
 const halfLength = coupe.length / 2
@@ -14,10 +13,6 @@ const bodyOffsetY = shellBase + halfHeight - sprungCenter[1]
 const nose = -coupe.wheelbase / 2 - coupe.frontOverhang
 const tail = nose + coupe.length
 const bodyOffsetZ = halfLength + nose - sprungCenter[2]
-const storeX = (storeBox.minX + storeBox.maxX) / 2
-const storeZ = (storeBox.minZ + storeBox.maxZ) / 2
-const storeHalfWidth = (storeBox.maxX - storeBox.minX) / 2
-const storeHalfLength = (storeBox.maxZ - storeBox.minZ) / 2
 const signs = [-1, 1]
 const margin = .25
 
@@ -162,7 +157,20 @@ export abstract class BarrierContacts {
     }
 }
 
-export class ParkingContacts extends BarrierContacts {
+export class BoxContacts extends BarrierContacts {
+    private readonly x: number
+    private readonly z: number
+    private readonly halfWidth: number
+    private readonly halfLength: number
+
+    constructor(private readonly bounds: number, box: Box) {
+        super()
+        this.x = (box.minX + box.maxX) / 2
+        this.z = (box.minZ + box.maxZ) / 2
+        this.halfWidth = (box.maxX - box.minX) / 2
+        this.halfLength = (box.maxZ - box.minZ) / 2
+    }
+
     protected collect(center: Vector3) {
         for (const side of signs) {
             for (const end of signs) {
@@ -171,8 +179,8 @@ export class ParkingContacts extends BarrierContacts {
                     this.checkVertex(center, x, z)
                 }
 
-                this.checkCorner(storeX + side * storeHalfWidth - center.x,
-                    storeZ + end * storeHalfLength - center.z)
+                this.checkCorner(this.x + side * this.halfWidth - center.x,
+                    this.z + end * this.halfLength - center.z)
             }
         }
     }
@@ -181,21 +189,21 @@ export class ParkingContacts extends BarrierContacts {
         const wx = center.x + x
         const wz = center.z + z
         this.arm.set(x, 0, z).applyQuaternion(this.inverse)
-        this.add(bounds - Math.abs(wx), -Math.sign(wx), 0)
-        this.add(bounds - Math.abs(wz), 0, -Math.sign(wz))
+        this.add(this.bounds - Math.abs(wx), -Math.sign(wx), 0)
+        this.add(this.bounds - Math.abs(wz), 0, -Math.sign(wz))
 
-        const dx = wx - storeX
-        const dz = wz - storeZ
-        const gapX = Math.abs(dx) - storeHalfWidth
-        const gapZ = Math.abs(dz) - storeHalfLength
+        const dx = wx - this.x
+        const dz = wz - this.z
+        const gapX = Math.abs(dx) - this.halfWidth
+        const gapZ = Math.abs(dz) - this.halfLength
         if (gapX > 0 && gapZ > 0) return
         if (gapX > gapZ) this.add(gapX, Math.sign(dx), 0)
         else this.add(gapZ, 0, Math.sign(dz))
     }
 }
 
-export class TrackContacts extends BarrierContacts {
-    constructor(private readonly walls: TrackWalls) {
+export class WallContacts extends BarrierContacts {
+    constructor(private readonly walls: Walls) {
         super()
     }
 

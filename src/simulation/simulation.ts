@@ -1,5 +1,7 @@
 import { LapTrace } from '../timing/lapTrace'
 import { Quaternion, Vector3 } from 'three'
+import { BoxContacts, WallContacts } from '../physics/collision'
+import { bounds, parkingSurface, storeBox } from '../world/parking/parking'
 import { Dynamics } from '../physics/dynamics'
 import { DriverAssists, Keyboard } from './driver'
 import { SteeringAssist } from '../assists/steeringAssist'
@@ -16,6 +18,12 @@ import type { Course } from '../world/tracks/course'
 import { LapTimer } from '../timing/lapTimer'
 import type { TrackSurface } from '../world/tracks/trackSurface'
 import type { ChaseStep, Display, Input, Selection, Snapshot, ToSimulation } from './simulationProtocol'
+
+function environment(surface: TrackSurface | undefined, mode: Selection['mode']) {
+    if (surface) return { surface, barriers: surface.walls && new WallContacts(surface.walls) }
+    if (mode.kind === 'maneuver') return
+    return { surface: parkingSurface, barriers: new BoxContacts(bounds, storeBox) }
+}
 
 type Control = Extract<ToSimulation, { type: 'input' | 'resume' | 'singleStep' | 'button' }>
 
@@ -148,7 +156,7 @@ export class Simulation {
             : run?.surface === 'slippery' ? () => .45 : undefined
         const start = track?.start
         this.car = new Dynamics(roll, start?.y ?? lift, run instanceof Trial ? 0 : undefined, friction,
-            this.surface ?? (mode.kind !== 'maneuver'), setup)
+            environment(this.surface, mode), setup)
         if (start) this.car.startRolling(start.x, start.z, start.yaw, 0)
         if (circuit && track) {
             this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center)

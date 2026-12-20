@@ -2,8 +2,7 @@ import type { Path, AudioMessage, Diagnostics } from './protocol'
 import { Vector3, type Quaternion, type Camera } from 'three'
 import { coupe, sprungCenter } from '../vehicle/coupe'
 import type { Instruments } from '../simulation/telemetry'
-import type { TrackWalls } from '../world/tracks/trackWalls'
-import { storeBox } from '../world/parking/parking'
+import type { Facade, Walls } from '../world/obstacles'
 import type { Frame } from './signals'
 import { BufferedAudio } from './bufferedAudio'
 import AudioWorker from './audio-worker?worker'
@@ -16,8 +15,7 @@ type Sources = {
     linear: Vector3
     orientation: Quaternion
     arms: number[][]
-    parking: boolean
-    walls?: TrackWalls
+    reflector?: Facade | Walls
 }
 
 type Listener = {
@@ -40,18 +38,18 @@ function stereoGains(ray: Vector3, listener: Listener, facing: number) {
     }
 }
 
-function storeReflection(source: Vector3, position: Vector3) {
-    const plane = storeBox.maxZ
+function facadeReflection(source: Vector3, position: Vector3, facade: Facade) {
+    const plane = facade.z
     if (position.z <= plane || source.z <= plane) return
     const image = source.clone()
     image.z = 2 * plane - source.z
     const point = position.clone().lerp(image, (plane - position.z) / (image.z - position.z))
-    if (point.x < storeBox.minX || point.x > storeBox.maxX || point.y < 0 || point.y > 7.6) return
+    if (point.x < facade.minX || point.x > facade.maxX || point.y < 0 || point.y > facade.height) return
     return { image, point, gain: .48 }
 }
 
-function barrierReflection(source: Vector3, position: Vector3, walls?: TrackWalls) {
-    const segments = walls?.near(source.x, source.z)
+function barrierReflection(source: Vector3, position: Vector3, walls: Walls) {
+    const segments = walls.near(source.x, source.z)
     if (!segments) return
 
     let nearest
@@ -94,8 +92,10 @@ function propagation(source: Vector3,
         delay: 0
     }
 
-    const reflection = environment.parking ? storeReflection(source, position)
-        : barrierReflection(source, position, environment.walls)
+    const { reflector } = environment
+    if (!reflector) return path
+    const reflection = 'near' in reflector ? barrierReflection(source, position, reflector)
+        : facadeReflection(source, position, reflector)
     if (!reflection) return path
     const { image, point, gain } = reflection
 
@@ -353,8 +353,7 @@ export class Sound {
         frames: Frame[],
         instruments: Instruments,
         orientation: Quaternion,
-        parking: boolean,
-        walls?: TrackWalls) {
+        reflector?: Facade | Walls) {
 
         if (!frames.length || this.paused || !this.diagnostics || this.context?.state !== 'running') return
         if (!this.frames.length) this.first = first - 1
@@ -362,7 +361,7 @@ export class Sound {
         this.car = {
             center: new Vector3().fromArray(instruments.center),
             linear: new Vector3().fromArray(instruments.linear),
-            orientation, arms: instruments.arms, parking, walls
+            orientation, arms: instruments.arms, reflector
         }
     }
 

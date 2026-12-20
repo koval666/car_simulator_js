@@ -20,6 +20,8 @@ const play = get<HTMLButtonElement>('play')
 const contact = get<HTMLButtonElement>('contact')
 const reaction = get<HTMLButtonElement>('reaction')
 const peak = get<HTMLButtonElement>('peak')
+const baselinePeak = get<HTMLButtonElement>('baselinePeak')
+const forecast = select('forecast')
 const actual = get<HTMLInputElement>('actual')
 const reference = get<HTMLInputElement>('reference')
 const track = get<HTMLCanvasElement>('track')
@@ -35,6 +37,10 @@ function distance(meters: number) {
     if (Math.abs(meters) >= .01) return format(meters * 100) + ' см'
     return format(Math.abs(meters) < .00005 ? 0 : meters * 1000) + ' мм'
 }
+function describeGap(gap: number) {
+    return (gap >= 0 ? 'зазор ' : 'перекрытие ') + distance(Math.abs(gap))
+}
+
 let runs: GrNetworkRun[] = []
 let controller: AbortController | undefined
 let animation = 0
@@ -52,12 +58,38 @@ function current() {
     return runs[mode.selectedIndex]
 }
 
+type View = GrNetworkRun['owners'][number]
+
+function visibleFrames(owner: View) {
+    return forecast.value === 'baseline' ? owner.baselineFrames : owner.frames
+}
+
+function metrics(owner: View) {
+    return forecast.value === 'baseline' ? owner.baseline : owner.predicted
+}
+
+function compareViews(owner: View, hasContact: boolean) {
+    const { baseline, predicted } = owner
+    const rows = [
+        ['Пик перекрытия', distance(baseline.maxOverlapM), distance(predicted.maxOverlapM)],
+        ['Момент пика', time(baseline.peakMs), time(predicted.peakMs)],
+        ['Всего в перекрытии', time(baseline.overlapMs), time(predicted.overlapMs)],
+        ['Макс. скачок', distance(baseline.maxCorrectionM), distance(predicted.maxCorrectionM)],
+    ]
+    if (!hasContact) rows.push(['Ложный сдвиг от импульса', distance(baseline.falseShiftM), distance(predicted.falseShiftM)])
+    const column = forecast.value === 'baseline' ? 1 : 2
+    get('views').innerHTML = rows.map(row => '<tr>' + row.map((value, i) =>
+        '<td' + (i === column ? ' class="active"' : '') + '>' + value + '</td>').join('') + '</tr>').join('')
+    baselinePeak.disabled = baseline.peakMs === null
+    peak.disabled = metrics(owner).peakMs === null
+}
+
 function show(step: number) {
     const run = current()
     const owner = run.owners[driver.selectedIndex]
     const flags = owner.ghostFlags[step]
     position.valueAsNumber = step
-    const frames = actual.checked ? run.frames : owner.frames
+    const frames = actual.checked ? run.frames : visibleFrames(owner)
     drawScene(track, frames, step, reference.checked ? run.reference : undefined, flags)
     drawTrace(trace, overlap, step)
     const frame = frames[step]
@@ -66,10 +98,10 @@ function show(step: number) {
         'AB'[i] + ' · ' + format(car.speed * 3.6) + ' км/ч' + (flags[i] ? ' · призрак' : ''))
     get('status').textContent = speeds.join('  /  ')
     const [a, b] = run.frames[step].cars
-    const gap = grGap(a, b)
-    const visible = flags.some(Boolean) ? 'контакт отключён' : 'перекрытие ' + distance(overlap[step] / 1000)
-    get('physical').textContent = 'На экране ' + driver.value + ' · ' + visible + '. По позам владельцев · ' +
-        (gap >= 0 ? 'зазор ' : 'перекрытие ') + distance(Math.abs(gap)) + '.'
+    const [first, second] = visibleFrames(owner)[step].cars
+    const visible = flags.some(Boolean) ? 'контакт отключён' : describeGap(grGap(first, second))
+    get('physical').textContent = 'Прогноз для ' + driver.value + ' · ' + visible +
+        '. По позам владельцев · ' + describeGap(grGap(a, b)) + '.'
 }
 
 function seek(ms: number | null) {
@@ -82,7 +114,7 @@ function describe() {
     const run = current()
     const i = driver.selectedIndex
     const owner = run.owners[i]
-    overlap = owner.frames.map(({ cars }, step) =>
+    overlap = visibleFrames(owner).map(({ cars }, step) =>
         owner.ghostFlags[step].some(Boolean) ? 0 : Math.max(0, -1000 * grGap(cars[0], cars[1])))
     const scene = grScenarios.find(item => item.id === run.id)!
     get('title').textContent = scene.title + ' · ' + 'AB'[i]
@@ -94,9 +126,10 @@ function describe() {
             : time(view.reactionMs - item.referenceMs)
         const selected = item === run ? 'selected' : ''
         return '<tr class="' + selected + '"><td>' + names[item.mode] + '</td><td>' +
-            delay + '</td><td>' + distance(view.maxOverlapM) + '</td></tr>'
+            delay + '</td><td>' + distance(metrics(view).maxOverlapM) + '</td></tr>'
     }).join('')
-    get('caption').textContent = 'Отклик относительно первого касания эталона. Минус означает раннюю реакцию. Перекрытие — максимум за запись.'
+    get('caption').textContent = 'Отклик относительно первого касания эталона. Перекрытие — пик для прогноза «' +
+        forecast.selectedOptions[0].text + '».'
     const timeline = [
         ['Касание эталона', time(run.referenceMs)],
         ['Заявка водителя', time(owner.claimMs)],
@@ -120,7 +153,7 @@ function describe() {
         ', отброшено снимков ' + stats.dropped + ', повторов событий ' + stats.retries + '.'
     contact.disabled = run.referenceMs === null
     reaction.disabled = owner.reactionMs === null
-    peak.disabled = owner.maxOverlapM <= 0
+    compareViews(owner, run.referenceMs !== null)
     show(position.valueAsNumber)
 }
 
@@ -203,8 +236,10 @@ for (const item of grScenarios) {
     if (item.drivers.length === 2) scenario.add(new Option(item.title, item.id))
     if (item.drivers.length >= 2) sample.add(new Option(item.title, item.id))
 }
-scenario.value = sample.value = 'touch'
+scenario.value = 'rear'
+sample.value = 'touch'
 for (let ms = 0; ms < 20; ms += 2) phase.add(new Option(String(ms)))
+phase.value = '12'
 for (const id of 'AB') driver.add(new Option('Водитель ' + id, id))
 for (const field of [scenario, params, transport]) field.onchange = () => {
     pause()
@@ -214,9 +249,11 @@ for (const field of [scenario, params, transport]) field.onchange = () => {
 compare.onclick = startComparison
 contact.onclick = () => seek(current().referenceMs)
 reaction.onclick = () => seek(current().owners[driver.selectedIndex].reactionMs)
-peak.onclick = () => {
-    pause()
-    show(overlap.indexOf(Math.max(...overlap)))
+peak.onclick = () => seek(metrics(current().owners[driver.selectedIndex]).peakMs)
+baselinePeak.onclick = () => seek(current().owners[driver.selectedIndex].baseline.peakMs)
+forecast.onchange = () => {
+    actual.checked = false
+    describe()
 }
 position.oninput = () => {
     pause()

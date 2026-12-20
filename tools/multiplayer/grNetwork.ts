@@ -1,7 +1,7 @@
 import { Vector3 } from 'three'
 import { Dynamics } from '../../src/physics/dynamics'
 import { dt } from '../../src/simulation/clock'
-import { GrContacts, grPose, releaseGap, type GrContact } from './grContact'
+import { boxOffset, GrContacts, grPose, releaseGap, type GrContact } from './grContact'
 import { confidentContact, expiryMs, grGap, predictPose, snapshotMs, sweepPair, type GrSample } from './grDetect'
 import { createVirtualLink, openRtcLink, type GrLink, type GrLinkEvents, type GrLinkOptions, type GrLinkStats } from './grLink'
 import { grScenarios, runGrScenario, sampleGrDriver, startGrDriver, updateGrCommand, type Frame } from './grRun'
@@ -14,7 +14,7 @@ const recoveryMs = 100
 
 type Response = { x: number, z: number, vx: number, vz: number, spin: number }
 type Impact = { ms: number, contact: GrContact, responses: Response[] }
-type Snapshot = { pose: GrSample, free: GrSample, stale: boolean }
+type Snapshot = { pose: GrSample, free: GrSample, stale: boolean, handled: boolean }
 type Message =
     | { type: 'claim', pose: GrSample }
     | { type: 'decision', impact: Impact | null }
@@ -22,8 +22,19 @@ type Message =
 
 type Link = GrLink<Snapshot, Message>
 
+type ViewMetrics = {
+    maxOverlapM: number
+    peakMs: number | null
+    overlapMs: number
+    maxCorrectionM: number
+    falseShiftM: number
+}
+
 type OwnerResult = {
     frames: Frame[]
+    baselineFrames: Frame[]
+    baseline: ViewMetrics
+    predicted: ViewMetrics
     ghostFlags: boolean[][]
     claimMs: number | null
     reactionMs: number | null
@@ -196,14 +207,42 @@ function passed(impact: Impact, a: GrSample, b: GrSample) {
     return grGap(a, b) > releaseGap || (b.x - a.x) * nx + (b.z - a.z) * nz < 0
 }
 
+function viewMetrics(): ViewMetrics {
+    return { maxOverlapM: 0, peakMs: null, overlapMs: 0, maxCorrectionM: 0, falseShiftM: 0 }
+}
+
+function visiblePose(pose: GrSample, index: number, impact?: Impact): GrSample {
+    if (!impact) return pose
+
+    const delta = impact.responses[index]
+    const seconds = (pose.ms - impact.ms) / 1000
+    const yaw = pose.yaw + delta.spin * seconds
+    const vx = pose.vx + delta.vx
+    const vz = pose.vz + delta.vz
+    return {
+        ...pose, yaw, yawRate: pose.yawRate + delta.spin, vx, vz, speed: Math.hypot(vx, vz),
+        x: pose.x + delta.vx * seconds + boxOffset * (Math.sin(yaw) - Math.sin(pose.yaw)),
+        z: pose.z + delta.vz * seconds + boxOffset * (Math.cos(yaw) - Math.cos(pose.yaw)),
+    }
+}
+
+function measureCorrection(view: ViewMetrics, current: GrSample, expected: GrSample) {
+    const shift = Math.hypot(current.x - expected.x, current.z - expected.z)
+    view.maxCorrectionM = Math.max(view.maxCorrectionM, shift)
+}
+
 class Owner {
     readonly result: OwnerResult = {
-        frames: [], ghostFlags: [], claimMs: null, reactionMs: null, decisionMs: null,
+        frames: [], baselineFrames: [], baseline: viewMetrics(), predicted: viewMetrics(),
+        ghostFlags: [], claimMs: null, reactionMs: null, decisionMs: null,
         gapM: null, maxOverlapM: 0, ghostMs: 0, correctionM: 0, correctionMs: 0,
         finalErrorM: 0, maxErrorM: 0, maxYawErrorRad: 0, maxTorqueErrorNm: 0,
         status: 'Нет отклика',
     }
-    readonly remote: GrSample[] = []
+    private readonly remote: GrSample[] = []
+    private remoteHandled = false
+    private confirmedImpact?: Impact
+    private expected?: { baseline: GrSample, predicted: GrSample }
     private flags = [false, false]
     private validFrom = 0
     private needsClearance = true
@@ -216,6 +255,11 @@ class Owner {
         private readonly entry: ReturnType<typeof startGrDriver>,
         private readonly mode: GrMode,
         private readonly grid: GrSample) {}
+
+    receivePose(snapshot: Snapshot) {
+        addLatest(this.remote, snapshot.pose)
+        if (snapshot.handled) this.remoteHandled = true
+    }
 
     receive(message: Message) {
         if (message.type === 'ghost') {
@@ -269,9 +313,39 @@ class Owner {
             result.gapM = gap
         }
         const pose = { ms, ...sampleGrDriver(this.entry) }
-        const cars = this.index === 0 ? [pose, other] : [other, pose]
-        result.frames.push({ ms, cars, contacts: contact ? [contact] : [] })
-        return { pose, stale: prediction?.ghost ?? ms > expiryMs }
+        this.recordViews(pose, other, ghost, contact)
+        return { pose, stale: prediction?.ghost ?? ms > expiryMs, handled: this.closed || !!this.prediction }
+    }
+
+    private impactForDisplay(ms: number, ghost: boolean) {
+        if (ghost || this.remoteHandled) return
+        const impact = this.closed ? this.confirmedImpact : this.prediction
+        if (!impact || impact.ms < this.validFrom || ms - impact.ms > expiryMs) return
+        return impact
+    }
+
+    private recordViews(own: GrSample, other: GrSample, ghost: boolean, contact?: GrContact) {
+        const { ms } = own
+        const result = this.result
+        const remoteIndex = 1 - this.index
+        const impact = this.impactForDisplay(ms, ghost)
+        const visible = visiblePose(other, remoteIndex, impact)
+        const contacts = contact ? [contact] : []
+        const cars = this.index === 0 ? [own, other] : [other, own]
+        result.baselineFrames.push({ ms, cars, contacts })
+        result.frames.push({ ms, cars: this.index === 0 ? [own, visible] : [visible, own], contacts })
+
+        if (ghost) {
+            this.expected = undefined
+            return
+        }
+        if (this.expected) {
+            measureCorrection(result.baseline, other, this.expected.baseline)
+            measureCorrection(result.predicted, visible, this.expected.predicted)
+        }
+
+        const baseline = predictPose(this.remote, ms + stepMs)!.pose
+        this.expected = { baseline, predicted: visiblePose(baseline, remoteIndex, impact) }
     }
 
     private contactFlags(ms: number, prediction: ReturnType<typeof predictPose>, gap: number) {
@@ -320,6 +394,7 @@ class Owner {
             return
         }
 
+        this.confirmedImpact = impact ?? undefined
         const shift = applyResponse(this.entry.car, this.index, ms, impact, this.prediction)
         result.correctionM = shift
         result.correctionMs = shift > 1e-8 ? stepMs : 0
@@ -328,13 +403,31 @@ class Owner {
     }
 }
 
-function measure(owner: OwnerResult, index: number, reference: Frame[]) {
+function measureOverlap(view: ViewMetrics, frame: Frame) {
+    const overlap = -grGap(frame.cars[0], frame.cars[1])
+    if (overlap <= 0) return
+    view.overlapMs += stepMs
+    if (overlap > view.maxOverlapM) {
+        view.maxOverlapM = overlap
+        view.peakMs = frame.ms
+    }
+}
+
+function measure(owner: OwnerResult, index: number, reference: Frame[], noContact: boolean) {
     for (let i = 0; i < reference.length; i++) {
         const target = reference[i].cars[index]
         const { cars } = owner.frames[i]
         const car = cars[index]
         if (!owner.ghostFlags[i].some(Boolean)) {
-            owner.maxOverlapM = Math.max(owner.maxOverlapM, -grGap(cars[0], cars[1]))
+            const baseline = owner.baselineFrames[i]
+            measureOverlap(owner.baseline, baseline)
+            measureOverlap(owner.predicted, owner.frames[i])
+            if (noContact) {
+                const other = baseline.cars[1 - index]
+                const visible = cars[1 - index]
+                const shift = Math.hypot(other.x - visible.x, other.z - visible.z)
+                owner.predicted.falseShiftM = Math.max(owner.predicted.falseShiftM, shift)
+            }
         }
         owner.finalErrorM = Math.hypot(car.x - target.x, car.z - target.z)
         owner.maxErrorM = Math.max(owner.maxErrorM, owner.finalErrorM)
@@ -342,6 +435,7 @@ function measure(owner: OwnerResult, index: number, reference: Frame[]) {
         owner.maxYawErrorRad = Math.max(owner.maxYawErrorRad, Math.abs(Math.atan2(Math.sin(angle), Math.cos(angle))))
         owner.maxTorqueErrorNm = Math.max(owner.maxTorqueErrorNm, Math.abs(car.torqueNm - target.torqueNm))
     }
+    owner.maxOverlapM = owner.predicted.maxOverlapM
 }
 
 const controls = new Map<string, Frame[]>()
@@ -369,7 +463,7 @@ function experiment(id: string, mode: GrMode, options: GrLinkOptions) {
             host.receive(i, snapshot)
         },
         remotePose(to, _from, snapshot) {
-            addLatest(owners[to].remote, snapshot.pose)
+            owners[to].receivePose(snapshot)
         },
         claim(i, message) {
             if (message.type === 'claim') host.claim(i, message.pose)
@@ -399,10 +493,11 @@ function experiment(id: string, mode: GrMode, options: GrLinkOptions) {
     function finish(link: Link): GrNetworkRun {
         const reference = recording(id, true)
         const results = owners.map(owner => owner.result)
-        results.forEach((result, i) => measure(result, i, reference))
+        const referenceMs = reference.find(frame => frame.contacts.length)?.ms ?? null
+        results.forEach((result, i) => measure(result, i, reference, referenceMs === null))
         return {
             id, mode, options, frames, reference, owners: results, stats: { ...link.stats },
-            referenceMs: reference.find(frame => frame.contacts.length)?.ms ?? null,
+            referenceMs,
             hostMs: host.hostMs, contactMs: host.contactMs, hostStatus: host.status,
         }
     }

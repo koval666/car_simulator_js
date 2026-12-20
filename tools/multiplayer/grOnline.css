@@ -11,7 +11,9 @@ fieldset select, input[type=number] { width:100%; min-width:0; margin:0; border-
 td,th { padding:7px 0; border-bottom:1px solid var(--line) }
 th { color:var(--muted) }
 th:first-child { text-align:left }
-tr.selected td { color:var(--lime) }
+tr.selected td, #views td.active { color:var(--lime) }
+#views td { font-variant-numeric:tabular-nums }
+#views td:not(:first-child) { width:26%; white-space:nowrap }
 details { border-top:1px solid var(--line); padding:14px 0 }
 summary { cursor:pointer; color:var(--blue) }
 #phases { overflow-x:auto }

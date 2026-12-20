@@ -5,7 +5,6 @@ import { createTouch } from '../ui/controls/touch'
 import { TiltPanel } from '../ui/controls/tiltPanel'
 import type { Display, Input } from '../simulation/simulationProtocol'
 import type { setupLiveForcePanel } from '../ui/diagnostics/liveForcePanel'
-import type { createTorqueMonitor } from '../ui/diagnostics/torqueMonitor'
 import type { Session } from './session'
 
 const element = (id: string) => document.getElementById(id)!
@@ -23,7 +22,7 @@ type Controls = {
 
 export function createInputController(session: Session,
     liveForce: ReturnType<typeof setupLiveForcePanel>,
-    torque: ReturnType<typeof createTorqueMonitor>,
+    stopTorque: (reason: string) => void,
     controls: Controls) {
 
     const { button, pause, pauseForInterruption, describeSettings, ffbRestriction } = controls
@@ -32,7 +31,7 @@ export function createInputController(session: Session,
     const wheelSettings = createWheelSettings(() => {
         if (!wheelEnabled) return
         liveForce.stop('Состав устройств изменился')
-        torque.stop('Состав устройств изменился')
+        stopTorque('Состав устройств изменился')
     })
     const wheel = wheelSettings.input
     element('assignments').append(wheelSettings.panel)
@@ -58,7 +57,7 @@ export function createInputController(session: Session,
 
     function updateInput() {
         liveForce.stop('Смена ввода')
-        torque.stop('Смена ввода')
+        stopTorque('Смена ввода')
         clearInput()
         const useTouch = touchEnabled && session.mode.kind === 'drive'
         if (!touchEnabled) tilt.disable()
@@ -117,7 +116,7 @@ export function createInputController(session: Session,
             liveForce.poll()
             useWheel.disabled = !wheel.connected
             if (wheelEnabled && !wheel.connected) {
-                torque.stop('Руль отключён')
+                stopTorque('Руль отключён')
                 wheelEnabled = false
                 pauseForInterruption()
                 updateInput()

@@ -11,11 +11,9 @@ import { TimeAttack } from './scenarios/timeAttack'
 import { createMixer } from './ui/mixer'
 import { recordFirstTrackLoad, recordGameEvent } from './app/analytics'
 import { Sound } from './audio/sound'
-import { createTrials, type TrialReport } from './scenarios/trials'
+import type { TrialReport } from './scenarios/trials'
 import { createGarage } from './ui/garage'
 import { defaultSetup } from './vehicle/setup'
-import { createTorqueMonitor } from './ui/diagnostics/torqueMonitor'
-import { setupFfbLab } from './ui/diagnostics/ffbLab'
 import { setupLiveForcePanel } from './ui/diagnostics/liveForcePanel'
 import { isPulse } from './ffb/liveForce'
 import { Vector3 } from 'three'
@@ -23,7 +21,7 @@ import { dt, nowMs, stepsPerSecond } from './simulation/clock'
 import { coupe } from './vehicle/coupe'
 import type { Display, FromSimulation, Mode } from './simulation/simulationProtocol'
 import { restorePose } from './simulation/telemetry'
-import { updateDiagnostics, updateInstruments } from './ui/instruments'
+import { updateInstruments } from './ui/instruments'
 import { createStand } from './rendering/scene'
 import { changeQuality, prepareArea } from './app/trackLoader'
 import { LapPanel } from './ui/lapPanel'
@@ -42,7 +40,6 @@ const start = document.querySelector<HTMLButtonElement>('#start')!
 const mixer = createMixer(sound)
 const mainMenu = document.querySelector<HTMLDialogElement>('#start-screen')!
 const replayError = document.querySelector<HTMLDialogElement>('#replay-error')!
-const trials = createTrials()
 const garage = createGarage(page => {
     stand.showroom.inspect(page === 'diff' ? 'rear' : page === 'tires' ? 'wheel' : 'body')
 })
@@ -64,13 +61,40 @@ function ffbRestriction(): string | undefined {
     if (!input.wheelEnabled || !input.steeringConfirmed) return 'Назначьте и подтвердите ось руля'
 }
 
-const torque = createTorqueMonitor(ffbRestriction, data => session.send({ type: 'torque', data }))
-const ffbLab = setupFfbLab(torque.readSignal)
+type Panels = ReturnType<typeof import('./engineering/panels').createPanels>
+let panels: Panels | undefined
+let openingPanels = false
+
+function stopTorque(reason: string) {
+    if (panels) panels.torque.stop(reason)
+    else session.send({ type: 'torque', data: { type: 'stop', reason } })
+}
+
+async function loadPanels() {
+    const { createPanels } = await import('./engineering/panels')
+    const tools = createPanels(ffbRestriction, data => session.send({ type: 'torque', data }), {
+        pauseForPanel() {
+            resumeOnClose = !session.paused
+            pause()
+        },
+        panelClosed() {
+            if (resumeOnClose) resume()
+        },
+        startTrial(next) {
+            if (session.finished && session.mode.kind === 'trial' && !mainMenu.open) restart(next, session.area, true)
+            else void launch(next, 'Испытание · ' + next.speed + ' км/ч')
+        },
+        reset: () => reset()
+    })
+    document.querySelector('aside')!.append(tools.torque.panel)
+    if (session.generation) tools.torque.reset()
+    return tools
+}
+
 element('audio').addEventListener('click', () => {
     liveForce.stop('Настройки звука')
-    torque.stop('Настройки звука')
+    stopTorque('Настройки звука')
 })
-document.querySelector('aside')!.append(torque.panel)
 const liveForce = setupLiveForcePanel(forceMode => {
     if (document.hidden || !document.hasFocus() || document.querySelector('dialog[open]')) return 'Окно игры неактивно'
     if (session.pending || session.failed || session.mode.kind !== 'drive') return 'Нужен свободный заезд'
@@ -79,7 +103,7 @@ const liveForce = setupLiveForcePanel(forceMode => {
     if (!input.wheelEnabled || !input.simucubeSteering) return 'Назначьте A0 Simucube 2 Pro и включите руль'
     return ffbRestriction()
 })
-const input = createInputController(session, liveForce, torque, {
+const input = createInputController(session, liveForce, stopTorque, {
     button, pause, pauseForInterruption, describeSettings, ffbRestriction,
     speed: () => frame?.instruments.speed ?? 0,
     diagnostics: () => diagnostics,
@@ -120,7 +144,24 @@ function toggleInterface() {
     displayPauseMenu()
 }
 
-function toggleDiagnostics() {
+async function toggleDiagnostics() {
+    if (openingPanels || session.failed) return
+    if (!panels) {
+        openingPanels = true
+        const generation = session.generation
+        const home = mainMenu.open
+        try {
+            panels = await loadPanels()
+        } catch {
+            pauseForInterruption()
+            showError('Повторите попытку или перезагрузите страницу.', 'НЕ УДАЛОСЬ ЗАГРУЗИТЬ ИНЖЕНЕРНЫЙ РЕЖИМ')
+            return
+        } finally {
+            openingPanels = false
+        }
+        if (session.failed || session.pending || generation !== session.generation || home !== mainMenu.open) return
+    }
+
     restoreInterface()
     menuRequested = false
     diagnostics = !diagnostics
@@ -213,7 +254,7 @@ function displayClock() {
 function pause() {
     restoreInterface()
     liveForce.stop('Пауза')
-    torque.stop('Пауза')
+    stopTorque('Пауза')
     clearInput()
     session.pause()
     sound.pause(true)
@@ -307,7 +348,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     if (session.mode.kind !== 'drive') back.textContent = names[session.mode.kind] + ' · За руль'
     sound.reset()
     sound.pause(true)
-    torque.reset()
+    panels?.torque.reset()
     contactFrame = undefined
     stand.resetSmoke()
     acceptDisplay(message.data)
@@ -401,8 +442,7 @@ function receive(message: FromSimulation) {
             if (!session.pending && !mainMenu.open) reset(0, 0, true)
             break
         case 'torque':
-            torque.receive(message.data)
-            if (message.data.type === 'frame' && ffbLab.dialog.open) ffbLab.refreshSignal()
+            panels?.receive(message.data)
             break
     }
 }
@@ -556,28 +596,6 @@ runs.onchange = () => {
 }
 
 let resumeOnClose = false
-element('open-ffb-lab').onclick = () => {
-    resumeOnClose = !session.paused
-    pause()
-    ffbLab.open()
-    session.send({ type: 'torque', data: { type: 'frame' } })
-}
-ffbLab.dialog.onclose = () => {
-    if (resumeOnClose) resume()
-}
-element('test-lanes').onclick = () => {
-    resumeOnClose = !session.paused
-    pause()
-    trials.open()
-}
-trials.dialog.onclose = () => {
-    if (trials.dialog.returnValue === 'start') {
-        const next = { kind: 'trial' as const, ...trials.read() }
-        if (session.finished && session.mode.kind === 'trial' && !mainMenu.open) restart(next, session.area, true)
-        else void launch(next, 'Испытание · ' + next.speed + ' км/ч')
-    } else if (trials.dialog.returnValue === 'drive') reset()
-    else if (resumeOnClose) resume()
-}
 element('next-setup').onclick = () => {
     garage.open(nextSetup, true, frame ? 'Только для нового заезда. Текущий останется без изменений.'
         : 'Настройки применятся при старте заезда.')
@@ -602,7 +620,7 @@ element('resume').onclick = togglePause
 element('drive-again').onclick = element('play-drive').onclick = () => reset()
 element('step').onclick = () => {
     liveForce.stop('Пошаговый режим')
-    torque.stop('Пошаговый режим')
+    stopTorque('Пошаговый режим')
     if (session.generation && !session.finished && session.canLaunch) {
         const data = sampleInput()
         if (!data) return
@@ -684,19 +702,19 @@ function render(time: number) {
     renderLoop.measure(time)
     sendCurrentInput()
     input.displayTouch(frame)
-    if (report && !document.querySelector('dialog[open]')) {
+    if (panels && report && !document.querySelector('dialog[open]')) {
         resumeOnClose = false
-        trials.open(report)
+        panels.showReport(report)
         report = undefined
     }
     displayClock()
     const { instruments } = frame
     garage.indicate(instruments.absActive, instruments.tcActive)
-    torque.frame(time, diagnostics)
+    panels?.torque.frame(time, diagnostics)
     updateInstruments(instruments, !starter.hidden)
-    if (diagnostics && contactFrame) {
+    if (diagnostics && panels && contactFrame) {
         const { instruments, acceleration, current } = contactFrame
-        updateDiagnostics(instruments, acceleration, restorePose(current.pose).orientation)
+        panels.updateDiagnostics(instruments, acceleration, restorePose(current.pose).orientation)
         contactFrame = undefined
     }
     renderLoop.draw(frame)

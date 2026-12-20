@@ -18,12 +18,14 @@
     font: italic 900 min(6.5vw,10dvh)/1 var(--display);
 }
 .wordmark {
+    --text-width: 4.428em;
+    --line-gap: .07em;
     display: flex; align-items: center; width: max-content; color: white;
     font-size: .52em; letter-spacing: .012em; transform: skewX(-13deg) scaleX(1.35);
     transform-origin: left center;
 }
 .load-line {
-    width: 1.96em; height: .6em; margin-left: .07em; background: #16edd9;
+    width: 1.96em; height: .6em; margin-left: var(--line-gap); background: #16edd9;
     --track: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 196 60'%3E%3Crect y='37' width='118' height='5.5'/%3E%3Cpath transform='translate(136 0) skewX(-10)' d='M0 0h15v60H0Z M22 0h15v60H22Z M44 0h15v60H44Z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
     -webkit-mask: var(--track);
     mask: var(--track);
@@ -37,14 +39,23 @@
 }
 .startup .brand { z-index: 2; filter: none }
 .wordmark-text {
-    /* Ширина yaGonka в Exo 2 с учётом разрядки удерживает бегунок на месте до загрузки шрифта. */
-    display: flex; justify-content: flex-end; width: 4.428em;
+    display: flex; justify-content: flex-end; width: var(--text-width);
 }
-.startup .wordmark-text:not(.visible) { opacity: 0 }
 .startup .wordmark-text {
-    transition: opacity 150ms ease-out;
+    clip-path: inset(-.2em -.04em -.2em -.5em);
+    transition: opacity 150ms ease-out, clip-path var(--unfold), transform var(--unfold);
+}
+.startup .load-line { transition: transform var(--unfold) }
+.startup .wordmark:not(.unfolded) .wordmark-text {
+    opacity: 0; clip-path: inset(-.2em 100% -.2em 0);
+    transform: translateX(var(--travel));
+}
+.startup .wordmark:not(.unfolded) .load-line {
+    transform: translateX(calc(-1 * var(--travel)));
 }
 .startup .wordmark {
+    --travel: calc((var(--text-width) + var(--line-gap)) / 2);
+    --unfold: 320ms ease-in-out;
     position: fixed; top: 0; left: 0; font-size: min(9.6vw,11dvh);
     transform: translate3d(calc(50vw - 67.5%), calc(50dvh - 50%), 0) skewX(-13deg) scaleX(1.35);
     will-change: transform;

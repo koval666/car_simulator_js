@@ -377,12 +377,13 @@
             </div>
             <div id="hud-settings" class="settings-page" hidden>
                 <h3>Интерфейс</h3>
-                <label><input type="checkbox" name="instruments" checked> Приборы</label>
-                <label><input type="checkbox" name="map" checked> Карта трассы</label>
-                <label><input type="checkbox" name="timing" checked> Хронометраж и дельта</label>
-                <label><input type="checkbox" name="keys" checked> Памятка клавиатуры</label>
-                <button id="hud-reset">Восстановить по умолчанию</button>
-                <p>Для снимка выберите «Скрыть интерфейс» в меню паузы. Коснитесь экрана или нажмите H, чтобы вернуться.</p>
+                <div data-hud="instruments">Приборы</div>
+                <div data-hud="map">Карта трассы</div>
+                <div data-hud="timing">Хронометраж и дельта</div>
+                <div data-hud="keys">Памятка клавиатуры</div>
+                <button id="hud-reset">Вернуть всё в «Авто»</button>
+                <p>«Авто» учитывает режим и управление. «Вкл» требует данных для показа.</p>
+                <p>Для снимка выберите «Скрыть интерфейс» на паузе. Вернуться можно касанием или клавишей H.</p>
             </div>
             <div id="graphics" class="settings-page" hidden>
                 <h3>Графика</h3>

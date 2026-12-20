@@ -1,3 +1,4 @@
+import type { LapSample } from './lapTrace'
 import type { VehicleSetup } from './setup'
 import type { Frame } from './signals'
 import type { LapTimer } from './lapTimer'
@@ -36,6 +37,7 @@ export type Button = { code: string, pressed: boolean }
 export type Snapshot = { pose: PoseData, step: number, dueMs: number }
 export type ChaseStep = { orientation: number[], height: number, velocity: number[], acceleration: number }
 export type Display = {
+    completedLap?: LapSample[]
     timing?: ReturnType<LapTimer['snapshot']>
     forceTiming?: {
         completedMs: number

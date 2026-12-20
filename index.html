@@ -33,10 +33,19 @@
                 <span><strong id="speed">0</strong> км/ч <span id="direction"></span></span>
                 <span id="rpm"></span><span id="hand"></span>
             </div>
+            <div id="circuit-map" hidden>
+                <svg>
+                    <path id="map-route" />
+                    <use href="#map-route" />
+                    <circle fill="#ffc26b" /><circle /><circle />
+                    <path id="map-car" d="M0 -11L8 8L0 5L-8 8Z" />
+                </svg>
+            </div>
             <div id="lap-panel" hidden>
                 <div><b id="lap-number"></b><strong id="lap-clock"></strong><span id="lap-state"></span></div>
                 <div id="lap-splits"><span></span><span></span><span></span></div>
                 <div id="lap-results"><span id="lap-last"></span><span id="lap-best"></span></div>
+                <div id="lap-reference"><span id="lap-record"></span><b id="lap-delta"></b></div>
             </div>
             <button id="starter" hidden>
                 Запустить двигатель
@@ -223,6 +232,7 @@
                 <option value="compact">Облегчённая</option>
             </select>
         </label>
+        <label class="ghost-option"><input id="lap-ghost" type="checkbox" checked> Призрак личного рекорда</label>
         <p>При смене трассы начнётся новый заезд.</p>
     </dialog>
     <dialog id="track-loading">

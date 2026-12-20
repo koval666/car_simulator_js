@@ -1,3 +1,4 @@
+import { LapTrace } from './lapTrace'
 import { Quaternion, Vector3 } from 'three'
 import { Dynamics } from './dynamics'
 import { DriverAssists, Keyboard } from './driver'
@@ -110,6 +111,7 @@ export class Simulation {
     readonly replay?: Replay
     readonly title: string
     private readonly timer?: LapTimer
+    private readonly trace?: LapTrace
     private readonly surface?: TrackSurface
     private readonly measurement?: Measurement
     private readonly audio = new Signals()
@@ -143,7 +145,10 @@ export class Simulation {
         this.car = new Dynamics(roll, start?.y ?? lift, run instanceof Trial ? 0 : undefined, friction,
             this.surface ?? (mode.kind !== 'maneuver'), setup)
         if (start) this.car.startRolling(start.x, start.z, start.yaw, 0)
-        if (circuit && track) this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center)
+        if (circuit && track) {
+            this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center)
+            if (!this.replay) this.trace = new LapTrace()
+        }
         if (run instanceof Trial) {
             startLane(this.car, run.lane, run.speed)
             this.measurement = new Measurement(run)
@@ -168,11 +173,12 @@ export class Simulation {
         this.handbrake = command.handbrake
         this.acceleration.copy(car.linear)
         car.step(dt, command)
-        this.timer?.step(car, clock.steps * dt, dt)
+        const finish = this.timer?.step(car, clock.steps * dt, dt)
         this.frames.push(this.audio.step(car, dt))
         this.measurement?.sample(car, clock.steps)
         this.acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(this.inverse.copy(car.orientation).invert())
         const pose = capturePose(car, command)
+        this.trace?.record(this.current.pose, pose, clock.steps * dt, dt, finish)
         this.previous = this.current
         this.current = { step: ++clock.steps, dueMs, pose }
         this.chase.push({
@@ -185,6 +191,7 @@ export class Simulation {
         const { clock, car } = this
         const data = {
             previous: this.previous, current: this.current,
+            completedLap: this.trace?.takeCompleted(),
             timing: this.timer?.snapshot(clock.steps * dt),
             steeringNm: car.steeringTorque.totalNm, steeringInputMs: this.controls.timeMs,
             forceDetails: this.controls.liveForce ? {

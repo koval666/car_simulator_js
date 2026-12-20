@@ -112,28 +112,33 @@ export class LapTimer {
             return
         }
 
+        let improved = false
         if (this.lap > 0 && !this.invalid && this.sectors.length === 2) {
             this.last = time - this.start
-            this.best = Math.min(this.best ?? Infinity, this.last)
+            improved = this.last < (this.best ?? Infinity)
+            if (improved) this.best = this.last
             this.previousSectors = [...this.sectors, time - this.split]
         }
         this.start = this.split = time
         this.sectors = []
         this.invalid = ''
         this.lap++
+        return { time, improved }
     }
 
     step(car: Dynamics, elapsed: number, dt: number) {
+        let finish
         const position = car.center
         if (this.lap > 0 && !this.invalid) this.invalid = this.checkCourse(car)
         for (let i = 0; i < this.gates.length; i++) {
             const hit = crossing(this.gates[i], this.previous, position)
             if (!hit) continue
-            if (hit.forward) this.passGate(i, elapsed + hit.t * dt, car)
+            if (hit.forward) finish = this.passGate(i, elapsed + hit.t * dt, car) ?? finish
             else if (this.lap > 0) this.invalid = 'Против хода'
         }
         this.previous.x = position.x
         this.previous.z = position.z
+        return finish
     }
 
     snapshot(elapsed: number) {

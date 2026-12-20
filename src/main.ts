@@ -1,3 +1,4 @@
+import { TimeAttack } from './timeAttack'
 import { createMixer } from './mixer'
 import { recordDrivingInterval, recordFirstTrackLoad, recordGameEvent } from './analytics'
 import { Sound } from './sound'
@@ -33,6 +34,7 @@ const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
 const sound = new Sound()
 const stand = createStand(canvas)
+const timeAttack = new TimeAttack()
 let area = await prepareArea(initialPosition(), stand.renderer, false) ?? parkingArea
 const modelLoading = createModelLoading()
 const start = document.querySelector<HTMLButtonElement>('#start')!
@@ -355,6 +357,7 @@ function displayLap(timing: Display['timing']) {
     element('lap-state').textContent = invalid || (lap ? 'Сектор ' + (sectors.length + 1) : 'До линии')
     element('lap-last').textContent = 'Пред. ' + lapTime(last)
     element('lap-best').textContent = 'Лучший ' + lapTime(best)
+    element('lap-record').textContent = (timeAttack.temporary ? 'Вкладка ' : 'Рекорд ') + lapTime(timeAttack.personalBest)
     splits.forEach((cell, i) => {
         const active = lap > 0 && !invalid && i === sectors.length
         const time = sectors[i] ?? previousSectors[i]
@@ -447,6 +450,7 @@ function restart(next: Mode, location: Area, continueDriving: boolean) {
 }
 
 function acceptDisplay(data: Display) {
+    timeAttack.accept(data.completedLap)
     frame = data
     if (data.instruments.wheels) contactFrame = data
     current = restorePose(data.current.pose)
@@ -479,6 +483,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     const parking = !track && (free || mode.kind === 'trial')
     activeSetup = message.setup
     garage.display(activeSetup)
+    timeAttack.start(track)
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
     if (oldView && oldView !== area.track?.view) oldView.dispose()
     displayTrack(free ? area.position : 'parking', mode.kind === 'drive')
@@ -740,7 +745,8 @@ document.addEventListener('visibilitychange', () => {
 
 function draw(alpha: number) {
     snapshots.interpolate(displayPose, alpha)
-    const { camera, inside, fixed } = stand.draw(displayPose, alpha)
+    const ghost = frame && timeAttack.update(displayPose, frame.timing, frame.instruments.linear, (1 - alpha) * dt)
+    const { camera, inside, fixed } = stand.draw(displayPose, alpha, ghost)
     sound.view(camera, inside, fixed)
 }
 

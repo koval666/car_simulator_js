@@ -140,6 +140,31 @@ section > #model-loading {
 .hud, .keys { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none }
 .hud { top: 12px; left: 12px; transform: none; display: flex; align-items: center; gap: 14px; font-variant-numeric: tabular-nums; white-space: nowrap;
     padding: 6px 16px; background: #081423df; border: 1px solid #30445a; border-radius: 12px }
+#circuit-map {
+    position: absolute; right: 12px; top: 62px; pointer-events: none;
+    width: clamp(106px, 16cqw, 192px); padding: 3px; border-radius: 14px;
+    background: #071321ba; border: 1px solid #91b2ce47;
+}
+#circuit-map svg { display: block; width: 100%; fill: #82eef3; stroke: #081421; stroke-width: 6px }
+#map-route { fill: none; stroke-linejoin: round; stroke: inherit; vector-effect: non-scaling-stroke }
+#circuit-map use { stroke: #d7e5ef; stroke-width: 3px }
+#map-car { stroke-width: 2px; stroke-linejoin: round; vector-effect: non-scaling-stroke; fill: #55fff5 }
+#lap-reference { border-top: 1px solid #344c63; margin-top: 3px; padding-top: 3px }
+#lap-record { color: #ffc879 }
+#lap-delta.ahead { color: #88ffc5 }
+#lap-delta.behind { color: #ff9c90 }
+.ghost-option { display: flex; align-items: center; gap: 8px; padding: 12px 0 0; cursor: pointer }
+#lap-ghost { accent-color: #65f1fa; width: 18px; height: 18px }
+@container (max-width: 875px) or (max-height: 420px) {
+    #circuit-map { width: clamp(84px, 14cqw, 124px); top: 54px; right: 6px; padding: 0 }
+    #circuit-map use { stroke-width: 2px }
+}
+@container (max-width: 590px) {
+    #circuit-map { top: 42px; width: clamp(80px, 23cqw, 100px) }
+}
+@container (max-width: 405px) {
+    #circuit-map { top: 6px }
+}
 #lap-panel {
     position: absolute; pointer-events: none; top: 70px; left: 12px;
     background: #081423e8; border: 1px solid #30445a; border-radius: 12px; padding: 6px 12px;
@@ -154,8 +179,8 @@ section > #model-loading {
 #lap-splits .done { border-color: #75efac; color: #a3efc1 }
 #lap-splits .active { border-color: #65f1fa; color: white }
 #lap-results { margin-top: 3px; font-size: .91em }
-@container (max-width: 875px) {
-    #lap-panel { top: 66px; font-size: 10px; padding: 4px 7px }
+@container (max-width: 875px) or (max-height: 420px) {
+    #lap-panel { top: 54px; font-size: 10px; padding: 4px 7px }
     #lap-panel strong { font-size: 13px }
     #lap-panel > div { gap: 6px }
 }
@@ -164,6 +189,14 @@ section > #model-loading {
 }
 @container (max-width: 405px) {
     #lap-panel { top: 79px }
+}
+@container (max-height: 340px) {
+    #lap-panel { top: 42px; left: 6px }
+    #circuit-map { width: 92px }
+    #map-car { stroke-width: 1px }
+}
+@container (max-height: 245px) {
+    #lap-panel #lap-splits { display: none }
 }
 #gear { font-size: 25px; color: #65f1fa; font-weight: bold }
 #speed { min-width: 2ch; font-size: 28px }

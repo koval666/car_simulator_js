@@ -232,6 +232,30 @@ export function createStand(canvas: HTMLCanvasElement) {
     }
 
     const body = buildBody()
+    const ghost = body.clone()
+    const tint = new T.MeshBasicMaterial({
+        color: 0x74eaff, transparent: true, depthWrite: false, side: T.DoubleSide
+    })
+    tint.forceSinglePass = true
+    const paint = tint.clone()
+    paint.vertexColors = true
+    paint.onBeforeCompile = shader => {
+        shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `
+            #include <color_vertex>
+            vColor = vec3(.26 + .74 * max(vColor.r, max(vColor.g, vColor.b)));
+        `)
+    }
+    ghost.traverse(part => {
+        if (part instanceof T.Mesh) part.material = paint
+    })
+    const tire = new T.CylinderGeometry(coupe.radius, coupe.radius, coupe.tireWidth, 16).rotateZ(Math.PI / 2)
+    for (const [x, , z] of hubs) {
+        const wheel = new T.Mesh(tire, tint)
+        wheel.position.set(x, coupe.radius, z)
+        ghost.add(wheel)
+    }
+    ghost.visible = false
+    scene.add(ghost)
     const { cabin, rim } = buildCabin()
     car.add(body,cabin)
     const shade = document.createElement('canvas')
@@ -437,7 +461,28 @@ export function createStand(canvas: HTMLCanvasElement) {
 
     const forward = new T.Vector3()
     const target = new T.Vector3()
-    function draw(pose: Pose, alpha: number) {
+    const sight = new T.Line3()
+    const nearest = new T.Vector3()
+
+    function showGhost(eye: T.Vector3, reference?: Pick<Pose, 'position' | 'orientation'>) {
+        ghost.visible = !!reference
+        if (reference) {
+            ghost.position.copy(reference.position)
+            ghost.quaternion.copy(reference.orientation)
+            sight.start.copy(eye)
+            sight.end.copy(car.position).y += .6
+            sight.closestPointToPoint(reference.position, true, nearest)
+            const distance = nearest.distanceTo(reference.position)
+            paint.opacity = .36 * T.MathUtils.smoothstep(distance, 1.8, 4)
+            tint.opacity = paint.opacity * .6
+            ghost.visible = paint.opacity > 0
+        }
+    }
+
+    function draw(pose: Pose,
+        alpha: number,
+        reference?: Pick<Pose, 'position' | 'orientation'>) {
+
         car.position.copy(pose.position)
         car.quaternion.copy(pose.orientation)
         grid.position.set(Math.round(car.position.x / 10) * 10, 0, Math.round(car.position.z / 10) * 10)
@@ -492,6 +537,7 @@ export function createStand(canvas: HTMLCanvasElement) {
             controls.target.copy(target)
             active = camera
         }
+        showGhost(active.position, reference)
         if (!fixed && view === 'side') renderSideView()
         else renderer.render(scene, active)
         return { camera: active, inside, fixed }

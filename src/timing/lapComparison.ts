@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three'
 import { sprungCenter } from '../vehicle/coupe'
-import type { Course } from './lapTimer'
+import type { Course } from '../world/tracks/course'
 import type { LapSample } from './lapTrace'
 import { courseCenters } from './courseMap'
 

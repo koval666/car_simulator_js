@@ -1,7 +1,8 @@
 import { Vector3, Quaternion } from 'three'
 import { coupe, sprungCenter } from '../vehicle/coupe'
 import { Constraint, dot, type Inertia } from './inertia'
-import { AsphaltRay, type Surface } from './tires/patch'
+import type { Surface } from '../world/surface'
+import { AsphaltRay } from './tires/patch'
 import type { TrackWalls, WallDirection, WallSegment } from '../world/tracks/trackWalls'
 import { bounds, storeBox } from '../world/parking/parking'
 

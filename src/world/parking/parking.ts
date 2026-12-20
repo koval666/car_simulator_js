@@ -1,4 +1,4 @@
-import type { Surface } from '../../physics/tires/patch'
+import type { Surface } from '../surface'
 import { edgeRamp, halfWidth, laneEdge, lanes } from './lanes'
 
 export const bounds = 60

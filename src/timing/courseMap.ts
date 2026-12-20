@@ -1,4 +1,4 @@
-import type { Course } from './lapTimer'
+import type { Course } from '../world/tracks/course'
 
 export function courseCenters(course: Course) {
     const c = course.corridor

@@ -1,3 +1,4 @@
+import type { Path, AudioMessage, Diagnostics } from './protocol'
 import { Vector3, type Quaternion, type Camera } from 'three'
 import { coupe, sprungCenter } from '../vehicle/coupe'
 import type { Instruments } from '../simulation/telemetry'
@@ -9,30 +10,6 @@ import AudioWorker from './audio-worker?worker'
 import worklet from './worklet.ts?worker&url'
 
 const soundSpeed = 343
-
-export type Path = {
-    left: number
-    right: number
-    shadow: number
-    echoShadow: number
-    echoLeft: number
-    echoRight: number
-    delay: number
-}
-
-export type AudioMessage =
-    | { kind: 'settings', levels: number[] }
-    | { kind: 'pause' | 'reset', generation: number }
-    | { kind: 'frames', generation: number, first: number, frames: Frame[], inside: boolean, paths: Path[], travel?: number }
-
-export type Diagnostics = {
-    underruns: number
-    skipped: number
-    limited: number
-    peak: number
-    monoPeak: number
-    bufferedMs: number
-}
 
 type Sources = {
     center: Vector3

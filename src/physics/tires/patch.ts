@@ -1,14 +1,6 @@
+import type { Surface, SurfaceFriction, SurfaceMaterial } from '../../world/surface'
 import { Vector3, Quaternion } from 'three'
 import { coupe, halfPatchLength, halfPatchWidth, shoulderGap } from '../../vehicle/coupe'
-
-export type SurfaceMaterial = 'asphalt' | 'curb' | 'grass' | 'gravel'
-
-export interface Surface {
-    heightAt(x: number, z: number): number
-    contactAt(x: number, z: number, normal: Vector3): { material: SurfaceMaterial, friction: number } | undefined
-}
-
-export type SurfaceFriction = (x: number, z: number) => number
 
 const normalStep = .005
 const deflectionTolerance = 1e-8

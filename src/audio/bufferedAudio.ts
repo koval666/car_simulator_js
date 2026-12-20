@@ -1,6 +1,5 @@
 import { stepsPerSecond } from '../simulation/clock'
-import type { AudioBlock } from './audio-worker'
-import type { AudioMessage, Diagnostics } from './sound'
+import type { AudioBlock, AudioMessage, Diagnostics } from './protocol'
 
 export class BufferedAudio {
     private readonly sources = new Set<AudioBufferSourceNode>()

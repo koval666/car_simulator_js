@@ -1,15 +1,7 @@
 import { stepsPerSecond } from '../simulation/clock'
 import { CarProcessor } from './processor'
-import type { AudioMessage } from './sound'
+import type { AudioMessage, AudioBlock } from './protocol'
 import { sampleRate } from './synthesis'
-
-export type AudioBlock = {
-    generation: number
-    steps: number
-    sampleRate: number
-    left: Float32Array<ArrayBuffer>
-    right: Float32Array<ArrayBuffer>
-}
 
 const processor = new CarProcessor()
 let currentFrame = 0

@@ -1,6 +1,6 @@
 import { Vector3 } from 'three'
 import { TrackWalls } from './trackWalls'
-import type { Surface, SurfaceMaterial } from '../../physics/tires/patch'
+import type { Surface, SurfaceMaterial } from '../surface'
 
 type TrackMaterial = { key: string, friction: number }
 

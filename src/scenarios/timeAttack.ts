@@ -3,7 +3,7 @@ import { courseMap } from '../timing/courseMap'
 import { LapComparison } from '../timing/lapComparison'
 import { displayDelta } from '../ui/lapPanel'
 import { LapRecord } from '../timing/lapRecord'
-import type { Course } from '../timing/lapTimer'
+import type { Course } from '../world/tracks/course'
 import type { Pose } from '../rendering/poses'
 import type { Display, TrackStart } from '../simulation/simulationProtocol'
 

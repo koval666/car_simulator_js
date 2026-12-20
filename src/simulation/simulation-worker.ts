@@ -1,7 +1,7 @@
 import { Simulation } from './simulation'
 import { forceHz, nowMs } from './clock'
 import { maneuvers } from '../scenarios/maneuvers'
-import type { Course } from '../timing/lapTimer'
+import type { Course } from '../world/tracks/course'
 import { TrackSurface } from '../world/tracks/trackSurface'
 import { createTorqueWorker } from '../ffb/torqueWorker'
 import type { FromSimulation, Response, ToSimulation } from './simulationProtocol'

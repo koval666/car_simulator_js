@@ -1,6 +1,6 @@
 import { stepsPerSecond } from '../simulation/clock'
 import type { Frame } from './signals'
-import type { AudioMessage, Path } from './sound'
+import type { AudioMessage, Path } from './protocol'
 import { PowerSound, WheelSound, AirSound, ImpactSound, sampleRate } from './synthesis'
 
 const samplesPerStep = sampleRate / stepsPerSecond

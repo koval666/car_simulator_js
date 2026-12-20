@@ -1,10 +1,9 @@
+import type { Course, Gate } from '../world/tracks/course'
 import { Vector3 } from 'three'
 import type { Dynamics } from '../physics/dynamics'
 import type { TrackSurface } from '../world/tracks/trackSurface'
 
 type Point = { x: number, z: number }
-type Gate = [number, number, number, number]
-export type Course = { gates: Gate[], corridor: number[], left: number[], right: number[] }
 
 function crossing([x, z, endX, endZ]: Gate, a: Point, b: Point) {
     const dx = endX - x

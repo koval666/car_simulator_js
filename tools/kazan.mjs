@@ -18,6 +18,13 @@ const skip = new Set(['PHY', 'PHY.001', 'light_glow', 'groove', 'blend_gd', 'ble
 const masks = new Set(['line', 'line2', 'marks', 'logo2', 'tab', 'flag_2'])
 const transparent = new Set(['fence', 'fence_b', 'glass_t', 'box_windows', 'set'])
 
+function selectFaces({material, name, indices}) {
+    if (material.name !== 'track_banner') return indices
+    if (name !== 'banner_constr.001' || indices.length !== 72) throw new Error('Проверьте щит ' + name)
+    // За наружными панелями на расстоянии 6 см находятся зеркальные копии.
+    return indices.filter((_, i) => i < 12 || i >= 24)
+}
+
 function adjustMap(name, data) {
     const factors = {
         'road_main_d.dds': [.59, .62, .64],
@@ -35,5 +42,6 @@ function adjustMap(name, data) {
 await convertSmp({
     root, id: 'kazan', variant, expected, title, grip: winter ? winterGrip : undefined, winter,
     direction: 'anti-clockwise', meters: 3434, catalogLength: 3476, skip, masks, transparent, asphaltName: 'road_main',
+    preserveUV: new Set(['sponsors']), selectFaces,
     grassNames: ['grass', 'Background'], sandName: 'sand', adjustMap, simplify: .2
 }, slug)

@@ -92,5 +92,6 @@ await convertSmp({
     skip, masks: new Set(['line', 'logo2']), transparent: new Set(['fence']), trees: '2.kn5',
     asphaltName: 'road_main', extraAsphalt: ['road_old'], grassNames: ['grass'],
     surfaceKeys: {CUTOFF: 'CUTOUT', CHI: 'SHK'}, wallFace, readLine, prepareSections, adjustMap,
+    preserveUV: new Set(['sponsors', 'SCI_walls']),
     sealRoad, smoothSections, simplify: .07, maxError: .12
 }, slug)

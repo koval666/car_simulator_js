@@ -63,8 +63,8 @@
     },
     "scene": {
       "path": "scene.bin",
-      "bytes": 23712726,
-      "sha256": "624f4a305a21011b0b4bc2022e87c1b6110360e3900758d61bd076a37acadffa"
+      "bytes": 23715704,
+      "sha256": "375a554fdba2a17e47ebf616a3e9c9549143da6d8b2676551f7e81277aab859a"
     },
     "wear": {
       "path": "wear.jpg",

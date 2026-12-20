@@ -27,6 +27,8 @@
                 <button id="test-lanes">Испытания</button>
                 <button id="wheel">Руль</button>
                 <button id="touch">Сенсор</button>
+                <button id="touch-options">Кнопки на экране</button>
+                <button id="tilt-steering">Наклоном</button>
                 <button id="audio">Звук</button>
                 <button id="fullscreen">На весь экран</button>
             </div>
@@ -170,13 +172,24 @@
     </main>
     <button id="force-stop" hidden>Стоп FFB · Esc</button>
     <button id="resume" hidden>Продолжить</button>
+    <dialog id="touch-settings">
+        <h2>Кнопки на экране</h2>
+        <p>Выберите, что показывать дополнительно. Нужные для езды кнопки появляются автоматически.</p>
+        <div class="options">
+            <label><input type="checkbox" name="clutch"> Сцепление</label>
+            <label><input type="checkbox" name="shift"> Передачи − и +</label>
+            <label><input type="checkbox" name="direction"> Выбор направления</label>
+            <label><input type="checkbox" name="starter"> Стартер</label>
+        </div>
+        <form method="dialog"><button type="button" id="touch-defaults">По умолчанию</button><button>Готово</button></form>
+    </dialog>
     <dialog id="assist-panel">
         <h2>Помощники</h2>
         <div class="options">
             <label><input type="checkbox" id="clutch" checked> Автосцепление</label>
             <label><input type="checkbox" id="shift" checked> Автопередачи</label>
             <label id="steering-option"><input type="checkbox" id="steering-assist" checked> Помощь при рулении</label>
-            <label id="gyro-option"><input type="checkbox" id="steering-gyro" checked> Гироскоп · контрруление</label>
+            <label id="gyro-option"><input type="checkbox" id="steering-gyro" checked> Автоконтрруление</label>
         </div>
         <form method="dialog"><button>Готово</button></form>
     </dialog>

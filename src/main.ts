@@ -130,12 +130,18 @@ function updateInput() {
         touch.setTilt(false)
     }
     touch.panel.hidden = !useTouch
+    element('tilt-steering').hidden = !useTouch
+    element('touch-options').hidden = !useTouch
     element('steering-option').hidden = wheelEnabled
     element('gyro-option').hidden = wheelEnabled
 
     document.querySelector('main')!.classList.toggle('touch-mode', touchEnabled)
     element('wheel').classList.toggle('active',wheelEnabled)
     element('touch').classList.toggle('active', touchEnabled)
+}
+element('touch-options').onclick = () => {
+    pauseForInterruption()
+    document.querySelector<HTMLDialogElement>('#touch-settings')!.showModal()
 }
 element('touch').onclick = () => {
     pauseForInterruption()
@@ -772,7 +778,10 @@ function render(time: number) {
         frames = 0
     }
     sendCurrentInput()
-    if (touchEnabled && tilt.active) touch.showSteering(paused ? 0 : tilt.target)
+    if (!touch.panel.hidden) {
+        touch.refresh(frame.current.pose.steering, tilt.active ? tilt.target : undefined,
+            Math.abs(frame.instruments.speed) <= .5, autoShift.checked, autoClutch.checked)
+    }
     if (report && !document.querySelector('dialog[open]')) {
         resumeOnClose = false
         trials.open(report)

@@ -5,20 +5,137 @@
     -webkit-user-select: none;
     -webkit-touch-callout: none;
     -webkit-tap-highlight-color: transparent;
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    --edge: clamp(8px, 2cqw, 26px);
+    --pedal: clamp(48px, 13cqw, 92px);
+    --height: clamp(76px, 30cqh, 155px);
 }
-.touch-panel[hidden] { display: none }
-.touch-layout {
+.touch-panel [hidden] { display: none !important }
+.touch-panel button {
+    pointer-events: auto;
+    touch-action: none;
+    color: white;
+    padding: 0;
+    background: #08131db0;
+    border: 1px solid #ffffff80;
+    border-radius: 12px;
+    font: 650 clamp(11px, 2.6cqw, 14px) system-ui;
+    height: 44px;
+    min-width: 44px;
+    text-shadow: 0 1px 4px #000;
+}
+.touch-panel button:is(.held, :active) { border-color: white; background-color: #06111bbf }
+.touch-panel .steering {
+    position: absolute;
+    inset: auto auto 0 0;
+    width: 45%;
+    height: 46%;
+    border: 0;
+    background: transparent !important;
+}
+.steering-hint { text-shadow: 0 1px 4px black; font-size: clamp(11px, 3cqw, 16px) }
+.steering-meter {
+    position: absolute;
+    bottom: var(--elevation, calc(var(--edge) + 62px));
+    left: var(--origin, 50%);
+    --range: min(15cqw, 78px);
+    width: calc(2 * var(--range));
+    transform: translateX(-50%);
+    height: 5px;
+    background: #101a27ab;
+    border-radius: 6px;
+    box-shadow: 0 0 0 1px #ffffff88;
+}
+.steering:not(.held) .steering-meter { display: none }
+.steering-meter::before, .steering-meter::after, .steering-meter > div {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    background: white;
+    width: 2px;
+    height: 14px;
+}
+.steering-meter::after {
+    height: 100%;
+    left: calc(50% + var(--result) * 25%);
+    width: var(--extent);
+}
+.steering-meter > div {
+    z-index: 1;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    box-shadow: 0 1px 4px #0009;
+    left: calc(50% + var(--result) * 50%);
+}
+.steering-meter .command {
+    left: calc(50% + var(--request) * 50%);
+    background: #09132199;
+    border: 2px solid white;
+    width: 18px;
+    height: 18px;
+}
+.steering-meter .beyond { border-color: #ffab39; background: #a24b00bd }
+.touch-left, .touch-right {
+    position: absolute;
+    bottom: var(--edge);
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 55%;
-    grid-template-areas: 'gears gears' 'wheel pedals';
-    gap: 6px;
-    align-items: end;
-    padding: 6px;
+    grid-auto-columns: var(--pedal);
+    gap: 7px;
+    grid-template-rows: 44px var(--height);
 }
-#assist-panel { width: min(360px, 94vw); padding: 14px }
-#assist-panel h2 { margin: 0 0 10px; font-size: 18px }
-#assist-panel .options { display: grid; gap: 6px }
-#assist-panel label:not([hidden]) {
+.touch-right { right: var(--edge); direction: rtl }
+.touch-left { left: var(--edge) }
+.touch-panel :is(.throttle, .brake, .clutch) {
+    --fill: #69ead4;
+    grid-row: 2;
+    height: 100%;
+    background-image: linear-gradient(to top, color-mix(in srgb, var(--fill) 62%, transparent) var(--level,0%), transparent 0%),
+        repeating-linear-gradient(0deg, transparent 0 10px, #ffffff20 10px 12px);
+}
+.touch-panel .throttle, .touch-panel .upshift { grid-column: 1 }
+.touch-panel .upshift { grid-row: 1 }
+.touch-panel .brake { --fill: #ff735b; grid-column: 2 }
+.touch-panel .clutch { --fill: #ffc26b; grid-column: 3 }
+.touch-panel .handbrake { grid-area: 1/3 }
+.touch-panel .downshift { grid-area: 1/2 }
+.touch-panel :is(.upshift, .downshift) { font-size: 22px }
+.touch-panel:not(.tilting):not(:has(.upshift:not([hidden]))) .handbrake { grid-column: 1 / 3 }
+.tilting :is(.brake,.downshift) { grid-column: 1 }
+.tilting :is(.clutch,.handbrake) { grid-column: 2 }
+.touch-actions, .touch-direction { display: flex; gap: 5px; justify-content: center }
+.touch-actions {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: var(--edge);
+    flex-wrap: wrap-reverse;
+    width: min(40%, 290px);
+}
+.touch-actions button { padding-inline: 7px }
+@container (width < 900px) {
+    .touch-panel:not(.tilting) .touch-actions {
+        bottom: calc(var(--edge) + var(--height) + 60px);
+        left: auto;
+        right: var(--edge);
+        transform: none;
+        width: 54%;
+        justify-content: end;
+    }
+}
+@container (width < 720px) {
+    .tilting .touch-actions { bottom: calc(var(--edge) + var(--height) + 60px); width: 95% }
+    .tilting .steering-meter { bottom: calc(var(--edge) + 12px); --range: 10cqw }
+    .touch-panel .handbrake { font-size: 10px }
+}
+:is(#assist-panel, #touch-settings) { width: min(360px, 94vw); padding: 14px }
+:is(#assist-panel, #touch-settings) h2 { margin: 0 0 10px; font-size: 18px }
+:is(#assist-panel, #touch-settings) .options { display: grid; gap: 6px }
+:is(#assist-panel, #touch-settings) label:not([hidden]) {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -28,85 +145,18 @@
     border: 1px solid #344963;
     border-radius: 8px;
 }
-#assist-panel label:has(:checked) { border-color: #65f1fa; color: #65f1fa }
-#assist-panel input { margin: 0; width: 20px; height: 20px }
-#assist-panel button { width: 100%; margin-top: 12px; background: #65f1fa; color: #091321; font-weight: 700 }
+:is(#assist-panel, #touch-settings) label:has(:checked) { border-color: #65f1fa; color: #65f1fa }
+:is(#assist-panel, #touch-settings) input { margin: 0; width: 20px; height: 20px }
+:is(#assist-panel, #touch-settings) button { width: 100%; margin-top: 12px; background: #65f1fa; color: #091321; font-weight: 700 }
 @media (max-height: 330px) {
-    #assist-panel { padding: 8px }
-    #assist-panel h2 { margin-bottom: 6px; font-size: 16px }
-    #assist-panel .options { gap: 4px }
-    #assist-panel label:not([hidden]) { min-height: 38px }
-    #assist-panel button { margin-top: 6px; padding: 7px }
+    :is(#assist-panel, #touch-settings) { padding: 8px }
+    :is(#assist-panel, #touch-settings) h2 { margin-bottom: 6px; font-size: 16px }
+    :is(#assist-panel, #touch-settings) .options { gap: 4px }
+    :is(#assist-panel, #touch-settings) label:not([hidden]) { min-height: 38px }
+    :is(#assist-panel, #touch-settings) button { margin-top: 6px; padding: 7px }
 }
-.touch-gears, .touch-pedals { display: flex; gap: 4px }
-.touch-gears { grid-area: gears }
-.touch-pedals { grid-area: pedals }
-.touch-layout button {
-    --accent: #65f1fa;
-    flex: 1;
-    min-width: 0;
-    height: 42px;
-    padding: 0;
-    border: 1px solid #b6d0e073;
-    border-radius: 10px;
-    color: #f1f8ff;
-    background: #081829cf;
-    font: 600 16px system-ui;
-    font-variant-numeric: tabular-nums;
-    touch-action: none;
-}
-.touch-layout button:active, .touch-layout button.held {
-    border-color: var(--accent);
-    color: var(--accent);
-    background-color: #081829eb;
-}
-.touch-layout .handbrake { flex: 1.65; font-size: 12px; --accent: #ffb157 }
-.touch-wheel {
-    grid-area: wheel;
-    display: grid;
-    gap: 4px;
-    width: min(100%, 190px);
-}
-#tilt-steering {
-    height: 36px;
-    font-size: clamp(11px, 2cqw, 14px);
-}
-#tilt-steering.active { color: #65f1fa; border-color: currentColor }
-.touch-layout .steering {
-    height: 54px;
-    font-size: 14px;
-    position: relative;
-    padding-bottom: 23px;
-}
-.touch-layout .steering:disabled { opacity: 1; cursor: default }
-.steering::before, .steering::after {
-    content: '';
-    position: absolute;
-    bottom: 15px;
-    border-radius: 6px;
-    left: 12%;
-    width: 76%;
-    height: 5px;
-    background: #99aebb;
-}
-.steering::after {
-    left: var(--position);
-    transform: translateX(-50%);
-    bottom: 9px;
-    width: 18px;
-    height: 18px;
-    background: var(--accent);
-}
-.touch-pedals button {
-    height: clamp(90px, 26dvh, 122px);
-    font-size: 12px;
-    line-height: 1.8;
-    white-space: pre-line;
-    background-image: linear-gradient(to top, color-mix(in srgb, var(--accent) 44%, transparent) var(--level), transparent var(--level));
-}
-.touch-pedals .brake { --accent: #ff846c }
-.touch-pedals .clutch { --accent: #edcc91 }
-
+#touch-settings form { display: flex; gap: 6px }
+#touch-settings #touch-defaults { background: transparent; color: white }
 #tilt-panel { width: min(650px, 96vw); padding: 16px; font-size: 13px }
 .tilt-grid, .tilt-actions {
     display: grid;
@@ -162,28 +212,4 @@
     #tilt-panel { padding: 9px; font-size: 12px }
     .tilt-actions { margin-top: 6px }
     .tilt-settings input[type=range] { height: 23px }
-}
-
-@container (min-width: 540px) or ((min-width: 420px) and (height < 350px)) {
-    .touch-panel { position: absolute; inset: auto 0 0 }
-    .touch-layout {
-        grid-template-areas: 'wheel gears pedals';
-        grid-template-columns: minmax(0, 1fr) clamp(254px, 45%, 324px) minmax(0, 1fr);
-        padding: 10px;
-        gap: 6px 10px;
-    }
-    .touch-pedals { justify-self: end; width: min(100%, 240px) }
-    .touch-layout .handbrake { font-size: 13px }
-}
-
-@container (420px <= width < 540px) and (height < 350px) {
-    .touch-layout {
-        grid-template-columns: minmax(0, 1fr) clamp(222px, 50%, 244px) 136px;
-        padding: 4px;
-        gap: 4px;
-    }
-    .touch-layout .steering { font-size: 12px }
-}
-@container (min-width: 420px) and (max-width: 620px) {
-    .touch-pedals button, .touch-layout .handbrake { font-size: 11px }
 }

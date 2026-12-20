@@ -240,7 +240,7 @@ function resume() {
 }
 
 function togglePause() {
-    if (session.pending || mainMenu.open || session.starting) return
+    if (!session.canLaunch || mainMenu.open) return
     if (session.finished) restart(session.mode, session.area, true)
     else if (session.paused) resume()
     else pause()
@@ -251,7 +251,7 @@ function restart(next: Mode,
     continueDriving: boolean,
     vehicle = activeSetup) {
 
-    if (session.failed || session.pending) return
+    if (!session.canLaunch) return
     if (session.generation) pause()
     session.prepare(next, location, vehicle, continueDriving, mainMenu.open)
     cancelPreparation.hidden = false
@@ -272,7 +272,7 @@ function acceptDisplay(data: Display) {
 function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     const transition = session.accept(message.generation)
     if (!transition) return
-    const { oldView, resume: continueDriving, fromMenu } = transition
+    const { oldView, fromMenu } = transition
     menuRequested = false
     const replay = session.mode.kind === 'replay'
     scene.classList.toggle('replaying', replay)
@@ -321,7 +321,6 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
         })
     }
     if (fromMenu) leaveMenu()
-    session.starting = continueDriving
     displayClock()
 }
 
@@ -333,7 +332,7 @@ function showError(reason: string, title = 'СИМУЛЯЦИЯ ПРИОСТАН�
 
 function failWorker() {
     if (session.failed) return
-    session.failed = true
+    session.fail()
     pauseForInterruption()
     client.stop()
     preparation.close()
@@ -351,22 +350,23 @@ function receive(message: FromSimulation) {
         runs.disabled = start.hidden
         return
     }
-    if (message.generation === session.pending?.generation) {
+    const pending = session.pending
+    if (message.generation === pending?.generation) {
         if (message.type === 'prepared') {
             cancelPreparation.hidden = true
             session.commit()
         } else if (message.type === 'ready') ready(message)
         else if (message.type === 'error') {
-            if (session.pending.mode.kind === 'drive' && session.pending.area.track) {
-                recordGameEvent('track_load_error', { track: session.pending.area.track.entry.slug, stage: 'simulation' })
+            if (pending.mode.kind === 'drive' && pending.area.track) {
+                recordGameEvent('track_load_error', { track: pending.area.track.entry.slug, stage: 'simulation' })
             }
-            const replay = session.pending.mode.kind === 'replay'
+            const replay = pending.mode.kind === 'replay'
             discardPreparation()
             showError(message.reason, replay ? 'ПОВТОР НЕДОСТУПЕН' : 'НЕ УДАЛОСЬ ПОДГОТОВИТЬ ЗАЕЗД')
         }
         return
     }
-    if (message.generation !== session.generation || session.pending?.committed) return
+    if (message.generation !== session.generation || pending?.stage === 'committing') return
     switch (message.type) {
         case 'snapshots': {
             const receivedMs = nowMs()
@@ -382,7 +382,7 @@ function receive(message: FromSimulation) {
         }
         case 'state':
             if (message.paused) liveForce.stop('Симуляция остановлена')
-            session.paused = message.paused
+            session.receiveState(message.paused)
             sound.pause(session.paused)
             if (message.reason) {
                 clearInput()
@@ -479,10 +479,10 @@ function leaveMenu() {
 
 element('home').onclick = showHome
 continuation.onclick = () => {
-    if (session.pending || session.preparing) return
+    if (!session.canLaunch) return
     leaveMenu()
     if (session.finished) togglePause()
-    else session.starting = true
+    else session.startAfterFrame()
     displayPauseMenu()
 }
 element('tracks').onclick = async () => {
@@ -505,24 +505,25 @@ function confirmReplacement(title: string, replaceRecording: boolean) {
 }
 
 async function launch(next: Mode, title: string) {
-    if (!session.canLaunch) return
     if (next.kind === 'drive' ? !mainMenu.open : !diagnostics) return
+    if (!session.canLaunch) return
     if (!session.paused) pause()
-    session.preparing = true
-    session.interrupted = false
+    const selection = session.beginSelection()
+    if (!selection) return
+    let location: Area | undefined
     try {
         sound.enable()
         if (session.generation && !await confirmReplacement(title, next.kind === 'drive')) return
-        const location = next.kind === 'drive' ? await prepareArea(choice, stand.renderer, session.area.track) : session.area
-        if (!location) return
-        if (session.failed) {
-            if (location.track && location.track !== session.area.track) location.track.view.dispose()
-            return
-        }
-        restart(next, location, !session.interrupted, mainMenu.open ? nextSetup : activeSetup)
+        location = next.kind === 'drive' ? await prepareArea(choice, stand.renderer, session.area.track) : session.area
     } finally {
-        session.preparing = false
+        session.endSelection(selection)
     }
+    if (!location) return
+    if (session.failed) {
+        if (location.track && location.track !== session.area.track) location.track.view.dispose()
+        return
+    }
+    restart(next, location, !selection.interrupted, mainMenu.open ? nextSetup : activeSetup)
 }
 
 async function reset(roll = 0, lift = 0, continueDriving = !session.paused || session.mode.kind !== 'drive') {
@@ -530,12 +531,15 @@ async function reset(roll = 0, lift = 0, continueDriving = !session.paused || se
         if (!session.canLaunch) return
         const playing = !session.paused
         pause()
-        session.interrupted = false
-        if (!await confirmReplacement('Начать новый заезд', true)) {
-            if (playing && !session.interrupted) resume()
+        const selection = session.beginSelection()
+        if (!selection) return
+        const confirmed = await confirmReplacement('Начать новый заезд', true)
+            .finally(() => session.endSelection(selection))
+        if (!confirmed) {
+            if (playing && !selection.interrupted) resume()
             return
         }
-        if (session.interrupted) continueDriving = false
+        if (selection.interrupted) continueDriving = false
     }
     const nextArea = roll || lift || session.mode.kind === 'trial' ? { ...parkingArea, quality: session.area.quality } : session.area
     restart({ kind: 'drive', roll, lift }, nextArea, continueDriving)
@@ -599,13 +603,12 @@ element('drive-again').onclick = element('play-drive').onclick = () => reset()
 element('step').onclick = () => {
     liveForce.stop('Пошаговый режим')
     torque.stop('Пошаговый режим')
-    if (!session.finished && !session.pending && !session.starting) {
+    if (session.generation && !session.finished && session.canLaunch) {
         const data = sampleInput()
         if (!data) return
         sound.pause(true)
-        session.paused = true
         clearInput()
-        session.send({ type: 'singleStep', data })
+        session.step(data)
     }
 }
 element('reset').onclick = () => reset(0, 0, true)
@@ -660,7 +663,6 @@ window.addEventListener('keydown', event => {
 })
 window.addEventListener('keyup', event => button(event.code, false))
 function interruptDriving() {
-    session.interrupted = true
     pauseForInterruption()
     input.interrupt()
 }
@@ -698,10 +700,7 @@ function render(time: number) {
         contactFrame = undefined
     }
     renderLoop.draw(frame)
-    if (session.starting) {
-        session.starting = false
-        resume()
-    }
+    if (session.takeStart()) resume()
 }
 
 try {

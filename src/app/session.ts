@@ -5,12 +5,14 @@ import type { prepareArea } from './trackLoader'
 import type { SimulationClient } from './simulationClient'
 
 export type Area = NonNullable<Awaited<ReturnType<typeof prepareArea>>>
+type Phase = 'idle' | 'starting' | 'running' | 'paused' | 'finished' | 'failed'
+type Selection = { stage: 'selecting', interrupted: boolean }
 type Pending = {
+    stage: 'preparing' | 'committing'
     generation: number
     area: Area
     mode: Mode
     resume: boolean
-    committed: boolean
     fromMenu: boolean
 }
 
@@ -21,15 +23,16 @@ export function freeDrive(value: Mode) {
 export class Session {
     private nextGeneration = 0
     private cachedTrack?: { id: string, physicsVersion: string }
-    paused = true
-    finished = false
-    failed = false
-    starting = false
-    preparing = false
-    interrupted = false
+    private phase: Phase = 'idle'
+    private transition?: Selection | Pending
     generation = 0
     mode: Mode = { kind: 'drive' }
-    pending?: Pending
+
+    get paused() { return this.phase !== 'running' }
+    get finished() { return this.phase === 'finished' }
+    get failed() { return this.phase === 'failed' }
+    get starting() { return this.phase === 'starting' }
+    get pending() { return this.transition?.stage === 'selecting' ? undefined : this.transition }
 
     constructor(private readonly client: SimulationClient, public area: Area) {}
 
@@ -50,28 +53,62 @@ export class Session {
     }
 
     get canLaunch() {
-        return !this.pending && !this.preparing && !this.failed && !this.starting
+        return !this.transition && !this.failed && !this.starting
     }
 
     get canResume() {
-        return !this.pending && !!this.generation && this.paused && !this.finished && !this.failed
+        return !this.transition && this.phase === 'paused'
+    }
+
+    beginSelection() {
+        if (!this.canLaunch) return
+        const selection: Selection = { stage: 'selecting', interrupted: false }
+        this.transition = selection
+        return selection
+    }
+
+    endSelection(selection: Selection) {
+        if (this.transition === selection) this.transition = undefined
     }
 
     pause() {
-        this.starting = false
-        if (this.pending) this.pending.resume = false
-        this.paused = true
-        if (this.generation) this.send({ type: 'pause' })
+        if (this.transition?.stage === 'selecting') this.transition.interrupted = true
+        else if (this.transition) this.transition.resume = false
+        if (this.phase === 'running' || this.starting) this.phase = 'paused'
+        if (this.generation && !this.failed) this.send({ type: 'pause' })
+    }
+
+    startAfterFrame() {
+        if (this.canResume) this.phase = 'starting'
+    }
+
+    takeStart() {
+        if (!this.starting) return false
+        this.phase = 'paused'
+        return true
     }
 
     resume(data: Input) {
-        this.paused = false
+        this.phase = 'running'
         this.send({ type: 'resume', data })
     }
 
+    step(data: Input) {
+        this.phase = 'paused'
+        this.send({ type: 'singleStep', data })
+    }
+
+    receiveState(paused: boolean) {
+        if (this.phase === 'running' || this.phase === 'paused') this.phase = paused ? 'paused' : 'running'
+    }
+
     finish() {
-        this.finished = true
-        this.paused = true
+        if (!this.failed) this.phase = 'finished'
+    }
+
+    fail() {
+        this.phase = 'failed'
+        this.releasePending()
     }
 
     prepare(next: Mode,
@@ -80,45 +117,48 @@ export class Session {
         continueDriving: boolean,
         fromMenu: boolean) {
 
-        this.starting = false
-        this.pending = {
+        this.transition = {
+            stage: 'preparing',
             generation: ++this.nextGeneration, area: location, mode: next,
-            resume: continueDriving, committed: false, fromMenu
+            resume: continueDriving, fromMenu
         }
         const track = freeDrive(next) ? location.track : undefined
         this.client.send({
             type: 'prepare', selection: { mode: next, setup: vehicle, track: track?.start },
             geometry: track && (this.cachedTrack?.id !== track.start.id || this.cachedTrack.physicsVersion !== track.start.physicsVersion)
                 ? track.geometry : undefined
-        }, this.pending.generation)
+        }, this.transition.generation)
     }
 
     commit() {
-        if (!this.pending || this.pending.committed) return
-        this.pending.committed = true
-        this.client.send({ type: 'commit' }, this.pending.generation)
+        if (this.transition?.stage !== 'preparing') return
+        this.transition.stage = 'committing'
+        this.client.send({ type: 'commit' }, this.transition.generation)
     }
 
     accept(generation: number) {
         const next = this.pending
-        if (!next?.committed || next.generation !== generation) return
+        if (next?.stage !== 'committing' || next.generation !== generation) return
         const oldView = this.area.track?.view
-        this.paused = true
-        this.finished = false
+        this.phase = next.resume ? 'starting' : 'paused'
         this.generation = generation
         this.mode = next.mode
         this.area = next.area
-        this.pending = undefined
+        this.transition = undefined
         if (freeDrive(this.mode) && this.area.track) this.cachedTrack = this.area.track.start
-        return { oldView, resume: next.resume, fromMenu: next.fromMenu }
+        return { oldView, fromMenu: next.fromMenu }
     }
 
     cancel() {
-        if (!this.pending || this.pending.committed) return false
-        this.client.send({ type: 'cancel' }, this.pending.generation)
-        const view = this.pending.area.track?.view
-        if (view && view !== this.area.track?.view) view.dispose()
-        this.pending = undefined
+        if (this.transition?.stage !== 'preparing') return false
+        this.client.send({ type: 'cancel' }, this.transition.generation)
+        this.releasePending()
         return true
+    }
+
+    private releasePending() {
+        const view = this.pending?.area.track?.view
+        if (view && view !== this.area.track?.view) view.dispose()
+        this.transition = undefined
     }
 }

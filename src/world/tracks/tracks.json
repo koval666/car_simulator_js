@@ -12,9 +12,7 @@
         "name": "KazanRing Canyon",
         "configurations": [
             { "slug": "kazan", "id": "kazan-race", "name": "Race", "length": 3476 },
-            { "slug": "kazan-winter", "id": "kazan-winter", "name": "Winter", "length": 3476 },
-            { "slug": "kazan-drift", "id": "kazan-drift", "name": "Drift", "length": 3476 },
-            { "slug": "kazan-drift-winter", "id": "kazan-drift-winter", "name": "Drift Winter", "length": 3476 }
+            { "slug": "kazan-winter", "id": "kazan-winter", "name": "Winter", "length": 3476 }
         ]
     }
 ]

@@ -11,16 +11,13 @@ import { SceneryFaces } from './sceneryFaces.mjs'
 const root = 'references/tracks/kazan_ring/content/tracks/kazan_ring'
 const profiles = {
     kazan: ['race', 'Race', 'layout_race.kn5,kazan_ring.kn5,1.kn5,2.kn5,4.kn5,3.kn5'],
-    'kazan-winter': ['winter', 'Winter', 'layout_race.kn5,layout_winter.kn5,1_w.kn5,2.kn5,4.kn5,snow.kn5'],
-    'kazan-drift': ['drift', 'Drift', 'layout_drift.kn5,kazan_ring.kn5,1.kn5'],
-    'kazan-drift-winter': ['drift_winter', 'Drift Winter', 'layout_drift.kn5,layout_winter.kn5,1_w.kn5,snow.kn5']
+    'kazan-winter': ['winter', 'Winter', 'layout_race.kn5,layout_winter.kn5,1_w.kn5,2.kn5,4.kn5,snow.kn5']
 }
 const slug = process.argv[2] ?? 'kazan'
 if (!Object.hasOwn(profiles, slug)) throw new Error('Нет профиля ' + slug)
 const [variant, title, expected] = profiles[slug]
 const layout = 'layout_' + variant
-const winter = variant.endsWith('winter')
-const drift = variant.startsWith('drift')
+const winter = variant === 'winter'
 const target = join('public/tracks', slug)
 const read = path => readFileSync(join(root, path))
 const models = sections(read, 'models_' + layout + '.ini')
@@ -56,7 +53,7 @@ function trajectory(lane) {
         const dx = field(9), dz = field(11), length = Math.hypot(dx, dz)
         const left = field(2), right = field(3)
         if (!(length > .98 && length < 1.01 && Number.isFinite(x + z)) ||
-            (lane === 'fast' && (!(left > 0 && right > 0 && left + right < (drift ? 110 : 40)) ||
+            (lane === 'fast' && (!(left > 0 && right > 0 && left + right < 40) ||
             left !== data.readFloatLE(extra + 72 * i + 20) || right !== data.readFloatLE(extra + 72 * i + 24)))) {
             throw new Error('Неверное сечение ' + path + ' ' + i)
         }
@@ -144,7 +141,7 @@ function measureLimits(points, surface) {
     }
     function width(point, sign) {
         let inside = 0
-        const limit = drift ? 18 : sign < 0 ? point.left : point.right
+        const limit = sign < 0 ? point.left : point.right
         while (inside < limit + .2 && valid(point, sign * (inside + .05))) inside += .05
         if (inside > limit + .15) return limit
         if (!inside) throw new Error('Проверьте край дороги у X ' + point.x)
@@ -157,12 +154,6 @@ function measureLimits(points, surface) {
         return inside
     }
     for (const p of points) {
-        if (drift && (!valid(p, -.1) || !valid(p, .1))) {
-            const offset = [-1, 1].find(d => valid(p, d) && valid(p, d - .1) && valid(p, d + .1))
-            if (!offset) throw new Error('Проверьте сечение дрифта у X ' + p.x)
-            p.x -= p.dz * offset
-            p.z += p.dx * offset
-        }
         if (!valid(p, 0)) throw new Error('Линия ИИ вне дороги у X ' + p.x)
         p.left = width(p, -1)
         p.right = width(p, 1)
@@ -182,7 +173,7 @@ function start(transforms, name, line) {
 await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready])
 const track = JSON.parse(read('ui/' + layout + '/ui_track.json'))
 const points = trajectory('fast')
-const pit = drift ? [] : trajectory('pit')
+const pit = trajectory('pit')
 const output = {surface: [], walls: [], scene: [], blended: [], textures: new TrackTextures({asphaltLimit: 2048, adjustMap}), faces: new SceneryFaces()}
 const transforms = []
 // В пакете v8 все текстуры после foliageStart считаются листвой.
@@ -195,7 +186,7 @@ for (const {FILE, POSITION, ROTATION} of ordered) {
     output.textures.collect(info.textureData)
 }
 const grid = start(transforms, 'AC_START_0', points)
-const box = start(transforms, 'AC_PIT_0', drift ? points : pit)
+const box = start(transforms, 'AC_PIT_0', pit)
 measureLimits(points, output.surface)
 const left = points.flatMap(p => [p.x + p.dz * p.left, p.z - p.dx * p.left])
 const right = points.flatMap(p => [p.x - p.dz * p.right, p.z + p.dx * p.right])

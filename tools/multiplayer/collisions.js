@@ -1,12 +1,16 @@
 import { runExperiment } from './experiment.js'
-import { ENCOUNTER_MS, gap } from './contact.js'
+import { ENCOUNTER_MS, closestApproachMs, gap } from './contact.js'
 import { cameraFor, drawTrack } from './trackView.js'
 
 const $ = id => document.getElementById(id)
-const panels = [...document.querySelectorAll('.pair section')]
-const names = ['Прогноз', 'Ожидание']
+const panels = [...document.querySelectorAll('.tracks section')]
+const methods = [
+    { mode: 'predict', name: 'Сразу' },
+    { mode: 'adaptive', name: 'С оценкой' },
+    { mode: 'wait', name: 'Ожидание' }
+]
 const actors = { host: 'Хост', reference: 'Эталон', A: 'A', B: 'B' }
-let runs, driver = 0, cursor = 0, animation, lastTick
+let runs, driver = 1, cursor = 0, animation, lastTick, approachMs
 const markers = []
 const time = ms => ms == null ? '—' : Math.round(ms) + ' мс'
 const cm = new Intl.NumberFormat('ru', { maximumFractionDigits: 1, signDisplay: 'negative' })
@@ -52,14 +56,42 @@ function tick(now) {
     else pause()
 }
 
+function showAssessment() {
+    const run = runs[methods.findIndex(method => method.mode === 'adaptive')]
+    const d = run.drivers[driver]
+    const delay = d.waitReason ? `${d.waitReason}. Время ожидания уточнений — ${time(d.waitMs)}. ` : ''
+    const source = d.mergeMs ? 'Плавная коррекция без толчка'
+        : d.responseSource === 'prediction' ? 'Отклик по прогнозу'
+        : d.responseSource === 'host' ? 'Отклик по решению хоста' : 'Без толчка'
+    const label = driver === 0 ? 'A' : 'B'
+    $('assessment').textContent = `Оценка у водителя ${label} · ${source}. ${delay}`
+    let peak = 0
+    let peakMs = 0
+    for (const frame of run.frames) {
+        const depth = -gap(...frame[label])
+        if (depth > peak) {
+            peak = depth
+            peakMs = frame.timeMs
+        }
+    }
+    $('overlap').disabled = peak < 0.0005
+    $('overlap').textContent = $('overlap').disabled ? 'Без видимого перекрытия' : 'Пик перекрытия · ' + distance(peak)
+    $('overlap').onclick = () => seek(peakMs)
+}
+
 function showReport() {
-    const peaks = runs.map(run => Math.max(...run.drivers.map(d => d.peakDivergenceM)))
-    const falseHits = runs[0].drivers.filter(d => d.impulses > 0 && runs[0].contactMs == null)
+    const missed = runs[0].contactMs == null
+    const issues = runs.map(run => run.drivers.filter(d => missed ? d.impulses > 0 : !d.impulses).length)
     const finding = $('finding')
-    finding.classList.toggle('error', falseHits.length > 0)
-    finding.textContent = falseHits.length
-        ? `Эталонные машины разъехались. Ложных откликов с прогнозом — ${falseHits.length} из 2.`
-        : `Максимальная ошибка положения у двух водителей с прогнозом — ${distance(peaks[0])}, при ожидании — ${distance(peaks[1])}.`
+    finding.classList.toggle('error', issues.some(Boolean))
+    const description = missed ? 'Ложные толчки' : 'Контакты без толчка'
+    finding.textContent = missed || issues.some(Boolean)
+        ? description + ' по водителям. ' + methods.map(({ name }, i) => name + ' — ' + issues[i] + ' из 2').join(' · ')
+        : 'Пик ошибки положения. ' + runs.map((run, i) => {
+            const peak = Math.max(...run.drivers.map(d => d.peakDivergenceM))
+            return methods[i].name + ' — ' + distance(peak)
+        }).join(' · ')
+    showAssessment()
     const logs = document.querySelector('.logs')
     logs.replaceChildren()
     markers.length = 0
@@ -67,12 +99,13 @@ function showReport() {
     runs.forEach(({ drivers, events, stats }, i) => {
         const section = document.createElement('section')
         const title = document.createElement('h2')
-        title.textContent = names[i] + ' · события'
+        title.textContent = methods[i].name + ' · события'
         section.append(title)
         drivers.forEach((d, id) => {
             const row = $('results').insertRow()
             const correction = d.correctionM > 0 ? distance(d.correctionM) + ' / ' + time(d.correctionMs) : distance(d.correctionM)
-            const values = [names[i], id === 0 ? 'A' : 'B', time(d.reactionMs), time(d.decisionMs),
+            const response = d.mergeMs ? 'Плавно' : time(d.reactionMs)
+            const values = [methods[i].name, id === 0 ? 'A' : 'B', response, time(d.decisionMs),
                 distance(d.gapM), correction, distance(d.peakDivergenceM), distance(d.divergenceM)]
             for (const value of values) row.insertCell().textContent = value
         })
@@ -100,10 +133,14 @@ function compare() {
         lossPct: Number($('loss').value), seed: Number($('seed').value), oneWay: $('direction').value === 'one',
         relayMs: Number($('relay').value), acceleration: $('forecast').value === 'acceleration'
     }
-    runs = ['predict', 'wait'].map(mode => runExperiment({ ...parameters, mode }))
+    runs = methods.map(({ mode }) => runExperiment({ ...parameters, mode }))
     $('clock').max = runs[0].durationMs
     $('clock').step = runs[0].stepMs
-    $('impact').textContent = parameters.scenario === 'miss' ? 'К сближению' : 'К контакту'
+    approachMs = closestApproachMs(parameters.scenario)
+    $('origin').textContent = approachMs === ENCOUNTER_MS
+        ? 'Ноль на шкале — момент касания или максимального сближения в эталоне.'
+        : `Ноль совпадает с касанием в парном манёвре. Здесь минимальный зазор через ${time(approachMs - ENCOUNTER_MS)} после нуля.`
+    $('impact').textContent = runs[0].contactMs == null ? 'К сближению' : 'К контакту'
     showReport()
     seek(ENCOUNTER_MS - 350)
 }
@@ -111,11 +148,11 @@ function compare() {
 $('setup').onsubmit = event => event.preventDefault()
 $('setup').onchange = compare
 $('clock').oninput = () => seek(Number($('clock').value))
-$('impact').onclick = () => seek(ENCOUNTER_MS)
+$('impact').onclick = () => seek(approachMs)
 $('peak').onclick = () => {
     const view = driver === 0 ? 'A' : 'B'
     let peak = 0
-    let atMs = ENCOUNTER_MS
+    let atMs = approachMs
     for (const run of runs) {
         for (const frame of run.frames) {
             const pose = frame[view][driver]
@@ -141,6 +178,7 @@ for (const [id, button] of [$('driverA'), $('driverB')].entries()) {
         driver = id
         $('driverA').setAttribute('aria-pressed', String(id === 0))
         $('driverB').setAttribute('aria-pressed', String(id === 1))
+        showAssessment()
         render()
     }
 }

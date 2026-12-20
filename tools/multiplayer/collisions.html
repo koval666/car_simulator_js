@@ -21,6 +21,8 @@
                 <option value="side">Боковой контакт</option>
                 <option value="headOn">Лобовой удар</option>
                 <option value="miss">Разминовение</option>
+                <option value="swerveMiss" selected>Манёвр без контакта</option>
+                <option value="swerveTouch">Манёвр с касанием</option>
             </select>
         </label>
         <label>Пинг до хоста
@@ -40,16 +42,18 @@
         <label>Серия потерь<input id="seed" type="number" value="1" min="1" max="99999" step="1"></label>
         <label>Направление<select id="direction"><option value="all">Во все стороны</option><option value="one">Только от A</option></select></label>
         <label>Маршрут<select id="relay"><option value="0">Напрямую</option><option value="20">+20 мс</option><option value="50">+50 мс</option></select></label>
-        <label>Прогноз соперника<select id="forecast"><option value="speed">По скорости</option><option value="acceleration">С ускорением</option></select></label>
+        <label>Прогноз соперника<select id="forecast"><option value="speed">По скорости</option><option value="acceleration" selected>С ускорением</option></select></label>
     </form>
     <div class="bar view">
         <h2>Вид с клиента</h2>
-        <div class="toggle"><button id="driverA" aria-pressed="true">Водитель A</button><button id="driverB" aria-pressed="false">Водитель B</button></div>
+        <div class="toggle"><button id="driverA" aria-pressed="false">Водитель A</button><button id="driverB" aria-pressed="true">Водитель B</button></div>
     </div>
-    <div class="pair">
-        <section><h2>Локальный прогноз</h2><canvas></canvas><div class="readout"></div></section>
+    <div class="comparison tracks">
+        <section><h2>Сразу по прогнозу</h2><canvas></canvas><div class="readout"></div></section>
+        <section><h2>С оценкой уверенности</h2><canvas></canvas><div class="readout"></div></section>
         <section><h2>Ожидание хоста</h2><canvas></canvas><div class="readout"></div></section>
     </div>
+    <div class="assessment"><span id="assessment"></span><button id="overlap"></button></div>
     <div class="controls">
         <button id="play" class="primary">Смотреть</button>
         <select id="rate"><option value=".1">× 0,1</option><option value=".25" selected>× 0,25</option><option value=".5">× 0,5</option><option value="1">× 1</option></select>
@@ -65,10 +69,10 @@
             <thead><tr><th>Способ</th><th>Клиент</th><th>Отклик</th><th>Решение</th><th>Зазор</th><th>Коррекция</th><th>Пик ошибки</th><th>В конце</th></tr></thead>
             <tbody id="results"></tbody>
         </table></div>
-        <p>Ноль на шкале — момент касания или максимального сближения в эталоне. Отклик показывает первый толчок, решение — получение ответа хоста. Отрицательное время означает ранний отклик, отрицательный зазор — перекрытие при отклике. Коррекция указана в сантиметрах и миллисекундах. Нажмите событие ниже, чтобы перейти к нему.</p>
+        <p><span id="origin"></span> Отклик показывает первый толчок, решение — получение ответа хоста. «Плавно» означает, что клиент скорректировал движение без запоздалого толчка. Отрицательное время означает ранний отклик, отрицательный зазор — перекрытие при отклике. Коррекция указана в сантиметрах и миллисекундах. Нажмите событие ниже, чтобы перейти к нему.</p>
     </section>
-    <div class="pair logs"></div>
-    <p>Модель с виртуальным временем. Два водителя и отдельный хост, одинаковые начальные условия в обоих окнах. Номер серии задаёт воспроизводимые потери. Задержка обходного маршрута добавляется в каждую сторону. Машины одинаковой массы, без вращения и трения. Пунктир показывает положение без сетевых задержек.</p>
+    <div class="comparison logs"></div>
+    <p>Модель с виртуальным временем. Два водителя и отдельный хост, одинаковые начальные условия для трёх способов. Номер серии задаёт воспроизводимые потери. Задержка обходного маршрута добавляется в каждую сторону. Машины одинаковой массы, без вращения и трения. Пунктир показывает положение без сетевых задержек.</p>
 </main>
 <script type="module" src="./collisions.js"></script>
 </body>

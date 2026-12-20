@@ -22,8 +22,8 @@ class ContactHistory {
 
             this.checkedMs = timeMs
             this.samples.delete(timeMs)
-            const cars = resolveContact(...pair)
-            const distance = gap(...pair)
+            const cars = resolveContact(pair[0], pair[1])
+            const distance = gap(pair[0], pair[1])
             if (cars || distance > this.previousGap) return { timeMs, cars }
             this.previousGap = distance
         }
@@ -149,7 +149,7 @@ export function runExperiment({
 
         const free = sampleApproach(scenario, timeMs)
         if (!referenceHit) {
-            const cars = resolveContact(...free)
+            const cars = resolveContact(free[0], free[1])
             if (cars) {
                 referenceHit = { timeMs, cars }
                 log(timeMs, 'reference', 'Эталонный контакт')
@@ -172,7 +172,7 @@ export function runExperiment({
         if (recordFrames) frames.push(frame)
     }
     return {
-        frames, events, stats: wire.stats, drivers: drivers.map(driver => driver.metrics),
+        frames, events, stats: wire.stats, drivers: drivers.map(driver => driver.summary(durationMs)),
         contactMs: referenceHit?.timeMs ?? null, hostDecisionMs: hostDecisionMs ?? null,
         disconnectMs: disconnectMs ?? null, durationMs, stepMs,
     }

@@ -45,8 +45,32 @@ const encounters = {
     ],
 }
 
+const swerveLeadSeconds = 0.075
+const swerveSpeed = 1
+const counterAcceleration = -8
+
+export function closestApproachMs(scenario) {
+    if (scenario !== 'swerveMiss') return ENCOUNTER_MS
+    const timeToReverse = -swerveSpeed / counterAcceleration
+    return ENCOUNTER_MS + (timeToReverse - swerveLeadSeconds) * 1000
+}
+
+function sampleSwerve(seconds, extraGap) {
+    const sinceSwitch = seconds + swerveLeadSeconds
+    const distanceToContact = swerveSpeed * swerveLeadSeconds + counterAcceleration * swerveLeadSeconds ** 2 / 2
+    const swerving = {
+        x: 0, y: -halfWidth - distanceToContact, vx: 25, vy: swerveSpeed,
+        ay: sinceSwitch < 0 ? 4 : counterAcceleration,
+    }
+    const straight = { x: 0, y: halfWidth + extraGap, vx: 27, vy: 0 }
+    return [swerving, straight].map(car => sampleCar(car, sinceSwitch, accelerationSeconds))
+}
+
 export function sampleApproach(scenario, timeMs) {
     const seconds = (timeMs - ENCOUNTER_MS) / 1000
+    if (scenario === 'swerveMiss') return sampleSwerve(seconds, 0.02)
+    if (scenario === 'swerveTouch') return sampleSwerve(seconds, 0)
+
     const accelerationEnd = scenario === 'miss' ? accelerationSeconds : 0
     return encounters[scenario].map(car => sampleCar(car, seconds, accelerationEnd))
 }
@@ -60,16 +84,25 @@ export function gap(a, b) {
     return x > 0 && y > 0 ? Math.hypot(x, y) : Math.max(x, y)
 }
 
-export function resolveContact(a, b) {
+export function contactGeometry(a, b) {
     const { x, y } = separation(a, b)
     if (x > contactTolerance || y > contactTolerance) return null
 
     const nx = x >= y ? Math.sign(b.x - a.x) : 0
     const ny = x < y ? Math.sign(b.y - a.y) : 0
+    const penetrationM = Math.max(0, -Math.max(x, y))
+    return { nx, ny, penetrationM }
+}
+
+export function resolveContact(a, b) {
+    const geometry = contactGeometry(a, b)
+    if (!geometry) return null
+
+    const { nx, ny, penetrationM } = geometry
     const closingSpeed = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
     if (closingSpeed <= 0) return null
 
-    const displacement = Math.max(0, -Math.max(x, y)) / 2
+    const displacement = penetrationM / 2
     const deltaSpeed = closingSpeed * (1 + restitution) / 2
     function separate(car, direction) {
         return {

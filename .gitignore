@@ -9,6 +9,11 @@ dist-track/
 !/public/tracks/togliatti*/*.bin
 !/public/tracks/togliatti*/*.jpg
 !/public/tracks/togliatti*/*.ktx2
+/public/tracks/sochi*/*
+!/public/tracks/sochi*/manifest.json
+!/public/tracks/sochi*/*.bin
+!/public/tracks/sochi*/*.jpg
+!/public/tracks/sochi*/*.ktx2
 /public/tracks/moscow*/*
 !/public/tracks/moscow*/manifest.json
 !/public/tracks/moscow*/*.bin

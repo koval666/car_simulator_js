@@ -78,7 +78,8 @@ export default defineConfig(({ mode, command }) => {
             })
             for (const fileName of ['game.webmanifest', 'yagonka.png', 'licenses/SMP-Racing-KazanRing.txt',
                 'licenses/SMP-Racing-MoscowRaceway.txt',
-                'licenses/SMP-Racing-TogliattiRing.txt']) {
+                'licenses/SMP-Racing-TogliattiRing.txt',
+                'licenses/SMP-Racing-SochiAutodrom.txt']) {
                 this.emitFile({ type: 'asset', fileName, source: readFileSync('public/' + fileName) })
             }
 

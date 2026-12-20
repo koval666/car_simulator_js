@@ -43,6 +43,10 @@ npm run dev
 
 Автор исходного мода «Тольятти-ринг» — [SMP Racing](https://smpracing.ru/). [SMP Esports](https://smpesports.ru/ru/), [SMP Racing ВКонтакте](https://vk.com/smp_racing), [SMP Esports ВКонтакте](https://vk.com/smpesports), [условия использования](public/licenses/SMP-Racing-TogliattiRing.txt).
 
+**Сочи Автодром** доступен в конфигурациях [Race](https://ya-gonka.teadev.ru/?track=sochi) и [Short](https://ya-gonka.teadev.ru/?track=sochi-short). Для пересборки используйте `npm run track -- sochi` и `npm run track -- sochi-short`. [Инструкция](docs/TRACK_IMPORT.md#сочи-автодром).
+
+Автор исходного мода «Сочи Автодром» — [SMP Racing](https://smpracing.ru/). [SMP Esports](https://smpesports.ru/ru/), [SMP Racing ВКонтакте](https://vk.com/smp_racing), [SMP Esports ВКонтакте](https://vk.com/smpesports), [условия использования](public/licenses/SMP-Racing-SochiAutodrom.txt).
+
 В гравийных ловушках Казани и Tsukuba автомобиль замедляется даже без тормоза. Если в ловушку попали колёса с одной стороны, машину тянет в эту сторону. На Winter снежные валы могут перекрывать прямой возврат на трассу. С версии физики 26-v2 рекорды и призраки ведутся отдельно от старой модели.
 
 Автор исходного мода KazanRing Canyon — [SMP Racing](https://smpracing.ru/). [SMP Esports](https://smpesports.ru/ru/), [SMP Racing ВКонтакте](https://vk.com/smp_racing), [SMP Esports ВКонтакте](https://vk.com/smpesports), [официальный комплект](https://disk.yandex.ru/d/ocqaKlO0sRLfEw), [условия использования](public/licenses/SMP-Racing-KazanRing.txt).

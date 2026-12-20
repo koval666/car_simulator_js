@@ -43,7 +43,7 @@ export function saveQuality(quality: Choice['quality']) {
 
 export function initialChoice(): Choice {
     const query = new URLSearchParams(location.search)
-    const slug = query.get('track') ?? readText(preference)
+    const slug = query.get('track') ?? readText(preference) ?? 'tsukuba'
     return {
         position: slug && previews[slug] ? findConfiguration(slug) ?? 'parking' : 'parking',
         quality: initialQuality()

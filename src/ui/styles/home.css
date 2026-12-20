@@ -36,7 +36,9 @@
     background: radial-gradient(ellipse at center, #06202c, #020810 50%, #010305);
 }
 .startup .brand { z-index: 2; filter: none }
+.startup .wordmark:not(.visible) { opacity: 0 }
 .startup .wordmark {
+    transition: opacity 150ms ease-out;
     position: fixed; top: 0; left: 0; font-size: min(9.6vw,11dvh);
     transform: translate3d(calc(50vw - 67.5%), calc(50dvh - 50%), 0) skewX(-13deg) scaleX(1.35);
     will-change: transform;

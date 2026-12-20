@@ -9,15 +9,32 @@ import { TrackTextures } from './trackTextures.mjs'
 import { SceneryFaces } from './sceneryFaces.mjs'
 
 const root = 'references/tracks/kazan_ring/content/tracks/kazan_ring'
-const layout = 'layout_race'
-const target = 'public/tracks/kazan'
+const profiles = {
+    kazan: ['race', 'Race', 'layout_race.kn5,kazan_ring.kn5,1.kn5,2.kn5,4.kn5,3.kn5'],
+    'kazan-winter': ['winter', 'Winter', 'layout_race.kn5,layout_winter.kn5,1_w.kn5,2.kn5,4.kn5,snow.kn5'],
+    'kazan-drift': ['drift', 'Drift', 'layout_drift.kn5,kazan_ring.kn5,1.kn5'],
+    'kazan-drift-winter': ['drift_winter', 'Drift Winter', 'layout_drift.kn5,layout_winter.kn5,1_w.kn5,snow.kn5']
+}
+const slug = process.argv[2] ?? 'kazan'
+if (!Object.hasOwn(profiles, slug)) throw new Error('Нет профиля ' + slug)
+const [variant, title, expected] = profiles[slug]
+const layout = 'layout_' + variant
+const winter = variant.endsWith('winter')
+const drift = variant.startsWith('drift')
+const target = join('public/tracks', slug)
 const read = path => readFileSync(join(root, path))
 const models = sections(read, 'models_' + layout + '.ini')
-if (models.map(m => m.FILE).join() !== 'layout_race.kn5,kazan_ring.kn5,1.kn5,2.kn5,4.kn5,3.kn5') {
-    throw new Error('Проверьте набор моделей летней Казани')
+if (models.map(m => m.FILE).join() !== expected) {
+    throw new Error('Проверьте набор моделей Казани')
 }
 const surfaces = sections(read, layout + '/data/surfaces.ini')
-const materials = surfaces.map(({KEY, FRICTION}) => ({key: KEY === 'SAND' ? 'GRAVEL' : KEY, friction: Number(FRICTION)}))
+const winterGrip = {
+    ROAD: .35, PITS: .35, KERB: .24, CONCRETE: .3, CUTOUT: .3, GRASS: .28, SAND: .28, SNOW: .28
+}
+const materials = surfaces.map(({KEY, FRICTION}) => ({
+    key: KEY === 'SAND' ? 'GRAVEL' : KEY,
+    friction: winter ? winterGrip[KEY] : Number(FRICTION)
+}))
 const validSurfaces = surfaces.filter(s => s.IS_VALID_TRACK === '1' && s.KEY !== 'PITS').map(s => s.KEY)
 if (validSurfaces.join() !== 'ROAD' || materials.some(m => !m.key || !(m.friction > 0))) {
     throw new Error('Проверьте поверхности Казани')
@@ -39,7 +56,7 @@ function trajectory(lane) {
         const dx = field(9), dz = field(11), length = Math.hypot(dx, dz)
         const left = field(2), right = field(3)
         if (!(length > .98 && length < 1.01 && Number.isFinite(x + z)) ||
-            (lane === 'fast' && (!(left > 0 && right > 0 && left + right < 40) ||
+            (lane === 'fast' && (!(left > 0 && right > 0 && left + right < (drift ? 110 : 40)) ||
             left !== data.readFloatLE(extra + 72 * i + 20) || right !== data.readFloatLE(extra + 72 * i + 24)))) {
             throw new Error('Неверное сечение ' + path + ' ' + i)
         }
@@ -47,7 +64,7 @@ function trajectory(lane) {
     })
 }
 
-const skip = new Set(['PHY', 'PHY.001', 'light_glow', 'groove', 'blend_gd', 'blend_gravel', 'blend_grass',
+const skip = new Set(['PHY', 'PHY.001', 'light_glow', 'groove', 'blend_gd', 'blend_snow', 'blend_gravel', 'blend_grass',
     'van_4', 'hino', 'mat_kamaz5490', 'helicopter', 'Material #714', 'Props_pitlane', 'DRIVER_Suit', 'Pannello_Skin_00'])
 const masks = new Set(['line', 'line2', 'marks', 'logo2', 'tab', 'flag_2'])
 const transparent = new Set(['fence', 'fence_b', 'glass_t', 'box_windows', 'set'])
@@ -56,6 +73,8 @@ function adjustMap(name, data) {
     const factors = {
         'road_main_d.dds': [.59, .62, .64],
         'asphalt.dds': [.59, .57, .59],
+        'env_spec_a.dds': [.54, .54, .54],
+        'road_winter.dds': [.41, .4, .4],
         'grass.dds': [.55, .56, .44]
     }[name]
     if (!factors) return
@@ -73,8 +92,12 @@ function collect(mesh, file, output) {
     if (key && key !== 'WALL' && index < 0) throw new Error('Неизвестная поверхность ' + name)
     const draw = mesh.visible && mesh.renderable && !mesh.lodIn && !skip.has(material.name)
     const asphalt = draw && material.name === 'road_main'
-    const color = ['grass', 'Background'].includes(material.name) ? 0x81954d : material.name === 'sand' ? 0xb8a381 : undefined
-    if (asphalt) output.textures.addAsphalt(mesh)
+    const snow = winter && ['grass', 'Background', 'snow', 'sand'].includes(material.name)
+    const color = snow ? 0xd8e2ec : ['grass', 'Background'].includes(material.name) ? 0x81954d : material.name === 'sand' ? 0xb8a381 : undefined
+    if (asphalt && winter) {
+        const {txDiffuse, txDetail, txNormalDetail} = material.textures
+        output.textures.addAsphalt(mesh, {txDiffuse, txDetailR: txDetail, txDetailNM: txNormalDetail})
+    } else if (asphalt) output.textures.addAsphalt(mesh)
     if (material.name === 'grass') output.textures.groundNames[0] = material.textures.txDetailG
     if (material.name === 'sand') output.textures.groundNames[1] = material.textures.txDetail
     const foliage = material.shader === 'ksTree' || material.name === 'treeline'
@@ -121,7 +144,7 @@ function measureLimits(points, surface) {
     }
     function width(point, sign) {
         let inside = 0
-        const limit = sign < 0 ? point.left : point.right
+        const limit = drift ? 18 : sign < 0 ? point.left : point.right
         while (inside < limit + .2 && valid(point, sign * (inside + .05))) inside += .05
         if (inside > limit + .15) return limit
         if (!inside) throw new Error('Проверьте край дороги у X ' + point.x)
@@ -134,6 +157,12 @@ function measureLimits(points, surface) {
         return inside
     }
     for (const p of points) {
+        if (drift && (!valid(p, -.1) || !valid(p, .1))) {
+            const offset = [-1, 1].find(d => valid(p, d) && valid(p, d - .1) && valid(p, d + .1))
+            if (!offset) throw new Error('Проверьте сечение дрифта у X ' + p.x)
+            p.x -= p.dz * offset
+            p.z += p.dx * offset
+        }
         if (!valid(p, 0)) throw new Error('Линия ИИ вне дороги у X ' + p.x)
         p.left = width(p, -1)
         p.right = width(p, 1)
@@ -153,11 +182,11 @@ function start(transforms, name, line) {
 await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready])
 const track = JSON.parse(read('ui/' + layout + '/ui_track.json'))
 const points = trajectory('fast')
-const pit = trajectory('pit')
+const pit = drift ? [] : trajectory('pit')
 const output = {surface: [], walls: [], scene: [], blended: [], textures: new TrackTextures({asphaltLimit: 2048, adjustMap}), faces: new SceneryFaces()}
 const transforms = []
 // В пакете v8 все текстуры после foliageStart считаются листвой.
-const ordered = models.filter(m => m.FILE !== '1.kn5').concat(models[2])
+const ordered = models.filter(m => m !== models[2]).concat(models[2])
 for (const {FILE, POSITION, ROTATION} of ordered) {
     if (POSITION !== '0,0,0' || ROTATION !== '0,0,0') throw new Error('Ненулевая поза ' + FILE)
     console.log(FILE)
@@ -166,7 +195,7 @@ for (const {FILE, POSITION, ROTATION} of ordered) {
     output.textures.collect(info.textureData)
 }
 const grid = start(transforms, 'AC_START_0', points)
-const box = start(transforms, 'AC_PIT_0', pit)
+const box = start(transforms, 'AC_PIT_0', drift ? points : pit)
 measureLimits(points, output.surface)
 const left = points.flatMap(p => [p.x + p.dz * p.left, p.z - p.dx * p.left])
 const right = points.flatMap(p => [p.x - p.dz * p.right, p.z + p.dx * p.right])
@@ -176,8 +205,9 @@ console.log(result.lap, result.start)
 if (!(result.lap.meters > 3400 && result.lap.meters < 3500 && track.run === 'anti-clockwise' && output.walls.length)) {
     throw new Error('Проверьте длину, направление и ограждения')
 }
-const entry = {slug: 'kazan', id: 'kazan-race', name: 'Race', length: Number(track.length)}
+const catalog = JSON.parse(readFileSync('src/world/tracks/tracks.json', 'utf8'))
+const entry = catalog.find(t => t.id === 'kazan')?.configurations.find(c => c.slug === slug)
+if (!entry || entry.name !== title || entry.length !== Number(track.length)) throw new Error('Проверьте каталог Казани')
 const files = writePackage(target, entry.id, output, materials, result)
 writeFileSync(join(target, 'report.json'), JSON.stringify({lap: result.lap, clipped: output.faces.clipped}, null, 2))
-writeFileSync(join(target, 'track.json'), JSON.stringify({id: 'kazan', name: 'KazanRing Canyon', configurations: [entry]}))
 console.table(files)

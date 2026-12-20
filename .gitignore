@@ -4,7 +4,11 @@ node_modules/
 dist/
 dist-track/
 /references/
-/public/tracks/kazan/
+/public/tracks/kazan*/*
+!/public/tracks/kazan*/manifest.json
+!/public/tracks/kazan*/*.bin
+!/public/tracks/kazan*/*.jpg
+!/public/tracks/kazan*/*.ktx2
 /public/tracks/tsukuba/*
 !/public/tracks/tsukuba/manifest.json
 !/public/tracks/tsukuba/scene.bin

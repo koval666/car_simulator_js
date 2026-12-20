@@ -6,5 +6,15 @@
             { "slug": "tsukuba", "id": "tsukuba-full", "name": "Full", "length": 2045 },
             { "slug": "tsukuba-short", "id": "tsukuba-short", "name": "Short", "length": 1560 }
         ]
+    },
+    {
+        "id": "kazan",
+        "name": "KazanRing Canyon",
+        "configurations": [
+            { "slug": "kazan", "id": "kazan-race", "name": "Race", "length": 3476 },
+            { "slug": "kazan-winter", "id": "kazan-winter", "name": "Winter", "length": 3476 },
+            { "slug": "kazan-drift", "id": "kazan-drift", "name": "Drift", "length": 3476 },
+            { "slug": "kazan-drift-winter", "id": "kazan-drift-winter", "name": "Drift Winter", "length": 3476 }
+        ]
     }
 ]

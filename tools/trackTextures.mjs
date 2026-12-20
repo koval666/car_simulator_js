@@ -52,8 +52,8 @@ export class TrackTextures {
     groundNames = []
     groundMaps = []
 
-    addAsphalt(mesh) {
-        const { txDiffuse, txDetailR, txDetailNM } = mesh.material.textures
+    addAsphalt(mesh, textures = mesh.material.textures) {
+        const { txDiffuse, txDetailR, txDetailNM } = textures
         const names = [txDiffuse, txDetailR, txDetailNM]
         if (this.asphaltNames.length && names.some((name, i) => name !== this.asphaltNames[i])) {
             throw new Error('Для полотна и пит-лейна ожидается одинаковый набор карт асфальта')

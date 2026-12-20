@@ -33,7 +33,9 @@ npm run dev
 
 Готовые пакеты **Tsukuba Full** и **Tsukuba Short** входят в репозиторий и обычную сборку. Исходный мод нужен только для пересборки. Поместите его в `references/ddm_gts_tsukuba/` с файлами `models_full.ini` и `models_short.ini`. Из корня проекта выполните `npm run track -- full` или `npm run track -- short`, затем `npm run dev`. Без аргумента пересобирается только Full. Общие изменения исходников требуют пересборки обеих конфигураций.
 
-Для локального профиля **KazanRing Canyon Race** с исходниками в `references/tracks/kazan_ring/content/tracks/kazan_ring/` выполните `npm run track -- kazan` и перезапустите `npm run dev`. Адреса — `/?track=kazan` и `/tools/track-inspect.html?track=kazan`. Ресурсы Казани не входят в Git и публичную сборку. Условия, проверка и ограничения описаны в [инструкции](docs/TRACK_IMPORT.md#локальная-казань).
+**KazanRing Canyon** входит в сборку. Конфигурации Race, Winter, Drift и Drift Winter открываются через `?track=kazan`, `?track=kazan-winter`, `?track=kazan-drift` и `?track=kazan-drift-winter`. Зимнее сцепление настроено в игре. Drift обозначает конфигурацию трассы, сохраняется хронометраж круга. Для пересборки используйте `npm run track -- <slug>` по [инструкции](docs/TRACK_IMPORT.md#казань).
+
+Автор исходного мода KazanRing Canyon — [SMP Racing](https://smpracing.ru/). [SMP Esports](https://smpesports.ru/ru/), [SMP Racing ВКонтакте](https://vk.com/smp_racing), [SMP Esports ВКонтакте](https://vk.com/smpesports), [официальный комплект](https://disk.yandex.ru/d/ocqaKlO0sRLfEw), [условия использования](public/licenses/SMP-Racing-KazanRing.txt).
 
 В главном меню проведите мышью или пальцем по машине для осмотра GR86. Нажмите название площадки под «Свободный заезд», выберите **Tsukuba → Full** или **Short**. Схема, длина и личный рекорд относятся к выбранной конфигурации. Оранжевая точка отмечает старт. «Выбрать» задаёт следующий заезд, «Назад» отменяет просмотр. Обе конфигурации начинаются в пит-боксе у выезда. Прямая ссылка имеет приоритет перед последним успешным выбором в браузере. Загрузка трассы начинается по «Ехать».
 

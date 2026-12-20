@@ -8,6 +8,6 @@
     "background_color": "#091321",
     "theme_color": "#091321",
     "icons": [
-        { "src": "yagonka.png", "sizes": "512x512", "type": "image/png" }
+        { "src": "yagonka.png?v=2", "sizes": "512x512", "type": "image/png" }
     ]
 }

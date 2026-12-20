@@ -76,6 +76,7 @@ export class LapTimer {
     private split = 0
     private sectors: number[] = []
     private lap = 0
+    private nextLap = 1
     private invalid = ''
 
     constructor(course: Course,
@@ -120,12 +121,7 @@ export class LapTimer {
             return
         }
 
-        const reason = this.checkCourse(car)
-        if (reason) {
-            this.invalid = reason
-            return
-        }
-
+        const crossingReason = this.checkCourse(car)
         let improved = false
         if (this.lap > 0) {
             const invalid = this.invalid || (this.sectors.length === 2 ? '' : 'Пропуск сектора')
@@ -140,8 +136,8 @@ export class LapTimer {
         }
         this.start = this.split = time
         this.sectors = []
-        this.invalid = ''
-        this.lap++
+        this.lap = crossingReason === 'Пит-лейн' ? 0 : this.nextLap++
+        this.invalid = this.lap ? crossingReason : ''
         return { time, improved }
     }
 

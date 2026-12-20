@@ -75,6 +75,7 @@ function bracket(values: number[], target: number) {
 }
 
 export class LapComparison {
+    private readonly firstSplit: number
     private readonly course
     private readonly times
     private readonly distances = [0]
@@ -85,6 +86,8 @@ export class LapComparison {
 
     constructor(course: Course, private readonly samples: LapSample[]) {
         this.course = new CourseDistance(course)
+        const [x, z, u, v] = course.gates[1]
+        this.firstSplit = this.course.at((x + u) / 2, (z + v) / 2, false)
         this.times = samples.map(row => row[0])
         const length = this.course.length
         for (let i = 1; i < samples.length - 1; i++) {
@@ -113,7 +116,7 @@ export class LapComparison {
 
         const { x, z } = this.center(pose.position, pose.orientation)
         const distance = this.course.at(x, z, nearFinish, velocity)
-        if (this.course.backwards) return
+        if (this.course.backwards || (nearFinish && distance < this.firstSplit)) return
         const i = bracket(this.distances, distance)
         const t = (distance - this.distances[i]) / (this.distances[i + 1] - this.distances[i])
         return time - (this.arrivals[i] + (this.arrivals[i + 1] - this.arrivals[i]) * t)

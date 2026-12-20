@@ -1,0 +1,210 @@
+import { prepareArea, type Choice } from './trackLoader'
+import { freeDrive, type Session, type Area } from './session'
+import type { Mode, Input } from '../simulation/simulationProtocol'
+import type { createStand } from '../rendering/scene'
+import type { createGarage } from '../ui/garage'
+import type { Sound } from '../audio/sound'
+import { defaultSetup, type VehicleSetup } from '../vehicle/setup'
+
+const element = (id: string) => document.getElementById(id)!
+
+type DriveActions = {
+    readonly diagnostics: boolean
+    readonly recordedSteps: number
+    readonly rideName: string
+    readonly hasFrame: boolean
+    sampleInput(): Input | undefined
+    clearInput(): void
+    stopForce(reason: string): void
+    stopTorque(reason: string): void
+    preventPanelResume(): void
+    restoreInterface(): void
+    toggleInterface(): void
+    openPauseMenu(): void
+    closePauseMenu(): void
+    displayPauseMenu(): void
+    displayClock(): void
+    resetTiming(): void
+}
+
+export function createDriveController(session: Session,
+    choice: Choice,
+    garage: ReturnType<typeof createGarage>,
+    stand: ReturnType<typeof createStand>,
+    sound: Sound,
+    actions: DriveActions) {
+
+    const { restoreInterface, toggleInterface, openPauseMenu, displayPauseMenu, displayClock, sampleInput, clearInput } = actions
+    const mainMenu = document.querySelector<HTMLDialogElement>('#start-screen')!
+    const replayButton = document.querySelector<HTMLButtonElement>('#replay')!
+    let nextSetup = defaultSetup
+    let activeSetup = nextSetup
+    garage.display(nextSetup)
+
+    function pause() {
+        restoreInterface()
+        actions.stopForce('Пауза')
+        actions.stopTorque('Пауза')
+        clearInput()
+        session.pause()
+        sound.pause(true)
+        displayClock()
+    }
+
+    function pauseForInterruption() {
+        actions.preventPanelResume()
+        pause()
+    }
+
+    function resume() {
+        actions.stopForce('Возобновление заезда')
+        if (!session.canResume || mainMenu.open || document.querySelector('dialog[open]')) return
+        if (document.hidden || !document.hasFocus()) return
+        const data = sampleInput()
+        if (!data) return
+        restoreInterface()
+        session.resume(data)
+        actions.closePauseMenu()
+        actions.resetTiming()
+        sound.pause(false)
+    }
+
+    function togglePause() {
+        if (!session.canLaunch || mainMenu.open) return
+        if (session.finished) restart(session.mode, session.area, true)
+        else if (session.paused) resume()
+        else pause()
+    }
+
+    function restart(next: Mode,
+        location: Area,
+        continueDriving: boolean,
+        vehicle = activeSetup) {
+
+        if (!session.canLaunch) return
+        if (session.generation) pause()
+        session.prepare(next, location, vehicle, continueDriving, mainMenu.open)
+        cancelPreparation.hidden = false
+        preparation.showModal()
+    }
+
+    const preparation = document.querySelector<HTMLDialogElement>('#preparation')!
+    const cancelPreparation = document.querySelector<HTMLButtonElement>('#cancel-preparation')!
+    function discardPreparation() {
+        if (!session.cancel()) return
+        preparation.close()
+        displayPauseMenu()
+    }
+    cancelPreparation.onclick = discardPreparation
+    preparation.oncancel = event => {
+        event.preventDefault()
+        discardPreparation()
+    }
+
+    const replace = document.querySelector<HTMLDialogElement>('#replace')!
+    function confirmReplacement(title: string, replaceRecording: boolean) {
+        replace.querySelector('p')!.textContent = title + '. Текущий заезд «' + actions.rideName +
+            '» будет завершён. Продолжить его после запуска не получится.' +
+            (replaceRecording && actions.recordedSteps ? ' Запись повтора будет заменена.' : '')
+        replace.returnValue = ''
+        return new Promise<boolean>(resolve => {
+            replace.onclose = () => resolve(replace.returnValue === 'yes')
+            replace.showModal()
+        })
+    }
+
+    async function launch(next: Mode, title: string) {
+        if (next.kind === 'drive' ? !mainMenu.open : !actions.diagnostics) return
+        if (!session.canLaunch) return
+        if (!session.paused) pause()
+        const selection = session.beginSelection()
+        if (!selection) return
+        let location: Area | undefined
+        try {
+            sound.enable()
+            if (session.generation && !await confirmReplacement(title, next.kind === 'drive')) return
+            location = next.kind === 'drive' ? await prepareArea(choice, stand.renderer, session.area.track) : session.area
+        } finally {
+            session.endSelection(selection)
+        }
+        if (!location) return
+        if (session.failed) {
+            if (location.track && location.track !== session.area.track) location.track.view.dispose()
+            return
+        }
+        restart(next, location, !selection.interrupted, mainMenu.open ? nextSetup : activeSetup)
+    }
+
+    async function reset(roll = 0, lift = 0, continueDriving = !session.paused || session.mode.kind !== 'drive') {
+        if (session.mode.kind === 'replay') {
+            if (!session.canLaunch) return
+            const playing = !session.paused
+            pause()
+            const selection = session.beginSelection()
+            if (!selection) return
+            const confirmed = await confirmReplacement('Начать новый заезд', true)
+                .finally(() => session.endSelection(selection))
+            if (!confirmed) {
+                if (playing && !selection.interrupted) resume()
+                return
+            }
+            if (selection.interrupted) continueDriving = false
+        }
+        const nextArea = roll || lift || session.mode.kind === 'trial' ? { position: 'parking' as const, track: undefined, quality: session.area.quality } : session.area
+        restart({ kind: 'drive', roll, lift }, nextArea, continueDriving)
+    }
+
+    replayButton.onclick = () => restart({ kind: 'replay' }, session.area, true)
+    const runs = document.querySelector<HTMLSelectElement>('#runs')!
+    runs.onchange = () => {
+        if (!runs.value) return
+        void launch({ kind: 'maneuver', index: Number(runs.value) }, runs.selectedOptions[0].text)
+        runs.value = ''
+        runs.blur()
+    }
+
+    element('next-setup').onclick = () => {
+        garage.open(nextSetup, true, actions.hasFrame ? 'Только для нового заезда. Текущий останется без изменений.'
+            : 'Настройки применятся при старте заезда.')
+    }
+    element('setup').onclick = () => {
+        const notice = !freeDrive(session.mode) ? 'Сценарий начнётся заново с новыми настройками.'
+            : actions.recordedSteps ? 'Заезд начнётся заново. Текущая запись повтора будет заменена.'
+            : 'Заезд начнётся заново с новыми настройками.'
+        garage.open(activeSetup, false, notice)
+    }
+    garage.dialog.onclose = () => {
+        stand.showroom.endInspection()
+        if (garage.dialog.returnValue !== 'apply') return
+        if (mainMenu.open) nextSetup = garage.read()
+        else restart(freeDrive(session.mode) ? { kind: 'drive' } : session.mode, session.area, true, garage.read())
+    }
+    element('pause').onclick = togglePause
+    element('open-pause').onclick = () => session.mode.kind === 'replay' ? openPauseMenu() : togglePause()
+    element('play-restart').onclick = () => restart(session.mode, session.area, true)
+    element('pause-hide').onclick = element('play-hide').onclick = toggleInterface
+    element('resume').onclick = togglePause
+    element('drive-again').onclick = element('play-drive').onclick = () => reset()
+    element('step').onclick = () => {
+        actions.stopForce('Пошаговый режим')
+        actions.stopTorque('Пошаговый режим')
+        if (session.generation && !session.finished && session.canLaunch) {
+            const data = sampleInput()
+            if (!data) return
+            sound.pause(true)
+            clearInput()
+            session.step(data)
+        }
+    }
+    element('reset').onclick = () => reset(0, 0, true)
+    element('tilt').onclick = () => reset(Math.PI / 60)
+    element('drop').onclick = () => reset(0, .15)
+
+    function applySetup(setup: VehicleSetup) {
+        activeSetup = setup
+        garage.display(setup)
+    }
+
+    return { pause, pauseForInterruption, resume, togglePause, restart, reset, launch,
+        applySetup, discardPreparation, preparation, cancelPreparation }
+}

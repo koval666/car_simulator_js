@@ -1,3 +1,8 @@
+.build-version {
+    display: block; margin-top: .45em;
+    font: 600 clamp(12px,1.7dvh,20px)/1.2 var(--display);
+    color: #fff; text-shadow: 0 1px 4px #080910;
+}
 #start-screen::backdrop {
     background: linear-gradient(155deg,#060810b8,transparent 46%),
         linear-gradient(#08091073,transparent 36%,transparent 72%,#0809109c);

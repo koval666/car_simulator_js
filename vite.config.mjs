@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { defineConfig, loadEnv } from 'vite'
 
+const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
 const tracks = JSON.parse(readFileSync('src/world/tracks/tracks.json', 'utf8'))
 const trackIds = new Set(['parking'])
 for (const { id, name, configurations } of tracks) {
@@ -37,6 +38,8 @@ function gr86Package(build) {
 
 export default defineConfig(({ mode, command }) => {
     const model = gr86Package(command === 'build')
+    const revision = process.env.GITHUB_SHA?.slice(0, 12) ||
+        (command === 'serve' ? 'dev' : 'local') + '-' + new Date().toISOString()
     const markup = {
         name: 'simulator-markup',
         transformIndexHtml: {
@@ -103,8 +106,8 @@ export default defineConfig(({ mode, command }) => {
     return {
         define: {
             __GR86_PATH__: JSON.stringify(model.directory),
-            __GAME_VERSION__: JSON.stringify(process.env.GITHUB_SHA?.slice(0, 12) ||
-                (command === 'serve' ? 'dev' : 'local') + '-' + new Date().toISOString())
+            'import.meta.env.VITE_GAME_VERSION': JSON.stringify(version),
+            __GAME_VERSION__: JSON.stringify(version + ' (' + revision + ')')
         },
         optimizeDeps: { entries: ['index.html', 'tools/track-inspect.html'] },
         server: {

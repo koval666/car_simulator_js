@@ -105,7 +105,7 @@ function createControl(control: Control, label: string) {
     return { button, clear, get value() { return value } }
 }
 
-export function createTouch(press: (code: string) => void) {
+export function createTouch(press: (code: string) => void, requestCalibration: () => void) {
     const panel = createRow('touch-panel')
     const direction = createRow('touch-direction')
     const left = createRow('touch-left')
@@ -116,7 +116,7 @@ export function createTouch(press: (code: string) => void) {
     const throttle = createControl('throttle', 'Газ')
     const handbrake = createControl('handbrake', 'Ручник')
     const center = createButton('⊙ Центр')
-    center.onclick = () => document.getElementById('tilt-steering')!.click()
+    center.onclick = requestCalibration
     const starter = createButton('Стартер')
     starter.onclick = () => press('KeyI')
     const extra = extraButtons()
@@ -175,18 +175,20 @@ export function createTouch(press: (code: string) => void) {
         }
     }
 
-    function refresh(result: number,
-        tilt: number | undefined,
+    function updateButtons(autoShift: boolean,
+        autoClutch: boolean,
         stopped: boolean,
-        autoShift: boolean,
-        autoClutch: boolean) {
+        stalled: boolean) {
 
         clutch.button.hidden = autoClutch && !extra.has('clutch')
         up.hidden = down.hidden = autoShift && !extra.has('shift')
         direction.hidden = !stopped && !extra.has('direction')
         const label = autoShift ? 'D' : '1'
         if (forward.textContent !== label) forward.textContent = label
-        starter.hidden = !extra.has('starter')
+        starter.hidden = stalled || !extra.has('starter')
+    }
+
+    function showSteering(result: number, tilt: number | undefined) {
         if (!hint.hidden && Math.abs(steering.value) > .06) {
             hint.hidden = true
             try { localStorage.setItem(hintKey, '1') } catch {}
@@ -202,5 +204,5 @@ export function createTouch(press: (code: string) => void) {
     }
 
     setTilt(false)
-    return { panel, sample, clear, setTilt, refresh }
+    return { panel, sample, clear, setTilt, updateButtons, showSteering }
 }

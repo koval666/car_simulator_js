@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-    <title>GR86 · Стенд динамики</title>
+    <title>yaGonka · Toyota GR86</title>
     <meta name="theme-color" content="#091321">
     <meta name="apple-mobile-web-app-title" content="yaGonka">
     <link rel="manifest" href="/game.webmanifest">
@@ -17,29 +17,36 @@
         <header>
             <div><small><i></i><span id="site">ПАРКОВКА · 120 × 120 М</span></small><h1>GR86 <span>/ 6MT</span></h1></div>
             <div class="views">
-                <button id="chase" title="Вращайте мышью или пальцем. Меняйте расстояние колёсиком или двумя пальцами. Нажмите ещё раз для сброса ракурса и расстояния">Сзади</button>
-                <button id="driver">Салон</button>
-                <button id="orbit">3D</button>
-                <button id="plan">Сверху</button>
-                <button id="side">Сбоку</button>
-                <button id="tracks" hidden>Трассы</button>
-                <button id="diagnostics">Данные</button>
-                <button id="test-lanes">Испытания</button>
-                <button id="wheel">Руль</button>
-                <button id="touch">Сенсор</button>
-                <button id="touch-options">Кнопки на экране</button>
-                <button id="tilt-steering">Наклоном</button>
-                <button id="audio">Звук</button>
-                <button id="fullscreen">На весь экран</button>
+                <button id="leave-diagnostics">Скрыть данные</button>
+                <button id="engineering-menu">Меню</button>
+                <button id="pause">Пауза</button>
+                <button id="step">+1 шаг</button>
             </div>
         </header>
         <section>
             <canvas></canvas>
+            <nav class="drive-actions">
+                <details id="cameras">
+                    <summary title="Камера"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></svg></summary>
+                    <div>
+                        <button id="chase" title="Нажмите ещё раз для сброса ракурса и расстояния">Сзади</button>
+                        <button id="driver">Салон</button>
+                        <button id="orbit">3D</button>
+                        <button id="plan">Сверху</button>
+                        <button id="side">Сбоку</button>
+                    </div>
+                </details>
+                <button id="open-pause" title="Пауза · P"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+            </nav>
             <div class="hud">
+                <div class="tach"><i></i></div>
+                <strong id="speed">0</strong>
+                <div class="units">км/ч <span id="direction"></span><span id="rpm"></span></div>
                 <span id="gear">N</span>
-                <span><strong id="speed">0</strong> км/ч <span id="direction"></span></span>
-                <span id="rpm"></span><span id="hand"></span>
+                <div class="signals"><span id="hand"></span><span id="abs-signal" hidden>ABS</span><span id="tc-signal" hidden>TC</span></div>
             </div>
+            <button id="drive-again" hidden>За руль</button>
+            <div id="key-hint" hidden>Нажмите W, чтобы поехать</div>
             <div id="circuit-map" hidden>
                 <svg>
                     <path id="map-route" />
@@ -58,13 +65,6 @@
                 Запустить двигатель
                 <span id="starter-hint">Выжмите сцепление или включите N</span>
             </button>
-            <button id="setup" title="Настроить автомобиль">
-                <span id="diff-name"></span><span id="abs-state">ABS</span><span id="tc-state">TC</span>
-            </button>
-            <div class="keys">
-                <span>W S · Газ / тормоз　 A D · Руль　 Пробел · Ручник　 Shift · Сцепление</span>
-                <span>Q E · Передачи −/+　 F N R · Вперёд / нейтраль / назад　 P · Пауза　 Backspace · Сброс</span>
-            </div>
         </section>
         <aside>
             <details id="live-force">
@@ -159,19 +159,54 @@
                 <strong id="timer"></strong>
                 <span id="counter"></span>
             </div>
-            <div class="controls">
-                <button id="pause">Пауза</button>
-                <button id="open-assists">Помощники</button>
-                <button id="step">+1 шаг</button>
-                <button id="reset">Сброс</button>
-                <button id="replay">Повтор</button>
-                <select id="runs"><option value="">Манёвры</option></select>
-            </div>
             <output></output>
         </footer>
     </main>
     <button id="force-stop" hidden>Стоп FFB · Esc</button>
-    <button id="resume" hidden>Продолжить</button>
+    <div id="pause-menu" hidden>
+        <div class="pause-card">
+            <div class="pause-primary">
+                <small id="pause-location"></small>
+                <h2 id="pause-title">Пауза</h2>
+                <button id="resume">Продолжить</button>
+                <div class="menu-grid">
+                    <button id="reset">Начать заново</button>
+                    <button id="replay">Повтор</button>
+                    <button id="tracks" hidden>Трассы</button>
+                    <button id="test-lanes">Испытания</button>
+                    <select id="runs"><option value="">Манёвры</option></select>
+                </div>
+            </div>
+            <div class="pause-options">
+                <button id="setup">Автомобиль <span id="diff-name"></span><span id="abs-state">ABS</span><span id="tc-state">TC</span></button>
+                <div class="menu-grid">
+                    <button id="controls-menu">Управление</button>
+                    <button id="open-assists">Помощники</button>
+                    <button id="audio">Звук</button>
+                    <button id="fullscreen">На весь экран</button>
+                </div>
+                <button id="diagnostics">Инженерный режим · F3</button>
+            </div>
+        </div>
+    </div>
+    <dialog id="input-settings">
+        <div class="heading"><h2>Управление</h2><form method="dialog"><button>Готово</button></form></div>
+        <div class="menu-grid">
+            <button id="keyboard">Клавиатура</button>
+            <button id="wheel">Руль и геймпад</button>
+            <button id="touch">Пальцем</button>
+            <button id="tilt-steering">Наклоном</button>
+        </div>
+        <button id="touch-options">Кнопки на экране</button>
+        <div class="keys">
+            <p><b>W S</b> Газ и тормоз　 <b>A D</b> Руль　 <b>Пробел</b> Ручник</p>
+            <p><b>Q E</b> Передачи −/+　 <b>Shift</b> Сцепление　 <b>I</b> Стартер</p>
+            <p><b>F N R</b> Вперёд, нейтраль, назад　 <b>C</b> Закрепить камеру</p>
+            <p><b>P</b> Пауза　 <b>Backspace</b> Начать заново</p>
+        </div>
+        <p id="tilt-help">Поворачивайте телефон как руль. Слева тормоз и повышение, справа газ и понижение. Кнопка «Центр» открывает калибровку.</p>
+        <p id="touch-help">Ведите пальцем слева для поворота. Чем выше касание педали, тем сильнее нажатие. Для обзора ведите по свободной части сцены.</p>
+    </dialog>
     <dialog id="touch-settings">
         <h2>Кнопки на экране</h2>
         <p>Выберите, что показывать дополнительно. Нужные для езды кнопки появляются автоматически.</p>
@@ -197,6 +232,7 @@
         <div class="tilt-grid">
             <div class="tilt-preview">
                 <small>РУЛЕНИЕ НАКЛОНОМ</small>
+                <p>Держите телефон как руль и установите центр. Проверьте поворот в обе стороны.</p>
                 <div class="tilt-meter"><i></i></div>
                 <div class="tilt-readings">
                     <span>Телефон <b id="tilt-angle"></b></span>
@@ -209,10 +245,13 @@
             </div>
             <div class="tilt-settings">
                 <label>Полный ход <b></b><input type="range" id="tilt-range" min="15" max="90"></label>
-                <label>Мёртвая зона <b></b><input type="range" id="tilt-deadZone" min="0" max="5" step="0.5"></label>
-                <label>Смягчение у центра <b></b><input type="range" id="tilt-sensitivity" min="0" max="100"></label>
-                <label>Сглаживание <b></b><input type="range" id="tilt-smoothing" min="0" max="150" step="5"></label>
-                <label><input type="checkbox" id="tilt-inverted"> Инверсия руля</label>
+                <details>
+                    <summary>Дополнительно</summary>
+                    <label>Мёртвая зона <b></b><input type="range" id="tilt-deadZone" min="0" max="5" step="0.5"></label>
+                    <label>Смягчение у центра <b></b><input type="range" id="tilt-sensitivity" min="0" max="100"></label>
+                    <label>Сглаживание <b></b><input type="range" id="tilt-smoothing" min="0" max="150" step="5"></label>
+                    <label><input type="checkbox" id="tilt-inverted"> Инверсия руля</label>
+                </details>
             </div>
         </div>
         <div class="tilt-actions">
@@ -221,6 +260,7 @@
         </div>
     </dialog>
     <dialog id="start-screen">
+        <div class="brand"><small>yaGonka</small><h1>Toyota <b>GR86</b></h1></div>
         <label id="track-choice" hidden>Площадка
             <select><option value="">Парковка</option></select>
         </label>

@@ -111,9 +111,15 @@ const useWheel = document.querySelector<HTMLButtonElement>('#use-wheel')!
 let wheelEnabled = false
 const assistPanel = document.querySelector<HTMLDialogElement>('#assist-panel')!
 const openAssists = document.querySelector<HTMLButtonElement>('#open-assists')!
-const touch = createTouch(button)
+const touch = createTouch(button, () => tilt.requestCalibration())
 document.querySelector('section')!.append(touch.panel)
-const tilt = new TiltPanel(pauseForInterruption, () => touch.setTilt(tilt.active))
+const tilt = new TiltPanel(pauseForInterruption, finger => {
+    if (finger || tilt.active) {
+        wheelEnabled = false
+        touchEnabled = true
+    }
+    updateInput()
+})
 let touchEnabled = matchMedia('(pointer: coarse)').matches
 function clearInput() {
     wheel.clear()
@@ -125,28 +131,33 @@ function updateInput() {
     torque.stop('Смена ввода')
     clearInput()
     const useTouch = touchEnabled && mode.kind === 'drive'
-    if (!useTouch) {
-        tilt.disable()
-        touch.setTilt(false)
-    }
+    if (!useTouch) tilt.disable()
+    touch.setTilt(tilt.active)
     touch.panel.hidden = !useTouch
-    element('tilt-steering').hidden = !useTouch
+    element('tilt-steering').hidden = mode.kind !== 'drive'
+    element('tilt-steering').classList.toggle('active', tilt.active)
+    element('keyboard').classList.toggle('active', !wheelEnabled && !touchEnabled)
+    element('touch-help').hidden = !useTouch
+    element('key-hint').hidden = true
     element('touch-options').hidden = !useTouch
     element('steering-option').hidden = wheelEnabled
     element('gyro-option').hidden = wheelEnabled
 
-    document.querySelector('main')!.classList.toggle('touch-mode', touchEnabled)
-    element('wheel').classList.toggle('active',wheelEnabled)
-    element('touch').classList.toggle('active', touchEnabled)
+    document.querySelector('main')!.classList.toggle('touch-mode', useTouch)
+    element('wheel').classList.toggle('active', wheelEnabled)
+    element('touch').classList.toggle('active', touchEnabled && !tilt.active)
 }
 element('touch-options').onclick = () => {
     pauseForInterruption()
     document.querySelector<HTMLDialogElement>('#touch-settings')!.showModal()
 }
+element('tilt-steering').onclick = () => tilt.requestCalibration()
+element('controls-menu').onclick = () => document.querySelector<HTMLDialogElement>('#input-settings')!.showModal()
+element('keyboard').onclick = () => selectWheel(false)
 element('touch').onclick = () => {
-    pauseForInterruption()
+    tilt.disable()
     wheelEnabled = false
-    touchEnabled = !touchEnabled
+    touchEnabled = true
     updateInput()
 }
 element('wheel').onclick = () => {
@@ -268,13 +279,29 @@ full.onclick = async () => {
         full.title = 'Браузер отклонил переключение экрана'
     }
 }
-element('diagnostics').onclick = () => {
+let engineeringMenu = false
+const pauseMenu = element('pause-menu')
+const cameras = document.querySelector<HTMLDetailsElement>('#cameras')!
+
+function toggleDiagnostics() {
+    engineeringMenu = false
     diagnostics = !diagnostics
     document.querySelector('main')!.classList.toggle('clean', !diagnostics)
     element('diagnostics').classList.toggle('active', diagnostics)
     stand.setDiagnostics(diagnostics)
     if (diagnostics) liveForce.redraw()
+    element('diagnostics').textContent = diagnostics ? 'Скрыть данные · F3' : 'Инженерный режим · F3'
+    displayClock()
 }
+element('diagnostics').onclick = toggleDiagnostics
+element('leave-diagnostics').onclick = toggleDiagnostics
+element('engineering-menu').onclick = () => {
+    engineeringMenu = true
+    pause()
+}
+document.addEventListener('pointerdown', event => {
+    if (!cameras.contains(event.target as Node)) cameras.open = false
+})
 
 let activeView = 'chase'
 let waitingForInterior = false
@@ -329,7 +356,10 @@ async function loadModel(part: ModelPart, refresh = false) {
     }
 }
 
-for (const id of views) element(id).onclick = () => requestView(id)
+for (const id of views) element(id).onclick = () => {
+    cameras.open = false
+    requestView(id)
+}
 requestView('chase')
 canvas.onpointerdown = () => {
     for (const id of ['side','orbit']) element(id).classList.remove('active')
@@ -372,6 +402,24 @@ function displayLap(timing: Display['timing']) {
     })
 }
 
+function displayPauseMenu() {
+    const visible = paused && (!diagnostics || engineeringMenu) && !failed && !startScreen.open
+    const hidden = !visible
+    if (pauseMenu.hidden !== hidden) {
+        pauseMenu.hidden = hidden
+        document.querySelector('main')!.inert = visible
+        pauseMenu.scrollTop = 0
+        cameras.open = false
+    }
+    if (hidden) return
+
+    const title = finished ? 'Заезд завершён' : 'Пауза'
+    if (element('pause-title').textContent !== title) {
+        element('pause-title').textContent = title
+        element('resume').textContent = finished ? 'Ещё раз' : 'Продолжить'
+    }
+}
+
 function displayClock() {
     if (!frame) return
     const replay = mode.kind !== 'drive'
@@ -380,11 +428,11 @@ function displayClock() {
     displayLap(frame.timing)
     starter.hidden = paused || replay || !drive.stalled
     starter.disabled = !drive.canStartEngine
-    element('resume').hidden = !paused || finished || failed
+    displayPauseMenu()
     element('pause').textContent = finished ? 'Ещё раз' : paused ? 'Продолжить' : 'Пауза'
     element('status').textContent = (replay ? 'ПОВТОР' : 'ЗАПИСЬ') + (paused ? ' · ПАУЗА' : ` · ${stepsPerSecond} ГЦ`)
     replayButton.disabled = !frame.recordedSteps
-    element('reset').textContent = replay ? 'За руль' : 'Сброс'
+    element('reset').textContent = replay ? 'За руль' : 'Начать заново'
     openAssists.disabled = replay
     element('timer').textContent = (steps / stepsPerSecond).toFixed(3) + ' с'
     element('counter').textContent = 'Шаги ' + steps
@@ -420,7 +468,9 @@ function resume() {
     if (!paused || finished || failed || document.hidden || !document.hasFocus() || dialog.open || tilt.opened) return
     const data = sampleInput()
     if (!data) return
+    engineeringMenu = false
     paused = false
+    displayPauseMenu()
     frames = 0
     fpsStart = performance.now()
     stateRequest = send({ type: 'resume', data })
@@ -496,7 +546,11 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     element('site').textContent = track?.entry.name.toUpperCase() ?? (parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М')
     element('size').textContent = mode.kind === 'trial' ? message.title
         : (track ? track.entry.name + ' ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
-    document.querySelector<HTMLElement>('.keys')!.hidden = mode.kind === 'trial'
+    element('pause-location').textContent = 'GR86   /   ' + element('site').textContent
+    const back = element('drive-again')
+    back.hidden = mode.kind === 'drive'
+    const names = { trial: 'Испытание', maneuver: 'Манёвр', replay: 'Повтор' }
+    if (mode.kind !== 'drive') back.textContent = names[mode.kind] + ' · За руль'
     sound.reset()
     sound.pause(true)
     torque.reset()
@@ -681,12 +735,9 @@ garage.dialog.onclose = () => {
     if (resumeOnClose) resume()
 }
 element('pause').onclick = togglePause
-element('resume').onclick = () => {
-    if (paused && !finished) {
-        resume()
-        displayClock()
-    }
-}
+element('open-pause').onclick = togglePause
+element('resume').onclick = togglePause
+element('drive-again').onclick = () => reset()
 element('step').onclick = () => {
     liveForce.stop('Пошаговый режим')
     torque.stop('Пошаговый режим')
@@ -699,7 +750,7 @@ element('step').onclick = () => {
         stateRequest = send({ type: 'singleStep', data })
     }
 }
-element('reset').onclick = () => reset()
+element('reset').onclick = () => reset(0, 0, true)
 element('tilt').onclick = () => reset(Math.PI / 60)
 element('drop').onclick = () => reset(0, .15)
 startScreen.oncancel = event => event.preventDefault()
@@ -717,6 +768,10 @@ if (appleMobile && !standalone) {
 function startDriving(model: 'full' | 'fallback') {
     mixer.start()
     startScreen.close()
+    if (!touchEnabled && !wheelEnabled) {
+        element('key-hint').hidden = false
+        setTimeout(() => element('key-hint').hidden = true, 6500)
+    }
     canvas.after(modelLoading.panel)
     resume()
     const track = area.track?.entry.slug ?? 'parking'
@@ -741,7 +796,11 @@ window.addEventListener('keydown', event => {
     const code = event.code
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
-    if (code === 'KeyP') togglePause()
+    if (code === 'KeyW' || code === 'ArrowUp') element('key-hint').hidden = true
+    if (code === 'F3') {
+        event.preventDefault()
+        toggleDiagnostics()
+    } else if (code === 'KeyP') togglePause()
     else if (code === 'KeyI') requestEngineStart()
     else if (code === 'KeyC') {
         cancelInteriorView()
@@ -779,8 +838,9 @@ function render(time: number) {
     }
     sendCurrentInput()
     if (!touch.panel.hidden) {
-        touch.refresh(frame.current.pose.steering, tilt.active ? tilt.target : undefined,
-            Math.abs(frame.instruments.speed) <= .5, autoShift.checked, autoClutch.checked)
+        const { speed, drive } = frame.instruments
+        touch.updateButtons(autoShift.checked, autoClutch.checked, Math.abs(speed) <= .5, drive.stalled)
+        touch.showSteering(frame.current.pose.steering, tilt.active ? tilt.target : undefined)
     }
     if (report && !document.querySelector('dialog[open]')) {
         resumeOnClose = false

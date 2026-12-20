@@ -24,17 +24,16 @@ export class TiltPanel {
     private frame = 0
 
     constructor(private readonly onOpen: () => void,
-        private readonly onClose: () => void) {
-        button('steering').onclick = () => {
-            this.open()
-            if (!this.input.calibrated) this.input.start()
-        }
+        private readonly onClose: (finger: boolean) => void) {
         this.retry.onclick = () => this.input.start()
         this.center.onclick = () => this.input.calibrate()
         this.apply.onclick = () => {
             if (this.input.calibrated) this.close()
         }
-        button('finger').onclick = () => this.disable()
+        button('finger').onclick = () => {
+            this.input.stop()
+            this.close(true)
+        }
         this.dialog.oncancel = event => {
             event.preventDefault()
             this.disable()
@@ -59,7 +58,12 @@ export class TiltPanel {
     get opened() { return this.dialog.open }
     get active() { return !this.opened && this.input.calibrated }
 
-    open() {
+    requestCalibration() {
+        this.open()
+        if (!this.input.calibrated) this.input.start()
+    }
+
+    private open() {
         if (this.opened) return
         this.onOpen()
         this.dialog.showModal()
@@ -80,11 +84,11 @@ export class TiltPanel {
         this.frame = requestAnimationFrame(() => this.preview())
     }
 
-    private close() {
+    private close(finger = false) {
         if (!this.opened) return
         cancelAnimationFrame(this.frame)
         this.dialog.close()
-        this.onClose()
+        this.onClose(finger)
     }
 
     disable() {

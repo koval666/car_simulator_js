@@ -8,7 +8,8 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
-    --edge: clamp(8px, 2cqw, 26px);
+    --edge: max(8px, min(2cqw, 26px), env(safe-area-inset-bottom));
+    --side: max(8px, min(2cqw, 26px));
     --pedal: clamp(48px, 13cqw, 92px);
     --height: clamp(76px, 30cqh, 155px);
 }
@@ -40,7 +41,6 @@
     position: absolute;
     bottom: var(--elevation, calc(var(--edge) + 62px));
     left: var(--origin, 50%);
-    --range: min(15cqw, 78px);
     width: calc(2 * var(--range));
     transform: translateX(-50%);
     height: 5px;
@@ -48,6 +48,7 @@
     border-radius: 6px;
     box-shadow: 0 0 0 1px #ffffff88;
 }
+.tilting .steering-meter { --range: min(15cqw, 78px) }
 .steering:not(.held) .steering-meter { display: none }
 .steering-meter::before, .steering-meter::after, .steering-meter > div {
     content: '';
@@ -88,8 +89,9 @@
     gap: 7px;
     grid-template-rows: 44px var(--height);
 }
-.touch-right { right: var(--edge); direction: rtl }
-.touch-left { left: var(--edge) }
+.touch-right { right: max(var(--side), env(safe-area-inset-right)); direction: rtl }
+.touch-left { left: max(var(--side), env(safe-area-inset-left)) }
+.touch-right button { direction: ltr }
 .touch-panel :is(.throttle, .brake, .clutch) {
     --fill: #69ead4;
     grid-row: 2;
@@ -104,7 +106,7 @@
 .touch-panel .handbrake { grid-area: 1/3 }
 .touch-panel .downshift { grid-area: 1/2 }
 .touch-panel :is(.upshift, .downshift) { font-size: 22px }
-.touch-panel:not(.tilting):not(:has(.upshift:not([hidden]))) .handbrake { grid-column: 1 / 3 }
+.touch-panel:not(.tilting):has(.upshift[hidden]) .handbrake { grid-column: 1 / 3 }
 .tilting :is(.brake,.downshift) { grid-column: 1 }
 .tilting :is(.clutch,.handbrake) { grid-column: 2 }
 .touch-actions, .touch-direction { display: flex; gap: 5px; justify-content: center }
@@ -116,20 +118,28 @@
     flex-wrap: wrap-reverse;
     width: min(40%, 290px);
 }
-.touch-actions button { padding-inline: 7px }
+.touch-actions button { padding-inline: 5px }
+.tilting .touch-actions { width: min(43%, 340px) }
+@container (width < 370px) {
+    .touch-panel { --pedal: 13cqw }
+    .touch-panel:not(.tilting) .steering { width: 42% }
+}
 @container (width < 900px) {
     .touch-panel:not(.tilting) .touch-actions {
         bottom: calc(var(--edge) + var(--height) + 60px);
         left: auto;
-        right: var(--edge);
+        right: max(var(--side), env(safe-area-inset-right));
         transform: none;
         width: 54%;
         justify-content: end;
     }
 }
-@container (width < 720px) {
+@container (width < 420px) {
+    .touch-panel:not(.tilting) .touch-actions { width: 70% }
+}
+@container (width < 760px) {
     .tilting .touch-actions { bottom: calc(var(--edge) + var(--height) + 60px); width: 95% }
-    .tilting .steering-meter { bottom: calc(var(--edge) + 12px); --range: 10cqw }
+    .tilting .steering-meter { bottom: calc(var(--edge) + 30px); --range: 10cqw; left: 56% }
     .touch-panel .handbrake { font-size: 10px }
 }
 :is(#assist-panel, #touch-settings) { width: min(360px, 94vw); padding: 14px }

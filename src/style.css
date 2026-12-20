@@ -31,7 +31,7 @@ button { background: #101f31; color: inherit; border: 1px solid #344963; border-
 button:hover, button.active { border-color: #65f1fa; color: #65f1fa }
 #pause { background: #69e1e9; color: #041322; min-width: 120px }
 .views { flex-wrap: wrap }
-.views, .actions, .controls { display: flex; gap: 6px }
+.views, .actions { display: flex; gap: 6px }
 aside { grid-area: panel; align-self: center; font-variant-numeric: tabular-nums }
 .heading { color: #abc1d9; padding-bottom: 14px }
 #roll { color: #edf6ff; min-width: 5ch; display: inline-block; text-align: right }
@@ -100,9 +100,8 @@ output { white-space: pre; line-height: 1.5; text-align: right }
     #size { display: none }
     .heading { padding-bottom: 0 }
     .actions { margin: 6px 0 10px }
-    .actions button, .controls button { flex: 1; padding-inline: 3px }
+    .actions button { flex: 1; padding-inline: 3px }
     footer { flex-wrap: wrap; padding: 8px 0 12px; gap: 6px }
-    .controls { order: 2; width: 100% }
     .views { gap: 3px }
     .views button { padding: 9px 7px }
     h1 { font-size: 22px }
@@ -137,9 +136,6 @@ section { position: relative; grid-area: scene; min-height: 0; min-width: 0; ove
 section > #model-loading {
     position: absolute; top: 78px; left: 12px; max-width: calc(100% - 24px); padding: 8px 12px;
 }
-.hud, .keys { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none }
-.hud { top: 12px; left: 12px; transform: none; display: flex; align-items: center; gap: 14px; font-variant-numeric: tabular-nums; white-space: nowrap;
-    padding: 6px 16px; background: #081423df; border: 1px solid #30445a; border-radius: 12px }
 #circuit-map {
     position: absolute; right: 12px; top: 62px; pointer-events: none;
     width: clamp(106px, 16cqw, 192px); padding: 3px; border-radius: 14px;
@@ -180,31 +176,21 @@ section > #model-loading {
 #lap-splits .active { border-color: #65f1fa; color: white }
 #lap-results { margin-top: 3px; font-size: .91em }
 @container (max-width: 875px) or (max-height: 420px) {
-    #lap-panel { top: 54px; font-size: 10px; padding: 4px 7px }
+    #lap-panel { font-size: 10px; padding: 4px 7px }
     #lap-panel strong { font-size: 13px }
     #lap-panel > div { gap: 6px }
 }
-@container (max-width: 590px) {
-    #lap-panel { top: 42px; left: 6px }
-}
-@container (max-width: 405px) {
-    #lap-panel { top: 79px }
-}
 @container (max-height: 340px) {
-    #lap-panel { top: 42px; left: 6px }
     #circuit-map { width: 92px }
     #map-car { stroke-width: 1px }
 }
 @container (max-height: 245px) {
     #lap-panel #lap-splits { display: none }
 }
-#gear { font-size: 25px; color: #65f1fa; font-weight: bold }
-#speed { min-width: 2ch; font-size: 28px }
-#hand { color: #ffb157 }
-#hand:empty { display: none }
 #starter {
     position: absolute;
-    top: clamp(62px, 14cqh, 104px);
+    top: calc(var(--top) + 74px);
+    z-index: 1;
     left: 50%;
     transform: translateX(-50%);
     min-height: 46px;
@@ -221,10 +207,8 @@ section > #model-loading {
 #starter-hint { display: none }
 #starter:disabled #starter-hint { display: block; font: 500 12px system-ui; color: white; margin-top: 2px }
 @container (height < 320px) {
-    #starter { top: 40px; padding: 5px 12px; font-size: 13px }
+    #starter { padding: 5px 12px; font-size: 13px }
 }
-.keys { bottom: 0; padding: 25px 0 8px; background: linear-gradient(transparent,#091321ba); color: white; width: 100%; font-size: 12px; line-height: 1.65; text-shadow: 0 1px 3px #000 }
-.keys span { display: block }
 aside { max-height: 100%; overflow: auto; padding-right: 5px }
 .torque-monitor { font: 12px/1.5 monospace; margin-top: 12px; white-space: pre-line }
 .torque-monitor canvas { height: auto; grid-area: auto; touch-action: auto; background: #060e19; margin: 8px 0 }
@@ -245,23 +229,16 @@ label, select { cursor: pointer }
 input { accent-color: #65f1fa; vertical-align: middle }
 select { color: #edf6ff; background: #101f31; border: 1px solid #344963; border-radius: 7px; max-width: 128px }
 button:disabled { opacity: .45; cursor: default }
-main.clean { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'header' 'scene' 'legend' 'footer' }
-.clean aside, .clean output, .clean .legend, .clean #counter { display: none }
 @media (max-width: 1040px) {
     .legend { display: none }
-    .controls { flex-wrap: wrap; justify-content: center }
     #counter { display: none }
     #pause { min-width: 0 }
-    .keys { font-size: 11px }
-    .hud { gap: 8px; font-size: 12px }
 }
 @media (max-width: 740px), (max-aspect-ratio: 4/5) {
     header { flex-wrap: wrap; gap: 6px }
     main { height: auto; min-height: 100dvh; grid-template-areas: 'header' 'scene' 'legend' 'panel' 'footer';
         grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(360px, 1fr) auto auto auto }
-    main.clean { grid-template-rows: auto minmax(360px,1fr) auto auto }
     aside { justify-self: center; width: min(100%, 380px) }
-    .controls { width: 100%; order: 2 }
     footer { flex-wrap: wrap }
 }
 @media (max-height: 470px) and (min-width: 741px) {
@@ -278,42 +255,120 @@ main.clean { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'header
     main { min-height: 540px }
 }
 
-.touch-mode .keys { display: none }
 @media (max-width: 980px), (max-height: 550px) {
     header > div:first-child, .time { display: none }
     header, footer { justify-content: center }
     .views { justify-content: center; gap: 4px }
-    .views button, .controls button { padding: 7px 9px; font-size: 12px }
-    .hud { top: 6px; left: 6px; padding: 2px 9px; font-size: 11px }
-    #gear, #speed { font-size: 19px }
-    main.clean { container-type: inline-size; min-height: 0; height: 100dvh; grid-template-rows: auto 1fr auto auto }
-    main.clean section { min-height: 160px }
-    main.clean footer { min-height: auto; padding: 4px 0 }
-    .clean header { padding: 4px 0 }
-    .clean .controls { width: 100%; flex-wrap: wrap; gap: 4px }
-    .clean .controls button { flex: 0 1 auto; padding-inline: 6px }
-    .clean #runs { min-width: 74px; width: 20%; max-width: 100px; font-size: 11px }
+    .views button { padding: 7px 9px; font-size: 12px }
     main { --gap: 5px }
 }
-@media (max-width: 560px) {
-    .views button, .clean .controls button { padding: 7px 4px; font-size: 11px }
-    .views { gap: 3px }
-    .clean .controls { gap: 2px }
-    .clean .controls button { white-space: nowrap }
-    .clean #step { display: none }
-    .keys { font-size: 10px }
+
+section {
+    container-type: size;
+    --top: max(10px, env(safe-area-inset-top));
+    --right: max(10px, env(safe-area-inset-right));
+    --bottom: max(10px, env(safe-area-inset-bottom));
+    --left: max(10px, env(safe-area-inset-left));
 }
-@media (max-width: 340px) {
-    .clean .controls button { padding-inline: 2px }
+main.clean { display: block; min-height: 0; height: 100dvh; padding: 0 }
+.clean :is(header, footer, aside, .legend) { display: none }
+.clean section { height: 100% }
+.clean canvas { border-radius: 0 }
+.drive-actions {
+    position: absolute;
+    top: var(--top);
+    right: var(--right);
+    display: flex;
+    gap: 6px;
+    z-index: 2;
 }
-@media (max-height: 450px) {
-    .keys { font-size: 10px; line-height: 1.2 }
+.drive-actions summary, #open-pause {
+    list-style: none;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    padding: 0;
+    width: 44px;
+    height: 44px;
+    border: 1px solid #ffffff44;
+    border-radius: 13px;
+    background: #091523c9;
+}
+.drive-actions summary::-webkit-details-marker { display: none }
+.drive-actions svg { width: 23px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round }
+#open-pause svg { stroke-width: 4 }
+#cameras[open] summary, .drive-actions summary:hover { color: #69e1e9 }
+#cameras > div {
+    position: absolute; right: 0; top: 50px; background: #081422f5;
+    padding: 5px; border-radius: 14px; display: grid; width: 132px;
+    max-height: calc(100cqh - 75px); overflow: auto;
+}
+#cameras button { text-align: left; background: transparent; border-color: transparent }
+#cameras button.active { background: #1d3948 }
+main:not(.clean) #open-pause { display: none }
+#drive-again, #key-hint {
+    position: absolute; left: 50%; transform: translateX(-50%); bottom: var(--bottom);
+    padding: 11px 18px; border-radius: 12px; background: #081423de; white-space: nowrap;
+}
+#key-hint { pointer-events: none }
+.hud {
+    position: absolute; right: max(3cqw, var(--right)); bottom: max(4cqh, var(--bottom));
+    padding: 13px 17px; display: grid; grid-template-columns: auto auto auto;
+    align-items: center; gap: 6px 10px; border-radius: 16px;
+    font-variant-numeric: tabular-nums; pointer-events: none;
+    background: linear-gradient(115deg,#06121edb,#0c1a28ed);
+    box-shadow: 0 5px 20px #04131d2b; border: 1px solid #ffffff2b;
+}
+.tach {
+    grid-column: 1/-1; background: linear-gradient(to right,#ffffff38 88%,#ef785b99 88%);
+    height: 8px; transform: skewX(-18deg);
+    mask-image: repeating-linear-gradient(90deg,black 0 4%,transparent 4% 5%);
+}
+.tach i { display: block; background: #74f3ef; width: var(--revs); height: 100% }
+.tach.shift-now i { background: #ff8557 }
+#speed { min-width: 2.7ch; text-align: right; font: italic 750 54px/1 system-ui; letter-spacing: -.05em }
+.units { color: #ccdeeb; font-size: 13px; white-space: nowrap }
+#rpm { display: block; font: 11px monospace; min-width: 11ch; margin-top: 2px }
+#gear {
+    font: italic 750 30px/1 system-ui; color: #7af7f4; padding-right: 3px;
+    display: grid; place-items: center; background: #68e8ef1f; border-radius: 9px; width: 43px; height: 46px;
+}
+.signals { position: absolute; bottom: 100%; right: 0; display: flex; gap: 4px; margin-bottom: 4px }
+.signals span:not(:empty,[hidden]) { background: #152231ed; color: #ffc26b; padding: 4px 8px; border-radius: 6px; font-weight: 700 }
+.touch-mode .hud {
+    top: var(--top); bottom: auto; right: auto; left: 50%; transform: translateX(-50%);
+    padding: 7px 10px; gap: 3px 7px; border-radius: 12px;
+}
+.touch-mode .signals { top: 100%; bottom: auto; margin-top: 3px; font-size: 11px }
+.touch-mode #speed { font-size: 29px }
+.touch-mode #gear { width: 27px; height: 30px; font-size: 21px }
+.touch-mode #rpm { display: none }
+.touch-mode .tach { height: 5px }
+.touch-mode .units { font-size: 11px }
+#lap-panel { top: var(--top); left: var(--left) }
+#circuit-map { right: var(--right); top: calc(var(--top) + 52px) }
+@container (width < 810px) or (height < 440px) {
+    .clean #lap-panel :is(#lap-splits,#lap-results,#lap-record) { display: none }
+    .clean #lap-panel strong { min-width: 0 }
+    .clean #lap-panel > div:first-child { flex-wrap: wrap; gap: 1px 6px }
+    .clean #lap-panel { width: min(132px, 32cqw); white-space: normal }
+    .clean #lap-reference:has(#lap-delta:empty) { display: none }
+    .clean #circuit-map { width: min(20cqw, 88px) }
+    main:not(.touch-mode) .hud { padding: 7px 10px; gap: 4px 7px }
+    main:not(.touch-mode) #speed { font-size: 28px }
+    main:not(.touch-mode) #gear { width: 26px; height: 30px; font-size: 19px }
+    main:not(.touch-mode) #rpm { display: none }
+}
+@container (width < 540px) {
+    .touch-mode .hud { left: var(--left); transform: none }
+    .touch-mode #lap-panel { top: calc(var(--top) + 80px); width: 150px }
+    #drive-again, #key-hint { bottom: calc(var(--bottom) + 75px) }
+    .touch-mode #starter { top: calc(var(--top) + 150px) }
+}
+@container (height < 430px) and (width >= 540px) {
+    .touch-mode #circuit-map { left: var(--left); right: auto; top: calc(var(--top) + 76px); width: 68px }
 }
 
-section { container-type: size; display: flex; flex-direction: column }
-@container (width < 420px) {
-    main.clean.touch-mode section { min-height: 320px }
-}
 
 dialog {
     inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
@@ -325,7 +380,72 @@ dialog::backdrop { background: #030912ba }
 body:has(#start-screen[open]) section { position: fixed; inset: 0; z-index: 1; background: #0d1c2c }
 body:has(#start-screen[open]) section > :not(canvas) { display: none }
 body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
-#start-screen { width: fit-content; background: transparent; border: 0; padding: 8px; transform: translateY(-9dvh) }
+#start-screen {
+    width: min(380px,94vw); padding: clamp(14px,3vw,26px); margin-left: max(5vw,env(safe-area-inset-left));
+    border-radius: 22px; background: #071320d9; border: 1px solid #ffffff30;
+}
+.brand { margin-bottom: 20px }
+.brand small { font: italic 800 17px system-ui; letter-spacing: -.04em }
+.brand h1 { font-size: 34px; font-weight: 300 }
+.brand b { font-weight: 800 }
+#pause-menu {
+    position: fixed; inset: 0; z-index: 3; overflow: auto; background: #020b1799;
+    backdrop-filter: blur(6px);
+    padding: max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+}
+#pause-menu:not([hidden]) { display: flex }
+.pause-card {
+    margin: auto; width: min(700px,100%); background: #081523f5; border: 1px solid #ffffff24;
+    border-radius: 22px; padding: clamp(14px, 3vw, 30px); display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(14px, 3vw, 32px);
+}
+.pause-card h2 { font-size: clamp(22px,4vw,34px); letter-spacing: -.04em; margin: 3px 0 14px }
+.pause-card small { font-size: 10px }
+.menu-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px }
+.pause-options { align-self: center; display: grid; gap: 12px }
+.pause-card :is(button,select), #input-settings button { min-height: 44px; border-radius: 10px; padding: 6px; font-size: 14px }
+#resume { background: #73eee8; color: #041522; width: 100%; font-weight: 750; font-size: 17px; margin-bottom: 8px; min-height: 52px }
+#resume:hover { background: #a5fffb }
+#runs { max-width: none; grid-column: 1/-1; text-align: center }
+#setup { display: flex; align-items: center; gap: 7px; padding-inline: 12px }
+#diff-name { margin-left: auto }
+#diagnostics { color: #afc5da; background: transparent }
+#input-settings { width: min(440px,96vw) }
+#input-settings h2 { margin: 0; font-size: 20px }
+#touch-options { width: 100%; margin-top: 7px }
+#input-settings p { font-size: 13px; color: #c1d4e7; margin: 10px 0 0 }
+.keys b { color: white }
+#input-settings .heading { margin-bottom: 12px }
+#input-settings:has(#tilt-steering.active) #touch-help { display: none }
+#input-settings:not(:has(#tilt-steering.active)) #tilt-help { display: none }
+#tilt-panel summary { cursor: pointer; color: #8eeaf1; padding: 8px 0 }
+#tilt-panel .tilt-preview p { margin: 8px 0 }
+#tilt-panel .tilt-settings details { margin-top: 10px }
+#tilt-panel .tilt-settings details label { margin-top: 4px }
+#input-settings:has(#touch.active, #tilt-steering.active) .keys { display: none }
+@media (max-width: 620px) {
+    .pause-card { grid-template-columns: minmax(0,1fr); max-width: 390px }
+    #start-screen { margin: auto }
+}
+@media (max-width: 720px), (max-height: 420px) {
+    .pause-card { padding: 12px; gap: 10px }
+    .pause-options { gap: 7px }
+    .pause-card :is(button,select) { font-size: 13px }
+    .pause-card h2 { margin: 0 0 6px; font-size: 21px }
+    .brand { margin-bottom: 8px }
+    .brand h1 { font-size: 26px }
+}
+
+@media (max-width: 980px) and (orientation: landscape) {
+    #start-screen { width: min(350px, 43vw); margin-left: 0; padding: 12px }
+    #start-screen label { flex-wrap: wrap; font-size: 12px; padding: 4px 7px }
+    #start-screen select { min-width: 0; max-width: 100%; flex: 1 }
+    #start-screen #model-loading { max-width: 100% }
+    #start-screen #start { min-width: 0; min-height: 50px; font-size: 20px }
+}
+@media (orientation: portrait) {
+    #start-screen { margin: auto auto 3dvh }
+}
 #start-screen::backdrop { background: radial-gradient(ellipse, #06111f45, #030912ae) }
 #start { width: 100% }
 #install-game { width: 100%; margin-top: 8px; color: #78f7ff; background: #071424ed; border-radius: 12px }
@@ -376,19 +496,7 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     #track-menu [data-track] { padding-block: 6px }
     #track-menu p { margin-top: 8px }
 }
-#resume {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    z-index: 2;
-    box-shadow: 0 6px 24px #03091280;
-}
-body:has(dialog[open]) #resume { display: none }
-@media (max-height: 540px) {
-    .touch-mode ~ #resume { top: 35% }
-}
-#start:not([hidden]), #resume:not([hidden]) {
+#start:not([hidden]) {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -402,14 +510,14 @@ body:has(dialog[open]) #resume { display: none }
     font: 700 26px system-ui;
     touch-action: manipulation;
 }
-#start::before, #resume::before {
+#start::before {
     content: '';
     border-block: 10px solid transparent;
     border-left: 16px solid currentColor;
 }
-:is(#start, #resume):hover { background: #93f7fc }
-:is(#start, #resume):focus-visible { outline: 2px solid #e0fcff; outline-offset: 3px }
-:is(#start, #resume):active { background: #50c6d0 }
+#start:hover { background: #93f7fc }
+#start:focus-visible { outline: 2px solid #e0fcff; outline-offset: 3px }
+#start:active { background: #50c6d0 }
 #audio.silent { text-decoration: line-through }
 #mixer { width: min(440px, 95vw) }
 #channels { margin: 10px 0 }
@@ -430,10 +538,6 @@ dialog > .wheel-actions { margin-top: 14px }
     .views button { padding-inline: 9px }
 }
 
-#setup {
-    position: absolute; right: 12px; top: 12px; display: flex; gap: 8px; align-items: center;
-    background: #081423ed; border-radius: 12px; padding: 9px 12px;
-}
 #diff-name { color: #74f3fb }
 #diff-name::after { content: ' ▾' }
 #abs-state, #tc-state { font: bold 11px monospace; color: #9bacbe }
@@ -456,13 +560,7 @@ dialog > .wheel-actions { margin-top: 14px }
 .garage-actions { display: flex; justify-content: space-between; gap: 8px }
 #apply-setup { background: #65f1fa; color: #081423 }
 #tire-data { color: #c3daee; font-size: 12px; line-height: 1.55; white-space: pre-wrap }
-@container (max-width: 590px) {
-    #setup { right: 6px; top: 6px; padding: 7px; font-size: 11px; gap: 4px }
-    .hud { top: 6px; left: 6px; gap: 5px; font-size: 11px; padding: 3px 6px }
-    #gear, #speed { font-size: 17px }
-}
 @container (max-width: 405px) {
-    #setup { top: 42px; left: 6px; right: auto }
     #tire-data { font-size: 11px }
 }
 #trials { width: min(550px,96vw); padding: clamp(12px,3vw,22px) }

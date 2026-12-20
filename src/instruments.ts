@@ -1,7 +1,11 @@
 import { Euler, type Quaternion } from 'three'
 import type { Instruments } from './telemetry'
+import { revLimit } from './powertrain'
 
 const angles = new Euler()
+const tach = document.querySelector<HTMLElement>('.tach')!
+const absSignal = document.getElementById('abs-signal')!
+const tcSignal = document.getElementById('tc-signal')!
 const gear = document.getElementById('gear')!
 const speed = document.getElementById('speed')!
 const direction = document.getElementById('direction')!
@@ -63,6 +67,11 @@ export function updateInstruments(car: Instruments) {
     display(gear, drive.gear < 0 ? 'R' : drive.gear === 0 ? 'N' : String(drive.gear))
     display(speed, String(Math.round(Math.hypot(car.linear[0], car.linear[2]) * 3.6)))
     display(direction, Math.abs(car.speed) < .05 ? '·' : car.speed > 0 ? '↑' : '↓')
+    const fraction = Math.min(1, drive.omega * 30 / Math.PI / revLimit)
+    tach.style.setProperty('--revs', Math.round(fraction * 100) + '%')
+    tach.classList.toggle('shift-now', fraction >= .94)
+    absSignal.hidden = !car.absActive
+    tcSignal.hidden = !car.tcActive
     const engineStatus = drive.cranking ? 'Запуск…' : drive.stalled ? 'Заглох' : Math.round(drive.omega * 30 / Math.PI) + ' об/мин'
     display(rpm, engineStatus)
     display(hand, car.handbrake ? 'Ручник' : '')

@@ -1,3 +1,9 @@
+.touch-mode section {
+    --pedal: clamp(48px, 13cqw, 92px);
+    --pedal-gap: 7px;
+    --side: max(8px, min(2cqw, 26px));
+    --pedal-right: max(var(--side), env(safe-area-inset-right));
+}
 .touch-panel {
     flex: none;
     touch-action: none;
@@ -9,8 +15,6 @@
     inset: 0;
     pointer-events: none;
     --edge: max(8px, min(2cqw, 26px), env(safe-area-inset-bottom));
-    --side: max(8px, min(2cqw, 26px));
-    --pedal: clamp(48px, 13cqw, 92px);
     --height: clamp(76px, 30cqh, 155px);
 }
 .touch-panel [hidden] { display: none !important }
@@ -86,10 +90,10 @@
     bottom: var(--edge);
     display: grid;
     grid-auto-columns: var(--pedal);
-    gap: 7px;
+    gap: var(--pedal-gap);
     grid-template-rows: 44px var(--height);
 }
-.touch-right { right: max(var(--side), env(safe-area-inset-right)); direction: rtl }
+.touch-right { right: var(--pedal-right); direction: rtl }
 .touch-left { left: max(var(--side), env(safe-area-inset-left)) }
 .touch-right button { direction: ltr }
 .touch-panel :is(.throttle, .brake, .clutch) {

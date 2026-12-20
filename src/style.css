@@ -485,8 +485,11 @@ main:not(.clean) #playback #play-hide { display: none }
     main:not(.touch-mode) .hud { --size: 32px }
     main:not(.touch-mode) #rpm { display: none }
 }
-@container (width < 720px) {
-    .touch-mode:has(.touch-right .clutch:not([hidden])) .hud { left: 39%; --size: min(5cqw,30px) }
+@container (width >= 540px) {
+    .touch-mode:has(.touch-right .clutch:not([hidden])) .hud {
+        --pedals-width: calc(3 * var(--pedal) + 2 * var(--pedal-gap));
+        left: min(50%, 100% - var(--pedal-right) - var(--pedals-width) - 1.6em - 24px);
+    }
 }
 @container (width < 540px) {
     .touch-mode .hud, .touch-mode .hud.cockpit { --size: min(7cqw,28px) }
@@ -845,14 +848,19 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #record { text-align: right }
 .course-info strong { display: block; margin-top: 4px; font: italic 900 clamp(16px,2vw,24px)/1.1 var(--display) }
 #track-menu #apply-track { min-height: 52px; margin-top: 20px; text-transform: uppercase }
+@media (max-width: 700px) {
+    #variants button { flex-basis: 64px; padding-inline: 6px }
+    #track-menu .route-title h3 { font-size: 18px }
+}
+@media (min-width: 541px) and (max-width: 700px) and (orientation: landscape) {
+    .courses { grid-template-columns: minmax(140px,32%) minmax(0,1fr) }
+}
 @media (max-width: 700px) and (orientation: portrait), (max-width: 540px) {
     .courses { grid-template-columns: minmax(0,1fr); gap: 8px }
     .venue-list > small { display: none }
     #venues { flex-direction: row }
     #venues button { flex: 1 0 110px; text-align: center; padding: 6px }
-    #variants button { flex-basis: 56px }
-    .route-title h3 { font-size: 18px }
-    .preview svg { height: 28dvh }
+    .preview svg { height: clamp(90px, 100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 362px, 28dvh) }
     .course-info small { font-size: 10px }
 }
 @media (max-height: 550px) {
@@ -860,7 +868,7 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     #track-menu .heading { padding: 0; margin-bottom: 6px; border: 0 }
     #track-menu #apply-track { margin-top: 6px; min-height: 44px }
     .preview { gap: 4px }
-    .preview svg { height: max(74px,calc(100dvh - 228px)); padding: 3px }
+    .preview svg { height: max(74px,100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 228px); padding: 3px }
     .course-info small { font-size: 10px }
     .course-info strong { font-size: 16px }
 }

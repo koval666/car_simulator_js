@@ -40,14 +40,14 @@
                 <button id="play-toggle" title="Пауза · P"><svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/><path d="M6 3l15 9-15 9Z"/></svg></button>
                 <button id="play-restart" title="С начала"><svg viewBox="0 0 24 24"><path d="M3 5h3v14H3zM20 4L7 12l13 8Z"/></svg></button>
                 <div class="play-time">
-                    <b>Повтор</b>
+                    <b>Повтор</b> <span id="play-value"></span>
                     <div><span id="play-position"></span> / <span id="play-duration"></span></div>
                     <div class="play-line"><i></i></div>
                 </div>
                 <div class="play-speed">
-                    <label for="play-rate">Скорость <span id="play-value"></span></label>
-                    <input id="play-rate" type="range" title="Скорость повтора от 0,1× до 16×">
+                    <button id="play-slower">Медленнее</button>
                     <button id="play-normal" title="Обычная скорость">1×</button>
+                    <button id="play-faster">Быстрее</button>
                 </div>
                 <button id="play-hide" title="Скрыть интерфейс · H"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l18 18M9 5Q16 3 22 12l-3 4M6 7l-4 5q6 9 14 6"/><path d="M9 9a4 4 0 0 0 6 6"/></svg></button>
                 <button id="play-drive">За руль</button>

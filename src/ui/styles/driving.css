@@ -72,11 +72,11 @@ main:not(.clean) .drive-actions > #open-pause { display: none }
 #play-position { color: white; font-weight: 700 }
 .play-line { margin-top: 5px; height: 3px; background: var(--line) }
 .play-line i { display: block; height: 100%; background: var(--accent); transform-origin: left }
-.play-speed { display: grid; grid-template-columns: 128px auto; align-items: center; column-gap: 6px }
-.play-speed label { display: flex; justify-content: space-between; font-size: 12px; color: var(--secondary) }
-#play-value { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums }
-#play-rate { width: 100%; margin: 0; height: 24px; accent-color: var(--accent); cursor: pointer }
-#playback #play-normal { grid-area: 1 / 2 / 3; border-color: var(--line); font-size: 14px }
+#play-value { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap }
+.play-speed { display: grid; grid-template-columns: 1fr 44px 1fr; gap: 4px }
+#playback .play-speed button { border-color: var(--line); padding-inline: 7px; font-size: 12px }
+#playback .play-speed button:disabled { opacity: .4; cursor: default; background: transparent }
+#playback #play-normal { font-size: 14px }
 #play-hint { display: none }
 .hide-instruments .hud, .hide-map #circuit-map, .hide-timing :is(#lap-panel,#lap-reference) {
     display: none;
@@ -95,9 +95,7 @@ main:not(.clean) #playback #play-hide { display: none }
 }
 @container (width < 900px) {
     #playback:not([hidden]) { flex-wrap: wrap }
-    .play-speed { order: 1; flex-basis: 100%; display: flex; gap: 10px; padding-inline: 6px }
-    .play-speed label { gap: 6px; min-width: 106px }
-    #play-rate { flex: 1; min-width: 0; height: 36px }
+    .play-speed { order: 1; flex-basis: 100%; grid-template-columns: 1fr 20% 1fr; margin-top: 4px }
 }
 @container (width < 560px) {
     #playback:not([hidden]) { width: calc(100cqw - var(--left) - var(--right)); gap: 0; padding: 3px }

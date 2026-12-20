@@ -1,10 +1,7 @@
 import { stepsPerSecond } from '../simulation/clock'
 
 const element = (id: string) => document.getElementById(id)!
-const rates = [
-    ...Array.from({ length: 19 }, (_, i) => (i + 2) / 20),
-    ...Array.from({ length: 15 }, (_, i) => i + 2)
-]
+const rates = [.1, .2, .5, .8, 1, 2, 4, 8, 16]
 
 function playbackTime(steps: number) {
     const tenths = Math.floor(steps * 10 / stepsPerSecond)
@@ -16,15 +13,20 @@ export function createPlayback(togglePause: () => void, setRate: (rate: number) 
     const playback = element('playback')
     const playToggle = element('play-toggle')
     const playLine = playback.querySelector('i')!
-    const slider = document.querySelector<HTMLInputElement>('#play-rate')!
+    const slower = document.querySelector<HTMLButtonElement>('#play-slower')!
+    const faster = document.querySelector<HTMLButtonElement>('#play-faster')!
     const value = element('play-value')
+    let rateIndex = rates.indexOf(1)
+
     playToggle.onclick = togglePause
-    slider.max = String(rates.length - 1)
-    slider.oninput = () => changeRate(rates[slider.valueAsNumber])
+    slower.onclick = () => changeRate(rates[rateIndex - 1])
     element('play-normal').onclick = () => changeRate(1)
+    faster.onclick = () => changeRate(rates[rateIndex + 1])
 
     function displayRate(rate: number) {
-        slider.valueAsNumber = rates.indexOf(rate)
+        rateIndex = rates.indexOf(rate)
+        slower.disabled = rateIndex === 0
+        faster.disabled = rateIndex === rates.length - 1
         value.textContent = rate.toLocaleString('ru-RU') + '×'
     }
 

@@ -34,7 +34,6 @@ export function setupKeyboardShortcuts(session: Session, actions: Shortcuts) {
         }
         if (document.querySelector('dialog[open]') || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
         const code = event.code
-        if (event.target === element('play-rate') && code.startsWith('Arrow')) return
         if (!pauseMenu.hidden && code === 'Space' && event.target instanceof HTMLButtonElement) return
         if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
         if (event.repeat) return

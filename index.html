@@ -261,9 +261,7 @@
     </dialog>
     <dialog id="start-screen">
         <div class="brand"><small>yaGonka</small><h1>Toyota <b>GR86</b></h1></div>
-        <label id="track-choice" hidden>Площадка
-            <select><option value="">Парковка</option></select>
-        </label>
+        <div id="track-choice" hidden></div>
         <label class="track-quality">Графика трассы
             <select>
                 <option value="high">Высокая</option>
@@ -294,7 +292,7 @@
             <h2>Трассы</h2>
             <button id="close-tracks">Закрыть</button>
         </div>
-        <div class="track-list"></div>
+        <div id="menu-track-choice"></div>
         <label class="track-quality">Графика трассы
             <select>
                 <option value="high">Высокая</option>
@@ -302,7 +300,8 @@
             </select>
         </label>
         <label class="ghost-option"><input id="lap-ghost" type="checkbox" checked> Призрак личного рекорда</label>
-        <p>При смене трассы начнётся новый заезд.</p>
+        <p id="track-warning">Новый заезд удалит текущую запись.</p>
+        <button id="apply-track" class="primary">Сменить трассу</button>
     </dialog>
     <dialog id="track-loading">
         <small></small>

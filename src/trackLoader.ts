@@ -1,19 +1,28 @@
 import type { WebGLRenderer } from 'three'
 import { recordGameEvent } from './analytics'
 import type { Quality } from './trackPackage'
-import catalog from './tracks.json'
+import { createTrackChoice, findConfiguration, type Configuration, type Position } from './trackChoice'
 
-type Entry = typeof catalog[number]
-type Position = 'parking' | Entry
-export type Choice = Position | Quality
+export type Choice = { position: Position, quality: Quality }
 
-const selectors = document.querySelectorAll<HTMLSelectElement>('.track-quality select')
-let quality: Quality = new URLSearchParams(location.search).get('quality') === 'compact' ? 'compact' : 'high'
+const query = new URLSearchParams(location.search)
 const choice = document.querySelector<HTMLElement>('#track-choice')!
-const locationChoice = choice.querySelector('select')!
 const tracks = document.querySelector<HTMLButtonElement>('#tracks')!
 const menu = document.querySelector<HTMLDialogElement>('#track-menu')!
-const options = new Map<HTMLButtonElement, Position>()
+const apply = document.querySelector<HTMLButtonElement>('#apply-track')!
+const warning = document.querySelector<HTMLElement>('#track-warning')!
+const startChoice = createSelector(document.querySelector<HTMLElement>('#start-screen')!)
+const menuChoice = createSelector(menu)
+choice.append(startChoice.panel)
+document.querySelector('#menu-track-choice')!.append(menuChoice.panel)
+
+const slug = query.get('track')
+export const initialChoice: Choice = {
+    position: slug && !choice.hidden ? findConfiguration(slug) ?? 'parking' : 'parking',
+    quality: query.get('quality') === 'compact' ? 'compact' : 'high'
+}
+let active = initialChoice
+
 const dialog = document.querySelector<HTMLDialogElement>('#track-loading')!
 const stage = dialog.querySelector('h2')!
 const details = dialog.querySelector('p')!
@@ -22,78 +31,59 @@ const retry = dialog.querySelector<HTMLButtonElement>('#track-retry')!
 const cancel = dialog.querySelector<HTMLButtonElement>('#track-cancel')!
 const megabytes = (bytes: number) => (bytes / 1e6).toFixed(2).replace('.', ',')
 
-function positionFor(slug: string | null): Position {
-    return catalog.find(item => item.slug === slug) ?? 'parking'
-}
+function createSelector(container: HTMLElement) {
+    const fields = createTrackChoice(true)
+    const graphics = container.querySelector<HTMLSelectElement>('.track-quality select')!
 
-export function initialPosition(): Position {
-    const query = new URLSearchParams(location.search)
-    return choice.hidden ? 'parking' : positionFor(query.get('track'))
-}
-
-function createMenuButton(position: Position) {
-    const button = document.createElement('button')
-    button.dataset.track = position === 'parking' ? position : position.slug
-    const title = document.createElement('strong')
-    title.textContent = position === 'parking' ? 'Парковка' : position.name
-    button.append(title)
-
-    if (position === 'parking') {
-        const details = document.createElement('span')
-        details.textContent = '120 × 120 м · Испытательные полосы'
-        button.append(details)
+    function display(selection: Choice) {
+        fields.display(selection.position)
+        graphics.value = selection.quality
     }
-    options.set(button, position)
-    return button
-}
 
-const list = menu.querySelector('.track-list')!
-list.append(createMenuButton('parking'))
-for (const entry of catalog) {
-    locationChoice.add(new Option(entry.name, entry.slug))
-    list.append(createMenuButton(entry))
-}
-
-export function setupTrackChoice(select: (position?: Choice) => void) {
-    for (const selector of selectors) selector.onchange = () => {
-        const level = selector.value === 'compact' ? 'compact' : 'high'
-        if (menu.open) menu.close(level)
-        else select(level)
+    function read(): Choice {
+        return { position: fields.read(), quality: graphics.value === 'compact' ? 'compact' : 'high' }
     }
+
+    return { panel: fields.panel, display, read }
+}
+
+export function setupTrackChoice(open: () => void) {
     tracks.hidden = choice.hidden
-    tracks.onclick = () => select()
-    locationChoice.onchange = () => select(positionFor(locationChoice.value))
+    tracks.onclick = open
     document.querySelector<HTMLButtonElement>('#close-tracks')!.onclick = () => menu.close()
+    apply.onclick = () => menu.close('apply')
 }
 
-export function requestPosition() {
+export function readStartChoice() {
+    return startChoice.read()
+}
+
+export function requestTrackChoice() {
+    function updateAction() {
+        const selected = menuChoice.read()
+        const restart = selected.position !== active.position
+        warning.hidden = !restart
+        apply.disabled = !restart && selected.quality === active.quality
+        apply.textContent = restart ? 'Начать новый заезд' : 'Применить'
+    }
+
     return new Promise<Choice | undefined>(resolve => {
-        let selection: Position | undefined
-        for (const [button, position] of options) button.onclick = () => {
-            selection = position
-            menu.close()
-        }
+        menuChoice.display(active)
+        menu.onchange = updateAction
+        updateAction()
         menu.returnValue = ''
-        menu.onclose = () => {
-            const value = menu.returnValue
-            resolve(value === 'high' || value === 'compact' ? value : selection)
-        }
+        menu.onclose = () => resolve(menu.returnValue === 'apply' ? menuChoice.read() : undefined)
         menu.showModal()
     })
 }
 
-export function displayTrack(position: Position, freeDrive: boolean) {
-    const track = position === 'parking' ? undefined : position
-    locationChoice.value = track?.slug ?? ''
-    for (const [button, option] of options) {
-        button.disabled = freeDrive && option === position
-    }
-
-    for (const selector of selectors) selector.value = quality
+export function displayTrack(position: Position, quality: Quality) {
+    active = { position, quality }
+    startChoice.display(active)
     const url = new URL(location.href)
     if (quality === 'compact') url.searchParams.set('quality', quality)
     else url.searchParams.delete('quality')
-    if (track) url.searchParams.set('track', track.slug)
+    if (position !== 'parking') url.searchParams.set('track', position.slug)
     else url.searchParams.delete('track')
     url.searchParams.delete('start')
     if (url.href !== location.href) history.replaceState(history.state, '', url)
@@ -126,7 +116,8 @@ function report(received: number, total: number) {
     details.textContent = megabytes(received) + ' из ' + megabytes(total) + ' МБ · ' + Math.floor(received / total * 100) + '%'
 }
 
-async function prepareTrack(entry: Entry,
+async function prepareTrack(entry: Configuration,
+    quality: Quality,
     renderer: WebGLRenderer,
     signal: AbortSignal) {
     const url = new URL('tracks/' + entry.slug + '/manifest.json', document.baseURI)
@@ -151,10 +142,10 @@ async function prepareTrack(entry: Entry,
     return { entry, url, start: { id, physicsVersion, start }, geometry, view, manifest: data.manifest }
 }
 
-async function loadTrack<T>(entry: Entry,
+async function loadTrack<T>(entry: Configuration,
     canReturn: boolean,
     prepare: (signal: AbortSignal) => Promise<T>) {
-    dialog.querySelector('small')!.textContent = entry.name.toUpperCase()
+    dialog.querySelector('small')!.textContent = entry.title.toUpperCase()
     const controller = new AbortController()
     const { signal } = controller
     const cancelled = new Promise<undefined>(resolve => {
@@ -218,17 +209,16 @@ export async function changeQuality(level: Quality,
         })
         if (!changed) return
     }
-    quality = level
+    return true
 }
 
-export async function prepareArea(position: Position,
+export async function prepareArea({ position, quality }: Choice,
     renderer: WebGLRenderer,
-    inDrive: boolean,
+    canReturn: boolean,
     current?: Prepared) {
-    if (position === 'parking') return { position, track: undefined }
-    const entry = position
-    const prepared = current?.entry === entry ? current :
-        await loadTrack(entry, inDrive || !!current, signal => prepareTrack(entry, renderer, signal))
+    if (position === 'parking') return { position, track: undefined, quality }
+    const prepared = current?.entry === position && current.view.quality === quality ? current :
+        await loadTrack(position, canReturn, signal => prepareTrack(position, quality, renderer, signal))
     if (!prepared) return
-    return { position, track: prepared }
+    return { position, track: prepared, quality }
 }

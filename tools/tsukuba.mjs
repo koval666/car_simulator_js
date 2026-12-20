@@ -17,19 +17,21 @@ const layouts = {
 const layout = process.argv[2] ?? 'full'
 if (!Object.hasOwn(layouts, layout) || process.argv.length > 3) throw new Error('Укажите full или short')
 const settings = layouts[layout]
-const catalog = JSON.parse(readFileSync('src/tracks.json', 'utf8'))
-const entry = catalog.find(item => item.id === settings.id)
-if (!entry || !/^[a-z0-9-]+$/.test(entry.slug) || catalog.some(other =>
-    other !== entry && (other.id === entry.id || other.slug === entry.slug))) {
+const tracks = JSON.parse(readFileSync('src/tracks.json', 'utf8'))
+const tsukuba = tracks.find(track => track.id === 'tsukuba')
+const entry = tsukuba?.configurations.find(item => item.id === settings.id)
+if (!entry || !entry.slug || !/^[a-z0-9-]+$/.test(entry.slug) || tracks.some(track =>
+    track.configurations.some(other => other !== entry && (other.id === entry.id || other.slug === entry.slug)))) {
     throw new Error('Проверьте идентификатор и каталог ' + settings.id)
 }
+const title = tsukuba.name + ' ' + entry.name
 const target = join('public/tracks', entry.slug)
 
 function readSource(path) {
     try {
         return readFileSync(join(root, path))
     } catch (error) {
-        throw new Error('Не удалось прочитать ' + join(root, path) + '. Проверьте комплект ' + entry.name + '. ' + error.code)
+        throw new Error('Не удалось прочитать ' + join(root, path) + '. Проверьте комплект ' + title + '. ' + error.code)
     }
 }
 
@@ -83,7 +85,7 @@ function readLine() {
         area += a.x * b.z - b.x * a.z
         meters += Math.hypot(b.x - a.x, b.z - a.z)
     }
-    if (!(area > 0 && meters > settings.min && meters < settings.max)) throw new Error('Проверьте масштаб и направление ' + entry.name)
+    if (!(area > 0 && meters > settings.min && meters < settings.max)) throw new Error('Проверьте масштаб и направление ' + title)
     return {points, meters}
 }
 
@@ -265,7 +267,7 @@ function convert() {
     const models = sections('models_' + layout + '.ini')
     const expected = ['ddm_gts_tsukuba.kn5', layout + '.kn5', 'trees.kn5']
     if (models.length !== expected.length || !expected.every((file, i) => models[i].FILE === file)) {
-        throw new Error('Ожидались модели ' + entry.name + ' — ' + expected.join(', '))
+        throw new Error('Ожидались модели ' + title + ' — ' + expected.join(', '))
     }
     const surfaces = sections(layout + '/data/surfaces.ini')
     if (layout === 'short' && !surfaces.some(s => s.KEY === 'GRASS')) {
@@ -321,7 +323,7 @@ function convert() {
         compact: writeBinary('compact.ktx2', scenery.compact)
     }
     const physicsVersion = createHash('sha256').update(JSON.stringify([files.surface, files.walls, materials])).digest('hex')
-    const hairpin = measureHairpin(target, output.surface, materials, line.points, entry.name)
+    const hairpin = measureHairpin(target, output.surface, materials, line.points, title)
     writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, layers: output.textures.layers.size,
         clippedSceneryFaces: output.faces.clipped, summary})
     const manifest = {id: entry.id, formatVersion: 8, foliageStart, blendedVertices, physicsVersion, start, gridStart, materials, files, course}
@@ -336,6 +338,6 @@ try {
     await MeshoptEncoder.ready
     convert()
 } catch (error) {
-    console.error('Ошибка конвертации ' + entry.name + '. ' + error.message)
+    console.error('Ошибка конвертации ' + title + '. ' + error.message)
     process.exitCode = 1
 }

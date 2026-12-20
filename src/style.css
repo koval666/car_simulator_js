@@ -439,7 +439,7 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 @media (max-width: 980px) and (orientation: landscape) {
     #start-screen { width: min(350px, 43vw); margin-left: 0; padding: 12px }
     #start-screen label { flex-wrap: wrap; font-size: 12px; padding: 4px 7px }
-    #start-screen select { min-width: 0; max-width: 100%; flex: 1 }
+    #start-screen select { min-width: 0; max-width: 100% }
     #start-screen #model-loading { max-width: 100% }
     #start-screen #start { min-width: 0; min-height: 50px; font-size: 20px }
 }
@@ -455,45 +455,38 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #install-guide li + li { margin-top: 8px }
 #install-guide p { color: #c3d6e9 }
 #install-guide button { width: 100%; color: #041322; background: #69e1e9 }
-#track-choice:not([hidden]), .track-quality {
+.track-fields { display: grid; gap: 8px }
+.track-fields label:not([hidden]), .track-quality {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 6px 10px; font-size: 14px; color: #c3d6e9;
     background: #071424ed; border: 1px solid #47617b; border-radius: 12px;
 }
-#track-choice select, .track-quality select { color: #78f7ff; background: #204256; padding: 7px; border: 0; border-radius: 7px }
-#track-choice, #start-screen .track-quality { margin-bottom: 12px }
-#track-choice select { min-width: 150px; max-width: 55vw }
-.track-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
-.track-list [data-track="parking"] { grid-column: 1 / -1 }
+.track-fields select, .track-quality select {
+    width: 51%; min-width: 0; max-width: none; color: #78f7ff;
+    background: #204256; padding: 7px; border: 0; border-radius: 7px;
+}
+.track-quality { margin-top: 8px }
+#start-screen .track-quality { margin-bottom: 12px }
 #track-choice[hidden] + .track-quality { display: none }
-#track-menu .track-quality { margin-top: 10px }
+#apply-track { width: 100%; margin-top: 14px; min-height: 44px }
 @media (max-height: 480px) {
-    #start-screen { transform: none }
-    #start-screen #track-choice, #start-screen .track-quality { margin-bottom: 5px }
+    #start-screen .track-quality { margin-block: 5px }
+    .track-fields { gap: 5px }
 }
 #track-loading { width: min(390px, 94vw); padding: 24px }
 #track-loading h2 { margin: 10px 0 16px; font-size: 20px }
 #track-loading progress { width: 100%; accent-color: #65f1fa }
 #track-loading p { color: #c3d6e9; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
 #track-menu { width: min(510px, 95vw); padding: 20px }
+#track-menu .heading { padding-bottom: 12px }
 #track-menu h2 { margin: 0; color: #edf6ff; font-size: 21px }
 #close-tracks { padding: 8px 12px }
-#track-menu [data-track] {
-    width: 100%; display: grid; grid-template-columns: 1fr auto; align-items: center;
-    gap: 3px 8px; text-align: left; padding: 12px 14px; border-radius: 10px;
-}
-@media (max-width: 420px) { .track-list { grid-template-columns: 1fr } }
-#track-menu [data-track] strong { font-size: 16px; font-weight: 600 }
-#track-menu [data-track] span { grid-column: 1; color: #b6cbe0; font-size: 13px }
-#track-menu [data-track]::after { content: '›'; grid-column: 2; grid-row: 1; font-size: 23px; color: #91acc4 }
-#track-menu [data-track="parking"]::after { grid-row: 1 / 3 }
-#track-menu [data-track]:disabled { opacity: 1; background: #123441; border-color: #429da6; color: #78f7ff; cursor: default }
-#track-menu [data-track]:disabled::after { content: '✓'; font-size: 18px; color: inherit }
 #track-menu p { color: #abc1d9; margin: 14px 0 0; font-size: 13px; line-height: 1.4 }
 @media (max-height: 390px) {
     #track-menu { padding: 10px 14px }
     #track-menu .heading { padding-bottom: 8px }
-    #track-menu [data-track] { padding-block: 6px }
+    #track-menu label { padding-block: 3px }
+    #apply-track { margin-top: 8px }
     #track-menu p { margin-top: 8px }
 }
 #start:not([hidden]) {

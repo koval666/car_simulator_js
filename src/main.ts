@@ -25,17 +25,17 @@ import { createStand } from './scene'
 import { modelFailureReason } from './gr86'
 import { createModelLoading, type ModelPart } from './modelLoading'
 import {
-    changeQuality, displayTrack, initialPosition, prepareArea, requestPosition, setupTrackChoice, type Choice
+    changeQuality, displayTrack, initialChoice, prepareArea, readStartChoice, requestTrackChoice, setupTrackChoice, type Choice
 } from './trackLoader'
 
-const parkingArea = { position: 'parking', track: undefined } as const
+const parkingArea = { position: 'parking' as const, track: undefined, quality: initialChoice.quality }
 
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
 const sound = new Sound()
 const stand = createStand(canvas)
 const timeAttack = new TimeAttack()
-let area = await prepareArea(initialPosition(), stand.renderer, false) ?? parkingArea
+let area = await prepareArea(initialChoice, stand.renderer, false) ?? parkingArea
 const modelLoading = createModelLoading()
 const start = document.querySelector<HTMLButtonElement>('#start')!
 const mixer = createMixer(sound)
@@ -50,7 +50,15 @@ let worker: Worker
 type Area = typeof area
 let generation = 0
 let nextGeneration = 0
-let pending: { generation: number, area: Area, mode: Mode, resume: boolean, committed: boolean } | undefined
+type StartModel = 'full' | 'fallback'
+let pending: {
+    generation: number
+    area: Area
+    mode: Mode
+    resume: boolean
+    committed: boolean
+    startModel?: StartModel
+} | undefined
 let cachedTrack: { id: string, physicsVersion: string } | undefined
 let seq = 0
 let receivedSeq = 0
@@ -487,7 +495,11 @@ function freeDrive(value: Mode) {
     return value.kind === 'drive' || value.kind === 'replay'
 }
 
-function restart(next: Mode, location: Area, continueDriving: boolean) {
+function restart(next: Mode,
+    location: Area,
+    continueDriving: boolean,
+    startModel?: StartModel) {
+
     if (failed || pending?.committed) return
     if (pending) {
         send({ type: 'cancel' }, pending.generation)
@@ -496,7 +508,7 @@ function restart(next: Mode, location: Area, continueDriving: boolean) {
     }
     if (generation) pause()
     start.disabled = modelLoading.fallback.disabled = true
-    pending = { generation: ++nextGeneration, area: location, mode: next, resume: continueDriving, committed: false }
+    pending = { generation: ++nextGeneration, area: location, mode: next, resume: continueDriving, committed: false, startModel }
     const track = freeDrive(next) ? location.track : undefined
     send({
         type: 'prepare', selection: { mode: next, setup, track: track?.start },
@@ -524,7 +536,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     mode = pending.mode
     const oldView = area.track?.view
     area = pending.area
-    const continueDriving = pending.resume
+    const { resume: continueDriving, startModel } = pending
     pending = undefined
     start.disabled = modelLoading.fallback.disabled = false
     paused = true
@@ -542,10 +554,10 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     timeAttack.start(track)
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
     if (oldView && oldView !== area.track?.view) oldView.dispose()
-    displayTrack(free ? area.position : 'parking', mode.kind === 'drive')
-    element('site').textContent = track?.entry.name.toUpperCase() ?? (parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М')
+    displayTrack(free ? area.position : 'parking', area.quality)
+    element('site').textContent = track?.entry.title.toUpperCase() ?? (parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М')
     element('size').textContent = mode.kind === 'trial' ? message.title
-        : (track ? track.entry.name + ' ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
+        : (track ? track.entry.title + ' ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
     element('pause-location').textContent = 'GR86   /   ' + element('site').textContent
     const back = element('drive-again')
     back.hidden = mode.kind === 'drive'
@@ -565,7 +577,8 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
         void loadModel('exterior')
     } else {
         draw(1)
-        if (continueDriving) resume()
+        if (startModel && continueDriving) startDriving(startModel)
+        else if (continueDriving) resume()
     }
 }
 
@@ -606,7 +619,7 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
                 return
             }
             if (pending.area.track && pending.area.track.view !== area.track?.view) pending.area.track.view.dispose()
-            displayTrack(freeDrive(mode) ? area.position : 'parking', mode.kind === 'drive')
+            displayTrack(freeDrive(mode) ? area.position : 'parking', area.quality)
             const replay = pending.mode.kind === 'replay'
             pending = undefined
             start.disabled = modelLoading.fallback.disabled = false
@@ -654,30 +667,30 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
     }
 }
 
-async function changeTrack(position?: Choice) {
+async function changeTrack() {
     if (pending) return
-    resumeOnClose = !paused
-    pause()
-    const selected = position ?? await requestPosition()
-    if (selected === 'compact' || selected === 'high') {
-        await changeQuality(selected, stand.renderer, area.track)
-        displayTrack(freeDrive(mode) ? area.position : 'parking', mode.kind === 'drive')
-        stand.resize()
-        draw(1)
-        if (resumeOnClose) resume()
+    const selected = await requestTrackChoice()
+    if (selected) await applyTrackChoice(selected)
+}
+
+async function applyTrackChoice(selected: Choice, startModel?: StartModel) {
+    const position = freeDrive(mode) ? area.position : 'parking'
+    if (selected.position !== position) {
+        const next = await prepareArea(selected, stand.renderer, true, area.track)
+        if (next) restart({ kind: 'drive' }, next, !!startModel, startModel)
         return
     }
-    const next = selected && await prepareArea(selected, stand.renderer, !startScreen.open, area.track)
-    if (!next) {
-        displayTrack(freeDrive(mode) ? area.position : 'parking', mode.kind === 'drive')
-        if (resumeOnClose) resume()
-        return
-    }
-    restart({ kind: 'drive' }, next, false)
+
+    if (!await changeQuality(selected.quality, stand.renderer, freeDrive(mode) ? area.track : undefined)) return
+    area.quality = selected.quality
+    displayTrack(position, area.quality)
+    stand.resize()
+    if (startModel) startDriving(startModel)
+    else draw(1)
 }
 
 function reset(roll = 0, lift = 0, continueDriving = !paused || mode.kind !== 'drive') {
-    const nextArea = roll || lift || mode.kind === 'trial' ? parkingArea : area
+    const nextArea = roll || lift || mode.kind === 'trial' ? { ...parkingArea, quality: area.quality } : area
     restart({ kind: 'drive', roll, lift }, nextArea, continueDriving)
 }
 
@@ -765,7 +778,17 @@ if (appleMobile && !standalone) {
     installGame.onclick = () => document.querySelector<HTMLDialogElement>('#install-guide')!.showModal()
 }
 
-function startDriving(model: 'full' | 'fallback') {
+async function requestStart(model: StartModel) {
+    if (pending) return
+    sound.enable()
+    await applyTrackChoice(readStartChoice(), model)
+}
+
+function startDriving(model: StartModel) {
+    if (model === 'fallback') {
+        modelLoading.fallback.hidden = true
+        render(performance.now())
+    }
     mixer.start()
     startScreen.close()
     if (!touchEnabled && !wheelEnabled) {
@@ -784,12 +807,8 @@ function startDriving(model: 'full' | 'fallback') {
     })
 }
 
-start.onclick = () => startDriving('full')
-modelLoading.fallback.onclick = () => {
-    modelLoading.fallback.hidden = true
-    render(performance.now())
-    startDriving('fallback')
-}
+start.onclick = () => requestStart('full')
+modelLoading.fallback.onclick = () => requestStart('fallback')
 
 window.addEventListener('keydown', event => {
     if (document.querySelector('dialog[open]') || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return

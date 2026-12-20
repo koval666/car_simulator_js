@@ -13,18 +13,23 @@
     [hidden] { display: none }
     nav, header, label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
     header { justify-content: space-between; font-variant-numeric: tabular-nums }
-    strong { color: #70e4ea; text-transform: uppercase; letter-spacing: 1px }
+    button:disabled { opacity: .55; cursor: default }
     button, select { padding: 7px 11px; color: inherit; background: #162435; border: 1px solid #3a536e; border-radius: 7px; font: inherit; cursor: pointer }
     button:hover { border-color: #70e4ea }
     #play { background: #70e4ea; color: #081423; font-weight: 650; min-width: 105px }
     input { accent-color: #70e4ea }
     #distance { width: 100%; margin: 0 }
     label { margin-left: 10px }
+    .track-fields, #choice { display: flex; gap: 6px; flex-wrap: wrap; align-items: center }
+    #choice label { margin: 0 }
 </style>
 <main>
     <canvas></canvas>
     <footer>
-        <header><strong>Объезд</strong><output>Подготовка трассы…</output></header>
+        <header>
+            <div id="choice"><button id="open-track" disabled>Открыть</button></div>
+            <output>Подготовка трассы…</output>
+        </header>
         <input id="distance" type="range" min="0" step=".01" value="0">
         <nav hidden>
             <button id="play">Объезд</button>
@@ -38,7 +43,7 @@
 </main>
 <script type="module">
 import * as T from 'three'
-import catalog from '../src/tracks.json'
+import { createTrackChoice, findConfiguration } from '../src/trackChoice.ts'
 import { readTrack } from '../src/trackPackage.ts'
 import { TrackSurface } from '../src/trackSurface.ts'
 import { createTrackScene } from '../src/trackScene.ts'
@@ -49,12 +54,24 @@ const slider = get('distance')
 const canvas = document.querySelector('canvas')
 
 async function inspect() {
-    const slug = new URLSearchParams(location.search).get('track') ?? catalog[0].slug
-    const entry = catalog.find(item => item.slug === slug)
-    if (!entry) throw new Error('Неизвестная трасса')
-    document.querySelector('strong').textContent = entry.name
-    document.title = 'Осмотр трассы · ' + entry.name
-    const url = new URL('../tracks/' + slug + '/manifest.json', location.href)
+    const choice = createTrackChoice(false)
+    get('choice').prepend(choice.panel)
+    const slug = new URLSearchParams(location.search).get('track')
+    const entry = slug === null ? choice.read() : findConfiguration(slug)
+    const open = get('open-track')
+    choice.panel.onchange = () => { open.disabled = choice.read() === entry }
+    open.onclick = () => {
+        const next = new URL(location.href)
+        next.searchParams.set('track', choice.read().slug)
+        location.assign(next)
+    }
+    if (!entry || entry === 'parking') {
+        open.disabled = false
+        throw new Error('Неизвестная конфигурация')
+    }
+    choice.display(entry)
+    document.title = 'Осмотр трассы · ' + entry.title
+    const url = new URL('../tracks/' + entry.slug + '/manifest.json', location.href)
     const quality = new URLSearchParams(location.search).get('quality') === 'compact' ? 'compact' : 'high'
     const data = await readTrack(url, entry.id, (bytes, total) => {
         status.textContent = 'Загрузка ' + Math.round(bytes / total * 100) + '%'

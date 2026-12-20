@@ -2,11 +2,19 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { defineConfig, loadEnv } from 'vite'
 
-const catalog = JSON.parse(readFileSync('src/tracks.json', 'utf8'))
+const tracks = JSON.parse(readFileSync('src/tracks.json', 'utf8'))
+const trackIds = new Set(['parking'])
+for (const { id, name, configurations } of tracks) {
+    if (!id || !name || trackIds.has(id) || !Array.isArray(configurations) || !configurations.length) {
+        throw new Error('Некорректная трасса ' + id)
+    }
+    trackIds.add(id)
+}
+const configurations = tracks.flatMap(track => track.configurations)
 const ids = new Set()
 const slugs = new Set()
-for (const { id, slug, name } of catalog) {
-    if (!/^[a-z0-9-]+$/.test(slug) || !id || !name || ids.has(id) || slugs.has(slug)) {
+for (const { id, slug, name } of configurations) {
+    if (!slug || !/^[a-z0-9-]+$/.test(slug) || !id || !name || ids.has(id) || slugs.has(slug)) {
         throw new Error('Некорректная запись каталога трасс ' + slug)
     }
     ids.add(id)
@@ -31,7 +39,7 @@ export default defineConfig(({ mode, command }) => {
     const resources = {
         name: 'simulator-resources',
         transformIndexHtml(html) {
-            return catalog.some(({ slug }) => existsSync('public/tracks/' + slug + '/manifest.json'))
+            return configurations.some(({ slug }) => existsSync('public/tracks/' + slug + '/manifest.json'))
                 ? html.replace('id="track-choice" hidden', 'id="track-choice"')
                 : html
         },
@@ -44,7 +52,7 @@ export default defineConfig(({ mode, command }) => {
                 this.emitFile({ type: 'asset', fileName: model.directory + name, source })
             }
 
-            for (const { id, slug } of catalog) {
+            for (const { id, slug } of configurations) {
                 const directory = 'tracks/' + slug + '/'
                 const manifestPath = directory + 'manifest.json'
                 const data = readFileSync('public/' + manifestPath)

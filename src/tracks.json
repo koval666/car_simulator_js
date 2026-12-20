@@ -1,4 +1,10 @@
 [
-    { "slug": "tsukuba", "id": "tsukuba-full", "name": "Tsukuba Full" },
-    { "slug": "tsukuba-short", "id": "tsukuba-short", "name": "Tsukuba Short" }
+    {
+        "id": "tsukuba",
+        "name": "Tsukuba",
+        "configurations": [
+            { "slug": "tsukuba", "id": "tsukuba-full", "name": "Full" },
+            { "slug": "tsukuba-short", "id": "tsukuba-short", "name": "Short" }
+        ]
+    }
 ]

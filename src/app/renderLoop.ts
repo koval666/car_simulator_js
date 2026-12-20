@@ -45,7 +45,8 @@ export function createRenderLoop(session: Session,
     }
 
     function draw(frame: Display) {
-        const alpha = session.paused ? 1 : Math.max(0, Math.min(1, (nowMs() - frame.current.dueMs) * stepsPerSecond / 1000))
+        const elapsed = (nowMs() - frame.current.dueMs) * frame.playbackRate
+        const alpha = session.paused ? 1 : Math.max(0, Math.min(1, elapsed * stepsPerSecond / 1000))
         snapshots.interpolate(displayPose, alpha)
         const ghost = timeAttack.update(displayPose, frame.timing, frame.instruments.linear, (1 - alpha) * dt)
         const { camera, inside, fixed } = stand.draw(displayPose, alpha, ghost)

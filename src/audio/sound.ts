@@ -181,6 +181,7 @@ export class Sound {
     error?: string
     private generation = 0
     private first = 0
+    private extraSteps = 0
     private paused = false
     private frames: Frame[] = []
     private car?: Sources
@@ -344,6 +345,7 @@ export class Sound {
     }
 
     private cancel(kind: 'pause' | 'reset') {
+        this.extraSteps = 0
         this.frames = []
         this.car = undefined
         this.send({ kind, generation: ++this.generation })
@@ -351,13 +353,22 @@ export class Sound {
 
     append(first: number,
         frames: Frame[],
+        playbackRate: number,
         instruments: Instruments,
         orientation: Quaternion,
         reflector?: Facade | Walls) {
 
         if (!frames.length || this.paused || !this.diagnostics || this.context?.state !== 'running') return
-        if (!this.frames.length) this.first = first - 1
-        this.frames.push(...frames)
+        if (!this.frames.length) this.first = first - 1 + Math.round(this.extraSteps)
+        if (playbackRate === 1) this.frames.push(...frames)
+        else for (const frame of frames) {
+            this.frames.push(frame)
+            const before = Math.round(this.extraSteps)
+            this.extraSteps += 1 / playbackRate - 1
+            const sustain = frame.events.length ? { ...frame, events: [] } : frame
+            for (let i = before; i < Math.round(this.extraSteps); i++) this.frames.push(sustain)
+        }
+
         this.car = {
             center: new Vector3().fromArray(instruments.center),
             linear: new Vector3().fromArray(instruments.linear),

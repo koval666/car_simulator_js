@@ -8,15 +8,31 @@ function playbackTime(steps: number) {
     return Math.floor(tenths / 600) + ':' + String(seconds).padStart(2, '0') + '.' + tenths % 10
 }
 
-export function createPlayback(togglePause: () => void) {
+export function createPlayback(togglePause: () => void, setRate: (rate: number) => void) {
     const playback = element('playback')
     const playToggle = element('play-toggle')
     const playLine = playback.querySelector('i')!
+    const slider = document.querySelector<HTMLInputElement>('#play-rate')!
+    const value = element('play-value')
     playToggle.onclick = togglePause
+    slider.oninput = () => changeRate(slider.valueAsNumber)
+    element('play-normal').onclick = () => changeRate(1)
 
-    function show(replay: boolean, duration: number) {
+    function displayRate(rate: number) {
+        slider.valueAsNumber = rate
+        value.textContent = rate.toLocaleString('ru-RU') + '×'
+    }
+
+    function changeRate(rate: number) {
+        setRate(rate)
+        displayRate(rate)
+    }
+
+    function show(replay: boolean, duration: number, rate: number) {
         playback.hidden = !replay
-        if (replay) element('play-duration').textContent = playbackTime(duration)
+        if (!replay) return
+        element('play-duration').textContent = playbackTime(duration)
+        displayRate(rate)
     }
 
     function display(steps: number, duration: number, paused: boolean, finished: boolean) {

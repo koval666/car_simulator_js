@@ -136,7 +136,8 @@ function tick() {
         now = nowMs()
     }
     torque.tick(now, clock.lag(now), now < retryAtMs)
-    deadlineMs = clock.deadline(clock.steps + 2 - clock.steps % 2)
+    const slow = clock.playbackRate < 1
+    deadlineMs = clock.deadline(clock.steps + (slow ? 1 : 2 - clock.steps % 2))
     const delay = deadlineMs - nowMs()
     const token = ++wake
     if (delay < 1 || (torque.active && now < retryAtMs)) {
@@ -145,7 +146,7 @@ function tick() {
         // Повторное планирование из таймера ограничивает минимальную задержку браузера четырьмя миллисекундами.
         timer = setTimeout(() => channel.port2.postMessage(token), Math.floor(delay))
     }
-    if (clock.steps - lastPublishedStep >= 2) {
+    if (clock.steps - lastPublishedStep >= (slow ? 1 : 2)) {
         if (waitingForDisplay) {
             blockedStep ??= clock.steps
             return
@@ -237,6 +238,14 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
     const run = simulation
     if (!run || message.generation !== generation) return
     switch (message.type) {
+        case 'playbackRate':
+            if (!run.replay || !(message.rate >= .1 && message.rate <= 1)) return
+            run.clock.setPlaybackRate(message.rate, nowMs())
+            if (!run.clock.paused) {
+                cancelWake()
+                tick()
+            }
+            break
         case 'received':
             previousAckMs = nowMs()
             waitingForDisplay = false

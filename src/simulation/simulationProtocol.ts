@@ -38,6 +38,7 @@ export type Button = { code: string, pressed: boolean }
 export type Snapshot = { pose: PoseData, step: number, dueMs: number }
 export type ChaseStep = { orientation: number[], height: number, velocity: number[], acceleration: number }
 export type Display = {
+    playbackRate: number
     completedLap?: LapSample[]
     distance: number
     results?: ReturnType<LapTimer['takeResults']>
@@ -72,6 +73,7 @@ export type Display = {
 }
 
 export type Request =
+    | { type: 'playbackRate', rate: number }
     | { type: 'prepare', selection: Selection, geometry?: TrackGeometry }
     | { type: 'commit' | 'cancel' | 'pause' | 'stop' | 'received' }
     | { type: 'input' | 'resume' | 'singleStep', data: Input }

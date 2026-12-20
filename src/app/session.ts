@@ -24,11 +24,20 @@ export class Session {
     private nextGeneration = 0
     private cachedTrack?: { id: string, physicsVersion: string }
     private phase: Phase = 'idle'
+    private rate = 1
     private transition?: Selection | Pending
     generation = 0
     mode: Mode = { kind: 'drive' }
 
     get paused() { return this.phase !== 'running' }
+    get playbackRate() { return this.rate }
+
+    setPlaybackRate(rate: number) {
+        if (this.mode.kind !== 'replay') return
+        this.rate = rate
+        this.send({ type: 'playbackRate', rate })
+    }
+
     get finished() { return this.phase === 'finished' }
     get failed() { return this.phase === 'failed' }
     get starting() { return this.phase === 'starting' }
@@ -143,6 +152,8 @@ export class Session {
         this.phase = next.resume ? 'starting' : 'paused'
         this.generation = generation
         this.mode = next.mode
+        if (next.mode.kind !== 'replay') this.rate = 1
+        else if (this.rate !== 1) this.send({ type: 'playbackRate', rate: this.rate })
         this.area = next.area
         this.transition = undefined
         if (freeDrive(this.mode) && this.area.track) this.cachedTrack = this.area.track.start

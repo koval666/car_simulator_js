@@ -54,7 +54,7 @@ main:not(.clean) .drive-actions > #open-pause { display: none }
 .keys { display: flex; flex-wrap: wrap; gap: 6px 15px; color: #bfd1e5; font-size: 13px; margin-top: 12px }
 #playback:not([hidden]) {
     position: absolute; left: var(--left); bottom: var(--bottom);
-    width: min(540px,100cqw - var(--left) - var(--right) - 320px);
+    width: min(620px,100cqw - var(--left) - var(--right) - 320px);
     display: flex; align-items: center; gap: 4px; padding: 6px;
     background: #101114ea; border: 1px solid #ffffff30; border-radius: 10px;
 }
@@ -72,6 +72,11 @@ main:not(.clean) .drive-actions > #open-pause { display: none }
 #play-position { color: white; font-weight: 700 }
 .play-line { margin-top: 5px; height: 3px; background: var(--line) }
 .play-line i { display: block; height: 100%; background: var(--accent); transform-origin: left }
+.play-speed { display: grid; grid-template-columns: 128px auto; align-items: center; column-gap: 6px }
+.play-speed label { display: flex; justify-content: space-between; font-size: 12px; color: var(--secondary) }
+#play-value { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums }
+#play-rate { width: 100%; margin: 0; height: 24px; accent-color: var(--accent); cursor: pointer }
+#playback #play-normal { grid-area: 1 / 2 / 3; border-color: var(--line); font-size: 14px }
 #play-hint { display: none }
 .hide-instruments .hud, .hide-map #circuit-map, .hide-timing :is(#lap-panel,#lap-reference) {
     display: none;
@@ -85,12 +90,18 @@ main:not(.clean) .drive-actions > #open-pause { display: none }
 @keyframes fade-hint { to { opacity: 0 } }
 main:not(.clean) #playback #play-hide { display: none }
 @container (width < 820px) {
-    #playback:not([hidden]) { width: min(440px,100cqw - var(--left) - var(--right) - 165px) }
+    #playback:not([hidden]) { width: min(600px,100cqw - var(--left) - var(--right) - 165px) }
     main .replaying .hud { --size: 30px }
+}
+@container (width < 900px) {
+    #playback:not([hidden]) { flex-wrap: wrap }
+    .play-speed { order: 1; flex-basis: 100%; display: flex; gap: 10px; padding-inline: 6px }
+    .play-speed label { gap: 6px; min-width: 106px }
+    #play-rate { flex: 1; min-width: 0; height: 36px }
 }
 @container (width < 560px) {
     #playback:not([hidden]) { width: calc(100cqw - var(--left) - var(--right)); gap: 0; padding: 3px }
-    .replaying .hud { bottom: calc(var(--bottom) + 76px) }
+    .replaying .hud { bottom: calc(var(--bottom) + 118px) }
     .play-time { margin-inline: 5px; font-size: 12px }
     .play-time b { font-size: 11px }
     #playback #play-drive { padding-inline: 6px; font-size: 12px }

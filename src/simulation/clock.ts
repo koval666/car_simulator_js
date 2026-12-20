@@ -9,6 +9,7 @@ export function nowMs() {
 export class SimulationClock {
     private originMs = 0
     private originStep = 0
+    private rate = 1
     steps = 0
     paused = true
     stepMs = 0
@@ -19,16 +20,29 @@ export class SimulationClock {
         this.paused = false
     }
 
+    get playbackRate() { return this.rate }
+
+    setPlaybackRate(rate: number, timeMs: number) {
+        if (!this.paused) {
+            this.originStep = this.position(timeMs)
+            this.originMs = timeMs
+        }
+        this.rate = rate
+    }
+
+    private position(timeMs: number) {
+        return this.originStep + (timeMs - this.originMs) * stepsPerSecond * this.rate / 1000
+    }
+
     deadline(step: number) {
-        return this.originMs + (step - this.originStep) * 1000 / stepsPerSecond
+        return this.originMs + (step - this.originStep) * 1000 / (stepsPerSecond * this.rate)
     }
 
     pending(timeMs: number) {
-        const elapsed = Math.floor((timeMs - this.originMs) * stepsPerSecond / 1000)
-        return Math.max(0, this.originStep + elapsed - this.steps)
+        return Math.max(0, Math.floor(this.position(timeMs)) - this.steps)
     }
 
     lag(timeMs: number) {
-        return this.paused ? 0 : this.pending(timeMs) * 1000 / stepsPerSecond
+        return this.paused ? 0 : this.pending(timeMs) * 1000 / (stepsPerSecond * this.rate)
     }
 }

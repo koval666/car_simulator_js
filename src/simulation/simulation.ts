@@ -205,7 +205,7 @@ export class Simulation {
     takeDisplay(diagnostics: boolean): Display {
         const { clock, car } = this
         const data = {
-            previous: this.previous, current: this.current,
+            previous: this.previous, current: this.current, playbackRate: clock.playbackRate,
             completedLap: this.trace?.takeCompleted(),
             distance: this.distance, results: this.timer?.takeResults(),
             timing: this.timer?.snapshot(clock.steps * dt),

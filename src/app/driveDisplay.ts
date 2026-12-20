@@ -26,7 +26,7 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
     let menuRequested = false
     const pauseMenu = element('pause-menu')
     const cameras = document.querySelector<HTMLDetailsElement>('#cameras')!
-    const playback = createPlayback(state.togglePause)
+    const playback = createPlayback(state.togglePause, rate => session.setPlaybackRate(rate))
 
     function restoreInterface() {
         if (scene.classList.contains('film')) toggleInterface()
@@ -126,7 +126,7 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
         const free = freeDrive(session.mode)
         const replay = session.mode.kind === 'replay'
         scene.classList.toggle('replaying', replay)
-        playback.show(replay, message.data.recordedSteps)
+        playback.show(replay, message.data.recordedSteps, session.playbackRate)
         element('open-pause').title = replay ? 'Меню · Esc' : 'Пауза · P'
         replayButton.textContent = replay ? 'С начала' : 'Посмотреть повтор'
         const title = free ? locationName(session.area.position) : message.title

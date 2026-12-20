@@ -121,7 +121,6 @@ setupHidPanel(wheel.startProfileObservation)
 const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
 const useWheel = document.querySelector<HTMLButtonElement>('#use-wheel')!
 let wheelEnabled = false
-const assistPanel = document.querySelector<HTMLDialogElement>('#assist-panel')!
 const openAssists = document.querySelector<HTMLButtonElement>('#open-assists')!
 const touch = createTouch(button, () => tilt.requestCalibration())
 document.querySelector('section')!.append(touch.panel)
@@ -156,13 +155,13 @@ function updateInput() {
     document.querySelector('main')!.classList.toggle('touch-mode', useTouch)
     element('wheel').classList.toggle('active', wheelEnabled)
     element('touch').classList.toggle('active', touchEnabled && !tilt.active)
+    if (settings.open) describeSettings()
 }
 element('touch-options').onclick = () => {
     pauseForInterruption()
     document.querySelector<HTMLDialogElement>('#touch-settings')!.showModal()
 }
 element('tilt-steering').onclick = () => tilt.requestCalibration()
-element('controls-menu').onclick = () => document.querySelector<HTMLDialogElement>('#input-settings')!.showModal()
 element('keyboard').onclick = () => selectWheel(false)
 element('touch').onclick = () => {
     tilt.disable()
@@ -213,7 +212,6 @@ function sampleInput(): Input | undefined {
             wheelEnabled = false
             pauseForInterruption()
             updateInput()
-            if (assistPanel.open) assistPanel.close()
             if (garage.dialog.open) garage.dialog.close()
             if (!dialog.open) dialog.showModal()
             return
@@ -306,6 +304,7 @@ function toggleDiagnostics() {
     if (diagnostics) liveForce.redraw()
     element('diagnostics').textContent = diagnostics ? 'Скрыть данные · F3' : 'Инженерный режим · F3'
     element('home-engineering').classList.toggle('active', diagnostics)
+    if (settings.open) describeSettings()
     displayClock()
 }
 element('home-engineering').onclick = toggleDiagnostics
@@ -413,6 +412,7 @@ function displayPauseMenu() {
         document.querySelector('main')!.inert = visible
         pauseMenu.scrollTop = 0
         cameras.open = false
+        if (visible) element('resume').focus({ preventScroll: true })
     }
     if (hidden) return
 
@@ -501,8 +501,8 @@ function restart(next: Mode,
         generation: ++nextGeneration, area: location, mode: next,
         resume: continueDriving, committed: false, fromMenu: mainMenu.open
     }
+    cancelPreparation.hidden = false
     preparation.showModal()
-    cancelPreparation.disabled = false
     const track = freeDrive(next) ? location.track : undefined
     send({
         type: 'prepare', selection: { mode: next, setup: vehicle, track: track?.start },
@@ -610,7 +610,7 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
     }
     if (message.generation === pending?.generation) {
         if (message.type === 'prepared') {
-            cancelPreparation.disabled = true
+            cancelPreparation.hidden = true
             pending.committed = true
             send({ type: 'commit' }, pending.generation)
         } else if (message.type === 'ready') ready(message)
@@ -682,15 +682,17 @@ preparation.oncancel = event => {
 }
 
 const settings = document.querySelector<HTMLDialogElement>('#settings')!
-const quality = settings.querySelector('select')!
+const quality = settings.querySelector<HTMLSelectElement>('#graphics select')!
 quality.value = choice.quality
 quality.onchange = async () => {
     const level = quality.value === 'compact' ? 'compact' : 'high'
     if (!await changeQuality(level, stand.renderer, area.track)) {
         quality.value = choice.quality
+        describeSettings()
         return
     }
     choice.quality = area.quality = level
+    describeSettings()
     if (generation && freeDrive(mode)) saveChoice(area)
     stand.resize()
 }
@@ -701,17 +703,51 @@ function describeSettings() {
     const assists = [autoClutch, autoShift, steeringAssist, steeringGyro]
     const available = wheelEnabled ? assists.slice(0, 2) : assists
     openAssists.querySelector('small')!.textContent = 'Включено ' + available.filter(item => item.checked).length + ' из ' + available.length
-    const audio = element('audio')
-    audio.querySelector('small')!.textContent = audio.classList.contains('silent') ? 'Выключен' : 'Включён'
+    element('graphics-menu').querySelector('small')!.textContent = quality.selectedOptions[0].text
+    element('engineering-tab').querySelector('small')!.textContent = diagnostics ? 'Включён' : 'Выключен'
+    element('home-engineering').textContent = diagnostics ? 'Выключить · F3' : 'Включить · F3'
 }
 
-element('pause-settings').onclick = element('home-settings').onclick = () => {
-    element('home-engineering').hidden = !mainMenu.open
-    describeSettings()
-    settings.showModal()
+const compactSettings = matchMedia('(max-width: 700px), (max-height: 460px)')
+const categories = settings.querySelectorAll<HTMLButtonElement>('nav button')
+function showCategory(category?: HTMLButtonElement) {
+    for (const button of categories) {
+        button.classList.toggle('active', button === category)
+        element(button.dataset.page!).hidden = button !== category
+    }
+    settings.classList.toggle('browsing', !category)
+    mixer.monitor(category?.id === 'audio')
+    settings.scrollTop = 0
 }
-for (const child of [assistPanel, mixer.dialog, element('input-settings')]) {
-    child.addEventListener('close', describeSettings)
+
+for (const category of categories) {
+    category.onclick = () => {
+        showCategory(category)
+        if (compactSettings.matches) element('settings-back').focus()
+    }
+}
+function backFromSettings() {
+    const active = settings.querySelector<HTMLButtonElement>('nav .active')
+    if (compactSettings.matches && active) {
+        showCategory()
+        active.focus()
+    } else settings.close()
+}
+compactSettings.onchange = () => {
+    if (settings.open && !compactSettings.matches && settings.classList.contains('browsing')) showCategory(categories[0])
+}
+settings.oncancel = event => {
+    event.preventDefault()
+    backFromSettings()
+}
+settings.onclose = () => mixer.monitor(false)
+element('assist-panel').onchange = describeSettings
+element('settings-back').onclick = backFromSettings
+element('pause-settings').onclick = element('home-settings').onclick = () => {
+    element('engineering-tab').hidden = !mainMenu.open
+    describeSettings()
+    showCategory(compactSettings.matches ? undefined : categories[0])
+    settings.showModal()
 }
 
 let rideName = ''
@@ -722,7 +758,7 @@ function showHome() {
     pause()
     cancelInteriorView()
     mainMenu.showModal()
-    settings.append(engineeringRuns)
+    element('engineering-settings').append(engineeringRuns)
     element('home-card').scrollTop = 0
     displayPauseMenu()
     continuation.hidden = !generation
@@ -804,14 +840,6 @@ runs.onchange = () => {
 }
 
 let resumeOnClose = false
-openAssists.onclick = () => {
-    resumeOnClose = !paused
-    pause()
-    assistPanel.showModal()
-}
-assistPanel.onclose = () => {
-    if (resumeOnClose) resume()
-}
 element('open-ffb-lab').onclick = () => {
     resumeOnClose = !paused
     pause()
@@ -903,6 +931,7 @@ window.addEventListener('keydown', event => {
     }
     if (document.querySelector('dialog[open]') || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
     const code = event.code
+    if (!pauseMenu.hidden && code === 'Space' && event.target instanceof HTMLButtonElement) return
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
     if (!pauseMenu.hidden && code === 'Escape' && element('force-stop').hidden) {

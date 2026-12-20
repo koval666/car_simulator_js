@@ -43,12 +43,12 @@ function createChannel(name: string, title: string, level: number, change: (leve
 }
 
 export function createMixer(sound: Sound) {
-    const button = document.querySelector<HTMLButtonElement>('#audio')!
-    const dialog = document.querySelector<HTMLDialogElement>('#mixer')!
-    const mute = dialog.querySelector<HTMLInputElement>('#mute')!
-    const controls = dialog.querySelector('#channels')!
-    const status = dialog.querySelector<HTMLElement>('#audio-status')!
-    const diagnostics = dialog.querySelector<HTMLElement>('#audio-diagnostics')!
+    const summary = document.querySelector<HTMLElement>('#audio small')!
+    const panel = document.getElementById('mixer')!
+    const mute = panel.querySelector<HTMLInputElement>('#mute')!
+    const controls = panel.querySelector('#channels')!
+    const status = panel.querySelector<HTMLElement>('#audio-status')!
+    const diagnostics = panel.querySelector<HTMLElement>('#audio-diagnostics')!
     const settings = readSettings()
     mute.checked = settings.muted
 
@@ -56,7 +56,7 @@ export function createMixer(sound: Sound) {
         const levels = settings.levels.slice()
         if (settings.muted) levels[0] = 0
         sound.settings(levels)
-        button.classList.toggle('silent', levels[0] === 0)
+        summary.textContent = levels[0] === 0 ? 'Выключен' : 'Включён'
     }
 
     function save() {
@@ -64,7 +64,7 @@ export function createMixer(sound: Sound) {
         try {
             localStorage.setItem(storageKey, JSON.stringify(settings))
         } catch {
-            dialog.querySelector<HTMLElement>('#audio-storage')!.hidden = false
+            panel.querySelector<HTMLElement>('#audio-storage')!.hidden = false
         }
     }
 
@@ -127,11 +127,12 @@ export function createMixer(sound: Sound) {
         ].filter(Boolean).join('\n')
     }
 
-    button.onclick = () => {
-        dialog.showModal()
+    let timer: number | undefined
+    function monitor(visible: boolean) {
+        clearInterval(timer)
+        if (!visible) return
         showDiagnostics()
-        const timer = window.setInterval(showDiagnostics, 250)
-        dialog.onclose = () => clearInterval(timer)
+        timer = window.setInterval(showDiagnostics, 250)
     }
-    return { dialog, start }
+    return { monitor, start }
 }

@@ -72,6 +72,7 @@ export function requestTrackChoice(initial: Position) {
     let selected = initial
 
     function display(position: Position) {
+        const focus = variants.contains(document.activeElement) ? variants : list
         selected = position
         const parking = position === 'parking'
         list.replaceChildren(option('Парковка', parking, () => display('parking')))
@@ -86,12 +87,16 @@ export function requestTrackChoice(initial: Position) {
             }
         }
         variants.hidden = parking
+        if (menu.open) focus.querySelector<HTMLButtonElement>('.active')?.focus()
+        menu.querySelector('#route-name')!.textContent = parking ? 'Парковка' : position.trackName
+        menu.querySelector('#distance-label')!.textContent = parking ? 'Площадка' : 'Длина круга'
+        menu.querySelector('#record-label')!.textContent = parking ? 'Режим' : 'Личный рекорд'
         const length = menu.querySelector('#distance')!
         const best = menu.querySelector('#best-time')!
         displayRoute(map, position)
         length.textContent = distanceLabel(position)
         if (parking) {
-            best.textContent = 'Свободная площадка'
+            best.textContent = 'Свободный заезд'
             return
         }
         const start = map.querySelector('circle')!
@@ -100,8 +105,8 @@ export function requestTrackChoice(initial: Position) {
         start.setAttribute('cy', String(z))
         start.setAttribute('r', String(scale * 4))
         const record = new LapRecord({ id: position.id, physicsVersion })
-        best.textContent = (record.samples && !record.saved ? 'Вкладка' : 'Личный рекорд') +
-            '  ·  ' + (record.time === undefined ? 'Нет времени' : lapTime(record.time))
+        if (record.samples && !record.saved) menu.querySelector('#record-label')!.textContent = 'Рекорд вкладки'
+        best.textContent = record.time === undefined ? 'Нет времени' : lapTime(record.time)
     }
 
     return new Promise<Position | undefined>(resolve => {

@@ -485,7 +485,10 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     background: linear-gradient(var(--accent) 0 0) left bottom / 74% .08em no-repeat,
         repeating-linear-gradient(90deg,var(--accent) 0 24%,transparent 24% 33.33%) right / 24% 100% no-repeat;
 }
-.brand h1 { margin: .3em 0 0; font: inherit; letter-spacing: -.055em }
+.brand h1 {
+    margin: .3em 0 0; font: inherit; letter-spacing: -.055em;
+    max-width: 61vw; padding-right: .1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .brand h1::after {
     content: ''; display: block; margin-top: .16em; height: max(2px,.04em);
     background: linear-gradient(100deg,var(--accent) 13%,transparent 13% 24%,var(--accent) 24%,transparent);
@@ -564,7 +567,8 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     #home-card #start { padding-left: 3vw }
 }
 @media (orientation: portrait), (max-width: 540px) {
-    .brand { font-size: min(11vw,8dvh) }
+    .brand { font-size: min(10.5vw,8dvh) }
+    .brand h1 { max-width: 94vw }
     .wordmark::after { width: 2.5em }
     .home-actions { grid-template-columns: minmax(0,1fr); --bar: clamp(46px,7dvh,78px) }
     #home-card :where(.home-actions > button, #continue)::before { transform: none; border: 0 }
@@ -582,13 +586,57 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 }
 #engineering-runs:not([hidden]) { display: flex; gap: 6px }
 #runs { padding-inline: 8px; text-overflow: ellipsis }
-#settings #engineering-runs { margin-top: 8px }
-#settings #engineering-runs > * { flex: 1; min-width: 0; max-width: none }
-#settings, #replace, #preparation { width: min(420px,95vw) }
-#settings .heading button, #track-menu .heading button { width: auto }
-#settings .menu-grid small { display: block; margin-top: 4px; color: #8edddc; font: 12px system-ui }
-#settings h2 { margin: 8px 0 16px }
-#home-engineering { margin-top: 14px }
+#settings #engineering-runs:not([hidden]) { margin-top: 8px; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)) }
+#settings #engineering-runs > * { min-width: 0; max-width: none }
+#replace, #preparation { width: min(420px,95vw) }
+#settings, #track-menu {
+    width: min(900px, 96vw); padding: clamp(12px,2.3vw,30px);
+    background: linear-gradient(135deg,#20232b, var(--graphite) 55%);
+}
+:is(#settings,#track-menu) .heading {
+    padding-bottom: 12px; margin-bottom: 18px; border-bottom: 1px solid var(--line);
+}
+:is(#settings,#track-menu) .heading button { width: auto; min-width: 100px }
+:is(#settings,#track-menu) h2 { margin: 0; font-size: clamp(23px,3vw,36px) }
+:is(#settings,#track-menu) h3 { margin: 0; font: italic 900 23px/1.1 var(--display) }
+.settings-body, .courses {
+    display: grid; grid-template-columns: minmax(205px,29%) minmax(0,1fr); gap: var(--space);
+}
+.settings-body { min-height: min(390px,65dvh) }
+#settings nav, #venues { display: flex; flex-direction: column; gap: 6px }
+#settings nav button, #venues button {
+    text-align: left; padding: 10px 15px; font-size: 16px; font-weight: 650; flex: none;
+}
+#settings nav button { min-height: 62px }
+#settings nav small {
+    display: block; margin-top: 3px; color: var(--secondary); font: 13px system-ui; letter-spacing: 0;
+}
+#settings nav .active, #venues .active { box-shadow: inset 4px 0 var(--accent) }
+#settings .settings-page {
+    min-width: 0; width: 100%; padding: var(--space); border-radius: 4px;
+    background: #ffffff06; border: 1px solid #ffffff14; max-height: 62dvh; overflow: auto;
+}
+#settings h3 { margin-bottom: 18px }
+#settings .keys { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 12px }
+#settings .keys span { white-space: normal; color: var(--secondary) }
+#settings .keys b { color: var(--accent); margin-right: 4px }
+#settings input { accent-color: var(--accent) }
+#settings select { min-height: 44px; padding-inline: 10px }
+#settings :is(.ghost-option,.track-quality,#mixer > label) {
+    display: flex; align-items: center; gap: 10px; padding: 10px 0; min-height: 52px;
+}
+#settings #assist-panel label { background: var(--surface); border-radius: 3px; min-height: 46px }
+#mixer summary { color: var(--secondary); cursor: pointer; padding: 10px 0 }
+@media (max-width: 700px), (max-height: 460px) {
+    #settings { width: min(500px,96vw) }
+    .settings-body { display: block; min-height: 0 }
+    #settings:not(.browsing) nav { display: none }
+    #settings .settings-page { padding: 0; background: none; border: none; max-height: none }
+    #settings nav button { min-height: 48px; padding-block: 6px }
+    #settings nav button::after { content: '›'; float: right; margin-top: -1.5em; color: var(--accent) }
+    #settings h3 { font-size: 19px; margin-bottom: 10px }
+    #settings .heading { position: sticky; top: -12px; background: var(--graphite); z-index: 1; padding: 4px; margin-bottom: 10px }
+}
 #pause-menu {
     position: fixed; inset: 0; z-index: 3; overflow: auto; background: #020b1799;
     backdrop-filter: blur(6px);
@@ -596,12 +644,18 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 }
 #pause-menu:not([hidden]) { display: flex }
 .pause-card {
-    margin: auto; width: min(700px,100%);
+    margin: auto; width: min(780px,100%);
     padding: clamp(14px, 3vw, 30px); display: grid;
     grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(14px, 3vw, 32px);
 }
-.pause-card h2 { font-size: clamp(22px,4vw,34px); letter-spacing: -.04em; margin: 3px 0 14px }
-.pause-card small { font-size: 10px }
+.pause-card h2 { font-size: clamp(28px,4vw,42px); margin: 0; line-height: 1.05 }
+#pause-location { color: var(--secondary); font-size: 14px; margin: 8px 0 20px; overflow-wrap: anywhere }
+#pause-menu .pause-card { background: linear-gradient(130deg,#222632f7,#101114fa 60%) }
+#pause-menu #resume { min-height: 60px; text-transform: uppercase; font-size: 21px }
+#resume::before { content: '▶'; margin-right: .65em; font: 16px system-ui }
+#pause-menu .pause-options button { text-align: left; padding-inline: 12px }
+#pause-menu .pause-options button:not(#setup)::after { content: '›'; float: right; color: var(--accent) }
+#pause-menu #diagnostics { border: 1px solid transparent; font-size: 13px }
 .menu-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px }
 .pause-options { align-self: center; display: grid; gap: 12px }
 .pause-card :is(button,select), #input-settings button { min-height: 44px; padding: 6px; font-size: 14px }
@@ -611,27 +665,25 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #setup { display: flex; align-items: center; gap: 7px; padding-inline: 12px }
 #diff-name { margin-left: auto }
 #diagnostics { color: #afc5da; background: transparent }
-#input-settings { width: min(440px,96vw) }
-#input-settings h2 { margin: 0; font-size: 20px }
 #touch-options { width: 100%; margin-top: 7px }
 #input-settings p { font-size: 13px; color: #c1d4e7; margin: 10px 0 0 }
 .keys b { color: white }
-#input-settings .heading { margin-bottom: 12px }
 #input-settings:has(#tilt-steering.active) #touch-help { display: none }
 #input-settings:not(:has(#tilt-steering.active)) #tilt-help { display: none }
 #tilt-panel summary { cursor: pointer; color: #8eeaf1; padding: 8px 0 }
 #tilt-panel .tilt-preview p { margin: 8px 0 }
 #tilt-panel .tilt-settings details { margin-top: 10px }
 #tilt-panel .tilt-settings details label { margin-top: 4px }
-#input-settings:has(#touch.active, #tilt-steering.active) .keys { display: none }
-@media (max-width: 620px) {
+#settings #input-settings:has(#touch.active, #tilt-steering.active, #wheel.active) .keys { display: none }
+@media (max-width: 540px), (max-width: 620px) and (orientation: portrait) {
     .pause-card { grid-template-columns: minmax(0,1fr); max-width: 390px }
 }
 @media (max-width: 720px), (max-height: 420px) {
     .pause-card { padding: 12px; gap: 10px }
     .pause-options { gap: 7px }
     .pause-card :is(button,select) { font-size: 13px }
-    .pause-card h2 { margin: 0 0 6px; font-size: 21px }
+    .pause-card h2 { font-size: 24px }
+    #pause-location { margin: 6px 0 10px }
 }
 #install-guide { width: min(420px, 95vw); line-height: 1.45; overflow: auto }
 #install-guide h2 { margin: 0; font-size: 19px }
@@ -645,40 +697,50 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #track-loading h2 { margin: 10px 0 16px; font-size: 20px }
 #track-loading progress { width: 100%; accent-color: #65f1fa }
 #track-loading p { color: #c3d6e9; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
-#track-menu { width: min(780px,96vw); padding: clamp(10px,2vw,24px) }
-#track-menu h2 { margin: 0; font-size: 21px }
-.courses { display: grid; grid-template-columns: 28% 1fr; margin: 16px 0; gap: 16px }
-#venues { display: flex; flex-direction: column; gap: 6px; max-height: 52dvh; overflow: auto }
-#venues button { flex: none; text-align: left }
+.venue-list { min-width: 0 }
+.venue-list > small, .course-info small {
+    display: block; color: var(--secondary); text-transform: uppercase; font: 600 11px system-ui; letter-spacing: .1em;
+}
+.venue-list > small { margin: 12px 0 18px }
+#venues { max-height: 48dvh; overflow: auto }
+.route-title { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 44px }
 #variants:not([hidden]) { display: flex; gap: 6px; overflow: auto }
-#variants button { flex: 1 0 80px }
-
-.preview { min-width: 0; display: flex; flex-direction: column; gap: 10px }
-.preview svg {
-    display: block; width: 100%; height: min(37dvh,315px); border-radius: 3px;
-    background: radial-gradient(ellipse,#292d34,var(--graphite));
+#variants button { flex: 1 0 78px; font-weight: 650 }
+.preview { min-width: 0; display: flex; flex-direction: column; gap: 12px }
+.map-board {
+    display: grid; place-items: center; border: 1px solid #ffffff1a; border-radius: 3px;
+    background: linear-gradient(#ffffff06 1px,transparent 1px) 50% 50% / 24px 24px,
+        linear-gradient(90deg,#ffffff06 1px,transparent 1px) 50% 50% / 24px 24px,
+        radial-gradient(ellipse,#222d32,#101216);
 }
-.preview path { fill: none; stroke: #86f3ed; stroke-width: 5; vector-effect: non-scaling-stroke; stroke-linejoin: round }
-.preview circle { fill: #ffac5c }
+.preview svg { display: block; width: 92%; height: clamp(108px,33dvh,310px); padding: 10px }
+.preview path { fill: none; stroke: var(--accent); stroke-width: 5; vector-effect: non-scaling-stroke; stroke-linejoin: round }
+.preview circle { fill: #fff; stroke: #142028; stroke-width: 2; vector-effect: non-scaling-stroke }
 .preview .parking circle { display: none }
-.preview .parking path { fill: #34475b }
-.course-info { display: flex; flex-wrap: wrap; gap: 4px; justify-content: space-between; color: #c1d4e7 }
-#distance { color: white }
-@media (orientation: portrait) {
-    .courses { grid-template-columns: minmax(0,1fr); gap: 8px; margin: 10px 0 }
+.preview .parking path { fill: #52e5df0d; stroke-width: 3 }
+.course-info { display: flex; gap: 6px; justify-content: space-between; align-items: end }
+#record { text-align: right }
+.course-info strong { display: block; margin-top: 4px; font: italic 900 clamp(16px,2vw,24px)/1.1 var(--display) }
+#track-menu #apply-track { min-height: 52px; margin-top: 20px; text-transform: uppercase }
+@media (max-width: 700px) and (orientation: portrait), (max-width: 540px) {
+    .courses { grid-template-columns: minmax(0,1fr); gap: 8px }
+    .venue-list > small { display: none }
     #venues { flex-direction: row }
-    #venues button { flex: 1 0 115px; text-align: center }
-    .preview svg { height: 30dvh }
+    #venues button { flex: 1 0 110px; text-align: center; padding: 6px }
+    #variants button { flex-basis: 56px }
+    .route-title h3 { font-size: 18px }
+    .preview svg { height: 28dvh }
+    .course-info small { font-size: 10px }
 }
-@media (max-height: 460px) {
-    .courses { margin: 6px 0; gap: 8px }
+@media (max-height: 550px) {
+    #track-menu { padding: 8px 12px }
+    #track-menu .heading { padding: 0; margin-bottom: 6px; border: 0 }
+    #track-menu #apply-track { margin-top: 6px; min-height: 44px }
     .preview { gap: 4px }
-    .preview svg { height: calc(100dvh - 214px) }
-    .course-info { font-size: 12px }
+    .preview svg { height: max(74px,calc(100dvh - 228px)); padding: 3px }
+    .course-info small { font-size: 10px }
+    .course-info strong { font-size: 16px }
 }
-#audio { grid-column: 1 / -1 }
-#audio.silent { text-decoration: line-through }
-#mixer { width: min(440px, 95vw) }
 #channels { margin: 10px 0 }
 #channels label { display: grid; grid-template-columns: 6em 1fr 3em; gap: 8px; align-items: center }
 #channels label:first-child { color: #65f1fa; border-bottom: 1px solid #344963; padding-bottom: 6px; margin-bottom: 6px }
@@ -762,8 +824,6 @@ dialog > .wheel-actions { margin-top: 14px }
     .views { gap: 4px; justify-content: flex-end }
 }
 @media (max-height: 440px) {
-    #mixer { padding: 10px 14px }
-    #mixer .heading { padding: 0 }
     #channels { margin: 4px 0 }
     #channels input { height: 32px }
     #audio-diagnostics:not(:empty) { margin-top: 6px; padding-top: 5px; font-size: 11px }

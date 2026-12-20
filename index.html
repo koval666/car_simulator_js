@@ -172,8 +172,8 @@
     <div id="pause-menu" hidden>
         <div class="pause-card game-menu">
             <div class="pause-primary">
-                <small id="pause-location"></small>
                 <h2 id="pause-title">Пауза</h2>
+                <div id="pause-location"></div>
                 <button id="resume" class="primary">Продолжить</button>
                 <div class="menu-grid">
                     <button id="reset">Начать заново</button>
@@ -188,25 +188,6 @@
             </div>
         </div>
     </div>
-    <dialog id="input-settings" class="game-menu">
-        <div class="heading"><h2>Управление</h2><form method="dialog"><button>Готово</button></form></div>
-        <div class="menu-grid">
-            <button id="keyboard">Клавиатура</button>
-            <button id="wheel">Руль и геймпад</button>
-            <button id="touch">Пальцем</button>
-            <button id="tilt-steering">Наклоном</button>
-        </div>
-        <button id="touch-options">Кнопки на экране</button>
-        <div class="keys">
-            <span><b>W S</b> Газ / тормоз</span> <span><b>A D</b> Руль</span>
-            <span><b>Пробел</b> Ручник</span> <span><b>Shift</b> Сцепление</span>
-            <span><b>Q E</b> Передачи −/+</span> <span><b>F N R</b> 1-я / нейтраль / задняя</span>
-            <span><b>I</b> Стартер</span> <span><b>C</b> Закрепить камеру</span>
-            <span><b>P</b> Пауза</span> <span><b>Backspace</b> Сброс</span>
-        </div>
-        <p id="tilt-help">Поворачивайте телефон как руль. Слева тормоз и повышение, справа газ и понижение. Кнопка «Центр» открывает калибровку.</p>
-        <p id="touch-help">Ведите пальцем слева для поворота. Чем выше касание педали, тем сильнее нажатие. Для обзора ведите по свободной части сцены.</p>
-    </dialog>
     <dialog id="touch-settings" class="game-menu">
         <h2>Кнопки на экране</h2>
         <p>Выберите, что показывать дополнительно. Нужные для езды кнопки появляются автоматически.</p>
@@ -217,16 +198,6 @@
             <label><input type="checkbox" name="starter"> Стартер</label>
         </div>
         <form method="dialog"><button type="button" id="touch-defaults">По умолчанию</button><button>Готово</button></form>
-    </dialog>
-    <dialog id="assist-panel" class="game-menu">
-        <h2>Помощники</h2>
-        <div class="options">
-            <label><input type="checkbox" id="clutch" checked> Автосцепление</label>
-            <label><input type="checkbox" id="shift" checked> Автопередачи</label>
-            <label id="steering-option"><input type="checkbox" id="steering-assist" checked> Помощь при рулении</label>
-            <label id="gyro-option"><input type="checkbox" id="steering-gyro" checked> Автоконтрруление</label>
-        </div>
-        <form method="dialog"><button>Готово</button></form>
     </dialog>
     <dialog id="tilt-panel" class="game-menu">
         <div class="tilt-grid">
@@ -319,11 +290,14 @@
             <button id="close-tracks">Назад</button>
         </form>
         <div class="courses">
-            <div id="venues"></div>
+            <div class="venue-list"><small>Автодром</small><div id="venues"></div></div>
             <div class="preview">
-                <div id="variants"></div>
-                <svg><path/><circle/></svg>
-                <div class="course-info"><strong id="distance"></strong><span id="best-time"></span></div>
+                <div class="route-title"><h3 id="route-name"></h3><div id="variants"></div></div>
+                <div class="map-board"><svg><path/><circle/></svg></div>
+                <div class="course-info">
+                    <div><small id="distance-label"></small><strong id="distance"></strong></div>
+                    <div id="record"><small id="record-label"></small><strong id="best-time"></strong></div>
+                </div>
             </div>
         </div>
         <form method="dialog"><button value="apply" id="apply-track" class="primary">Выбрать</button></form>
@@ -337,23 +311,69 @@
         </form>
     </dialog>
     <dialog id="settings" class="game-menu">
-        <form method="dialog" class="heading"><h2>Настройки</h2><button>Назад</button></form>
-        <div class="menu-grid">
-            <button id="controls-menu">Управление<small></small></button>
-            <button id="open-assists">Помощники<small></small></button>
-            <button id="audio">Звук<small></small></button>
-        </div>
-        <label class="track-quality">Графика трассы
-            <select>
-                <option value="high">Высокая</option>
-                <option value="compact">Облегчённая</option>
-            </select>
-        </label>
-        <label class="ghost-option"><input id="lap-ghost" type="checkbox" checked> Призрак личного рекорда</label>
-        <button id="home-engineering">Инженерный режим · F3</button>
-        <div id="engineering-runs" hidden>
-            <select id="runs" disabled><option value="" selected disabled>Манёвры</option></select>
-            <button id="test-lanes" disabled>Испытания</button>
+        <div class="heading"><h2>Настройки</h2><button id="settings-back">Назад</button></div>
+        <div class="settings-body">
+            <nav>
+                <button id="controls-menu" data-page="input-settings">Управление<small></small></button>
+                <button id="open-assists" data-page="assist-panel">Помощники<small></small></button>
+                <button id="graphics-menu" data-page="graphics">Графика<small></small></button>
+                <button id="audio" data-page="mixer">Звук<small></small></button>
+                <button id="engineering-tab" data-page="engineering-settings">Инженерный режим<small></small></button>
+            </nav>
+            <div id="input-settings" class="settings-page" hidden>
+                <h3>Управление</h3>
+                <div class="menu-grid">
+                    <button id="keyboard">Клавиатура</button>
+                    <button id="wheel">Руль и геймпад</button>
+                    <button id="touch">Пальцем</button>
+                    <button id="tilt-steering">Наклоном</button>
+                </div>
+                <button id="touch-options">Кнопки на экране</button>
+                <div class="keys">
+                    <span><b>W S</b> Газ / тормоз</span> <span><b>A D</b> Руль</span>
+                    <span><b>Пробел</b> Ручник</span> <span><b>Shift</b> Сцепление</span>
+                    <span><b>Q E</b> Передачи −/+</span> <span><b>F N R</b> 1-я / нейтраль / задняя</span>
+                    <span><b>I</b> Стартер</span> <span><b>C</b> Закрепить камеру</span>
+                    <span><b>P</b> Пауза</span> <span><b>Backspace</b> Сброс</span>
+                </div>
+                <p id="tilt-help">Поворачивайте телефон как руль. Слева тормоз и повышение, справа газ и понижение. Кнопка «Центр» открывает калибровку.</p>
+                <p id="touch-help">Ведите пальцем слева для поворота. Чем выше касание педали, тем сильнее нажатие. Для обзора ведите по свободной части сцены.</p>
+            </div>
+            <div id="assist-panel" class="settings-page" hidden>
+                <h3>Помощники</h3>
+                <div class="options">
+                    <label><input type="checkbox" id="clutch" checked> Автосцепление</label>
+                    <label><input type="checkbox" id="shift" checked> Автопередачи</label>
+                    <label id="steering-option"><input type="checkbox" id="steering-assist" checked> Помощь при рулении</label>
+                    <label id="gyro-option"><input type="checkbox" id="steering-gyro" checked> Автоконтрруление</label>
+                </div>
+            </div>
+            <div id="graphics" class="settings-page" hidden>
+                <h3>Графика</h3>
+                <label class="track-quality">Графика трассы
+                    <select>
+                        <option value="high">Высокая</option>
+                        <option value="compact">Облегчённая</option>
+                    </select>
+                </label>
+                <label class="ghost-option"><input id="lap-ghost" type="checkbox" checked> Призрак личного рекорда</label>
+            </div>
+            <div id="mixer" class="settings-page" hidden>
+                <h3>Звук</h3>
+                <div id="audio-status"></div>
+                <div id="channels"></div>
+                <label><input type="checkbox" id="mute"> Отключить звук</label>
+                <div id="audio-storage" hidden>Настройки действуют до перезагрузки страницы.</div>
+                <details><summary>Диагностика звука</summary><div id="audio-diagnostics"></div></details>
+            </div>
+            <div id="engineering-settings" class="settings-page" hidden>
+                <h3>Инженерный режим</h3>
+                <button id="home-engineering">Инженерный режим · F3</button>
+                <div id="engineering-runs" hidden>
+                    <select id="runs" disabled><option value="" selected disabled>Манёвры</option></select>
+                    <button id="test-lanes" disabled>Испытания</button>
+                </div>
+            </div>
         </div>
     </dialog>
     <dialog id="preparation" class="game-menu">
@@ -537,14 +557,6 @@
         </div>
         <div id="assignments"></div>
         <div class="wheel-actions"><button id="use-wheel" disabled>За руль</button><button id="use-keys">Клавиатура</button></div>
-    </dialog>
-    <dialog id="mixer">
-        <form method="dialog" class="heading"><small>ГРОМКОСТЬ</small><button id="close-mixer">Закрыть</button></form>
-        <div id="audio-status"></div>
-        <div id="channels"></div>
-        <label><input type="checkbox" id="mute"> Отключить звук</label>
-        <div id="audio-storage" hidden>Настройки действуют до перезагрузки страницы.</div>
-        <div id="audio-diagnostics"></div>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
 </body>

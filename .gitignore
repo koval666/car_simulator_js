@@ -4,6 +4,7 @@ node_modules/
 dist/
 dist-track/
 /references/
+/public/tracks/kazan/
 /public/tracks/tsukuba/*
 !/public/tracks/tsukuba/manifest.json
 !/public/tracks/tsukuba/scene.bin

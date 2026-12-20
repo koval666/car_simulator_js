@@ -1,12 +1,12 @@
 {
   "name": "car-simulator",
-  "version": "2026.1.0",
+  "version": "2026.2.0",
   "private": true,
   "type": "module",
   "engines": { "node": ">=22.17" },
   "scripts": {
     "dev": "vite",
-    "track": "node tools/tsukuba.mjs",
+    "track": "node --max-old-space-size=8192 tools/track.mjs",
     "car": "node tools/gr86.mjs",
     "check": "tsc --noEmit && node tools/checkArchitecture.mjs",
     "build": "npm run check && vite build --base=./",

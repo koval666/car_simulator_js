@@ -1,6 +1,6 @@
 import { MeshoptEncoder } from 'meshoptimizer/encoder'
-import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { sections, writePackage } from './trackPackage.mjs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Box3, Vector3 } from 'three'
 import { readKn5 } from './kn5.mjs'
@@ -35,16 +35,34 @@ function readSource(path) {
     }
 }
 
-function sections(path) {
-    const lines = readSource(path).toString('utf8').split(/\r?\n/)
-    const entries = []
-    for (const line of lines) {
-        if (line.startsWith('[')) entries.push({})
-        const pair = line.match(/^(\w+)\s*=\s*([^;]*)/)
-        if (pair) entries.at(-1)[pair[1]] = pair[2].trim()
+function paintGrid(scene, transforms, height, gates) {
+    function corner(x, z) {
+        return [x, height(x, z) + .015, z]
     }
-    if (!entries.length) throw new Error('Нет записей в ' + path)
-    return entries
+
+    function stripe(a, b, c, d, color) {
+        scene.push(...a, ...b, ...c, color, ...c, ...d, ...a, color)
+    }
+
+    for (const {name, world} of transforms) {
+        if (!name.startsWith('AC_START_')) continue
+        const point = (s, r) => corner(world[12] + s * world[8] - r * world[10], world[14] + s * world[10] + r * world[8])
+        const white = 0xf3efe3
+        stripe(point(1.7, -1.25), point(1.7, 1.25), point(1.83, 1.25), point(1.83, -1.25), white)
+        for (const r of [-1.25, 1.12]) {
+            stripe(point(.65, r), point(.65, r + .13), point(1.7, r + .13), point(1.7, r), white)
+        }
+    }
+
+    const [x, startZ, endX, endZ] = gates[0]
+    const line = (z, s) => corner(x + (endX - x) * (z - startZ) / (endZ - startZ) + s, z)
+    for (let i = 0; i < 32; i++) {
+        const z = -180 + i * .5
+        for (const s of [0, .5]) {
+            const color = (i + 2 * s) % 2 ? 0xf3efe3 : 0x292b2d
+            stripe(line(z, s), line(z + .5, s), line(z + .5, s + .5), line(z, s + .5), color)
+        }
+    }
 }
 
 function readLimit(side) {
@@ -213,12 +231,6 @@ function convertModel(model, materials, output) {
     return {file: FILE, bytes: data.length, ...info, triangles, bounds, meshes}
 }
 
-function writeBinary(path, numbers) {
-    const data = Buffer.isBuffer(numbers) ? numbers : new Float32Array(numbers)
-    writeFileSync(join(target, path), data)
-    return {path, bytes: data.byteLength, sha256: createHash('sha256').update(data).digest('hex')}
-}
-
 function groundFaceKey(a, b, c) {
     return [a, b, c].map(point => point.map(value => Math.round(value * 10000)).join(',')).sort().join('/')
 }
@@ -264,14 +276,14 @@ function writeJson(path, value) {
 
 function convert() {
     const track = JSON.parse(readSource('ui/' + layout + '/ui_track.json'))
-    const models = sections('models_' + layout + '.ini')
+    const models = sections(readSource, 'models_' + layout + '.ini')
     const expected = ['ddm_gts_tsukuba.kn5', layout + '.kn5', 'trees.kn5']
     if (models.length !== expected.length || !expected.every((file, i) => models[i].FILE === file)) {
         throw new Error('Ожидались модели ' + title + ' — ' + expected.join(', '))
     }
-    const surfaces = sections(layout + '/data/surfaces.ini')
+    const surfaces = sections(readSource, layout + '/data/surfaces.ini')
     if (layout === 'short' && !surfaces.some(s => s.KEY === 'GRASS')) {
-        const grass = sections('full/data/surfaces.ini').find(s => s.KEY === 'GRASS')
+        const grass = sections(readSource, 'full/data/surfaces.ini').find(s => s.KEY === 'GRASS')
         if (!grass) throw new Error('Не задан материал общей сетки травы Tsukuba')
         surfaces.push(grass)
     }
@@ -300,36 +312,12 @@ function convert() {
     const sign32X = -37.715
     const sign31X = -42.215
     pitStart.world[12] = (sign32X + sign31X) / 2
-    const {start, gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pitStart, pit, left, right)
+    const {start, gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pitStart, pit, left, right, paintGrid)
     removeDuplicateFaces(output.scene, output.textures)
-    mkdirSync(target, {recursive: true})
-    const blendedVertices = output.blended.length / 6
-    for (const value of output.blended) output.textures.vertices.push(value)
-    const scenery = output.textures.encodeScenery()
-    const [wear, grain, normal] = output.textures.asphaltMaps
-    const [grass, gravel] = output.textures.groundMaps
-    const foliageStart = Array.from(output.textures.layers.values()).findIndex(layer => layer.foliage)
-    if (!grass || !gravel || foliageStart < 0) throw new Error('Нет текстур обочин или деревьев')
-    const files = {
-        surface: writeBinary('surface.bin', output.surface),
-        walls: writeBinary('walls.bin', output.walls),
-        scene: writeBinary('scene.bin', output.textures.pack(output.scene)),
-        wear: writeBinary('wear.jpg', wear),
-        grain: writeBinary('grain.jpg', grain),
-        normal: writeBinary('normal.jpg', normal),
-        grass: writeBinary('grass.jpg', grass),
-        gravel: writeBinary('gravel.jpg', gravel),
-        high: writeBinary('high.ktx2', scenery.high),
-        compact: writeBinary('compact.ktx2', scenery.compact)
-    }
-    const physicsVersion = createHash('sha256').update(JSON.stringify([files.surface, files.walls, materials])).digest('hex')
+    const files = writePackage(target, entry.id, output, materials, {start, gridStart, course})
     const hairpin = measureHairpin(target, output.surface, materials, line.points, title)
     writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, layers: output.textures.layers.size,
         clippedSceneryFaces: output.faces.clipped, summary})
-    const manifest = {id: entry.id, formatVersion: 8, foliageStart, blendedVertices, physicsVersion, start, gridStart, materials, files, course}
-    const json = JSON.stringify(manifest, null, 2).replace(/"(corridor|left|right)": \[[^\]]*\]/g,
-        (_, key) => '"' + key + '": ' + JSON.stringify(course[key]))
-    writeFileSync(join(target, 'manifest.json'), json + '\n')
     console.log('Готово — ' + target)
     console.table(files)
 }

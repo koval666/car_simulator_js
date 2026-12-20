@@ -12,12 +12,37 @@ import { PNG } from 'pngjs'
 const size = 256
 
 function decode(bytes) {
+    if (bytes[0] === 255 && bytes[1] === 216) return jpeg.decode(bytes)
     if (bytes[0] === 137) return PNG.sync.read(bytes)
     const info = parseDDSHeader(bytes)
+    if (!info) throw new Error('Неподдерживаемый формат текстуры KN5')
     return {...info.shape, data: decodeImage(bytes, info.format, info.layers[0])}
 }
 
+function fitImage(image, limit) {
+    let {width, height, data} = image
+    while (Math.max(width, height) > limit && width % 2 === 0 && height % 2 === 0) {
+        for (let y = 0; y < height; y += 2) {
+            for (let x = 0; x < width; x += 2) {
+                for (let c = 0; c < 4; c++) {
+                    const i = (y * width + x) * 4 + c
+                    const j = i + width * 4
+                    data[y * width + x * 2 + c] = (data[i] + data[i + 4] + data[j] + data[j + 4] + 2) >> 2
+                }
+            }
+        }
+        width /= 2
+        height /= 2
+    }
+    return {width, height, data: data.subarray(0, width * height * 4)}
+}
+
 export class TrackTextures {
+    constructor({asphaltLimit = Infinity, adjustMap} = {}) {
+        this.asphaltLimit = asphaltLimit
+        this.adjustMap = adjustMap
+    }
+
     vertices = []
     layers = new Map()
     asphaltVertices = []
@@ -63,7 +88,9 @@ export class TrackTextures {
             this.asphaltMaps = this.asphaltNames.map((name, i) => {
                 const bytes = textures.get(name)
                 if (!bytes) throw new Error('Нет карты асфальта ' + name)
-                return jpeg.encode(decode(bytes), [94, 85, 92][i]).data
+                const image = fitImage(decode(bytes), this.asphaltLimit)
+                this.adjustMap?.(name, image.data)
+                return jpeg.encode(image, [94, 85, 92][i]).data
             })
         }
 
@@ -71,7 +98,9 @@ export class TrackTextures {
             this.groundMaps = this.groundNames.map(name => {
                 const bytes = textures.get(name)
                 if (!bytes) throw new Error('Нет карты обочины ' + name)
-                return jpeg.encode(decode(bytes), 87).data
+                const image = decode(bytes)
+                this.adjustMap?.(name, image.data)
+                return jpeg.encode(image, 87).data
             })
         }
 

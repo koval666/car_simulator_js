@@ -77,6 +77,7 @@ async function inspect() {
         status.textContent = 'Загрузка ' + Math.round(bytes / total * 100) + '%'
     }, new AbortController().signal, quality)
     const { materials, course } = data.manifest
+    if (course.validSurfaces) get('guides').nextSibling.textContent = 'Ориентиры и отсечки · зачёт по ' + course.validSurfaces.join(', ')
     const surface = new TrackSurface(data.surface, materials, data.walls)
     const renderer = new T.WebGLRenderer({canvas, antialias: true})
     const track = await createTrackScene(data, surface, renderer, quality, new AbortController().signal)

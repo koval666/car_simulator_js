@@ -57,6 +57,11 @@ function validate(manifest: Manifest, expectedId: string) {
         !manifest.materials.every(m => typeof m?.key === 'string' && Number.isFinite(m.friction))) {
         throw new Error('Несовместимая версия или идентификатор трассы. Обновите страницу.')
     }
+    const valid = manifest.course.validSurfaces
+    if (valid !== undefined && (!Array.isArray(valid) || !valid.length ||
+        !valid.every(key => key !== 'PITS' && manifest.materials.some(m => m.key === key)))) {
+        throw new Error('Некорректные покрытия для зачёта круга')
+    }
     for (const part of [...common, 'high', 'compact'] as const) {
         const file = manifest.files?.[part]
         if (!file || !/^[\w-]+\.(bin|jpg|ktx2)$/.test(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256) ||

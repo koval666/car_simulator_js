@@ -68,7 +68,8 @@ export class LapTimer {
     private readonly gates: Gate[]
     private readonly previous: Point
     private readonly hub = new Vector3()
-    private readonly limits: TrackLimits
+    private readonly limits?: TrackLimits
+    private readonly validSurfaces?: string[]
     private start = 0
     private results?: LapResult[]
     private best?: number
@@ -82,7 +83,8 @@ export class LapTimer {
         position: Point) {
 
         this.gates = course.gates
-        this.limits = new TrackLimits(course)
+        this.validSurfaces = course.validSurfaces
+        if (!this.validSurfaces) this.limits = new TrackLimits(course)
         this.previous = { x: position.x, z: position.z }
     }
 
@@ -92,9 +94,11 @@ export class LapTimer {
         for (const wheel of car.wheels) {
             const point = wheel.patch.load > 0 ? wheel.patch.pressureCenter
                 : this.hub.copy(wheel.arm).applyQuaternion(car.orientation).add(car.center)
-            if (this.limits.contains(point)) continue
+            if (this.limits?.contains(point)) continue
+            const key = this.surface.materialAt(point.x, point.z)
+            if (key && this.validSurfaces?.includes(key)) continue
             outside++
-            if (this.surface.materialAt(point.x, point.z) === 'PITS') pits++
+            if (key === 'PITS') pits++
         }
         if (pits >= 3) return 'Пит-лейн'
         return outside >= 3 ? 'Срезка' : ''

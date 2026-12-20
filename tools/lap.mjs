@@ -1,6 +1,6 @@
 import { Ray, Triangle, Vector3 } from 'three'
 
-function heightSampler(surface, audit) {
+export function heightSampler(surface, audit) {
     const cells = new Map()
     const cell = value => Math.floor(value / 5)
     const normal = new Vector3()
@@ -21,7 +21,7 @@ function heightSampler(surface, audit) {
     const ray = new Ray(new Vector3(), new Vector3(0, -1, 0))
     const hit = new Vector3()
     const bary = new Vector3()
-    return (x, z) => {
+    return (x, z, materialOnly = false) => {
         ray.origin.set(x, 100, z)
         let y = -Infinity
         let top
@@ -30,8 +30,8 @@ function heightSampler(surface, audit) {
             if (!ray.intersectTriangle(a, b, c, false, hit)) continue
             Triangle.getBarycoord(hit, a, b, c, bary)
             const inside = Math.min(bary.x, bary.y, bary.z) > 1e-6
-            if (inside && interior && Math.abs(hit.y - y) <= .0001) audit.coincident++
-            if (Number.isFinite(y) && Math.abs(hit.y - y) > .0001) {
+            if (audit && inside && interior && Math.abs(hit.y - y) <= .0001) audit.coincident++
+            if (audit && Number.isFinite(y) && Math.abs(hit.y - y) > .0001) {
                 audit.overlaps++
                 audit.minGap = Math.min(audit.minGap, Math.abs(hit.y - y))
                 if (Math.abs(hit.y - y) < .5) audit.close++
@@ -43,8 +43,9 @@ function heightSampler(surface, audit) {
                 y = hit.y
             }
         }
+        if (materialOnly) return top
         if (!Number.isFinite(y)) throw new Error('Нет покрытия в точке X ' + x + ', Z ' + z)
-        audit.materials[top] = (audit.materials[top] ?? 0) + 1
+        if (audit) audit.materials[top] = (audit.materials[top] ?? 0) + 1
         return y
     }
 }
@@ -94,42 +95,12 @@ function timingCourse(points, transforms) {
     return {gates, corridor}
 }
 
-function paintGrid(scene, transforms, height, gates) {
-    function corner(x, z) {
-        return [x, height(x, z) + .015, z]
-    }
-
-    function stripe(a, b, c, d, color) {
-        scene.push(...a, ...b, ...c, color, ...c, ...d, ...a, color)
-    }
-
-    for (const {name, world} of transforms) {
-        if (!name.startsWith('AC_START_')) continue
-        const point = (s, r) => corner(world[12] + s * world[8] - r * world[10], world[14] + s * world[10] + r * world[8])
-        const white = 0xf3efe3
-        stripe(point(1.7, -1.25), point(1.7, 1.25), point(1.83, 1.25), point(1.83, -1.25), white)
-        for (const r of [-1.25, 1.12]) {
-            stripe(point(.65, r), point(.65, r + .13), point(1.7, r + .13), point(1.7, r), white)
-        }
-    }
-
-    const [x, startZ, endX, endZ] = gates[0]
-    const line = (z, s) => corner(x + (endX - x) * (z - startZ) / (endZ - startZ) + s, z)
-    for (let i = 0; i < 32; i++) {
-        const z = -180 + i * .5
-        for (const s of [0, .5]) {
-            const color = (i + 2 * s) % 2 ? 0xf3efe3 : 0x292b2d
-            stripe(line(z, s), line(z + .5, s), line(z + .5, s + .5), line(z, s + .5), color)
-        }
-    }
-}
-
 function startPose({world}, height) {
     const x = world[12], z = world[14]
     return {x, y: height(x, z), z, yaw: Math.atan2(-world[8], -world[10])}
 }
 
-export function prepareLap(output, points, transforms, grid, pitBox, pit, left, right) {
+export function prepareLap(output, points, transforms, grid, pitBox, pit, left, right, paintGrid) {
     const audit = {coincident: 0, minGap: Infinity, close: 0, overlaps: 0, examples: [], materials: {}}
     const height = heightSampler(new Float32Array(output.surface), audit)
     const lap = {...measureLap(points, height), audit}
@@ -142,6 +113,6 @@ export function prepareLap(output, points, transforms, grid, pitBox, pit, left, 
     }
     lap.boundarySamples = (left.length + right.length) / 2
     const course = {...timingCourse(points, transforms), left, right}
-    paintGrid(output.scene, transforms, height, course.gates)
+    paintGrid?.(output.scene, transforms, height, course.gates)
     return {start, gridStart, lap, course}
 }

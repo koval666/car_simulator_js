@@ -26,7 +26,7 @@ import { modelFailureReason } from './gr86'
 import { createModelLoading, type ModelPart } from './modelLoading'
 import { changeQuality, prepareArea } from './trackLoader'
 import { LapPanel } from './lapPanel'
-import { displayTrackButton, initialChoice, locationName, requestTrackChoice, saveChoice } from './trackMenu'
+import { displayTrackButton, initialChoice, locationName, requestTrackChoice, savePosition, saveQuality } from './trackMenu'
 
 const choice = initialChoice()
 const parkingArea = { position: 'parking' as const, track: undefined, quality: choice.quality }
@@ -597,7 +597,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     timeAttack.start(track)
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
     if (oldView && oldView !== area.track?.view) oldView.dispose()
-    if (mode.kind === 'drive') saveChoice(area)
+    if (mode.kind === 'drive') savePosition(area.position)
     const title = free ? locationName(area.position) : message.title
     const names = { trial: 'Испытание', maneuver: 'Манёвр', replay: 'Повтор' }
     rideName = mode.kind === 'drive' ? title : names[mode.kind] + ' · ' + title
@@ -803,7 +803,7 @@ quality.onchange = async () => {
     }
     choice.quality = area.quality = level
     describeSettings()
-    if (generation && freeDrive(mode)) saveChoice(area)
+    saveQuality(level)
     stand.resize()
 }
 

@@ -5,6 +5,7 @@ import type { Choice } from './trackLoader'
 type Preview = { physicsVersion: string, path: string, viewBox: string, x: number, z: number, scale: number }
 const previews: Record<string, Preview> = JSON.parse(document.getElementById('track-previews')!.textContent!)
 const preference = 'yaGonka.track'
+const qualityPreference = 'yaGonka.quality'
 
 export function locationName(position: Position) {
     return position === 'parking' ? 'Парковка' : position.title
@@ -29,6 +30,18 @@ export function displayTrackButton(position: Position) {
         (parking ? '' : position.name + ' · ') + distanceLabel(position)
 }
 
+function initialQuality(): Choice['quality'] {
+    try {
+        const quality = localStorage.getItem(qualityPreference)
+        if (quality === 'compact' || quality === 'high') return quality
+    } catch {}
+    return matchMedia('(pointer: coarse)').matches ? 'compact' : 'high'
+}
+
+export function saveQuality(quality: Choice['quality']) {
+    try { localStorage.setItem(qualityPreference, quality) } catch {}
+}
+
 export function initialChoice(): Choice {
     const query = new URLSearchParams(location.search)
     let slug = query.get('track')
@@ -37,16 +50,14 @@ export function initialChoice(): Choice {
     }
     return {
         position: slug && previews[slug] ? findConfiguration(slug) ?? 'parking' : 'parking',
-        quality: query.get('quality') === 'compact' ? 'compact' : 'high'
+        quality: initialQuality()
     }
 }
 
-export function saveChoice({ position, quality }: Choice) {
+export function savePosition(position: Position) {
     const url = new URL(location.href)
     const slug = position === 'parking' ? 'parking' : position.slug
     try { localStorage.setItem(preference, slug) } catch {}
-    if (quality === 'compact') url.searchParams.set('quality', quality)
-    else url.searchParams.delete('quality')
     if (position !== 'parking') url.searchParams.set('track', slug)
     else url.searchParams.delete('track')
     url.searchParams.delete('start')

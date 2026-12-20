@@ -1,5 +1,5 @@
 import { Simulation } from './simulation'
-import { forceHz, nowMs } from './clock'
+import { forceHz, nowMs, stepsPerSecond } from './clock'
 import { maneuvers } from '../scenarios/maneuvers'
 import type { Course } from '../world/tracks/course'
 import { TrackSurface } from '../world/tracks/trackSurface'
@@ -8,6 +8,8 @@ import type { FromSimulation, Response, ToSimulation } from './simulationProtoco
 
 const maxInterruptionMs = 250
 const catchUpBudgetMs = 4
+const maxPlaybackLagMs = 40
+const fastPlaybackHz = 125
 const channel = new MessageChannel()
 const forcePeriodMs = 1000 / forceHz
 const lateWindowMs = 100
@@ -124,7 +126,9 @@ function tick() {
     if (!run || run.clock.paused) return
     const clock = run.clock
     const start = nowMs()
-    if (clock.lag(start) > maxInterruptionMs) return pause(run, 'Симуляция не успевает за временем')
+    const rate = clock.playbackRate
+    if (rate > 1) clock.limitLag(start, maxPlaybackLagMs)
+    else if (clock.lag(start) > maxInterruptionMs) return pause(run, 'Симуляция не успевает за временем')
     if (start - lastInputMs > maxInterruptionMs) return pause(run, 'Прервано обновление ввода')
 
     observeWake(start)
@@ -136,8 +140,8 @@ function tick() {
         now = nowMs()
     }
     torque.tick(now, clock.lag(now), now < retryAtMs)
-    const slow = clock.playbackRate < 1
-    deadlineMs = clock.deadline(clock.steps + (slow ? 1 : 2 - clock.steps % 2))
+    const batch = rate > 1 ? Math.ceil(stepsPerSecond * rate / fastPlaybackHz) : rate < 1 ? 1 : 2
+    deadlineMs = clock.deadline(clock.steps + batch - clock.steps % batch)
     const delay = deadlineMs - nowMs()
     const token = ++wake
     if (delay < 1 || (torque.active && now < retryAtMs)) {
@@ -146,7 +150,7 @@ function tick() {
         // Повторное планирование из таймера ограничивает минимальную задержку браузера четырьмя миллисекундами.
         timer = setTimeout(() => channel.port2.postMessage(token), Math.floor(delay))
     }
-    if (clock.steps - lastPublishedStep >= (slow ? 1 : 2)) {
+    if (clock.steps - lastPublishedStep >= batch) {
         if (waitingForDisplay) {
             blockedStep ??= clock.steps
             return
@@ -239,7 +243,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
     if (!run || message.generation !== generation) return
     switch (message.type) {
         case 'playbackRate':
-            if (!run.replay || !(message.rate >= .1 && message.rate <= 1)) return
+            if (run.replay?.run !== run.recording || !(message.rate >= .1 && message.rate <= 16)) return
             run.clock.setPlaybackRate(message.rate, nowMs())
             if (!run.clock.paused) {
                 cancelWake()

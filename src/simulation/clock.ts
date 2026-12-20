@@ -24,10 +24,16 @@ export class SimulationClock {
 
     setPlaybackRate(rate: number, timeMs: number) {
         if (!this.paused) {
-            this.originStep = this.position(timeMs)
+            const position = this.position(timeMs)
+            this.originStep = this.rate > 1 ? this.steps + (position % 1) : position
             this.originMs = timeMs
         }
         this.rate = rate
+    }
+
+    limitLag(timeMs: number, maximumMs: number) {
+        const excess = timeMs - this.deadline(this.steps) - maximumMs
+        if (excess > 0) this.originMs += excess
     }
 
     private position(timeMs: number) {

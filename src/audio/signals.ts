@@ -33,6 +33,42 @@ function wheelSignal(wheel: Wheel, dt: number) {
 export type WheelSignal = ReturnType<typeof wheelSignal>
 export type Frame = ReturnType<Signals['step']>
 
+export class PlaybackSignals {
+    private frames: Frame[] = []
+    private events: SoundEvent[] = []
+    private duration = 0
+    private count = 0
+
+    append(frame: Frame, rate: number) {
+        this.duration += 1 / rate
+        const end = Math.round(this.duration)
+        if (end === this.count) {
+            if (frame.events.length) this.events.push(...frame.events)
+            return
+        }
+
+        if (this.events.length) {
+            frame.events.unshift(...this.events)
+            this.events = []
+        }
+        this.frames.push(frame)
+        this.count++
+        if (this.count === end) return
+
+        const sustain = frame.events.length ? { ...frame, events: [] } : frame
+        while (this.count < end) {
+            this.frames.push(sustain)
+            this.count++
+        }
+    }
+
+    take() {
+        const signals = this.frames
+        this.frames = []
+        return { first: this.count - signals.length + 1, signals }
+    }
+}
+
 class SuspensionEvents {
     private background?: number
     private previousLoad = 0

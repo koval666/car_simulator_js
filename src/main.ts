@@ -123,7 +123,7 @@ function acceptDisplay(data: Display) {
     frame = data
     engineering.accept(data)
     const current = renderLoop.accept(data)
-    sound.append(data.first, data.signals, data.playbackRate, data.instruments, current.orientation, session.reflector)
+    sound.append(data.first, data.signals, data.instruments, current.orientation, session.reflector)
 }
 
 function ready(message: Extract<FromSimulation, { type: 'ready' }>) {

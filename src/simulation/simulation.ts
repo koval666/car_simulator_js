@@ -11,7 +11,7 @@ import { startLane } from '../world/parking/lanes'
 import { Recording, Replay, type Run } from './recording'
 import { maneuvers } from '../scenarios/maneuvers'
 import { Measurement, Trial } from '../scenarios/trials'
-import { Signals, type Frame } from '../audio/signals'
+import { PlaybackSignals, Signals } from '../audio/signals'
 import { captureForceContact, captureInstruments, capturePose } from './telemetry'
 import { SimulationClock, dt, nowMs } from './clock'
 import type { Course } from '../world/tracks/course'
@@ -133,7 +133,7 @@ export class Simulation {
     private current: Snapshot
     private distance = 0
     private handbrake = 0
-    private frames: Frame[] = []
+    private readonly playbackSignals = new PlaybackSignals()
     private chase: ChaseStep[] = []
 
     constructor(selection: Selection,
@@ -189,7 +189,7 @@ export class Simulation {
         car.step(dt, command)
         this.distance += Math.hypot(car.center.x - x, car.center.z - z)
         const finish = this.timer?.step(car, clock.steps * dt, dt)
-        this.frames.push(this.audio.step(car, dt))
+        this.playbackSignals.append(this.audio.step(car, dt), clock.playbackRate)
         this.measurement?.sample(car, clock.steps)
         this.acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(this.inverse.copy(car.orientation).invert())
         const pose = capturePose(car, command)
@@ -221,9 +221,8 @@ export class Simulation {
             acceleration: this.acceleration.toArray(), stepMs: clock.stepMs, lagMs: clock.lag(nowMs()),
             recordedSteps: this.recording.steps,
             instruments: captureInstruments(this.car, this.handbrake, diagnostics),
-            first: clock.steps - this.frames.length + 1, signals: this.frames, chase: this.chase
+            ...this.playbackSignals.take(), chase: this.chase
         }
-        this.frames = []
         this.chase = []
         return data
     }

@@ -1,6 +1,10 @@
 import { stepsPerSecond } from '../simulation/clock'
 
 const element = (id: string) => document.getElementById(id)!
+const rates = [
+    ...Array.from({ length: 19 }, (_, i) => (i + 2) / 20),
+    ...Array.from({ length: 15 }, (_, i) => i + 2)
+]
 
 function playbackTime(steps: number) {
     const tenths = Math.floor(steps * 10 / stepsPerSecond)
@@ -15,11 +19,12 @@ export function createPlayback(togglePause: () => void, setRate: (rate: number) 
     const slider = document.querySelector<HTMLInputElement>('#play-rate')!
     const value = element('play-value')
     playToggle.onclick = togglePause
-    slider.oninput = () => changeRate(slider.valueAsNumber)
+    slider.max = String(rates.length - 1)
+    slider.oninput = () => changeRate(rates[slider.valueAsNumber])
     element('play-normal').onclick = () => changeRate(1)
 
     function displayRate(rate: number) {
-        slider.valueAsNumber = rate
+        slider.valueAsNumber = rates.indexOf(rate)
         value.textContent = rate.toLocaleString('ru-RU') + '×'
     }
 

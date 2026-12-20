@@ -292,12 +292,14 @@ homeFull.onclick = full.onclick = async () => {
     }
 }
 let engineeringMenu = false
+const engineeringRuns = element('engineering-runs')
 const pauseMenu = element('pause-menu')
 const cameras = document.querySelector<HTMLDetailsElement>('#cameras')!
 
 function toggleDiagnostics() {
     engineeringMenu = false
     diagnostics = !diagnostics
+    engineeringRuns.hidden = !diagnostics
     document.querySelector('main')!.classList.toggle('clean', !diagnostics)
     element('diagnostics').classList.toggle('active', diagnostics)
     stand.setDiagnostics(diagnostics)
@@ -720,6 +722,7 @@ function showHome() {
     pause()
     cancelInteriorView()
     mainMenu.showModal()
+    settings.append(engineeringRuns)
     element('home-card').scrollTop = 0
     displayPauseMenu()
     continuation.hidden = !generation
@@ -731,6 +734,8 @@ function showHome() {
 }
 
 function leaveMenu() {
+    settings.close()
+    document.querySelector('header .views')!.append(engineeringRuns)
     mainMenu.close()
     stand.resize()
 }
@@ -763,7 +768,9 @@ function confirmReplacement(title: string, replaceRecording: boolean) {
 }
 
 async function launch(next: Mode, title: string) {
-    if (pending || preparing || failed || !mainMenu.open) return
+    if (pending || preparing || failed || starting) return
+    if (next.kind === 'drive' ? !mainMenu.open : !diagnostics) return
+    if (!paused) pause()
     preparing = true
     interrupted = false
     sound.enable()
@@ -775,7 +782,7 @@ async function launch(next: Mode, title: string) {
             if (location.track && location.track !== area.track) location.track.view.dispose()
             return
         }
-        restart(next, location, !interrupted, nextSetup)
+        restart(next, location, !interrupted, mainMenu.open ? nextSetup : activeSetup)
     } finally {
         preparing = false
     }
@@ -822,8 +829,8 @@ element('test-lanes').onclick = () => {
 trials.dialog.onclose = () => {
     if (trials.dialog.returnValue === 'start') {
         const next = { kind: 'trial' as const, ...trials.read() }
-        if (mainMenu.open) void launch(next, 'Испытание · ' + next.speed + ' км/ч')
-        else restart(next, area, true)
+        if (finished && mode.kind === 'trial' && !mainMenu.open) restart(next, area, true)
+        else void launch(next, 'Испытание · ' + next.speed + ' км/ч')
     } else if (trials.dialog.returnValue === 'drive') reset()
     else if (resumeOnClose) resume()
 }

@@ -275,8 +275,6 @@
             </div>
             <button id="start" hidden>Ехать</button>
             <div class="menu-grid">
-                <select id="runs" disabled><option value="" selected disabled>Манёвры</option></select>
-                <button id="test-lanes" disabled>Испытания</button>
                 <button id="home-settings">Настройки</button>
                 <button id="home-full">На весь экран</button>
             </div>
@@ -332,6 +330,10 @@
         </label>
         <label class="ghost-option"><input id="lap-ghost" type="checkbox" checked> Призрак личного рекорда</label>
         <button id="home-engineering">Инженерный режим · F3</button>
+        <div id="engineering-runs" hidden>
+            <select id="runs" disabled><option value="" selected disabled>Манёвры</option></select>
+            <button id="test-lanes" disabled>Испытания</button>
+        </div>
     </dialog>
     <dialog id="preparation">
         <h2>Готовим заезд…</h2>

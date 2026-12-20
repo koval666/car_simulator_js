@@ -420,7 +420,11 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #continue-ride { display: block; margin-top: 2px; font: 600 clamp(13px, .58em, 16px)/1.1 system-ui }
 #home-card #next-setup { background: transparent; border: none; color: #bdd5e9 }
 #home-card .menu-grid { margin-top: 12px }
-#home-card #runs { grid-column: auto; text-align: left; text-overflow: ellipsis }
+#home-settings:has(+ #home-full[hidden]) { grid-column: 1/-1 }
+#engineering-runs:not([hidden]) { display: flex; gap: 6px }
+#runs { padding-inline: 8px; text-overflow: ellipsis }
+#settings #engineering-runs { margin-top: 8px }
+#settings #engineering-runs > * { flex: 1; min-width: 0; max-width: none }
 #settings, #replace, #preparation { width: min(420px,95vw) }
 #settings .heading button, #track-menu .heading button { width: auto }
 #settings .menu-grid small { display: block; margin-top: 4px; color: #8edddc; font: 12px system-ui }

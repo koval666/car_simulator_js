@@ -70,7 +70,7 @@ export class TimeAttack {
         arrow.setAttribute('transform', `translate(${x} ${z}) rotate(${angle}) scale(${this.scale})`)
 
         const time = timing.current - interpolationDelay
-        const reference = timing.lap && !timing.invalid && time >= 0 ? this.comparison : undefined
+        const reference = timing.canCompare && time >= 0 ? this.comparison : undefined
         const difference = reference?.delta(time, pose, velocity, timing.sectors.length === 2)
         const ms = difference === undefined ? undefined : Math.round(difference * 1000)
         displayDelta(ms)

@@ -100,11 +100,15 @@ export class LapTimer {
         return outside >= 3 ? 'Срезка' : ''
     }
 
+    private get canCompare() {
+        return this.lap > 0 && (!this.invalid || this.invalid === 'Срезка')
+    }
+
     private passGate(index: number, time: number, car: Dynamics) {
         if (index !== 0) {
-            if (this.invalid || !this.lap) return
+            if (!this.canCompare) return
             if (index !== this.sectors.length + 1) {
-                if (this.lap) this.invalid = 'Пропуск сектора'
+                this.invalid = 'Пропуск сектора'
                 return
             }
             this.sectors.push(time - this.split)
@@ -161,7 +165,7 @@ export class LapTimer {
     snapshot(elapsed: number) {
         return {
             lap: this.lap, current: elapsed - this.start,
-            best: this.best, invalid: this.invalid,
+            best: this.best, invalid: this.invalid, canCompare: this.canCompare,
             sectors: this.sectors.slice()
         }
     }

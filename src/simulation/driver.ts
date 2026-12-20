@@ -132,6 +132,8 @@ export class DriverAssists {
     private previousSpeed?: number
     private release = 1
     private shift?: Shift
+    private startBrake = .15
+    private releasingStartBrake = false
 
     requestEngineStart() {
         this.engineStartRequested = true
@@ -213,8 +215,20 @@ export class DriverAssists {
         const gas = this.shift ? this.shiftThrottle(this.shift, dt, input, drive, axle, rpm) : throttle
         const startEngine = this.engineStartRequested
         this.engineStartRequested = false
-        return { gear, steering, startEngine, throttle: gas, brake, handbrake,
-            clutch: this.autoClutch ? Math.max(clutch, this.release) : clutch }
+        const clutchPedal = this.autoClutch ? Math.max(clutch, this.release) : clutch
+        const launching = throttle > 0 && gear === current && clutchPedal < 1 &&
+            Math.sign(gear) * drive.axleTorque >= 100
+        return { gear, steering, startEngine, throttle: gas, handbrake, clutch: clutchPedal,
+            brake: this.serviceBrake(dt, brake, launching) }
+    }
+
+    private serviceBrake(dt: number, pedal: number, launching: boolean) {
+        if (pedal > 0) this.startBrake = 0
+        if (!this.startBrake) return pedal
+
+        if (launching) this.releasingStartBrake = true
+        if (this.releasingStartBrake) this.startBrake = Math.max(0, this.startBrake - dt)
+        return this.startBrake
     }
 
     private shiftThrottle(shift: Shift,

@@ -723,7 +723,8 @@ function showHome() {
     element('home-card').scrollTop = 0
     displayPauseMenu()
     continuation.hidden = !generation
-    continuation.textContent = (finished ? 'Ещё раз' : 'Продолжить') + ' · ' + rideName
+    element('continue-action').textContent = finished ? 'Ещё раз' : 'Продолжить'
+    element('continue-ride').textContent = rideName
     start.textContent = generation ? 'Новый заезд' : 'Ехать'
     element('tracks').textContent = locationName(choice.position)
     stand.resize()

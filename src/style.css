@@ -415,7 +415,9 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 }
 #home-card #tracks { text-align: left; font-weight: 700; font-size: 17px; background: #273d52 }
 #tracks::after { content: '›'; float: right; color: #69e1e9; font-size: 20px }
-#home-card #continue { margin-top: 12px; color: #79fff2; border-color: #62dad8 }
+#continue { margin-top: 12px; text-wrap: balance }
+#continue > span { line-height: 1.1 }
+#continue-ride { display: block; margin-top: 2px; font: 600 clamp(13px, .58em, 16px)/1.1 system-ui }
 #home-card #next-setup { background: transparent; border: none; color: #bdd5e9 }
 #home-card .menu-grid { margin-top: 12px }
 #home-card #runs { grid-column: auto; text-align: left; text-overflow: ellipsis }
@@ -488,7 +490,7 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     #home-card .brand { display: flex; align-items: center; justify-content: space-between; margin: 0 }
     #home-card .brand h1 { font-size: 19px }
     #home-card .brand small { font-size: 13px }
-    #home-card #start { min-height: 46px; font-size: 18px }
+    #home-card :is(#start, #continue) { min-height: 46px; font-size: 18px }
 }
 #install-game { width: 100%; margin-top: 8px; color: #78f7ff; background: #071424ed; border-radius: 12px }
 #install-guide { width: min(420px, 95vw); line-height: 1.45; overflow: auto }
@@ -534,7 +536,7 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     .preview svg { height: calc(100dvh - 214px) }
     .course-info { font-size: 12px }
 }
-#start:not([hidden]) {
+:is(#start, #continue):not([hidden]) {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -548,14 +550,14 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     font: 700 26px system-ui;
     touch-action: manipulation;
 }
-#start::before {
+:is(#start, #continue)::before {
     content: '';
     border-block: 10px solid transparent;
     border-left: 16px solid currentColor;
 }
-#start:hover { background: #93f7fc }
-#start:focus-visible { outline: 2px solid #e0fcff; outline-offset: 3px }
-#start:active { background: #50c6d0 }
+:is(#start, #continue):hover { background: #93f7fc }
+:is(#start, #continue):focus-visible { outline: 2px solid #e0fcff; outline-offset: 3px }
+:is(#start, #continue):active { background: #50c6d0 }
 #audio { grid-column: 1 / -1 }
 #audio.silent { text-decoration: line-through }
 #mixer { width: min(440px, 95vw) }

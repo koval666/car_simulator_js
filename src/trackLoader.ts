@@ -1,27 +1,9 @@
 import type { WebGLRenderer } from 'three'
 import { recordGameEvent } from './analytics'
 import type { Quality } from './trackPackage'
-import { createTrackChoice, findConfiguration, type Configuration, type Position } from './trackChoice'
+import type { Configuration, Position } from './trackChoice'
 
 export type Choice = { position: Position, quality: Quality }
-
-const query = new URLSearchParams(location.search)
-const choice = document.querySelector<HTMLElement>('#track-choice')!
-const tracks = document.querySelector<HTMLButtonElement>('#tracks')!
-const menu = document.querySelector<HTMLDialogElement>('#track-menu')!
-const apply = document.querySelector<HTMLButtonElement>('#apply-track')!
-const warning = document.querySelector<HTMLElement>('#track-warning')!
-const startChoice = createSelector(document.querySelector<HTMLElement>('#start-screen')!)
-const menuChoice = createSelector(menu)
-choice.append(startChoice.panel)
-document.querySelector('#menu-track-choice')!.append(menuChoice.panel)
-
-const slug = query.get('track')
-export const initialChoice: Choice = {
-    position: slug && !choice.hidden ? findConfiguration(slug) ?? 'parking' : 'parking',
-    quality: query.get('quality') === 'compact' ? 'compact' : 'high'
-}
-let active = initialChoice
 
 const dialog = document.querySelector<HTMLDialogElement>('#track-loading')!
 const stage = dialog.querySelector('h2')!
@@ -30,64 +12,6 @@ const bar = dialog.querySelector('progress')!
 const retry = dialog.querySelector<HTMLButtonElement>('#track-retry')!
 const cancel = dialog.querySelector<HTMLButtonElement>('#track-cancel')!
 const megabytes = (bytes: number) => (bytes / 1e6).toFixed(2).replace('.', ',')
-
-function createSelector(container: HTMLElement) {
-    const fields = createTrackChoice(true)
-    const graphics = container.querySelector<HTMLSelectElement>('.track-quality select')!
-
-    function display(selection: Choice) {
-        fields.display(selection.position)
-        graphics.value = selection.quality
-    }
-
-    function read(): Choice {
-        return { position: fields.read(), quality: graphics.value === 'compact' ? 'compact' : 'high' }
-    }
-
-    return { panel: fields.panel, display, read }
-}
-
-export function setupTrackChoice(open: () => void) {
-    tracks.hidden = choice.hidden
-    tracks.onclick = open
-    document.querySelector<HTMLButtonElement>('#close-tracks')!.onclick = () => menu.close()
-    apply.onclick = () => menu.close('apply')
-}
-
-export function readStartChoice() {
-    return startChoice.read()
-}
-
-export function requestTrackChoice() {
-    function updateAction() {
-        const selected = menuChoice.read()
-        const restart = selected.position !== active.position
-        warning.hidden = !restart
-        apply.disabled = !restart && selected.quality === active.quality
-        apply.textContent = restart ? 'Начать новый заезд' : 'Применить'
-    }
-
-    return new Promise<Choice | undefined>(resolve => {
-        menuChoice.display(active)
-        menu.onchange = updateAction
-        updateAction()
-        menu.returnValue = ''
-        menu.onclose = () => resolve(menu.returnValue === 'apply' ? menuChoice.read() : undefined)
-        menu.showModal()
-    })
-}
-
-export function displayTrack(position: Position, quality: Quality) {
-    active = { position, quality }
-    startChoice.display(active)
-    const url = new URL(location.href)
-    if (quality === 'compact') url.searchParams.set('quality', quality)
-    else url.searchParams.delete('quality')
-    if (position !== 'parking') url.searchParams.set('track', position.slug)
-    else url.searchParams.delete('track')
-    url.searchParams.delete('start')
-    if (url.href !== location.href) history.replaceState(history.state, '', url)
-}
 
 function waitForPaint() {
     return new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
@@ -143,7 +67,6 @@ async function prepareTrack(entry: Configuration,
 }
 
 async function loadTrack<T>(entry: Configuration,
-    canReturn: boolean,
     prepare: (signal: AbortSignal) => Promise<T>) {
     dialog.querySelector('small')!.textContent = entry.title.toUpperCase()
     const controller = new AbortController()
@@ -151,7 +74,6 @@ async function loadTrack<T>(entry: Configuration,
     const cancelled = new Promise<undefined>(resolve => {
         signal.onabort = () => resolve(undefined)
     })
-    cancel.textContent = canReturn ? 'Отмена' : 'На парковку'
     cancel.onclick = () => controller.abort()
     dialog.oncancel = event => {
         event.preventDefault()
@@ -193,7 +115,7 @@ export async function changeQuality(level: Quality,
     renderer: WebGLRenderer,
     current?: Prepared) {
     if (current && current.view.quality !== level) {
-        const changed = await loadTrack(current.entry, true, async signal => {
+        const changed = await loadTrack(current.entry, async signal => {
             const [{ readScenery }, { decodeScenery }] = await Promise.all([import('./trackPackage'), import('./trackScene')])
             const bytes = await readScenery(current.url, current.manifest, level, report, signal)
             await showStage('Готовим сцену', signal)
@@ -214,11 +136,10 @@ export async function changeQuality(level: Quality,
 
 export async function prepareArea({ position, quality }: Choice,
     renderer: WebGLRenderer,
-    canReturn: boolean,
     current?: Prepared) {
     if (position === 'parking') return { position, track: undefined, quality }
     const prepared = current?.entry === position && current.view.quality === quality ? current :
-        await loadTrack(position, canReturn, signal => prepareTrack(position, quality, renderer, signal))
+        await loadTrack(position, signal => prepareTrack(position, quality, renderer, signal))
     if (!prepared) return
     return { position, track: prepared, quality }
 }

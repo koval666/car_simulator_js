@@ -24,40 +24,43 @@ import { updateDiagnostics, updateInstruments } from './instruments'
 import { createStand } from './scene'
 import { modelFailureReason } from './gr86'
 import { createModelLoading, type ModelPart } from './modelLoading'
-import {
-    changeQuality, displayTrack, initialChoice, prepareArea, readStartChoice, requestTrackChoice, setupTrackChoice, type Choice
-} from './trackLoader'
+import { changeQuality, prepareArea } from './trackLoader'
+import { lapTime } from './lapRecord'
+import { initialChoice, locationName, requestTrackChoice, saveChoice } from './trackMenu'
 
-const parkingArea = { position: 'parking' as const, track: undefined, quality: initialChoice.quality }
+const choice = initialChoice()
+const parkingArea = { position: 'parking' as const, track: undefined, quality: choice.quality }
 
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
 const sound = new Sound()
 const stand = createStand(canvas)
 const timeAttack = new TimeAttack()
-let area = await prepareArea(initialChoice, stand.renderer, false) ?? parkingArea
+type Area = NonNullable<Awaited<ReturnType<typeof prepareArea>>>
+let area: Area = parkingArea
 const modelLoading = createModelLoading()
 const start = document.querySelector<HTMLButtonElement>('#start')!
 const mixer = createMixer(sound)
-const startScreen = document.querySelector<HTMLDialogElement>('#start-screen')!
+const mainMenu = document.querySelector<HTMLDialogElement>('#start-screen')!
 const replayError = document.querySelector<HTMLDialogElement>('#replay-error')!
 const trials = createTrials()
 const garage = createGarage()
-let setup = defaultSetup
-let activeSetup = setup
-garage.display(setup)
+let nextSetup = defaultSetup
+let activeSetup = nextSetup
+garage.display(nextSetup)
 let worker: Worker
-type Area = typeof area
+let preparing = false
+let interrupted = false
 let generation = 0
 let nextGeneration = 0
-type StartModel = 'full' | 'fallback'
+let model: 'full' | 'fallback' = 'full'
 let pending: {
     generation: number
     area: Area
     mode: Mode
     resume: boolean
     committed: boolean
-    startModel?: StartModel
+    fromMenu: boolean
 } | undefined
 let cachedTrack: { id: string, physicsVersion: string } | undefined
 let seq = 0
@@ -73,6 +76,7 @@ let current = createPose()
 const snapshots = new PoseHistory(current)
 const displayPose = createPose()
 let paused = true
+let starting = false
 let fps = 0
 let frames = 0
 let fpsStart = performance.now()
@@ -139,15 +143,13 @@ function updateInput() {
     torque.stop('Смена ввода')
     clearInput()
     const useTouch = touchEnabled && mode.kind === 'drive'
-    if (!useTouch) tilt.disable()
+    if (!touchEnabled) tilt.disable()
     touch.setTilt(tilt.active)
     touch.panel.hidden = !useTouch
-    element('tilt-steering').hidden = mode.kind !== 'drive'
     element('tilt-steering').classList.toggle('active', tilt.active)
     element('keyboard').classList.toggle('active', !wheelEnabled && !touchEnabled)
-    element('touch-help').hidden = !useTouch
-    element('key-hint').hidden = true
-    element('touch-options').hidden = !useTouch
+    element('touch-help').hidden = !touchEnabled
+    element('touch-options').hidden = !touchEnabled
     element('steering-option').hidden = wheelEnabled
     element('gyro-option').hidden = wheelEnabled
 
@@ -273,13 +275,14 @@ let diagnostics = false
 document.querySelector('main')!.classList.add('clean')
 stand.setDiagnostics(false)
 const full = element('fullscreen')
+const homeFull = element('home-full')
 function updateScreen() {
-    full.title = document.fullscreenElement ? 'В окно' : 'На весь экран'
+    homeFull.textContent = full.title = document.fullscreenElement ? 'В окно' : 'На весь экран'
 }
 updateScreen()
-full.hidden = !document.fullscreenEnabled
+homeFull.hidden = full.hidden = !document.fullscreenEnabled
 document.addEventListener('fullscreenchange', updateScreen)
-full.onclick = async () => {
+homeFull.onclick = full.onclick = async () => {
     try {
         if (document.fullscreenElement) await document.exitFullscreen()
         else await document.documentElement.requestFullscreen()
@@ -300,8 +303,10 @@ function toggleDiagnostics() {
     stand.setDiagnostics(diagnostics)
     if (diagnostics) liveForce.redraw()
     element('diagnostics').textContent = diagnostics ? 'Скрыть данные · F3' : 'Инженерный режим · F3'
+    element('home-engineering').classList.toggle('active', diagnostics)
     displayClock()
 }
+element('home-engineering').onclick = toggleDiagnostics
 element('diagnostics').onclick = toggleDiagnostics
 element('leave-diagnostics').onclick = toggleDiagnostics
 element('engineering-menu').onclick = () => {
@@ -312,7 +317,6 @@ document.addEventListener('pointerdown', event => {
     if (!cameras.contains(event.target as Node)) cameras.open = false
 })
 
-let activeView = 'chase'
 let waitingForInterior = false
 let loadingModel = false
 
@@ -331,7 +335,6 @@ function requestView(view: string) {
     }
 
     cancelInteriorView()
-    activeView = view
     stand.setView(view)
     for (const id of views) element(id).classList.toggle('active', id === view)
 }
@@ -347,22 +350,15 @@ async function loadModel(part: ModelPart, refresh = false) {
         recordGameEvent('model_load_error', { part })
         console.error('Не удалось загрузить GR86', part, error)
         if (part === 'interior' && !waitingForInterior) return
-        modelLoading.fail(part, modelFailureReason(error), startScreen.open, () => loadModel(part, true))
+        modelLoading.fail(part, modelFailureReason(error), part === 'exterior', () => loadModel(part, true))
         return
     } finally {
         loadingModel = false
     }
 
     modelLoading.panel.hidden = true
-    if (part === 'interior') {
-        if (waitingForInterior) requestView('driver')
-    } else if (startScreen.open) {
-        render(performance.now())
-        start.hidden = false
-        start.focus()
-    } else if (activeView === 'driver') {
-        requestView('driver')
-    }
+    if (part === 'exterior') allowStart()
+    else if (waitingForInterior) requestView('driver')
 }
 
 for (const id of views) element(id).onclick = () => {
@@ -385,11 +381,7 @@ starter.onclick = requestEngineStart
 
 const splits = document.querySelectorAll<HTMLElement>('#lap-splits span')
 
-function lapTime(seconds?: number) {
-    if (seconds === undefined) return '–:––.–––'
-    const ms = Math.round(seconds * 1000)
-    return Math.floor(ms / 60000) + ':' + ((ms % 60000) / 1000).toFixed(3).padStart(6, '0')
-}
+element('key-hint').append(document.querySelector('.keys')!.cloneNode(true))
 
 function displayLap(timing: Display['timing']) {
     element('lap-panel').hidden = !timing
@@ -412,7 +404,7 @@ function displayLap(timing: Display['timing']) {
 }
 
 function displayPauseMenu() {
-    const visible = paused && (!diagnostics || engineeringMenu) && !failed && !startScreen.open
+    const visible = paused && !starting && !pending && (!diagnostics || engineeringMenu) && !failed && !mainMenu.open
     const hidden = !visible
     if (pauseMenu.hidden !== hidden) {
         pauseMenu.hidden = hidden
@@ -442,7 +434,7 @@ function displayClock() {
     element('status').textContent = (replay ? 'ПОВТОР' : 'ЗАПИСЬ') + (paused ? ' · ПАУЗА' : ` · ${stepsPerSecond} ГЦ`)
     replayButton.disabled = !frame.recordedSteps
     element('reset').textContent = replay ? 'За руль' : 'Начать заново'
-    openAssists.disabled = replay
+    element('key-hint').hidden = paused || replay || touchEnabled || wheelEnabled
     element('timer').textContent = (steps / stepsPerSecond).toFixed(3) + ' с'
     element('counter').textContent = 'Шаги ' + steps
     document.querySelector('output')!.textContent = [
@@ -453,12 +445,13 @@ function displayClock() {
 }
 
 function pause() {
+    starting = false
     liveForce.stop('Пауза')
     if (pending) pending.resume = false
     torque.stop('Пауза')
     clearInput()
     paused = true
-    stateRequest = send({ type: 'pause' })
+    if (generation) stateRequest = send({ type: 'pause' })
     sound.pause(true)
     displayClock()
 }
@@ -470,11 +463,8 @@ function pauseForInterruption() {
 
 function resume() {
     liveForce.stop('Возобновление заезда')
-    if (pending) {
-        pending.resume = true
-        return
-    }
-    if (!paused || finished || failed || document.hidden || !document.hasFocus() || dialog.open || tilt.opened) return
+    if (pending || mainMenu.open || !generation || document.querySelector('dialog[open]')) return
+    if (!paused || finished || failed || document.hidden || !document.hasFocus()) return
     const data = sampleInput()
     if (!data) return
     engineeringMenu = false
@@ -487,6 +477,7 @@ function resume() {
 }
 
 function togglePause() {
+    if (pending || mainMenu.open || starting) return
     if (finished) restart(mode, area, true)
     else if (paused) resume()
     else pause()
@@ -499,20 +490,20 @@ function freeDrive(value: Mode) {
 function restart(next: Mode,
     location: Area,
     continueDriving: boolean,
-    startModel?: StartModel) {
+    vehicle = activeSetup) {
 
-    if (failed || pending?.committed) return
-    if (pending) {
-        send({ type: 'cancel' }, pending.generation)
-        const previous = pending.area.track?.view
-        if (previous && previous !== area.track?.view && previous !== location.track?.view) previous.dispose()
-    }
+    if (failed || pending) return
+    starting = false
     if (generation) pause()
-    start.disabled = modelLoading.fallback.disabled = true
-    pending = { generation: ++nextGeneration, area: location, mode: next, resume: continueDriving, committed: false, startModel }
+    pending = {
+        generation: ++nextGeneration, area: location, mode: next,
+        resume: continueDriving, committed: false, fromMenu: mainMenu.open
+    }
+    preparation.showModal()
+    cancelPreparation.disabled = false
     const track = freeDrive(next) ? location.track : undefined
     send({
-        type: 'prepare', selection: { mode: next, setup, track: track?.start },
+        type: 'prepare', selection: { mode: next, setup: vehicle, track: track?.start },
         geometry: track && (cachedTrack?.id !== track.start.id || cachedTrack.physicsVersion !== track.start.physicsVersion)
             ? track.geometry : undefined
     }, pending.generation)
@@ -537,9 +528,10 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     mode = pending.mode
     const oldView = area.track?.view
     area = pending.area
-    const { resume: continueDriving, startModel } = pending
+    const { resume: continueDriving, fromMenu } = pending
+    const first = !frame
+    preparation.close()
     pending = undefined
-    start.disabled = modelLoading.fallback.disabled = false
     paused = true
     finished = false
     report = undefined
@@ -547,7 +539,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     updateInput()
     const free = freeDrive(mode)
     const track = free ? area.track : undefined
-    if (!startScreen.open && mode.kind === 'drive') void recordFirstTrackLoad(track?.entry.slug ?? 'parking')
+    if (mode.kind === 'drive') void recordFirstTrackLoad(track?.entry.slug ?? 'parking')
     if (track) cachedTrack = track.start
     const parking = !track && (free || mode.kind === 'trial')
     activeSetup = message.setup
@@ -555,14 +547,16 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     timeAttack.start(track)
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
     if (oldView && oldView !== area.track?.view) oldView.dispose()
-    displayTrack(free ? area.position : 'parking', area.quality)
+    if (mode.kind === 'drive') saveChoice(area)
+    const title = free ? locationName(area.position) : message.title
+    const names = { trial: 'Испытание', maneuver: 'Манёвр', replay: 'Повтор' }
+    rideName = mode.kind === 'drive' ? title : names[mode.kind] + ' · ' + title
     element('site').textContent = track?.entry.title.toUpperCase() ?? (parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М')
     element('size').textContent = mode.kind === 'trial' ? message.title
         : (track ? track.entry.title + ' ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
-    element('pause-location').textContent = 'GR86   /   ' + element('site').textContent
+    element('pause-location').textContent = 'GR86   /   ' + (mode.kind === 'drive' ? element('site').textContent : rideName)
     const back = element('drive-again')
     back.hidden = mode.kind === 'drive'
-    const names = { trial: 'Испытание', maneuver: 'Манёвр', replay: 'Повтор' }
     if (mode.kind !== 'drive') back.textContent = names[mode.kind] + ' · За руль'
     sound.reset()
     sound.pause(true)
@@ -571,16 +565,17 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     stand.resetSmoke()
     acceptDisplay(message.data)
     stand.resetCamera(new Vector3().fromArray(message.data.instruments.center))
-    displayClock()
-    if (runs.options.length === 1) {
-        message.names.forEach((name, i) => runs.add(new Option(name, String(i))))
-        setupTrackChoice(changeTrack)
-        void loadModel('exterior')
-    } else {
-        draw(1)
-        if (startModel && continueDriving) startDriving(startModel)
-        else if (continueDriving) resume()
+    if (first) {
+        mixer.start()
+        canvas.after(modelLoading.panel)
+        recordGameEvent('game_start', {
+            track: track?.entry.slug ?? 'parking', quality: track?.view.quality ?? 'default',
+            input: steeringSource(), model
+        })
     }
+    if (fromMenu) leaveMenu()
+    starting = continueDriving
+    displayClock()
 }
 
 function showError(reason: string, title = 'СИМУЛЯЦИЯ ПРИОСТАНОВЛЕНА') {
@@ -594,7 +589,8 @@ function failWorker() {
     failed = true
     pauseForInterruption()
     worker?.terminate()
-    startScreen.close()
+    preparation.close()
+    mainMenu.close()
     replayError.querySelector('button')!.textContent = 'Перезагрузить'
     replayError.oncancel = event => event.preventDefault()
     replayError.onclose = () => location.reload()
@@ -604,8 +600,15 @@ function failWorker() {
 function receive({ data: message }: MessageEvent<FromSimulation>) {
     if (message.seq <= receivedSeq) return
     receivedSeq = message.seq
+    if (message.type === 'maneuvers') {
+        message.names.forEach((name, i) => runs.add(new Option(name, String(i))))
+        runs.value = ''
+        runs.disabled = start.hidden
+        return
+    }
     if (message.generation === pending?.generation) {
         if (message.type === 'prepared') {
+            cancelPreparation.disabled = true
             pending.committed = true
             send({ type: 'commit' }, pending.generation)
         } else if (message.type === 'ready') ready(message)
@@ -613,17 +616,8 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
             if (pending.mode.kind === 'drive' && pending.area.track) {
                 recordGameEvent('track_load_error', { track: pending.area.track.entry.slug, stage: 'simulation' })
             }
-            if (!generation) {
-                if (pending.area.track) restart({ kind: 'drive' }, parkingArea, false)
-                else return failWorker()
-                showError(message.reason, 'НЕ УДАЛОСЬ ПОДГОТОВИТЬ ТРАССУ')
-                return
-            }
-            if (pending.area.track && pending.area.track.view !== area.track?.view) pending.area.track.view.dispose()
-            displayTrack(freeDrive(mode) ? area.position : 'parking', area.quality)
             const replay = pending.mode.kind === 'replay'
-            pending = undefined
-            start.disabled = modelLoading.fallback.disabled = false
+            discardPreparation()
             showError(message.reason, replay ? 'ПОВТОР НЕДОСТУПЕН' : 'НЕ УДАЛОСЬ ПОДГОТОВИТЬ ЗАЕЗД')
         }
         return
@@ -659,7 +653,7 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
             sound.pause(true)
             break
         case 'reset':
-            if (!pending) reset(0, 0, true)
+            if (!pending && !mainMenu.open) reset(0, 0, true)
             break
         case 'torque':
             torque.receive(message.data)
@@ -668,26 +662,122 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
     }
 }
 
-async function changeTrack() {
-    if (pending) return
-    const selected = await requestTrackChoice()
-    if (selected) await applyTrackChoice(selected)
+const preparation = document.querySelector<HTMLDialogElement>('#preparation')!
+const cancelPreparation = document.querySelector<HTMLButtonElement>('#cancel-preparation')!
+function discardPreparation() {
+    if (!pending || pending.committed) return
+    send({ type: 'cancel' }, pending.generation)
+    const view = pending.area.track?.view
+    if (view && view !== area.track?.view) view.dispose()
+    pending = undefined
+    preparation.close()
+    displayPauseMenu()
+}
+cancelPreparation.onclick = discardPreparation
+preparation.oncancel = event => {
+    event.preventDefault()
+    discardPreparation()
 }
 
-async function applyTrackChoice(selected: Choice, startModel?: StartModel) {
-    const position = freeDrive(mode) ? area.position : 'parking'
-    if (selected.position !== position) {
-        const next = await prepareArea(selected, stand.renderer, true, area.track)
-        if (next) restart({ kind: 'drive' }, next, !!startModel, startModel)
+const settings = document.querySelector<HTMLDialogElement>('#settings')!
+const quality = settings.querySelector('select')!
+quality.value = choice.quality
+quality.onchange = async () => {
+    const level = quality.value === 'compact' ? 'compact' : 'high'
+    if (!await changeQuality(level, stand.renderer, area.track)) {
+        quality.value = choice.quality
         return
     }
-
-    if (!await changeQuality(selected.quality, stand.renderer, freeDrive(mode) ? area.track : undefined)) return
-    area.quality = selected.quality
-    displayTrack(position, area.quality)
+    choice.quality = area.quality = level
+    if (generation && freeDrive(mode)) saveChoice(area)
     stand.resize()
-    if (startModel) startDriving(startModel)
-    else draw(1)
+}
+
+function describeSettings() {
+    const controls = { wheel: 'Руль', tilt: 'Наклоном', touch: 'Пальцем', keyboard: 'Клавиатура' }
+    element('controls-menu').querySelector('small')!.textContent = controls[steeringSource()]
+    const assists = [autoClutch, autoShift, steeringAssist, steeringGyro]
+    const available = wheelEnabled ? assists.slice(0, 2) : assists
+    openAssists.querySelector('small')!.textContent = 'Включено ' + available.filter(item => item.checked).length + ' из ' + available.length
+    const audio = element('audio')
+    audio.querySelector('small')!.textContent = audio.classList.contains('silent') ? 'Выключен' : 'Включён'
+}
+
+element('pause-settings').onclick = element('home-settings').onclick = () => {
+    element('home-engineering').hidden = !mainMenu.open
+    describeSettings()
+    settings.showModal()
+}
+for (const child of [assistPanel, mixer.dialog, element('input-settings')]) {
+    child.addEventListener('close', describeSettings)
+}
+
+let rideName = ''
+const continuation = element('continue')
+function showHome() {
+    if (pending || failed) return
+    resumeOnClose = false
+    pause()
+    cancelInteriorView()
+    mainMenu.showModal()
+    element('home-card').scrollTop = 0
+    displayPauseMenu()
+    continuation.hidden = !generation
+    continuation.textContent = (finished ? 'Ещё раз' : 'Продолжить') + ' · ' + rideName
+    start.textContent = generation ? 'Новый заезд' : 'Ехать'
+    element('tracks').textContent = locationName(choice.position)
+    stand.resize()
+}
+
+function leaveMenu() {
+    mainMenu.close()
+    stand.resize()
+}
+
+element('home').onclick = showHome
+continuation.onclick = () => {
+    if (pending || preparing) return
+    leaveMenu()
+    if (finished) togglePause()
+    else starting = true
+    displayPauseMenu()
+}
+element('tracks').onclick = async () => {
+    const selected = await requestTrackChoice(choice.position)
+    if (!selected) return
+    choice.position = selected
+    element('tracks').textContent = locationName(selected)
+}
+
+const replace = document.querySelector<HTMLDialogElement>('#replace')!
+function confirmReplacement(title: string, replaceRecording: boolean) {
+    replace.querySelector('p')!.textContent = title + '. Текущий заезд «' + rideName +
+        '» будет завершён. Продолжить его после запуска не получится.' +
+        (replaceRecording && frame?.recordedSteps ? ' Запись повтора будет заменена.' : '')
+    replace.returnValue = ''
+    return new Promise<boolean>(resolve => {
+        replace.onclose = () => resolve(replace.returnValue === 'yes')
+        replace.showModal()
+    })
+}
+
+async function launch(next: Mode, title: string) {
+    if (pending || preparing || failed || !mainMenu.open) return
+    preparing = true
+    interrupted = false
+    sound.enable()
+    try {
+        if (generation && !await confirmReplacement(title, next.kind === 'drive')) return
+        const location = next.kind === 'drive' ? await prepareArea(choice, stand.renderer, area.track) : area
+        if (!location) return
+        if (failed) {
+            if (location.track && location.track !== area.track) location.track.view.dispose()
+            return
+        }
+        restart(next, location, !interrupted, nextSetup)
+    } finally {
+        preparing = false
+    }
 }
 
 function reset(roll = 0, lift = 0, continueDriving = !paused || mode.kind !== 'drive') {
@@ -699,7 +789,8 @@ const replayButton = document.querySelector<HTMLButtonElement>('#replay')!
 replayButton.onclick = () => restart({ kind: 'replay' }, area, true)
 const runs = document.querySelector<HTMLSelectElement>('#runs')!
 runs.onchange = () => {
-    restart({ kind: 'maneuver', index: Number(runs.value) }, area, true)
+    if (!runs.value) return
+    void launch({ kind: 'maneuver', index: Number(runs.value) }, runs.selectedOptions[0].text)
     runs.value = ''
     runs.blur()
 }
@@ -728,25 +819,27 @@ element('test-lanes').onclick = () => {
     trials.open()
 }
 trials.dialog.onclose = () => {
-    if (trials.dialog.returnValue === 'start') restart({ kind: 'trial', ...trials.read() }, area, true)
-    else if (trials.dialog.returnValue === 'drive') reset()
+    if (trials.dialog.returnValue === 'start') {
+        const next = { kind: 'trial' as const, ...trials.read() }
+        if (mainMenu.open) void launch(next, 'Испытание · ' + next.speed + ' км/ч')
+        else restart(next, area, true)
+    } else if (trials.dialog.returnValue === 'drive') reset()
     else if (resumeOnClose) resume()
 }
+element('next-setup').onclick = () => {
+    element('setup-warning').hidden = true
+    element('apply-setup').textContent = 'Для нового заезда'
+    garage.open(nextSetup)
+}
 element('setup').onclick = () => {
-    resumeOnClose = !paused
-    pause()
-    const preset = !freeDrive(mode)
-    element('apply-setup').textContent = preset ? 'Повторить манёвр' : 'Применить и начать заново'
+    element('setup-warning').hidden = !freeDrive(mode) || !frame?.recordedSteps
+    element('apply-setup').textContent = 'Применить и начать заново'
     garage.open(activeSetup)
 }
 garage.dialog.onclose = () => {
-    if (garage.dialog.returnValue === 'apply') {
-        setup = garage.read()
-        if (!freeDrive(mode)) restart(mode, area, true)
-        else reset()
-        resumeOnClose = true
-    }
-    if (resumeOnClose) resume()
+    if (garage.dialog.returnValue !== 'apply') return
+    if (mainMenu.open) nextSetup = garage.read()
+    else restart(freeDrive(mode) ? { kind: 'drive' } : mode, area, true, garage.read())
 }
 element('pause').onclick = togglePause
 element('open-pause').onclick = togglePause
@@ -755,7 +848,7 @@ element('drive-again').onclick = () => reset()
 element('step').onclick = () => {
     liveForce.stop('Пошаговый режим')
     torque.stop('Пошаговый режим')
-    if (!finished && !pending) {
+    if (!finished && !pending && !starting) {
         const data = sampleInput()
         if (!data) return
         sound.pause(true)
@@ -767,7 +860,7 @@ element('step').onclick = () => {
 element('reset').onclick = () => reset(0, 0, true)
 element('tilt').onclick = () => reset(Math.PI / 60)
 element('drop').onclick = () => reset(0, .15)
-startScreen.oncancel = event => event.preventDefault()
+mainMenu.oncancel = event => event.preventDefault()
 
 const installGame = element('install-game')
 const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
@@ -779,44 +872,35 @@ if (appleMobile && !standalone) {
     installGame.onclick = () => document.querySelector<HTMLDialogElement>('#install-guide')!.showModal()
 }
 
-async function requestStart(model: StartModel) {
-    if (pending) return
-    sound.enable()
-    await applyTrackChoice(readStartChoice(), model)
+const trialButton = document.querySelector<HTMLButtonElement>('#test-lanes')!
+function allowStart() {
+    start.hidden = trialButton.disabled = false
+    runs.disabled = runs.options.length === 1
+    if (!document.querySelector('dialog[open]:not(#start-screen)')) start.focus({ preventScroll: true })
 }
-
-function startDriving(model: StartModel) {
-    if (model === 'fallback') {
-        modelLoading.fallback.hidden = true
-        render(performance.now())
-    }
-    mixer.start()
-    startScreen.close()
-    if (!touchEnabled && !wheelEnabled) {
-        element('key-hint').hidden = false
-        setTimeout(() => element('key-hint').hidden = true, 6500)
-    }
-    canvas.after(modelLoading.panel)
-    resume()
-    const track = area.track?.entry.slug ?? 'parking'
-    void recordFirstTrackLoad(track)
-    recordGameEvent('game_start', {
-        track,
-        quality: area.track?.view.quality ?? 'default',
-        input: steeringSource(),
-        model,
-    })
+start.onclick = () => launch({ kind: 'drive' }, locationName(choice.position))
+modelLoading.fallback.onclick = () => {
+    stand.showFallback()
+    model = 'fallback'
+    modelLoading.panel.hidden = true
+    allowStart()
+    start.click()
 }
-
-start.onclick = () => requestStart('full')
-modelLoading.fallback.onclick = () => requestStart('fallback')
 
 window.addEventListener('keydown', event => {
+    if (event.code === 'F3' && mainMenu.open && !document.querySelector('dialog[open]:not(#start-screen,#settings)')) {
+        event.preventDefault()
+        if (!event.repeat) toggleDiagnostics()
+        return
+    }
     if (document.querySelector('dialog[open]') || event.ctrlKey || event.altKey || event.metaKey || event.target === runs) return
     const code = event.code
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
-    if (code === 'KeyW' || code === 'ArrowUp') element('key-hint').hidden = true
+    if (!pauseMenu.hidden && code === 'Escape' && element('force-stop').hidden) {
+        if (!finished) resume()
+        return
+    }
     if (code === 'F3') {
         event.preventDefault()
         toggleDiagnostics()
@@ -830,6 +914,7 @@ window.addEventListener('keydown', event => {
 })
 window.addEventListener('keyup', event => button(event.code, false))
 function interruptDriving() {
+    interrupted = true
     pauseForInterruption()
     tilt.interrupt()
 }
@@ -848,7 +933,13 @@ function draw(alpha: number) {
 
 function render(time: number) {
     requestAnimationFrame(render)
-    if (!frame || failed) return
+    if (failed) return
+    if (mainMenu.open) {
+        if (dialog.open || wheelEnabled) sampleInput()
+        stand.showroom.draw()
+        return
+    }
+    if (!frame) return
     frames++
     if (time - fpsStart >= 500) {
         if (!paused && mode.kind === 'drive') recordDrivingInterval((time - fpsStart) / 1000, frames)
@@ -879,15 +970,21 @@ function render(time: number) {
     }
     const alpha = paused ? 1 : Math.max(0, Math.min(1, (nowMs() - frame.current.dueMs) * stepsPerSecond / 1000))
     draw(alpha)
+    if (starting) {
+        starting = false
+        resume()
+    }
 }
 
-startScreen.showModal()
 try {
     worker = new SimulationWorker()
     worker.onerror = failWorker
     worker.onmessageerror = failWorker
     worker.onmessage = receive
-    restart(mode, area, false)
+    updateInput()
+    showHome()
+    void loadModel('exterior')
+    requestAnimationFrame(render)
 } catch {
     failWorker()
 }

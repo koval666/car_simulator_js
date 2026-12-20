@@ -1,6 +1,6 @@
 import catalog from './tracks.json'
 
-const tracks = catalog.map(track => ({
+export const tracks = catalog.map(track => ({
     id: track.id,
     name: track.name,
     configurations: track.configurations.map(configuration => ({
@@ -27,12 +27,11 @@ function createField(title: string) {
     return { label, select }
 }
 
-export function createTrackChoice(includeParking: boolean) {
+export function createTrackChoice() {
     const panel = document.createElement('div')
     panel.className = 'track-fields'
     const track = createField('Трасса')
     const configuration = createField('Конфигурация')
-    if (includeParking) track.select.add(new Option('Парковка', 'parking'))
     for (const item of tracks) track.select.add(new Option(item.name, item.id))
     panel.append(track.label, configuration.label)
 
@@ -52,15 +51,14 @@ export function createTrackChoice(includeParking: boolean) {
         configuration.select.disabled = selected.configurations.length === 1
     }
 
-    function display(position: Position) {
-        track.select.value = position === 'parking' ? 'parking' : position.trackId
+    function display(position: Configuration) {
+        track.select.value = position.trackId
         updateConfigurations()
-        if (position !== 'parking') configuration.select.value = position.slug
+        configuration.select.value = position.slug
     }
 
-    function read(): Position {
-        const selected = selectedTrack()
-        return selected ? selected.configurations[configuration.select.selectedIndex] : 'parking'
+    function read() {
+        return selectedTrack()!.configurations[configuration.select.selectedIndex]
     }
 
     track.select.onchange = updateConfigurations

@@ -52,7 +52,7 @@
                 <div class="signals"><span id="hand"></span><span id="abs-signal" hidden>ABS</span><span id="tc-signal" hidden>TC</span></div>
             </div>
             <button id="drive-again" hidden>За руль</button>
-            <div id="key-hint" hidden>Нажмите W, чтобы поехать</div>
+            <div id="key-hint" hidden></div>
             <div id="circuit-map" hidden>
                 <svg>
                     <path id="map-route" />
@@ -177,19 +177,13 @@
                 <button id="resume">Продолжить</button>
                 <div class="menu-grid">
                     <button id="reset">Начать заново</button>
-                    <button id="replay">Повтор</button>
-                    <button id="tracks" hidden>Трассы</button>
-                    <button id="test-lanes">Испытания</button>
-                    <select id="runs"><option value="">Манёвры</option></select>
+                    <button id="replay">Посмотреть повтор</button>
                 </div>
             </div>
             <div class="pause-options">
                 <button id="setup">Автомобиль <span id="diff-name"></span><span id="abs-state">ABS</span><span id="tc-state">TC</span></button>
-                <div class="menu-grid">
-                    <button id="controls-menu">Управление</button>
-                    <button id="open-assists">Помощники</button>
-                    <button id="audio">Звук</button>
-                </div>
+                <button id="pause-settings">Настройки</button>
+                <button id="home">В главное меню</button>
                 <button id="diagnostics">Инженерный режим · F3</button>
             </div>
         </div>
@@ -204,10 +198,11 @@
         </div>
         <button id="touch-options">Кнопки на экране</button>
         <div class="keys">
-            <p><b>W S</b> Газ и тормоз　 <b>A D</b> Руль　 <b>Пробел</b> Ручник</p>
-            <p><b>Q E</b> Передачи −/+　 <b>Shift</b> Сцепление　 <b>I</b> Стартер</p>
-            <p><b>F N R</b> Вперёд, нейтраль, назад　 <b>C</b> Закрепить камеру</p>
-            <p><b>P</b> Пауза　 <b>Backspace</b> Начать заново</p>
+            <span><b>W S</b> Газ / тормоз</span> <span><b>A D</b> Руль</span>
+            <span><b>Пробел</b> Ручник</span> <span><b>Shift</b> Сцепление</span>
+            <span><b>Q E</b> Передачи −/+</span> <span><b>F N R</b> 1-я / нейтраль / задняя</span>
+            <span><b>I</b> Стартер</span> <span><b>C</b> Закрепить камеру</span>
+            <span><b>P</b> Пауза</span> <span><b>Backspace</b> Сброс</span>
         </div>
         <p id="tilt-help">Поворачивайте телефон как руль. Слева тормоз и повышение, справа газ и понижение. Кнопка «Центр» открывает калибровку.</p>
         <p id="touch-help">Ведите пальцем слева для поворота. Чем выше касание педали, тем сильнее нажатие. Для обзора ведите по свободной части сцены.</p>
@@ -265,22 +260,28 @@
         </div>
     </dialog>
     <dialog id="start-screen">
-        <div class="brand"><small>yaGonka</small><h1>Toyota <b>GR86</b></h1></div>
-        <div id="track-choice" hidden></div>
-        <label class="track-quality">Графика трассы
-            <select>
-                <option value="high">Высокая</option>
-                <option value="compact">Облегчённая</option>
-            </select>
-        </label>
-        <div id="model-loading">
-            <p>Загружаем GR86…</p>
-            <progress></progress>
-            <button id="model-retry" hidden>Повторить</button>
-            <button id="model-fallback" hidden>Ехать на упрощённой модели</button>
+        <div id="showroom"></div>
+        <div id="home-card">
+            <div class="brand"><small>yaGonka</small><h1>Toyota <b>GR86</b></h1></div>
+            <button id="continue" hidden></button>
+            <small>Свободный заезд</small>
+            <button id="tracks"></button>
+            <button id="next-setup">Настроить автомобиль</button>
+            <div id="model-loading">
+                <p>Загружаем GR86…</p>
+                <progress></progress>
+                <button id="model-retry" hidden>Повторить</button>
+                <button id="model-fallback" hidden>Ехать на упрощённой модели</button>
+            </div>
+            <button id="start" hidden>Ехать</button>
+            <div class="menu-grid">
+                <select id="runs" disabled><option value="" selected disabled>Манёвры</option></select>
+                <button id="test-lanes" disabled>Испытания</button>
+                <button id="home-settings">Настройки</button>
+                <button id="home-full">На весь экран</button>
+            </div>
+            <button id="install-game" hidden>Установить игру</button>
         </div>
-        <button id="start" hidden>Старт</button>
-        <button id="install-game" hidden>Установить игру</button>
     </dialog>
     <dialog id="install-guide">
         <h2>yaGonka на экране «Домой»</h2>
@@ -292,12 +293,37 @@
         <p>Запускайте игру со значка yaGonka без панелей Safari. Для загрузки нужен интернет.</p>
         <form method="dialog"><button>Понятно</button></form>
     </dialog>
+    <script type="application/json" id="track-previews"></script>
     <dialog id="track-menu">
-        <div class="heading">
-            <h2>Трассы</h2>
-            <button id="close-tracks">Закрыть</button>
+        <form method="dialog" class="heading">
+            <h2>Выбор трассы</h2>
+            <button id="close-tracks">Назад</button>
+        </form>
+        <div class="courses">
+            <div id="venues"></div>
+            <div class="preview">
+                <div id="variants"></div>
+                <svg><path/><circle/></svg>
+                <div class="course-info"><strong id="distance"></strong><span id="best-time"></span></div>
+            </div>
         </div>
-        <div id="menu-track-choice"></div>
+        <form method="dialog"><button value="apply" id="apply-track" class="primary">Выбрать</button></form>
+    </dialog>
+    <dialog id="replace">
+        <h2>Заменить заезд?</h2>
+        <p></p>
+        <form method="dialog" class="menu-grid">
+            <button autofocus>Отмена</button>
+            <button value="yes" class="primary">Начать</button>
+        </form>
+    </dialog>
+    <dialog id="settings">
+        <form method="dialog" class="heading"><h2>Настройки</h2><button>Назад</button></form>
+        <div class="menu-grid">
+            <button id="controls-menu">Управление<small></small></button>
+            <button id="open-assists">Помощники<small></small></button>
+            <button id="audio">Звук<small></small></button>
+        </div>
         <label class="track-quality">Графика трассы
             <select>
                 <option value="high">Высокая</option>
@@ -305,8 +331,11 @@
             </select>
         </label>
         <label class="ghost-option"><input id="lap-ghost" type="checkbox" checked> Призрак личного рекорда</label>
-        <p id="track-warning">Новый заезд удалит текущую запись.</p>
-        <button id="apply-track" class="primary">Сменить трассу</button>
+        <button id="home-engineering">Инженерный режим · F3</button>
+    </dialog>
+    <dialog id="preparation">
+        <h2>Готовим заезд…</h2>
+        <button id="cancel-preparation">Отмена</button>
     </dialog>
     <dialog id="track-loading">
         <small></small>
@@ -315,7 +344,7 @@
         <p></p>
         <div class="actions">
             <button id="track-retry" hidden>Повторить</button>
-            <button id="track-cancel">На парковку</button>
+            <button id="track-cancel">Отмена</button>
         </div>
     </dialog>
     <dialog id="replay-error">
@@ -381,6 +410,7 @@
                 </label>
             </div>
             <p>Новый заезд начнётся на холодных шинах. Встроенные манёвры используют эти же настройки.</p>
+            <p id="setup-warning" hidden>При перезапуске текущая запись повтора будет заменена.</p>
             <div class="garage-actions">
                 <button type="button" id="defaults">По умолчанию</button>
                 <button value="apply" id="apply-setup">Применить и начать заново</button>

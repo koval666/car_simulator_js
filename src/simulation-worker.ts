@@ -4,7 +4,7 @@ import { maneuvers } from './maneuvers'
 import type { Course } from './lapTimer'
 import { TrackSurface } from './trackSurface'
 import { createTorqueWorker } from './torqueWorker'
-import type { FromSimulation, Response, Selection, ToSimulation } from './simulationProtocol'
+import type { FromSimulation, Response, ToSimulation } from './simulationProtocol'
 
 const maxInterruptionMs = 250
 const catchUpBudgetMs = 4
@@ -23,7 +23,7 @@ let generation = 0
 let seq = 0
 let request = 0
 type Circuit = { id: string, version: string, surface: TrackSurface, course: Course }
-let prepared: { generation: number, selection: Selection, circuit?: Circuit } | undefined
+let prepared: { generation: number, run: Simulation, circuit?: Circuit } | undefined
 let track: Circuit | undefined
 let simulation: Simulation | undefined
 let lastInputMs = 0
@@ -191,16 +191,16 @@ function prepare(message: Extract<ToSimulation, { type: 'prepare' }>) {
             circuit = { id, version, surface, course: geometry.course }
         } else return send({ type: 'error', reason: 'Нет данных трассы.' }, target)
     }
-    prepared = { generation: target, selection, circuit }
+    const run = new Simulation(selection, simulation?.recording, circuit)
+    prepared = { generation: target, run, circuit }
     send({ type: 'prepared' }, target)
 }
 
 function commit(target: number) {
     if (prepared?.generation !== target) return
-    const { selection, circuit } = prepared
+    const { run, circuit } = prepared
     prepared = undefined
     cancelWake()
-    const run = new Simulation(selection, simulation?.recording, circuit)
     if (circuit) track = circuit
     generation = target
     simulation = run
@@ -211,10 +211,12 @@ function commit(target: number) {
     lastInputMs = 0
     send({
         type: 'ready', title: run.title, setup: run.car.setup, surface: run.replay?.run.surface,
-        names: maneuvers.map(item => item.name), data: run.takeDisplay(diagnostics)
+        data: run.takeDisplay(diagnostics)
     })
     torque.reset(run.title)
 }
+
+send({ type: 'maneuvers', names: maneuvers.map(item => item.name) })
 
 self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
     if (message.seq <= request) return

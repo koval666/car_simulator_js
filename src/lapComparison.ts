@@ -2,13 +2,7 @@ import { Quaternion, Vector3 } from 'three'
 import { sprungCenter } from './coupe'
 import type { Course } from './lapTimer'
 import type { LapSample } from './lapTrace'
-
-export function courseCenters(course: Course) {
-    const c = course.corridor
-    return Array.from({ length: c.length / 4 }, (_, i) => ({
-        x: (c[i * 4] + c[i * 4 + 2]) / 2, z: (c[i * 4 + 1] + c[i * 4 + 3]) / 2
-    }))
-}
+import { courseCenters } from './courseMap'
 
 class CourseDistance {
     private readonly segments

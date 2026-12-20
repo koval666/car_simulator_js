@@ -129,6 +129,7 @@ section { position: relative; grid-area: scene; min-height: 0; min-width: 0; ove
     width: min(300px, 82vw); padding: 14px; background: #071424ed;
     border: 1px solid #47617b; border-radius: 12px; text-align: center;
 }
+#home-card #model-loading { max-width: 100%; margin: auto }
 #model-loading p { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums }
 #model-loading progress { width: 100%; margin-top: 8px; accent-color: #65f1fa }
 #model-loading button { width: 100%; margin-top: 10px; padding: 8px }
@@ -313,7 +314,17 @@ main:not(.clean) .drive-actions > #open-pause { display: none }
     position: absolute; left: 50%; transform: translateX(-50%); bottom: var(--bottom);
     padding: 11px 18px; border-radius: 12px; background: #081423de; white-space: nowrap;
 }
-#key-hint { pointer-events: none }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 15px; color: #bfd1e5; font-size: 13px; margin-top: 12px }
+.keys span { white-space: nowrap }
+#key-hint {
+    pointer-events: none; left: var(--left); transform: none;
+    max-width: min(1060px,calc(97cqw - 290px)); padding: 9px 13px;
+}
+#key-hint .keys { margin: 0; font-size: 12px; gap: 4px 12px }
+@container (width < 810px) {
+    section #key-hint { max-width: calc(100cqw - 180px); bottom: var(--bottom) }
+    #key-hint .keys { font-size: 10px; gap: 1px 6px }
+}
 .hud {
     position: absolute; right: max(3cqw, var(--right)); bottom: max(4cqh, var(--bottom));
     padding: 13px 17px; display: grid; grid-template-columns: auto auto auto;
@@ -365,7 +376,7 @@ main:not(.clean) .drive-actions > #open-pause { display: none }
 @container (width < 540px) {
     .touch-mode .hud { left: var(--left); transform: none }
     .touch-mode #lap-panel { top: calc(var(--top) + 80px); width: 150px }
-    #drive-again, #key-hint { bottom: calc(var(--bottom) + 75px) }
+    #drive-again { bottom: calc(var(--bottom) + 75px) }
     .touch-mode #starter { top: calc(var(--top) + 150px) }
 }
 @container (height < 430px) and (width >= 540px) {
@@ -384,10 +395,35 @@ body:has(#start-screen[open]) section { position: fixed; inset: 0; z-index: 1; b
 body:has(#start-screen[open]) section > :not(canvas) { display: none }
 body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #start-screen {
-    width: min(380px,94vw); padding: clamp(14px,3vw,26px); margin-left: max(5vw,env(safe-area-inset-left));
-    border-radius: 22px; background: #071320d9; border: 1px solid #ffffff30;
+    inset: 0; width: 100%; height: 100dvh; max-height: none; max-width: none;
+    margin: 0; padding: 0; border: none; border-radius: 0; background: transparent;
 }
-.brand { margin-bottom: 20px }
+#start-screen[open] { display: flex; align-items: center }
+#start-screen::backdrop { background: linear-gradient(90deg,#031020b0,transparent 62%) }
+#showroom { flex: 1; order: 1; height: 100%; touch-action: none; cursor: grab }
+#showroom:active { cursor: grabbing }
+#home-card {
+    margin-left: max(5vw,env(safe-area-inset-left)); width: min(380px,42vw);
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    padding: clamp(14px,2.2vw,26px); overflow: auto; scrollbar-width: thin;
+    border-radius: 22px; background: #071320ed; border: 1px solid #ffffff30;
+}
+#home-card > small { display: block; color: #a6bacd; margin: 16px 0 7px; text-transform: uppercase; letter-spacing: .12em }
+#home-card :is(button,select), #settings button, #track-menu button {
+    min-width: 0; max-width: none; width: 100%; min-height: 44px; border-radius: 11px;
+    font-size: 14px; padding: 6px 10px; overflow-wrap: anywhere;
+}
+#home-card #tracks { text-align: left; font-weight: 700; font-size: 17px; background: #273d52 }
+#tracks::after { content: '›'; float: right; color: #69e1e9; font-size: 20px }
+#home-card #continue { margin-top: 12px; color: #79fff2; border-color: #62dad8 }
+#home-card #next-setup { background: transparent; border: none; color: #bdd5e9 }
+#home-card .menu-grid { margin-top: 12px }
+#home-card #runs { grid-column: auto; text-align: left; text-overflow: ellipsis }
+#settings, #replace, #preparation { width: min(420px,95vw) }
+#settings .heading button, #track-menu .heading button { width: auto }
+#settings .menu-grid small { display: block; margin-top: 4px; color: #8edddc; font: 12px system-ui }
+#settings h2 { margin: 8px 0 16px }
+#home-engineering { margin-top: 14px }
 .brand small { font: italic 800 17px system-ui; letter-spacing: -.04em }
 .brand h1 { font-size: 34px; font-weight: 300 }
 .brand b { font-weight: 800 }
@@ -409,7 +445,7 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 .pause-card :is(button,select), #input-settings button { min-height: 44px; border-radius: 10px; padding: 6px; font-size: 14px }
 #resume { background: #73eee8; color: #041522; width: 100%; font-weight: 750; font-size: 17px; margin-bottom: 8px; min-height: 52px }
 #resume:hover { background: #a5fffb }
-#runs { max-width: none; grid-column: 1/-1; text-align: center }
+
 #setup { display: flex; align-items: center; gap: 7px; padding-inline: 12px }
 #diff-name { margin-left: auto }
 #diagnostics { color: #afc5da; background: transparent }
@@ -428,7 +464,6 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #input-settings:has(#touch.active, #tilt-steering.active) .keys { display: none }
 @media (max-width: 620px) {
     .pause-card { grid-template-columns: minmax(0,1fr); max-width: 390px }
-    #start-screen { margin: auto }
 }
 @media (max-width: 720px), (max-height: 420px) {
     .pause-card { padding: 12px; gap: 10px }
@@ -439,18 +474,22 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     .brand h1 { font-size: 26px }
 }
 
-@media (max-width: 980px) and (orientation: landscape) {
-    #start-screen { width: min(350px, 43vw); margin-left: 0; padding: 12px }
-    #start-screen label { flex-wrap: wrap; font-size: 12px; padding: 4px 7px }
-    #start-screen select { min-width: 0; max-width: 100% }
-    #start-screen #model-loading { max-width: 100% }
-    #start-screen #start { min-width: 0; min-height: 50px; font-size: 20px }
-}
 @media (orientation: portrait) {
-    #start-screen { margin: auto auto 3dvh }
+    #start-screen[open] { flex-direction: column }
+    #showroom { width: 100%; order: 0 }
+    #home-card { width: min(440px,96vw); margin: 0 auto max(8px,env(safe-area-inset-bottom)); max-height: 63dvh }
+    #start-screen::backdrop { background: linear-gradient(0deg,#031020b0,transparent 60%) }
 }
-#start-screen::backdrop { background: radial-gradient(ellipse, #06111f45, #030912ae) }
-#start { width: 100% }
+@media (max-height: 600px) {
+    #home-card { padding: 10px; border-radius: 14px }
+    #home-card > small { margin: 4px 0 }
+    #home-card .menu-grid { margin-top: 6px; gap: 4px }
+    #home-card :is(button,select) { min-height: 40px; font-size: 12px; padding: 4px }
+    #home-card .brand { display: flex; align-items: center; justify-content: space-between; margin: 0 }
+    #home-card .brand h1 { font-size: 19px }
+    #home-card .brand small { font-size: 13px }
+    #home-card #start { min-height: 46px; font-size: 18px }
+}
 #install-game { width: 100%; margin-top: 8px; color: #78f7ff; background: #071424ed; border-radius: 12px }
 #install-guide { width: min(420px, 95vw); line-height: 1.45; overflow: auto }
 #install-guide h2 { margin: 0; font-size: 19px }
@@ -458,46 +497,49 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #install-guide li + li { margin-top: 8px }
 #install-guide p { color: #c3d6e9 }
 #install-guide button { width: 100%; color: #041322; background: #69e1e9 }
-.track-fields { display: grid; gap: 8px }
-.track-fields label:not([hidden]), .track-quality {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 6px 10px; font-size: 14px; color: #c3d6e9;
-    background: #071424ed; border: 1px solid #47617b; border-radius: 12px;
-}
-.track-fields select, .track-quality select {
-    width: 51%; min-width: 0; max-width: none; color: #78f7ff;
-    background: #204256; padding: 7px; border: 0; border-radius: 7px;
-}
-.track-quality { margin-top: 8px }
-#start-screen .track-quality { margin-bottom: 12px }
-#track-choice[hidden] + .track-quality { display: none }
-#apply-track { width: 100%; margin-top: 14px; min-height: 44px }
-@media (max-height: 480px) {
-    #start-screen .track-quality { margin-block: 5px }
-    .track-fields { gap: 5px }
-}
+.track-quality { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; gap: 8px }
+.track-quality select { max-width: 60% }
 #track-loading { width: min(390px, 94vw); padding: 24px }
 #track-loading h2 { margin: 10px 0 16px; font-size: 20px }
 #track-loading progress { width: 100%; accent-color: #65f1fa }
 #track-loading p { color: #c3d6e9; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
-#track-menu { width: min(510px, 95vw); padding: 20px }
-#track-menu .heading { padding-bottom: 12px }
-#track-menu h2 { margin: 0; color: #edf6ff; font-size: 21px }
-#close-tracks { padding: 8px 12px }
-#track-menu p { color: #abc1d9; margin: 14px 0 0; font-size: 13px; line-height: 1.4 }
-@media (max-height: 390px) {
-    #track-menu { padding: 10px 14px }
-    #track-menu .heading { padding-bottom: 8px }
-    #track-menu label { padding-block: 3px }
-    #apply-track { margin-top: 8px }
-    #track-menu p { margin-top: 8px }
+#track-menu { width: min(780px,96vw); padding: clamp(10px,2vw,24px) }
+#track-menu h2 { margin: 0; font-size: 21px }
+.courses { display: grid; grid-template-columns: 28% 1fr; margin: 16px 0; gap: 16px }
+#venues { display: flex; flex-direction: column; gap: 6px; max-height: 52dvh; overflow: auto }
+#venues button { flex: none; text-align: left }
+#variants:not([hidden]) { display: flex; gap: 6px; overflow: auto }
+#variants button { flex: 1 0 80px }
+#track-menu .active { background: #123942; border-color: #69e1e9; color: #87fff6 }
+.preview { min-width: 0; display: flex; flex-direction: column; gap: 10px }
+.preview svg {
+    display: block; width: 100%; height: min(37dvh,315px); border-radius: 14px;
+    background: radial-gradient(ellipse,#183144,#091521);
+}
+.preview path { fill: none; stroke: #86f3ed; stroke-width: 5; vector-effect: non-scaling-stroke; stroke-linejoin: round }
+.preview circle { fill: #ffac5c }
+.preview .parking circle { display: none }
+.preview .parking path { fill: #34475b }
+.course-info { display: flex; flex-wrap: wrap; gap: 4px; justify-content: space-between; color: #c1d4e7 }
+#distance { color: white }
+@media (orientation: portrait) {
+    .courses { grid-template-columns: minmax(0,1fr); gap: 8px; margin: 10px 0 }
+    #venues { flex-direction: row }
+    #venues button { flex: 1 0 115px; text-align: center }
+    .preview svg { height: 30dvh }
+}
+@media (max-height: 460px) {
+    .courses { margin: 6px 0; gap: 8px }
+    .preview { gap: 4px }
+    .preview svg { height: calc(100dvh - 214px) }
+    .course-info { font-size: 12px }
 }
 #start:not([hidden]) {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 14px;
-    min-width: min(232px, 78vw);
+    min-width: 0;
     min-height: 68px;
     border: 1px solid #acfaff;
     border-radius: 14px;

@@ -76,8 +76,9 @@ export type Request =
     | { type: 'torque', data: TorqueRequest }
 
 export type Response =
+    | { type: 'maneuvers', names: string[] }
     | { type: 'prepared' }
-    | { type: 'ready', title: string, setup: VehicleSetup, surface?: 'split' | 'slippery', names: string[], data: Display }
+    | { type: 'ready', title: string, setup: VehicleSetup, surface?: 'split' | 'slippery', data: Display }
     | { type: 'snapshots', data: Display, paused: boolean }
     | { type: 'state', paused: boolean, reason?: string }
     | { type: 'finished', result?: TrialReport }

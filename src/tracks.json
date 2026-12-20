@@ -3,8 +3,8 @@
         "id": "tsukuba",
         "name": "Tsukuba",
         "configurations": [
-            { "slug": "tsukuba", "id": "tsukuba-full", "name": "Full" },
-            { "slug": "tsukuba-short", "id": "tsukuba-short", "name": "Short" }
+            { "slug": "tsukuba", "id": "tsukuba-full", "name": "Full", "length": 2045 },
+            { "slug": "tsukuba-short", "id": "tsukuba-short", "name": "Short", "length": 1560 }
         ]
     }
 ]

@@ -16,7 +16,7 @@ export class LapRecord {
     samples?: LapSample[]
     saved = false
 
-    constructor(track: TrackStart) {
+    constructor(track: Pick<TrackStart, 'id' | 'physicsVersion'>) {
         this.key = 'lap.v1.' + modelVersion + '.' + track.id + '.' + track.physicsVersion
         this.samples = memory.get(this.key)
         try {
@@ -47,4 +47,10 @@ export class LapRecord {
         }
         return true
     }
+}
+
+export function lapTime(seconds?: number) {
+    if (seconds === undefined) return '–:––.–––'
+    const ms = Math.round(seconds * 1000)
+    return Math.floor(ms / 60000) + ':' + ((ms % 60000) / 1000).toFixed(3).padStart(6, '0')
 }

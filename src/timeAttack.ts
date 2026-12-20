@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
-import { courseCenters, LapComparison } from './lapComparison'
+import { courseMap } from './courseMap'
+import { LapComparison } from './lapComparison'
 import { LapRecord } from './lapRecord'
 import type { Course } from './lapTimer'
 import type { Pose } from './poses'
@@ -26,14 +27,9 @@ enabled.onchange = () => {
 }
 
 function drawMap(course: Course) {
-    const points = courseCenters(course)
-    const xs = points.map(p => p.x), zs = points.map(p => p.z)
-    const left = Math.min(...xs), top = Math.min(...zs)
-    const width = Math.max(...xs) - left, height = Math.max(...zs) - top
-    const scale = Math.max(width, height) / 150
-    const pad = 14 * scale
-    map.querySelector('svg')!.setAttribute('viewBox', [left - pad, top - pad, width + pad * 2, height + pad * 2].join(' '))
-    document.getElementById('map-route')!.setAttribute('d', 'M' + points.map(p => p.x + ' ' + p.z).join('L') + 'Z')
+    const { scale, viewBox, path } = courseMap(course)
+    map.querySelector('svg')!.setAttribute('viewBox', viewBox)
+    document.getElementById('map-route')!.setAttribute('d', path)
     const marks = map.querySelectorAll('circle')
     course.gates.forEach(([x, z, u, v], i) => {
         marks[i].setAttribute('cx', String((x + u) / 2))

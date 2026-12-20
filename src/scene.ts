@@ -4,6 +4,7 @@ import { coupe, hubs, massCenter, mountHeight, steeringLock } from './coupe'
 import type { Run } from './recording'
 import type { Pose } from './poses'
 
+import { createShowroom } from './showroom'
 import { buildBody } from './body'
 import { buildCabin } from './cabin'
 import { loadGR86, type ModelProgress } from './gr86'
@@ -270,6 +271,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     const shadow = new T.Mesh(new T.PlaneGeometry(3.25,6,8,20).rotateX(-Math.PI/2),
         new T.MeshBasicMaterial({ map: new T.CanvasTexture(shade), transparent: true, depthWrite: false }))
     scene.add(shadow)
+    const showroom = createShowroom(renderer, shadow)
     const wheels = hubs.map(createWheelView)
     for (const wheel of wheels) {
         car.add(wheel.assembly)
@@ -330,10 +332,15 @@ export function createStand(canvas: HTMLCanvasElement) {
 
     async function loadExterior(report: ModelProgress, refresh: boolean) {
         exterior = await loadGR86(renderer, road, report, refresh)
+        showroom.displayCar(exterior.body, exterior.low.cabin, exterior.wheels.map(item => item.hub))
         car.remove(body)
         car.add(exterior.body, exterior.low.cabin)
         for (let i = 0; i < wheels.length; i++) wheels[i].replaceWheel(exterior.wheels[i])
         showCockpit()
+    }
+
+    function showFallback() {
+        showroom.displayCar(body, cabin, hubs.map(buildWheel))
     }
 
     function setView(next: string, origin = car.position) {
@@ -383,6 +390,7 @@ export function createStand(canvas: HTMLCanvasElement) {
         const { clientWidth: width, clientHeight: height } = canvas
         renderer.setPixelRatio(Math.min(devicePixelRatio, track?.quality === 'compact' ? 1 : 2))
         renderer.setSize(width, height, false)
+        showroom.invalidate()
         const aspect = width / height
         chase.aspect = aspect
         chase.updateProjectionMatrix()
@@ -543,7 +551,7 @@ export function createStand(canvas: HTMLCanvasElement) {
         return { camera: active, inside, fixed }
     }
     return {
-        renderer, resize, loadExterior, loadInterior, needsInterior, setView, toggleFixedCamera,
+        renderer, showroom, showFallback, resize, loadExterior, loadInterior, needsInterior, setView, toggleFixedCamera,
         resetCamera, draw, setDiagnostics, setArea, stepChase: follow.step,
         updateSmoke: smoke.update, resetSmoke: smoke.reset
     }

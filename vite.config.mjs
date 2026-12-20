@@ -1,3 +1,4 @@
+import { courseMap } from './src/courseMap.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { defineConfig, loadEnv } from 'vite'
@@ -13,8 +14,8 @@ for (const { id, name, configurations } of tracks) {
 const configurations = tracks.flatMap(track => track.configurations)
 const ids = new Set()
 const slugs = new Set()
-for (const { id, slug, name } of configurations) {
-    if (!slug || !/^[a-z0-9-]+$/.test(slug) || !id || !name || ids.has(id) || slugs.has(slug)) {
+for (const { id, slug, name, length } of configurations) {
+    if (!Number.isFinite(length) || length <= 0 || !slug || !/^[a-z0-9-]+$/.test(slug) || !id || !name || ids.has(id) || slugs.has(slug)) {
         throw new Error('Некорректная запись каталога трасс ' + slug)
     }
     ids.add(id)
@@ -39,9 +40,22 @@ export default defineConfig(({ mode, command }) => {
     const resources = {
         name: 'simulator-resources',
         transformIndexHtml(html) {
-            return configurations.some(({ slug }) => existsSync('public/tracks/' + slug + '/manifest.json'))
-                ? html.replace('id="track-choice" hidden', 'id="track-choice"')
-                : html
+            if (!html.includes('id="track-previews"')) return html
+            const previews = {}
+            for (const { id, slug } of configurations) {
+                const path = 'public/tracks/' + slug + '/manifest.json'
+                if (!existsSync(path)) continue
+                const manifest = JSON.parse(readFileSync(path, 'utf8'))
+                if (id !== manifest.id) throw new Error('Неверный пакет для ' + slug)
+                const { course, physicsVersion } = manifest
+                const [x, z, u, v] = course.gates[0]
+                previews[slug] = {
+                    ...courseMap(course, Math.max(1, Math.floor(course.corridor.length / 1200))),
+                    physicsVersion, x: (x + u) / 2, z: (z + v) / 2
+                }
+            }
+            return html.replace('id="track-previews">', () => 'id="track-previews">' +
+                JSON.stringify(previews).replaceAll('<', '\\u003c'))
         },
         generateBundle() {
             for (const fileName of ['game.webmanifest', 'yagonka.png']) {

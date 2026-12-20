@@ -54,7 +54,7 @@ const slider = get('distance')
 const canvas = document.querySelector('canvas')
 
 async function inspect() {
-    const choice = createTrackChoice(false)
+    const choice = createTrackChoice()
     get('choice').prepend(choice.panel)
     const slug = new URLSearchParams(location.search).get('track')
     const entry = slug === null ? choice.read() : findConfiguration(slug)

@@ -1,3 +1,4 @@
+import { readJson, readText, trySaveJson, trySaveText } from '../../storage/preferences'
 import './touch.css'
 
 type Control = 'steering' | 'throttle' | 'brake' | 'clutch' | 'handbrake'
@@ -22,10 +23,8 @@ const settingsKey = 'car-simulator.touch-buttons'
 function extraButtons() {
     const options = document.querySelectorAll<HTMLInputElement>('#touch-settings input')
     const enabled = new Set<string>()
-    try {
-        const saved = JSON.parse(localStorage.getItem(settingsKey) ?? '[]')
-        for (const option of options) option.checked = Array.isArray(saved) && saved.includes(option.name)
-    } catch {}
+    const saved = readJson(settingsKey)
+    for (const option of options) option.checked = Array.isArray(saved) && saved.includes(option.name)
 
     function read() {
         enabled.clear()
@@ -36,7 +35,7 @@ function extraButtons() {
 
     function save() {
         read()
-        try { localStorage.setItem(settingsKey, JSON.stringify([...enabled])) } catch {}
+        trySaveJson(settingsKey, [...enabled])
     }
 
     read()
@@ -122,7 +121,7 @@ export function createTouch(press: (code: string) => void, requestCalibration: (
     const extra = extraButtons()
     const hint = createRow('steering-hint')
     hint.textContent = '← Ведите пальцем →'
-    try { hint.hidden = !!localStorage.getItem(hintKey) } catch {}
+    hint.hidden = !!readText(hintKey)
     const meter = createRow('steering-meter')
     const command = createRow('command')
     const actual = createRow('actual')
@@ -191,7 +190,7 @@ export function createTouch(press: (code: string) => void, requestCalibration: (
     function showSteering(result: number, tilt: number | undefined) {
         if (!hint.hidden && Math.abs(steering.value) > .06) {
             hint.hidden = true
-            try { localStorage.setItem(hintKey, '1') } catch {}
+            trySaveText(hintKey, '1')
         }
         if (tilt === undefined && !steering.button.classList.contains('held')) return
 

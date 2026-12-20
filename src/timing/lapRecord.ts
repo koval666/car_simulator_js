@@ -1,3 +1,4 @@
+import { readJson, trySaveJson } from '../storage/preferences'
 import { modelVersion } from '../simulation/recording'
 import type { LapSample } from './lapTrace'
 import type { TrackStart } from '../simulation/simulationProtocol'
@@ -19,16 +20,10 @@ export class LapRecord {
     constructor(track: Pick<TrackStart, 'id' | 'physicsVersion'>) {
         this.key = 'lap.v1.' + modelVersion + '.' + track.id + '.' + track.physicsVersion
         this.samples = memory.get(this.key)
-        try {
-            const raw = localStorage.getItem(this.key)
-            if (!raw) return
-            const stored: unknown = JSON.parse(raw)
-            if (validSamples(stored) && stored.at(-1)![0] <= (this.time ?? Infinity)) {
-                this.samples = stored
-                this.saved = true
-            }
-        } catch {
-            return
+        const stored = readJson(this.key)
+        if (validSamples(stored) && stored.at(-1)![0] <= (this.time ?? Infinity)) {
+            this.samples = stored
+            this.saved = true
         }
     }
 
@@ -37,14 +32,8 @@ export class LapRecord {
     improve(samples: LapSample[]) {
         if (samples.at(-1)![0] >= (this.time ?? Infinity)) return false
         this.samples = samples
-        this.saved = false
         memory.set(this.key, samples)
-        try {
-            localStorage.setItem(this.key, JSON.stringify(samples))
-            this.saved = true
-        } catch {
-            return true
-        }
+        this.saved = trySaveJson(this.key, samples)
         return true
     }
 }

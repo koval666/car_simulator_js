@@ -230,10 +230,9 @@ export function createWheelSettings(onDevicesChanged: () => void) {
             status.textContent += ' Одинаковые устройства. Профиль действует до изменения подключений и не сохраняется.'
             return
         }
-        try {
-            saveProfile(profile)
+        if (saveProfile(profile)) {
             status.textContent += ' Профиль сохранён.'
-        } catch {
+        } else {
             status.textContent += ' Локальное сохранение недоступно.'
         }
     }
@@ -244,9 +243,7 @@ export function createWheelSettings(onDevicesChanged: () => void) {
         profile.shifts.up = profile.shifts.down = ''
         shifts.show()
         axes = setup()
-        try {
-            removeProfile()
-        } catch {
+        if (!removeProfile()) {
             status.textContent = 'Не удалось удалить сохранённый профиль.'
         }
     }

@@ -1,3 +1,5 @@
+import { readObject, trySaveJson } from '../storage/preferences'
+
 export interface TiltSettings {
     deadZone: number
     range: number
@@ -40,11 +42,7 @@ export function tiltTarget(travel: number, speedMps: number, response: TiltRespo
 }
 
 function loadSettings() {
-    try {
-        return normalizeSettings(JSON.parse(localStorage.getItem(storageKey) ?? '{}'))
-    } catch {
-        return normalizeSettings({})
-    }
+    return normalizeSettings(readObject(storageKey))
 }
 
 function signedDegrees(angle: number) {
@@ -93,11 +91,7 @@ export class TiltInput {
 
     configure(settings: TiltSettings) {
         this.settings = normalizeSettings(settings)
-        try {
-            localStorage.setItem(storageKey, JSON.stringify(this.settings))
-        } catch {
-            return
-        }
+        trySaveJson(storageKey, this.settings)
     }
 
     start() {

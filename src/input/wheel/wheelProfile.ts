@@ -1,3 +1,4 @@
+import { readObject, trySaveJson, tryRemove } from '../../storage/preferences'
 import { steeringLock } from '../../vehicle/coupe'
 
 export const controls = ['steering', 'throttle', 'brake', 'clutch'] as const
@@ -15,22 +16,20 @@ export type Binding = ReturnType<typeof defaults>
 export type Profile = Record<Control, Binding> & { shifts: ShiftBindings }
 
 function loadProfile(): Partial<Profile> {
-    try {
-        const profile = JSON.parse(localStorage.getItem(profileKey) ?? '{}')
-        for (const control of controls) {
-            const entry = profile[control]
-            for (const [key, value] of Object.entries(defaults())) {
-                if (typeof entry[key] !== typeof value) return {}
-            }
+    const profile = readObject(profileKey)
+    for (const control of controls) {
+        const entry = profile[control]
+        if (!entry || typeof entry !== 'object') return {}
+        for (const [key, value] of Object.entries(defaults())) {
+            if (typeof Reflect.get(entry, key) !== typeof value) return {}
         }
-        const shifts = profile.shifts
-        if (typeof shifts?.up !== 'string' || typeof shifts.down !== 'string' || shifts.up === shifts.down) {
-            delete profile.shifts
-        }
-        return profile
-    } catch {
-        return {}
     }
+    const shifts = profile.shifts
+    if (!shifts || typeof shifts !== 'object' || !('up' in shifts) || !('down' in shifts) ||
+        typeof shifts.up !== 'string' || typeof shifts.down !== 'string' || shifts.up === shifts.down) {
+        delete profile.shifts
+    }
+    return profile as Partial<Profile>
 }
 
 export function restoreProfile(): Profile {
@@ -45,11 +44,11 @@ export function restoreProfile(): Profile {
 }
 
 export function saveProfile(profile: Profile) {
-    localStorage.setItem(profileKey, JSON.stringify(profile))
+    return trySaveJson(profileKey, profile)
 }
 
 export function removeProfile() {
-    localStorage.removeItem(profileKey)
+    return tryRemove(profileKey)
 }
 
 export function profileSignature(value: Partial<Profile>) {

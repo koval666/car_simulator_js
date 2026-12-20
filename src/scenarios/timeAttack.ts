@@ -1,3 +1,4 @@
+import { readText, trySaveText } from '../storage/preferences'
 import { Vector3 } from 'three'
 import { courseMap } from '../timing/courseMap'
 import { LapComparison } from '../timing/lapComparison'
@@ -13,17 +14,9 @@ const enabled = document.querySelector<HTMLInputElement>('#lap-ghost')!
 const direction = new Vector3()
 const preference = 'timeAttack.ghost'
 
-try {
-    enabled.checked = localStorage.getItem(preference) !== 'off'
-} catch {
-    enabled.checked = true
-}
+enabled.checked = readText(preference) !== 'off'
 enabled.onchange = () => {
-    try {
-        localStorage.setItem(preference, enabled.checked ? 'on' : 'off')
-    } catch {
-        return
-    }
+    trySaveText(preference, enabled.checked ? 'on' : 'off')
 }
 
 function drawMap(course: Course) {

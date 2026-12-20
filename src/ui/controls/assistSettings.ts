@@ -1,3 +1,5 @@
+import { readObject, trySaveJson } from '../../storage/preferences'
+
 export function setupAssistSettings() {
     const autoClutch = document.querySelector<HTMLInputElement>('#clutch')!
     const autoShift = document.querySelector<HTMLInputElement>('#shift')!
@@ -6,24 +8,20 @@ export function setupAssistSettings() {
     const assistSettingsKey = 'car-simulator.assists.v1'
 
     function restoreAssistSettings() {
-        try {
-            const saved = JSON.parse(localStorage.getItem(assistSettingsKey) ?? '{}')
-            if (typeof saved?.autoClutch === 'boolean') autoClutch.checked = saved.autoClutch
-            if (typeof saved?.autoShift === 'boolean') autoShift.checked = saved.autoShift
-            if (typeof saved?.steeringAssist === 'boolean') steeringAssist.checked = saved.steeringAssist
-            if (typeof saved?.steeringGyro === 'boolean') steeringGyro.checked = saved.steeringGyro
-        } catch {}
+        const saved = readObject(assistSettingsKey)
+        if (typeof saved?.autoClutch === 'boolean') autoClutch.checked = saved.autoClutch
+        if (typeof saved?.autoShift === 'boolean') autoShift.checked = saved.autoShift
+        if (typeof saved?.steeringAssist === 'boolean') steeringAssist.checked = saved.steeringAssist
+        if (typeof saved?.steeringGyro === 'boolean') steeringGyro.checked = saved.steeringGyro
     }
 
     function saveAssistSettings() {
-        try {
-            localStorage.setItem(assistSettingsKey, JSON.stringify({
-                autoClutch: autoClutch.checked,
-                autoShift: autoShift.checked,
-                steeringAssist: steeringAssist.checked,
-                steeringGyro: steeringGyro.checked,
-            }))
-        } catch {}
+        trySaveJson(assistSettingsKey, {
+            autoClutch: autoClutch.checked,
+            autoShift: autoShift.checked,
+            steeringAssist: steeringAssist.checked,
+            steeringGyro: steeringGyro.checked,
+        })
     }
 
     restoreAssistSettings()

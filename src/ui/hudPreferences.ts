@@ -1,3 +1,5 @@
+import { readObject, trySaveJson } from '../storage/preferences'
+
 const element = (id: string) => document.getElementById(id)!
 
 export function setupHudPreferences(scene: HTMLElement) {
@@ -5,14 +7,12 @@ export function setupHudPreferences(scene: HTMLElement) {
     const panel = element('hud-settings')
     const rows = panel.querySelectorAll<HTMLElement>('[data-hud]')
     const overrides: Record<string, boolean | undefined> = {}
-    try {
-        const saved = JSON.parse(localStorage.getItem(key) ?? '{}')
-        for (const row of rows) {
-            const name = row.dataset.hud!
-            const value = saved?.[name]
-            if (typeof value === 'boolean') overrides[name] = value
-        }
-    } catch {}
+    const saved = readObject(key)
+    for (const row of rows) {
+        const name = row.dataset.hud!
+        const value = saved?.[name]
+        if (typeof value === 'boolean') overrides[name] = value
+    }
 
     function apply() {
         for (const row of rows) {
@@ -28,7 +28,7 @@ export function setupHudPreferences(scene: HTMLElement) {
 
     function save() {
         apply()
-        try { localStorage.setItem(key, JSON.stringify(overrides)) } catch {}
+        trySaveJson(key, overrides)
     }
 
     for (const row of rows) {

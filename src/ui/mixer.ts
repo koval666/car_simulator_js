@@ -1,3 +1,4 @@
+import { readObject, trySaveJson } from '../storage/preferences'
 import type { Sound } from '../audio/sound'
 
 const storageKey = 'car-simulator.audio.v1'
@@ -11,16 +12,14 @@ const channels = [
 
 function readSettings() {
     const levels: number[] = channels.map(([name]) => name === 'master' ? .7 : 1)
-    try {
-        const saved = JSON.parse(localStorage.getItem(storageKey) ?? '{}')
+    const saved = readObject(storageKey)
+    if (Array.isArray(saved.levels)) {
         for (const index of levels.keys()) {
-            const level = saved?.levels?.[index]
+            const level = saved.levels[index]
             if (typeof level === 'number' && level >= 0 && level <= 1) levels[index] = level
         }
-        return { levels, muted: saved?.muted === true }
-    } catch {
-        return { levels, muted: false }
     }
+    return { levels, muted: saved.muted === true }
 }
 
 function createChannel(name: string, title: string, level: number, change: (level: number) => void) {
@@ -61,9 +60,7 @@ export function createMixer(sound: Sound) {
 
     function save() {
         apply()
-        try {
-            localStorage.setItem(storageKey, JSON.stringify(settings))
-        } catch {
+        if (!trySaveJson(storageKey, settings)) {
             panel.querySelector<HTMLElement>('#audio-storage')!.hidden = false
         }
     }

@@ -1,3 +1,4 @@
+import { readText, trySaveText } from '../../storage/preferences'
 import { tracks, findConfiguration, type Position } from '../../world/tracks/trackChoice'
 import { LapRecord, lapTime } from '../../timing/lapRecord'
 import type { Choice } from '../../app/trackLoader'
@@ -31,23 +32,18 @@ export function displayTrackButton(position: Position) {
 }
 
 function initialQuality(): Choice['quality'] {
-    try {
-        const quality = localStorage.getItem(qualityPreference)
-        if (quality === 'compact' || quality === 'high') return quality
-    } catch {}
+    const quality = readText(qualityPreference)
+    if (quality === 'compact' || quality === 'high') return quality
     return matchMedia('(pointer: coarse)').matches ? 'compact' : 'high'
 }
 
 export function saveQuality(quality: Choice['quality']) {
-    try { localStorage.setItem(qualityPreference, quality) } catch {}
+    trySaveText(qualityPreference, quality)
 }
 
 export function initialChoice(): Choice {
     const query = new URLSearchParams(location.search)
-    let slug = query.get('track')
-    if (slug === null) {
-        try { slug = localStorage.getItem(preference) } catch {}
-    }
+    const slug = query.get('track') ?? readText(preference)
     return {
         position: slug && previews[slug] ? findConfiguration(slug) ?? 'parking' : 'parking',
         quality: initialQuality()
@@ -57,7 +53,7 @@ export function initialChoice(): Choice {
 export function savePosition(position: Position) {
     const url = new URL(location.href)
     const slug = position === 'parking' ? 'parking' : position.slug
-    try { localStorage.setItem(preference, slug) } catch {}
+    trySaveText(preference, slug)
     if (position !== 'parking') url.searchParams.set('track', slug)
     else url.searchParams.delete('track')
     url.searchParams.delete('start')

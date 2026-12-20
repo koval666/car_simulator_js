@@ -33,6 +33,7 @@ const parkingArea = { position: 'parking' as const, track: undefined, quality: c
 
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
+const scene = document.querySelector('section')!
 const sound = new Sound()
 const stand = createStand(canvas)
 const timeAttack = new TimeAttack()
@@ -125,7 +126,7 @@ const useWheel = document.querySelector<HTMLButtonElement>('#use-wheel')!
 let wheelEnabled = false
 const openAssists = document.querySelector<HTMLButtonElement>('#open-assists')!
 const touch = createTouch(button, () => tilt.requestCalibration())
-document.querySelector('section')!.append(touch.panel)
+scene.append(touch.panel)
 const tilt = new TiltPanel(pauseForInterruption, finger => {
     if (finger || tilt.active) {
         wheelEnabled = false
@@ -291,13 +292,44 @@ homeFull.onclick = full.onclick = async () => {
         full.title = 'Браузер отклонил переключение экрана'
     }
 }
-let engineeringMenu = false
+let menuRequested = false
 const engineeringRuns = element('engineering-runs')
 const pauseMenu = element('pause-menu')
 const cameras = document.querySelector<HTMLDetailsElement>('#cameras')!
+const playback = element('playback')
+const playToggle = element('play-toggle')
+const playLine = playback.querySelector('i')!
+
+function playbackTime(steps: number) {
+    const tenths = Math.floor(steps * 10 / stepsPerSecond)
+    const seconds = Math.floor(tenths / 10) % 60
+    return Math.floor(tenths / 600) + ':' + String(seconds).padStart(2, '0') + '.' + tenths % 10
+}
+
+function restorePlaybackUI() {
+    scene.classList.remove('film')
+}
+
+function togglePlaybackUI() {
+    cameras.open = false
+    scene.classList.toggle('film')
+}
+
+function displayPlayback(steps: number, duration: number) {
+    const position = playbackTime(steps)
+    const label = finished ? 'Ещё раз' : paused ? 'Продолжить · P' : 'Пауза · P'
+    if (playToggle.title !== label) {
+        playToggle.title = label
+        playback.classList.toggle('stopped', paused)
+        playback.querySelector('b')!.textContent = finished ? 'Конец повтора' : paused ? 'Пауза' : 'Повтор'
+    }
+    if (element('play-position').textContent !== position) element('play-position').textContent = position
+    playLine.style.transform = `scaleX(${steps / duration})`
+}
 
 function toggleDiagnostics() {
-    engineeringMenu = false
+    restorePlaybackUI()
+    menuRequested = false
     diagnostics = !diagnostics
     engineeringRuns.hidden = !diagnostics
     document.querySelector('main')!.classList.toggle('clean', !diagnostics)
@@ -312,10 +344,11 @@ function toggleDiagnostics() {
 element('home-engineering').onclick = toggleDiagnostics
 element('diagnostics').onclick = toggleDiagnostics
 element('leave-diagnostics').onclick = toggleDiagnostics
-element('engineering-menu').onclick = () => {
-    engineeringMenu = true
+function openPauseMenu() {
+    menuRequested = true
     pause()
 }
+element('engineering-menu').onclick = openPauseMenu
 document.addEventListener('pointerdown', event => {
     if (!cameras.contains(event.target as Node)) cameras.open = false
 })
@@ -369,8 +402,15 @@ for (const id of views) element(id).onclick = () => {
     requestView(id)
 }
 requestView('chase')
-canvas.onpointerdown = () => {
+let pressX = 0
+let pressY = 0
+canvas.onpointerdown = event => {
+    pressX = event.clientX
+    pressY = event.clientY
     for (const id of ['side','orbit']) element(id).classList.remove('active')
+}
+canvas.onclick = event => {
+    if (Math.hypot(event.clientX - pressX, event.clientY - pressY) < 8) restorePlaybackUI()
 }
 
 const mm = (value: number) => Math.round(value * 1000)
@@ -394,7 +434,8 @@ function displayTrip(data: Display) {
 }
 
 function displayPauseMenu() {
-    const visible = paused && !starting && !pending && (!diagnostics || engineeringMenu) && !failed && !mainMenu.open
+    const automatic = !diagnostics && mode.kind !== 'replay'
+    const visible = paused && !starting && !pending && (automatic || menuRequested) && !failed && !mainMenu.open
     const hidden = !visible
     if (pauseMenu.hidden !== hidden) {
         pauseMenu.hidden = hidden
@@ -408,7 +449,7 @@ function displayPauseMenu() {
     }
     if (hidden) return
 
-    const title = finished ? 'Заезд завершён' : 'Пауза'
+    const title = finished ? (mode.kind === 'replay' ? 'Повтор завершён' : 'Заезд завершён') : 'Пауза'
     if (element('pause-title').textContent !== title) {
         element('pause-title').textContent = title
         element('resume').textContent = finished ? 'Ещё раз' : 'Продолжить'
@@ -420,6 +461,7 @@ function displayClock() {
     const replay = mode.kind !== 'drive'
     const { drive } = frame.instruments
     const steps = frame.current.step
+    if (mode.kind === 'replay') displayPlayback(steps, frame.recordedSteps)
     starter.hidden = paused || replay || !drive.stalled
     starter.disabled = !drive.canStartEngine
     displayPauseMenu()
@@ -438,6 +480,7 @@ function displayClock() {
 }
 
 function pause() {
+    restorePlaybackUI()
     starting = false
     liveForce.stop('Пауза')
     if (pending) pending.resume = false
@@ -460,7 +503,7 @@ function resume() {
     if (!paused || finished || failed || document.hidden || !document.hasFocus()) return
     const data = sampleInput()
     if (!data) return
-    engineeringMenu = false
+    menuRequested = false
     paused = false
     displayPauseMenu()
     frames = 0
@@ -522,6 +565,13 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     if (pending?.generation !== message.generation) return
     generation = pending.generation
     mode = pending.mode
+    menuRequested = false
+    const replay = mode.kind === 'replay'
+    scene.classList.toggle('replaying', replay)
+    playback.hidden = !replay
+    element('open-pause').title = replay ? 'Меню · Esc' : 'Пауза · P'
+    replayButton.textContent = replay ? 'С начала' : 'Посмотреть повтор'
+    if (replay) element('play-duration').textContent = playbackTime(message.data.recordedSteps)
     const oldView = area.track?.view
     area = pending.area
     const { resume: continueDriving, fromMenu } = pending
@@ -553,7 +603,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
         : (track ? track.entry.title + ' ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions
     element('pause-location').textContent = 'GR86   /   ' + (mode.kind === 'drive' ? element('site').textContent : rideName)
     const back = element('drive-again')
-    back.hidden = mode.kind === 'drive'
+    back.hidden = mode.kind === 'drive' || replay
     if (mode.kind !== 'drive') back.textContent = names[mode.kind] + ' · За руль'
     sound.reset()
     sound.pause(true)
@@ -645,6 +695,7 @@ function receive({ data: message }: MessageEvent<FromSimulation>) {
             }
             break
         case 'finished':
+            restorePlaybackUI()
             liveForce.stop('Заезд завершён')
             finished = paused = true
             report = message.result
@@ -820,7 +871,18 @@ async function launch(next: Mode, title: string) {
     }
 }
 
-function reset(roll = 0, lift = 0, continueDriving = !paused || mode.kind !== 'drive') {
+async function reset(roll = 0, lift = 0, continueDriving = !paused || mode.kind !== 'drive') {
+    if (mode.kind === 'replay') {
+        if (pending || preparing || starting || failed) return
+        const playing = !paused
+        pause()
+        interrupted = false
+        if (!await confirmReplacement('Начать новый заезд', true)) {
+            if (playing && !interrupted) resume()
+            return
+        }
+        if (interrupted) continueDriving = false
+    }
     const nextArea = roll || lift || mode.kind === 'trial' ? { ...parkingArea, quality: area.quality } : area
     restart({ kind: 'drive', roll, lift }, nextArea, continueDriving)
 }
@@ -875,9 +937,12 @@ garage.dialog.onclose = () => {
     else restart(freeDrive(mode) ? { kind: 'drive' } : mode, area, true, garage.read())
 }
 element('pause').onclick = togglePause
-element('open-pause').onclick = togglePause
+element('open-pause').onclick = () => mode.kind === 'replay' ? openPauseMenu() : togglePause()
+playToggle.onclick = togglePause
+element('play-restart').onclick = () => restart(mode, area, true)
+element('play-hide').onclick = togglePlaybackUI
 element('resume').onclick = togglePause
-element('drive-again').onclick = () => reset()
+element('drive-again').onclick = element('play-drive').onclick = () => reset()
 element('step').onclick = () => {
     liveForce.stop('Пошаговый режим')
     torque.stop('Пошаговый режим')
@@ -932,8 +997,20 @@ window.addEventListener('keydown', event => {
     if (code === 'Space' || code.startsWith('Arrow') || code === 'Backspace') event.preventDefault()
     if (event.repeat) return
     if (!pauseMenu.hidden && code === 'Escape' && element('force-stop').hidden) {
-        if (!finished) resume()
+        if (mode.kind === 'replay') {
+            menuRequested = false
+            displayPauseMenu()
+        } else if (!finished) resume()
         return
+    }
+    if (mode.kind === 'replay' && pauseMenu.hidden && !pending && !starting) {
+        if (code === 'Escape' && element('force-stop').hidden) {
+            if (scene.classList.contains('film')) restorePlaybackUI()
+            else openPauseMenu()
+            return
+        }
+        if (code === 'KeyH' && !diagnostics) return togglePlaybackUI()
+        if (code === 'Space') return togglePause()
     }
     if (code === 'F3') {
         event.preventDefault()

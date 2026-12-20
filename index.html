@@ -36,7 +36,7 @@
                         <button id="side">Сбоку</button>
                     </div>
                 </details>
-                <button id="open-pause" title="Пауза · P"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+                <button id="open-pause" title="Пауза · P"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
                 <button id="fullscreen" hidden>
                     <svg viewBox="0 0 24 24">
                         <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>
@@ -52,6 +52,18 @@
                 <div class="signals"><span id="engine"></span><span id="hand"></span><span id="abs-signal">ABS</span><span id="tc-signal">TC</span></div>
             </div>
             <button id="drive-again" hidden>За руль</button>
+            <div id="playback" hidden>
+                <button id="play-toggle" title="Пауза · P"><svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/><path d="M6 3l15 9-15 9Z"/></svg></button>
+                <button id="play-restart" title="С начала"><svg viewBox="0 0 24 24"><path d="M3 5h3v14H3zM20 4L7 12l13 8Z"/></svg></button>
+                <div class="play-time">
+                    <b>Повтор</b>
+                    <div><span id="play-position"></span> / <span id="play-duration"></span></div>
+                    <div class="play-line"><i></i></div>
+                </div>
+                <button id="play-hide" title="Скрыть интерфейс · H"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l18 18M9 5Q16 3 22 12l-3 4M6 7l-4 5q6 9 14 6"/><path d="M9 9a4 4 0 0 0 6 6"/></svg></button>
+                <button id="play-drive">За руль</button>
+            </div>
+            <div id="play-hint">Коснитесь экрана, чтобы вернуть интерфейс</div>
             <div id="key-hint" hidden></div>
             <div id="lap-reference" hidden><i></i><b id="lap-delta"></b></div>
             <div class="timing">

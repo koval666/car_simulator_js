@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Сетевой стенд · yaGonka</title>
+    <link rel="stylesheet" href="./lab.css">
+</head>
+<body>
+<main>
+    <header><strong><i></i>yaGonka</strong><span>Track Day &nbsp; / &nbsp; Сетевой стенд</span><small>LOCAL · WEBRTC</small></header>
+    <section class="bar">
+        <h1>Связи участников</h1>
+        <select id="size"><option value="5">5 узлов</option><option value="16">16 узлов</option></select>
+        <button id="start" class="primary">Запустить</button>
+        <button id="stop" disabled>Остановить</button>
+    </section>
+    <div class="layout">
+        <section class="map">
+            <div class="legend"><span>Хост</span><span>Резерв</span><span>Водитель</span></div>
+            <svg viewBox="0 0 600 350" id="graph"></svg>
+            <footer><b id="status">Ожидание запуска</b><span id="route"></span></footer>
+        </section>
+        <section class="panel">
+            <h2>Телеметрия</h2>
+            <dl id="stats"></dl>
+            <label for="loss">Имитация потерь <output id="percent">0%</output></label>
+            <input id="loss" type="range" min="0" max="60" step="5" value="0">
+            <div class="actions">
+                <button id="swap" disabled>Сменить резерв</button>
+                <button id="burst" disabled>Дать нагрузку</button>
+                <button id="cut" disabled>Разорвать связь 1 ↔ 5</button>
+            </div>
+        </section>
+    </div>
+    <section class="log">
+        <div class="bar">
+            <h2>Комната для двух вкладок</h2>
+            <button id="host">Создать комнату</button>
+            <button id="join">Найти и войти</button>
+            <button id="leave" disabled>Выйти</button>
+        </div>
+        <p id="roomStatus">Создайте комнату и откройте <a href="./" target="_blank" rel="noopener">вторую вкладку</a>. В ней нажмите «Найти и войти». Результат появится в журнале.</p>
+    </section>
+    <section class="log">
+        <div class="bar"><h2>Журнал опытов</h2>
+            <button id="directory">Проверить каталог</button>
+            <button id="compare">Запустить Trystero</button>
+        </div>
+        <div id="events"></div>
+    </section>
+    <p>Схема и телеметрия относятся к опыту на 5 или 16 узлах в одной вкладке. Потери имитируются на каждом переходе. Трафик указан без заголовков транспорта. Локальные измерения не отражают задержку в интернете.</p>
+</main>
+<script type="module" src="./lab.js"></script>
+</body>
+</html>

@@ -1,0 +1,107 @@
+import { finalizeEvent, verifyEvent } from 'nostr-tools/pure'
+
+const game = 'yaGonka-Lab'
+const handoverKind = 21376
+const maximumClockLead = 5
+const maximumTransfers = 32
+const keyPattern = /^[a-f0-9]{64}$/
+const compatibility = {
+    protocol: 1,
+    track: 'tsukuba',
+    trackVersion: 'lab',
+    physics: 'lab',
+    car: 'GR86-lab'
+}
+
+export const listingKind = 31376
+export const refreshSeconds = 15
+export const ttlSeconds = 45
+
+export function transferRoom(room, successor, now) {
+    const proof = finalizeEvent({
+        kind: handoverKind,
+        created_at: now,
+        tags: [],
+        content: JSON.stringify([game, room.id, room.chain.length + 1, successor.publicKey])
+    }, room.host.secretKey)
+
+    return { id: room.id, host: successor, chain: [...room.chain, proof] }
+}
+
+export function signListing(room, now, reserves = [], occupancy = 1) {
+    return finalizeEvent({
+        kind: listingKind,
+        created_at: now,
+        tags: [['d', room.id], ['expiration', String(now + ttlSeconds)], ['t', room.limit === 2 ? 'pair' : 'lab']],
+        content: JSON.stringify({
+            ...compatibility,
+            game,
+            name: 'Track Day',
+            generation: room.chain.length,
+            chain: room.chain,
+            occupancy,
+            limit: room.limit ?? 16,
+            reserves
+        })
+    }, room.host.secretKey)
+}
+
+function readListing(event, roomId, now) {
+    if (!keyPattern.test(roomId) || event.kind !== listingKind || !Number.isSafeInteger(event.created_at)
+        || event.created_at > now + maximumClockLead || !verifyEvent(event)) return
+
+    const expires = event.created_at + ttlSeconds
+    if (event.tags[0]?.[0] !== 'd' || event.tags[0][1] !== roomId
+        || event.tags[1]?.[0] !== 'expiration' || event.tags[1][1] !== String(expires)) return
+
+    const data = JSON.parse(event.content)
+    const { chain, generation, reserves, occupancy, limit } = data
+    if (data.game !== game || !Array.isArray(chain) || chain.length !== generation || generation > maximumTransfers
+        || !Array.isArray(reserves) || reserves.length > 2 || reserves.some(key => !keyPattern.test(key))
+        || !Number.isInteger(occupancy) || occupancy < 0 || occupancy > limit || ![2, 16].includes(limit)) return
+
+    const authors = [roomId]
+    for (const [index, proof] of chain.entries()) {
+        if (proof.kind !== handoverKind || proof.pubkey !== authors[index] || !verifyEvent(proof)) return
+
+        const [app, id, step, next] = JSON.parse(proof.content)
+        if (app !== game || id !== roomId || step !== index + 1 || !keyPattern.test(next)) return
+        authors.push(next)
+    }
+
+    if (authors[generation] !== event.pubkey) return
+    return { data, authors, updated: event.created_at, expires, host: event.pubkey }
+}
+
+export function findRoom(events, roomId, now) {
+    const seen = new Set()
+    const candidates = []
+    for (const event of events) {
+        if (!event || seen.has(event.id)) continue
+        try {
+            const candidate = readListing(event, roomId, now)
+            if (!candidate) continue
+            seen.add(event.id)
+            candidates.push(candidate)
+        } catch {
+            continue
+        }
+    }
+
+    if (!candidates.length) return { status: 'empty' }
+
+    candidates.sort((a, b) => b.authors.length - a.authors.length || b.updated - a.updated)
+    const latest = candidates[0]
+    if (candidates.some(({ authors }) => authors.some((author, i) => author !== latest.authors[i]))) {
+        return { status: 'conflict' }
+    }
+
+    if (latest.expires <= now) return { status: 'expired' }
+    if (!latest.data.occupancy) return { status: 'closed' }
+    if (Object.entries(compatibility).some(([field, value]) => latest.data[field] !== value)) {
+        return { status: 'incompatible' }
+    }
+    if (latest.data.occupancy === latest.data.limit) return { status: 'full' }
+
+    return { status: 'open', room: latest }
+}

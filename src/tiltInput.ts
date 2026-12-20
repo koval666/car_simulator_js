@@ -3,6 +3,7 @@ export interface TiltSettings {
     range: number
     smoothing: number
     sensitivity: number
+    highSpeedSensitivity: number
     inverted: boolean
 }
 
@@ -17,13 +18,25 @@ function normalizeSettings(settings: Partial<TiltSettings>): TiltSettings {
         return Math.max(min, Math.min(max, value))
     }
 
+    const sensitivity = limit(settings.sensitivity, 0, 100, 48)
     return {
         deadZone: limit(settings.deadZone, 0, 5, 2),
         range: limit(settings.range, 15, 90, 35),
         smoothing: limit(settings.smoothing, 0, 150, 50),
-        sensitivity: limit(settings.sensitivity, 0, 100, 50),
+        sensitivity,
+        highSpeedSensitivity: limit(settings.highSpeedSensitivity, 0, 100, Math.max(85, sensitivity)),
         inverted: settings.inverted === true
     }
+}
+
+export type TiltResponse = Pick<TiltSettings, 'sensitivity' | 'highSpeedSensitivity' | 'smoothing'>
+
+export function tiltTarget(travel: number, speedMps: number, response: TiltResponse) {
+    const progress = Math.max(0, Math.min(1, (Math.abs(speedMps) * 3.6 - 30) / 130))
+    const blend = progress * progress * (3 - 2 * progress)
+    const { sensitivity, highSpeedSensitivity } = response
+    const softening = sensitivity + (highSpeedSensitivity - sensitivity) * blend
+    return travel * (1 - (1 - Math.abs(travel)) * softening / 100)
 }
 
 function loadSettings() {
@@ -69,14 +82,13 @@ export class TiltInput {
         return signedDegrees(this.position - (this.center ?? 0))
     }
 
-    get target() {
+    get travel() {
         const angle = this.angle
         if (angle === null) return 0
 
-        const { deadZone, range, sensitivity, inverted } = this.settings
+        const { deadZone, range, inverted } = this.settings
         const travel = Math.min(1, Math.max(0, (Math.abs(angle) - deadZone) / (range - deadZone)))
-        const response = travel * (1 - (1 - travel) * sensitivity / 100)
-        return Math.sign(angle) * response * (inverted ? -1 : 1)
+        return Math.sign(angle) * travel * (inverted ? -1 : 1)
     }
 
     configure(settings: TiltSettings) {

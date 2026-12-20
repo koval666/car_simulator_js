@@ -844,6 +844,11 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #tilt-panel .tilt-preview p { margin: 8px 0 }
 #tilt-panel .tilt-settings details { margin-top: 10px }
 #tilt-panel .tilt-settings details label { margin-top: 4px }
+@media (min-width: 551px) and (max-height: 420px) {
+    #tilt-panel .tilt-settings details { margin-top: 2px }
+    #tilt-panel .tilt-settings details label { margin-top: 0 }
+    #tilt-panel summary { padding: 5px 0 }
+}
 #settings #input-settings:has(#touch.active, #tilt-steering.active, #wheel.active) .keys { display: none }
 @media (max-width: 540px), (max-width: 620px) and (orientation: portrait) {
     .pause-card { grid-template-columns: minmax(0,1fr); max-width: 390px }

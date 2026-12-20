@@ -1,3 +1,4 @@
+import type { TiltResponse } from './tiltInput'
 import type { LapSample } from './lapTrace'
 import type { VehicleSetup } from './setup'
 import type { Frame } from './signals'
@@ -24,7 +25,7 @@ export type Input = {
     steeringAssist: boolean
     steeringGyro: boolean
     rawAxis: number | null
-    smoothingMs: number
+    tilt?: TiltResponse
     autoClutch: boolean
     autoShift: boolean
     restriction?: string

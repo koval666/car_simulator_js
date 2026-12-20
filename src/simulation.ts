@@ -4,6 +4,7 @@ import { Dynamics } from './dynamics'
 import { DriverAssists, Keyboard } from './driver'
 import { SteeringAssist } from './steeringAssist'
 import { SteeringGyro } from './steeringGyro'
+import { tiltTarget } from './tiltInput'
 import { startLane } from './lanes'
 import { Recording, Replay, type Run } from './recording'
 import { maneuvers } from './maneuvers'
@@ -90,8 +91,10 @@ class Controls {
             controls.steering = this.wheelAt(dueMs, axes.steering)
             controls.handbrake = keyboard.handbrake
         } else if (touch) {
-            const t = input.smoothingMs ? -Math.expm1(-dt * 1000 / input.smoothingMs) : 1
-            this.steering += (axes.steering - this.steering) * t
+            const tilt = input.tilt
+            const target = tilt ? tiltTarget(axes.steering, car.speed, tilt) : axes.steering
+            const t = tilt?.smoothing ? -Math.expm1(-dt * 1000 / tilt.smoothing) : 1
+            this.steering += (target - this.steering) * t
             controls.steering = assist ? assist.limit(this.steering, car, dt, offset) : this.steering
         }
 

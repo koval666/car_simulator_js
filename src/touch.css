@@ -224,8 +224,12 @@
     .tilt-grid { grid-template-columns: 1fr; gap: 12px }
     .tilt-actions { gap: 8px }
 }
-@media (max-height: 360px) {
+@media (max-height: 420px) {
     #tilt-panel { padding: 9px; font-size: 12px }
     .tilt-actions { margin-top: 6px }
     .tilt-settings input[type=range] { height: 23px }
+}
+@media (min-width: 551px) and (max-height: 340px) {
+    .tilt-settings label { gap: 0 }
+    .tilt-settings input[type=range] { height: 20px }
 }

@@ -1,4 +1,4 @@
-import { TiltInput } from './tiltInput'
+import { TiltInput, tiltTarget } from './tiltInput'
 
 function button(id: string) {
     return document.querySelector<HTMLButtonElement>('#tilt-' + id)!
@@ -23,7 +23,8 @@ export class TiltPanel {
     private readonly status = document.querySelector('#tilt-status')!
     private frame = 0
 
-    constructor(private readonly onOpen: () => void,
+    constructor(private readonly speedMps: () => number,
+        private readonly onOpen: () => void,
         private readonly onClose: (finger: boolean) => void) {
         this.retry.onclick = () => this.input.start()
         this.center.onclick = () => this.input.calibrate()
@@ -39,7 +40,7 @@ export class TiltPanel {
             this.disable()
         }
 
-        const units = { range: '°', deadZone: '°', sensitivity: '%', smoothing: ' мс' }
+        const units = { range: '°', deadZone: '°', sensitivity: '%', highSpeedSensitivity: '%', smoothing: ' мс' }
         for (const key of Object.keys(units) as (keyof typeof units)[]) {
             const slider = this.dialog.querySelector<HTMLInputElement>('#tilt-' + key)!
             const label = slider.parentElement!.querySelector('b')!
@@ -77,10 +78,11 @@ export class TiltPanel {
         this.retry.hidden = !input.failed
         this.apply.disabled = !input.calibrated
         this.angle.textContent = reading(input.angle, '°')
-        this.command.textContent = reading(input.ready ? input.target * 100 : null, '%')
+        const target = this.target
+        this.command.textContent = reading(input.ready ? target * 100 : null, '%')
         this.rate.textContent = Math.round(input.rate) + ' Гц'
         this.status.textContent = input.status
-        this.dialog.style.setProperty('--turn', String(input.target))
+        this.dialog.style.setProperty('--turn', String(target))
         this.frame = requestAnimationFrame(() => this.preview())
     }
 
@@ -96,7 +98,13 @@ export class TiltPanel {
         this.close()
     }
 
-    get target() { return this.input.target }
-    get smoothingMs() { return this.input.settings.smoothing }
+    get target() { return tiltTarget(this.travel, this.speedMps(), this.input.settings) }
+    get travel() { return this.input.travel }
+
+    get response() {
+        const { sensitivity, highSpeedSensitivity, smoothing } = this.input.settings
+        return { sensitivity, highSpeedSensitivity, smoothing }
+    }
+
     interrupt() { this.input.interrupt() }
 }

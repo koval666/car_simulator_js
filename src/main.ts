@@ -127,7 +127,7 @@ let wheelEnabled = false
 const openAssists = document.querySelector<HTMLButtonElement>('#open-assists')!
 const touch = createTouch(button, () => tilt.requestCalibration())
 scene.append(touch.panel)
-const tilt = new TiltPanel(pauseForInterruption, finger => {
+const tilt = new TiltPanel(() => frame?.instruments.speed ?? 0, pauseForInterruption, finger => {
     if (finger || tilt.active) {
         wheelEnabled = false
         touchEnabled = true
@@ -226,13 +226,13 @@ function sampleInput(): Input | undefined {
         if (shift) button(shift)
     }
     const axes = touchEnabled ? touch.sample() : wheelEnabled ? wheel.sample() : undefined
-    if (axes && tilt.active) axes.steering = tilt.target
+    if (axes && tilt.active) axes.steering = tilt.travel
     return {
         axes, rawAxis: wheelEnabled ? wheel.steering : null,
         steeringSource: steeringSource(),
         steeringAssist: !wheelEnabled && steeringAssist.checked,
         steeringGyro: !wheelEnabled && steeringGyro.checked,
-        smoothingMs: tilt.active ? tilt.smoothingMs : 0,
+        tilt: tilt.active ? tilt.response : undefined,
         autoClutch: autoClutch.checked, autoShift: autoShift.checked,
         restriction: ffbRestriction(), polled, diagnostics, liveForce: liveForce.driving
     }

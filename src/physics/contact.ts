@@ -7,6 +7,9 @@ import { Tire } from './tires/tire'
 import { longitudinalSlipRatio, Traction } from './tires/traction'
 import { wheelInertia } from './powertrain'
 
+const gravelResistance = .25
+const gravelTransitionSpeed = 3
+
 export function centerSteeringAngle(command: number) {
     return command * 35 * Math.PI / 180
 }
@@ -34,6 +37,12 @@ export class Wheel {
     private readonly forwardAxis = new Vector3()
     private readonly leftAxis = new Vector3()
     private readonly twist = new Constraint()
+    private readonly gravelDrag = new Constraint()
+    private readonly dragAxis = new Vector3()
+    private gravelImpulseLimit = 0
+    private gravelCapacity = 0
+    private dragX = 0
+    private dragY = 0
     private trail = 0
     private impulseLimit = 0
     private brakeImpulse = 0
@@ -170,6 +179,7 @@ export class Wheel {
         this.rollingTorque = 0
         this.fx = this.fy = this.patchMoment = this.slipAngle = this.slipRatio = 0
         this.impulseLimit = 0
+        this.gravelImpulseLimit = 0
         if (!this.load) {
             for (const part of this.traction) part.reset()
             return
@@ -182,6 +192,7 @@ export class Wheel {
         this.twist.prepare(matrix)
         const vx = dot(this.forward.row, velocity)
         const vy = dot(this.left.row, velocity)
+        if (this.patch.gravelLoad > 0) this.prepareGravelDrag(matrix, vx, vy, dt)
         const yaw = dot(this.twist.row, velocity)
         const rim = this.omega * this.rollingRadius
         this.tire.prepare(this.load)
@@ -202,6 +213,41 @@ export class Wheel {
         this.omega += this.rollingTorque * dt / wheelInertia
     }
 
+    private prepareGravelDrag(matrix: Inertia, vx: number, vy: number, dt: number) {
+        const speed = Math.hypot(vx, vy)
+        if (!speed) return
+
+        this.dragX = vx / speed
+        this.dragY = vy / speed
+        this.dragAxis.copy(this.forwardAxis).multiplyScalar(this.dragX).addScaledVector(this.leftAxis, this.dragY)
+        this.gravelDrag.setPoint(this.patch.arm, this.dragAxis, this.index)
+        this.gravelDrag.prepare(matrix)
+        this.gravelImpulseLimit = gravelResistance * this.patch.gravelLoad * Math.tanh(speed / gravelTransitionSpeed) * dt
+        this.gravelCapacity = 0
+        for (const part of this.patch.samples) {
+            if (part.ray.material === 'gravel') this.gravelCapacity += part.ray.friction * part.load * dt
+        }
+    }
+
+    private solveGravelDrag(velocity: Float64Array) {
+        let jx = this.forward.impulse
+        let jy = this.left.impulse
+        if (this.patch.gravelLoad < this.load) {
+            for (let i = 0; i < this.traction.length; i++) {
+                if (this.patch.samples[i].ray.material === 'gravel') continue
+                jx -= this.traction[i].impulseX
+                jy -= this.traction[i].impulseY
+            }
+        }
+        const along = jx * this.dragX + jy * this.dragY
+        const across = jy * this.dragX - jx * this.dragY
+        const available = Math.sqrt(Math.max(0, this.gravelCapacity ** 2 - across ** 2)) + along
+        const limit = Math.max(0, Math.min(this.gravelImpulseLimit, available))
+        const drag = this.gravelDrag
+        const stopImpulse = drag.impulse - dot(drag.row, velocity) / drag.inverseMass
+        drag.apply(velocity, Math.max(-limit, Math.min(0, stopImpulse)))
+    }
+
     solve(velocity: Float64Array, dt: number) {
         const i = 6 + this.index
         const freeSpeed = velocity[i] - this.stop.impulse * this.stop.inverseMass
@@ -210,6 +256,7 @@ export class Wheel {
         this.stop.apply(velocity, (targetSpeed - freeSpeed) / this.stop.inverseMass)
 
         if (this.impulseLimit > 0) this.solveTraction(velocity, dt)
+        if (this.gravelImpulseLimit > 0) this.solveGravelDrag(velocity)
 
         const target = this.brakeImpulse - wheelInertia * this.omega
         const brake = Math.max(-this.brakeCapacity, Math.min(this.brakeCapacity, target))

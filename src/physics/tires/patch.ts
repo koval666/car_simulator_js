@@ -146,6 +146,7 @@ export class ContactPatch {
     private readonly arc = new TreadArc()
     private readonly pointVelocity = new Vector3()
     load = 0
+    gravelLoad = 0
 
     constructor(private readonly frictionAt?: SurfaceFriction, private readonly surface?: Surface) {}
 
@@ -191,6 +192,7 @@ export class ContactPatch {
         index: number,
         camber = 0) {
         this.load = 0
+        this.gravelLoad = 0
         this.hasSlope = false
         this.normal.set(0,0,0)
         this.arm.set(0,0,0)
@@ -224,6 +226,7 @@ export class ContactPatch {
             const damping = coupe.tireDamping * Math.min(1, part.deflection / .003)
             part.load = part.weight * Math.max(0, coupe.tireRate * part.deflection + damping * rate)
             this.load += part.load
+            if (part.ray.material === 'gravel') this.gravelLoad += part.load
             if (part.ray.normal.x || part.ray.normal.z) this.hasSlope = true
             this.normal.addScaledVector(part.ray.normal, part.load)
             this.arm.addScaledVector(r, part.load)

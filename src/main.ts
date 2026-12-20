@@ -44,7 +44,9 @@ const mixer = createMixer(sound)
 const mainMenu = document.querySelector<HTMLDialogElement>('#start-screen')!
 const replayError = document.querySelector<HTMLDialogElement>('#replay-error')!
 const trials = createTrials()
-const garage = createGarage()
+const garage = createGarage(page => {
+    stand.showroom.inspect(page === 'diff' ? 'rear' : page === 'tires' ? 'wheel' : 'body')
+})
 let nextSetup = defaultSetup
 let activeSetup = nextSetup
 garage.display(nextSetup)
@@ -857,16 +859,17 @@ trials.dialog.onclose = () => {
     else if (resumeOnClose) resume()
 }
 element('next-setup').onclick = () => {
-    element('setup-warning').hidden = true
-    element('apply-setup').textContent = 'Для нового заезда'
-    garage.open(nextSetup)
+    garage.open(nextSetup, true, frame ? 'Только для нового заезда. Текущий останется без изменений.'
+        : 'Настройки применятся при старте заезда.')
 }
 element('setup').onclick = () => {
-    element('setup-warning').hidden = !freeDrive(mode) || !frame?.recordedSteps
-    element('apply-setup').textContent = 'Применить и начать заново'
-    garage.open(activeSetup)
+    const notice = !freeDrive(mode) ? 'Сценарий начнётся заново с новыми настройками.'
+        : frame?.recordedSteps ? 'Заезд начнётся заново. Текущая запись повтора будет заменена.'
+        : 'Заезд начнётся заново с новыми настройками.'
+    garage.open(activeSetup, false, notice)
 }
 garage.dialog.onclose = () => {
+    stand.showroom.endInspection()
     if (garage.dialog.returnValue !== 'apply') return
     if (mainMenu.open) nextSetup = garage.read()
     else restart(freeDrive(mode) ? { kind: 'drive' } : mode, area, true, garage.read())

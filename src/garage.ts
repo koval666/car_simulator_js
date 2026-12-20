@@ -8,7 +8,9 @@ const descriptions = {
 }
 const names = { open: 'Свободный', torsen: 'Torsen', lsd: 'LSD', locked: 'Заварка' }
 
-export function createGarage() {
+type Page = 'diff' | 'tires' | 'electronics'
+
+export function createGarage(preview: (page: Page) => void) {
     const dialog = document.querySelector<HTMLDialogElement>('#garage')!
     const form = dialog.querySelector('form')!
     const diff = form.elements.namedItem('diff') as RadioNodeList
@@ -62,11 +64,29 @@ export function createGarage() {
         describe()
     }
 
-    function open(setup: VehicleSetup) {
+    const tabs = form.querySelectorAll<HTMLButtonElement>('[data-page]')
+    const pages = form.querySelector<HTMLElement>('.garage-pages')!
+
+    function select(page: Page) {
+        for (const tab of tabs) {
+            const active = tab.dataset.page === page
+            tab.classList.toggle('active', active)
+            document.getElementById('garage-' + tab.dataset.page)!.hidden = !active
+        }
+        pages.scrollTop = 0
+        if (dialog.classList.contains('in-showroom')) preview(page)
+    }
+
+    for (const tab of tabs) tab.onclick = () => select(tab.dataset.page as Page)
+
+    function open(setup: VehicleSetup, inMenu: boolean, notice: string) {
+        dialog.classList.toggle('in-showroom', inMenu)
+        document.getElementById('setup-warning')!.textContent = notice
+        document.getElementById('apply-setup')!.textContent = inMenu ? 'Для нового заезда' : 'Начать заново'
         fill(setup)
         dialog.returnValue = ''
         dialog.showModal()
-        dialog.scrollTop = 0
+        select('diff')
     }
 
     function display(setup: VehicleSetup) {

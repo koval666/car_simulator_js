@@ -46,7 +46,6 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
     turntable.visible = false
     scene.add(floor, turntable, key, rim, new T.HemisphereLight(0xfff0ed, 0x72667e, 1.25))
     const orbit = document.getElementById('showroom')!
-    let angle = -.88
     let dirty = true
 
     new T.TextureLoader().load(grid, background => {
@@ -56,19 +55,58 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
         scene.environment = reflections(renderer, background.image)
         invalidate()
     })
+    const inspection = document.getElementById('garage-view')!
+    const rearWheel = new T.Vector3(...hubs[3])
+    let homeAngle: number | undefined
+    let view = { angle: -.88, zoom: 1, x: 0, y: .64 }
+    let motion: { start: number, from: typeof view, to: typeof view } | undefined
     let drag: { id: number, x: number, angle: number } | undefined
-    orbit.onpointerdown = event => {
-        if (drag) return
-        orbit.setPointerCapture(event.pointerId)
-        drag = { id: event.pointerId, x: event.clientX, angle }
-    }
-    orbit.onpointermove = event => {
-        if (event.pointerId !== drag?.id) return
-        angle = drag.angle + (event.clientX - drag.x) * 5 / orbit.clientWidth
+
+    function inspect(part: 'rear' | 'wheel' | 'body') {
+        const { angle } = view
+        homeAngle ??= angle
+        const target = part === 'rear' ? Math.PI - .42 : part === 'wheel' ? 1.78 : -.88
+        const rotation = angle + Math.atan2(Math.sin(target - angle), Math.cos(target - angle))
+        const wheelX = rearWheel.x * Math.cos(target) + rearWheel.z * Math.sin(target)
+        const to = part === 'wheel' ? { angle: rotation, zoom: 2.65, x: wheelX, y: .39 }
+            : part === 'rear' ? { angle: rotation, zoom: 1.38, x: .48, y: .57 }
+            : { angle: rotation, zoom: 1, x: 0, y: .64 }
+        motion = { start: performance.now(), from: view, to }
         invalidate()
     }
-    orbit.onlostpointercapture = () => { drag = undefined }
-    new ResizeObserver(invalidate).observe(orbit)
+
+    function endInspection() {
+        if (homeAngle === undefined) return
+        view = { angle: homeAngle, zoom: 1, x: 0, y: .64 }
+        homeAngle = motion = drag = undefined
+        invalidate()
+    }
+
+    function animate() {
+        if (!motion) return
+        const { start, from, to } = motion
+        const t = Math.min(1, (performance.now() - start) / 480)
+        const mix = (a: number, b: number) => T.MathUtils.lerp(a, b, t * t * (3 - 2 * t))
+        view = { angle: mix(from.angle, to.angle), zoom: mix(from.zoom, to.zoom), x: mix(from.x, to.x), y: mix(from.y, to.y) }
+        if (t === 1) motion = undefined
+    }
+
+    const resize = new ResizeObserver(invalidate)
+    for (const surface of [orbit, inspection]) {
+        surface.onpointerdown = event => {
+            if (drag) return
+            motion = undefined
+            surface.setPointerCapture(event.pointerId)
+            drag = { id: event.pointerId, x: event.clientX, angle: view.angle }
+        }
+        surface.onpointermove = event => {
+            if (event.pointerId !== drag?.id) return
+            view.angle = drag.angle + (event.clientX - drag.x) * 5 / (surface.clientWidth * view.zoom)
+            invalidate()
+        }
+        surface.onlostpointercapture = () => { drag = undefined }
+        resize.observe(surface)
+    }
 
     function invalidate() {
         dirty = true
@@ -107,19 +145,24 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
     }
 
     function draw() {
-        if (!dirty) return
+        if (!dirty && !motion) return
+        animate()
         const { clientWidth: w, clientHeight: h } = renderer.domElement
-        const box = orbit.getBoundingClientRect()
+        const inspecting = homeAngle !== undefined
+        const box = (inspecting ? inspection : orbit).getBoundingClientRect()
         if (!box.width || !box.height) return
         dirty = false
         const distance = 7.4
-        const halfWidth = Math.max(2.6, Math.min(2.83, 1.58 * w / h), 1.02 * w / box.height)
+        const halfWidth = inspecting ? Math.max(2.75 * w / box.width, 1.15 * w / box.height) / view.zoom
+            : Math.max(2.6, Math.min(2.83, 1.58 * w / h), 1.02 * w / box.height)
         camera.fov = 2 * Math.atan(halfWidth * h / (distance * w)) * 180 / Math.PI
-        camera.position.set(0, .98, -distance)
-        camera.lookAt(0, .64, 0)
+        camera.position.set(view.x, .98, -distance)
+        camera.lookAt(view.x, view.y, 0)
+        const { angle } = view
         turntable.rotation.y = angle
-        const center = box.top + box.height * .53 + Math.max(0, box.height - w * .6) * .17
-        camera.setViewOffset(w, h, w * .043 * Math.sin(2 * angle), h / 2 - center, w, h)
+        const center = inspecting ? box.top + box.height * .5 : box.top + box.height * .53 + Math.max(0, box.height - w * .6) * .17
+        const offset = inspecting ? (w - box.width) / 2 - box.left : w * .043 * Math.sin(2 * angle)
+        camera.setViewOffset(w, h, offset, h / 2 - center, w, h)
         const background = scene.background
         if (background instanceof T.Texture) {
             const aspect = background.image.width / background.image.height
@@ -131,5 +174,5 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
         renderer.render(scene, camera)
     }
 
-    return { displayCar, invalidate, draw }
+    return { displayCar, invalidate, draw, inspect, endInspection }
 }

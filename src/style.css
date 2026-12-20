@@ -282,7 +282,7 @@ main.clean { display: block; min-height: 0; height: 100dvh; padding: 0 }
     gap: 6px;
     z-index: 2;
 }
-.drive-actions summary, #open-pause {
+.drive-actions summary, .drive-actions > button:not([hidden]) {
     list-style: none;
     display: grid;
     place-items: center;
@@ -297,6 +297,9 @@ main.clean { display: block; min-height: 0; height: 100dvh; padding: 0 }
 .drive-actions summary::-webkit-details-marker { display: none }
 .drive-actions svg { width: 23px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round }
 #open-pause svg { stroke-width: 4 }
+#fullscreen svg { stroke-linecap: round }
+:root:not(:fullscreen) #fullscreen path:last-child,
+:root:fullscreen #fullscreen path:first-child { display: none }
 #cameras[open] summary, .drive-actions summary:hover { color: #69e1e9 }
 #cameras > div {
     position: absolute; right: 0; top: 50px; background: #081422f5;
@@ -305,7 +308,7 @@ main.clean { display: block; min-height: 0; height: 100dvh; padding: 0 }
 }
 #cameras button { text-align: left; background: transparent; border-color: transparent }
 #cameras button.active { background: #1d3948 }
-main:not(.clean) #open-pause { display: none }
+main:not(.clean) .drive-actions > #open-pause { display: none }
 #drive-again, #key-hint {
     position: absolute; left: 50%; transform: translateX(-50%); bottom: var(--bottom);
     padding: 11px 18px; border-radius: 12px; background: #081423de; white-space: nowrap;
@@ -511,6 +514,7 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 #start:hover { background: #93f7fc }
 #start:focus-visible { outline: 2px solid #e0fcff; outline-offset: 3px }
 #start:active { background: #50c6d0 }
+#audio { grid-column: 1 / -1 }
 #audio.silent { text-decoration: line-through }
 #mixer { width: min(440px, 95vw) }
 #channels { margin: 10px 0 }

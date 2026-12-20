@@ -274,8 +274,9 @@ document.querySelector('main')!.classList.add('clean')
 stand.setDiagnostics(false)
 const full = element('fullscreen')
 function updateScreen() {
-    full.textContent = document.fullscreenElement ? 'В окно' : 'На весь экран'
+    full.title = document.fullscreenElement ? 'В окно' : 'На весь экран'
 }
+updateScreen()
 full.hidden = !document.fullscreenEnabled
 document.addEventListener('fullscreenchange', updateScreen)
 full.onclick = async () => {

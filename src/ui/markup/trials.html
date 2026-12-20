@@ -1,0 +1,22 @@
+    <dialog id="trials">
+        <form method="dialog">
+            <div class="heading"><small>ИСПЫТАНИЯ ПОДВЕСКИ</small><button value="cancel">Закрыть</button></div>
+            <div class="lane-picker">
+                <label>Полоса<select id="lane"></select></label>
+                <label>Скорость<select id="start-speed">
+                    <option value="20">20 км/ч</option><option value="30" selected>30 км/ч</option><option value="40">40 км/ч</option>
+                </select></label>
+            </div>
+            <div id="lane-profile">
+                <div id="profile-title"></div>
+                <div id="profile-bars"></div>
+            </div>
+            <p>Накат на нейтрали с автоматическим торможением. Чтобы проехать самостоятельно, сверните к полосам на дальней от магазина стороне парковки.</p>
+            <div class="trial-actions">
+                <button value="start" class="primary">Начать заезд</button>
+                <button value="drive" hidden>За руль</button>
+            </div>
+            <div id="reports"></div>
+            <p>Сравнение двух последних проездов на выбранной скорости. Отрыв суммируется до торможения. Затухание отсчитывается после выхода задней оси. Прочерк означает, что колебания ещё не стихли.</p>
+        </form>
+    </dialog>

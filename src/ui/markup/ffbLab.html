@@ -1,0 +1,39 @@
+    <dialog id="ffb-lab">
+        <form method="dialog" class="heading"><small>FFB · ВИРТУАЛЬНАЯ БАЗА</small><button>Закрыть</button></form>
+        <details id="ffb-settings">
+            <summary>Настройки FFB · аппаратный выход заблокирован</summary>
+            <p>Предпросмотр по расчёту заезда за последние <span id="ffb-window"></span> с.
+                Настройки действуют только здесь. Сценарии ниже и имитация в заезде остаются без изменений.</p>
+            <div class="ffb-adjustments">
+                <label>Усиление · <output id="ffb-gain-value"></output>
+                    <input type="range" id="ffb-gain" min="1" max="100" autocomplete="off">
+                </label>
+                <label>Сглаживание · <output id="ffb-smoothing-value"></output>
+                    <input type="range" id="ffb-smoothing" min="0" max="100" autocomplete="off">
+                </label>
+            </div>
+            <label><input type="checkbox" id="ffb-invert" autocomplete="off"> Инвертировать знак момента</label>
+            <p id="ffb-peak"></p>
+            <div id="ffb-clipping"></div>
+        </details>
+        <select id="ffb-case"></select>
+        <p id="ffb-assumptions"></p>
+        <div class="ffb-plot">
+            <div class="ffb-key"><span>Задано</span><span>Выход модели</span><span>Условные единицы</span></div>
+            <svg viewBox="0 0 616 158">
+                <g id="ffb-grid"></g>
+                <path id="ffb-output" />
+                <path id="ffb-demand" />
+                <line id="ffb-cursor" y1="8" y2="131" />
+            </svg>
+        </div>
+        <div id="ffb-events"></div>
+        <div id="ffb-reading"></div>
+        <p id="ffb-result"></p>
+        <details>
+            <summary>Время событий и ограничения проверки</summary>
+            <div id="ffb-times"></div>
+            <p>Поведение прошивки задано для сценария. Время снятия момента на валу и соответствие Н·м неизвестны. Эта модель не отправляет команды на руль.</p>
+        </details>
+        <div class="ffb-footer"><span>Без подключения к рулю</span><button id="ffb-save">Все сценарии · JSON</button></div>
+    </dialog>

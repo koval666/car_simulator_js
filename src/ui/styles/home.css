@@ -1,0 +1,123 @@
+#start-screen::backdrop {
+    background: linear-gradient(155deg,#060810b8,transparent 46%),
+        linear-gradient(#08091073,transparent 36%,transparent 72%,#0809109c);
+}
+#showroom { flex: 1; touch-action: none; cursor: grab }
+#showroom:active { cursor: grabbing }
+.brand, .home-tools {
+    position: absolute; top: calc(env(safe-area-inset-top) + 1.5dvh);
+    filter: drop-shadow(0 2px 5px #090a1040);
+}
+.brand {
+    left: max(3vw,env(safe-area-inset-left)); pointer-events: none;
+    font: italic 900 min(6.5vw,10dvh)/1 var(--display);
+}
+.wordmark {
+    display: flex; align-items: end; gap: .36em; width: max-content;
+    font-size: .52em; letter-spacing: -.06em; transform: skewX(-14deg) scaleX(1.24);
+    transform-origin: left bottom;
+}
+.wordmark::after {
+    content: ''; width: 5.8em; height: .42em; transform: skewX(-24deg);
+    background: linear-gradient(var(--accent) 0 0) left bottom / 74% .08em no-repeat,
+        repeating-linear-gradient(90deg,var(--accent) 0 24%,transparent 24% 33.33%) right / 24% 100% no-repeat;
+}
+.brand h1 {
+    margin: .3em 0 0; font: inherit; letter-spacing: -.055em;
+    max-width: 61vw; padding-right: .1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.brand h1::after {
+    content: ''; display: block; margin-top: .16em; height: max(2px,.04em);
+    background: linear-gradient(100deg,var(--accent) 13%,transparent 13% 24%,var(--accent) 24%,transparent);
+}
+.home-tools { right: max(2vw,env(safe-area-inset-right)); display: flex; gap: 4px }
+.home-tools button {
+    width: max(44px,1.8 * var(--icon)); min-height: 44px; padding: 6px;
+    background: transparent; border: 0; border-radius: 0;
+}
+#home-full { border-left: 1px solid #ffffff70 }
+#start-screen svg { display: block; width: var(--icon); margin: auto; fill: none; stroke: currentColor; stroke-width: 2.4 }
+#home-card {
+    --bar: clamp(64px,13dvh,140px);
+    max-height: 66dvh; overflow: hidden auto; scrollbar-width: thin;
+}
+.home-actions {
+    display: grid; grid-template-columns: 36fr 36fr 28fr; overflow: clip;
+    padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    background: var(--graphite); border-block: 2px solid var(--accent);
+}
+#home-card :where(.home-actions > button, #continue) {
+    position: relative; isolation: isolate; min-width: 0; border: 0; border-radius: 0;
+    min-height: var(--bar); padding: 6px var(--space); touch-action: manipulation;
+    background: transparent; font: italic 900 clamp(16px,2.1vw,40px)/1.1 var(--display);
+}
+#home-card :where(.home-actions > button, #continue):not([hidden]) { display: flex; align-items: center; justify-content: center; gap: var(--space) }
+#home-card :where(.home-actions > button, #continue)::before {
+    position: absolute; content: ''; inset: 0; pointer-events: none; transform: skewX(var(--slant)); z-index: -1;
+    border-right: 2px solid var(--accent);
+}
+#home-card #tracks { text-align: left; font-size: clamp(19px,2.65vw,48px) }
+#tracks svg { width: min(10vw,17dvh); height: calc(var(--bar) * .72); margin: 0 }
+#tracks path { vector-effect: non-scaling-stroke; stroke-width: clamp(2px,.25vw,5px); stroke-linejoin: round }
+#venue-name::after { content: '›'; margin-left: .4em; color: var(--accent) }
+#configuration-name, #continue-ride { display: block; margin-top: 3px; font: 600 clamp(13px,1.45vw,26px)/1.2 system-ui }
+#configuration-name { color: var(--secondary) }
+#home-card #next-setup svg { flex: none; margin: 0; color: var(--accent) }
+#home-card :is(#start,#continue) {
+    --fill: var(--accent);
+    text-transform: uppercase; color: var(--ink); font-size: clamp(17px,2.6vw,46px);
+}
+#home-card #start { background: linear-gradient(90deg,transparent 50%,var(--fill) 50%) }
+#home-card #start::before { right: 25% }
+#home-card #continue {
+    margin: 0 0 6px max(2.5vw,env(safe-area-inset-left)); padding-inline: max(3vw,24px); min-height: 54px;
+    max-width: 92%;
+}
+#home-card #continue-ride { text-transform: none }
+#continue[hidden] + .home-actions #start { font-size: clamp(24px,4.5vw,80px) }
+#home-card :is(#start,#continue)::before { background: var(--fill); border: 0 }
+#home-card :is(#start,#continue)::after {
+    order: -1; content: ''; border-block: .38em solid transparent; border-left: .62em solid;
+    transform: skewX(-9deg);
+}
+#home-card :is(#start,#continue):hover { --fill: #96fff9 }
+#home-card :is(#start,#continue):active { --fill: #2cc5be }
+#home-card #model-loading {
+    align-self: center; min-width: 0; background: var(--surface); border-radius: 3px; overflow-wrap: anywhere;
+}
+.home-actions:has(#model-loading:not([hidden])) > button::before { transform: none }
+@media (orientation: landscape) and (min-width: 541px) {
+    .home-actions:has(#model-loading:not([hidden]) progress[hidden]) { grid-template-columns: 1fr 1fr }
+}
+#home-card #model-loading:not([hidden]):has(progress[hidden]) {
+    grid-row: 1; grid-column: 1/-1; width: 100%; border-color: #ffab79;
+    display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
+}
+#home-card #model-loading button { min-height: 44px; margin: 0; width: auto }
+#settings button, #track-menu button {
+    min-width: 0; max-width: none; width: 100%; min-height: 44px; padding: 6px 10px;
+    font-size: 14px; overflow-wrap: anywhere;
+}
+@media (max-width: 800px) {
+    #home-card #next-setup svg { display: none }
+    #home-card #next-setup { padding-inline: 3vw }
+    #home-card #start { padding-left: 3vw }
+}
+@media (orientation: portrait), (max-width: 540px) {
+    .brand { font-size: min(10.5vw,8dvh) }
+    .brand h1 { max-width: 94vw }
+    .wordmark::after { width: 2.5em }
+    .home-actions { grid-template-columns: minmax(0,1fr); --bar: clamp(46px,7dvh,78px) }
+    #home-card :where(.home-actions > button, #continue)::before { transform: none; border: 0 }
+    #home-card #tracks { font-size: 22px }
+    #tracks svg { width: 18vw }
+    #home-card #next-setup svg { display: block }
+    #home-card #next-setup { border-top: 1px solid var(--line) }
+    #home-card #continue { width: 100%; max-width: none; margin: 0 }
+    #home-card #start::before { right: 0 }
+    #home-card #start { min-height: max(54px,9dvh) }
+    #home-card #model-loading { width: 100% }
+}
+@media (max-width: 420px) {
+    .brand h1 { margin-top: max(.3em,calc(48px - .52em)) }
+}

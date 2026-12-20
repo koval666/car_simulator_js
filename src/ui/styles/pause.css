@@ -1,0 +1,59 @@
+#pause-menu {
+    position: fixed; inset: 0; z-index: 3; overflow: auto; background: #020b1799;
+    backdrop-filter: blur(6px);
+    padding: max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+}
+#pause-menu:not([hidden]) { display: flex }
+.pause-card {
+    margin: auto; width: min(780px,100%);
+    padding: clamp(14px, 3vw, 30px); display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(14px, 3vw, 32px);
+}
+.pause-card h2 { font-size: clamp(28px,4vw,42px); margin: 0; line-height: 1.05 }
+#pause-location { color: var(--secondary); font-size: 14px; margin: 8px 0 20px; overflow-wrap: anywhere }
+#pause-menu .pause-card { background: linear-gradient(130deg,#222632f7,#101114fa 60%) }
+#pause-menu #resume { min-height: 60px; text-transform: uppercase; font-size: 21px }
+#resume::before { content: '▶'; margin-right: .65em; font: 16px system-ui }
+#pause-menu .pause-options button { text-align: left; padding-inline: 12px }
+#pause-menu .pause-options button:not(#setup)::after { content: '›'; float: right; color: var(--accent) }
+#pause-menu #diagnostics { border: 1px solid transparent; font-size: 13px }
+.menu-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px }
+.pause-options { align-self: center; display: grid; gap: 12px }
+.pause-card :is(button,select), #input-settings button { min-height: 44px; padding: 6px; font-size: 14px }
+#resume { width: 100%; margin-bottom: 8px; min-height: 52px }
+
+
+#setup { display: flex; align-items: center; gap: 7px; padding-inline: 12px }
+#diff-name { margin-left: auto }
+#diagnostics { color: #afc5da; background: transparent }
+#touch-options { width: 100%; margin-top: 7px }
+#input-settings p { font-size: 13px; color: #c1d4e7; margin: 10px 0 0 }
+.keys b { color: white }
+#input-settings:has(#tilt-steering.active) #touch-help { display: none }
+#input-settings:not(:has(#tilt-steering.active)) #tilt-help { display: none }
+#tilt-panel summary { cursor: pointer; color: #8eeaf1; padding: 8px 0 }
+#tilt-panel .tilt-preview p { margin: 8px 0 }
+#tilt-panel .tilt-settings details { margin-top: 10px }
+#tilt-panel .tilt-settings details label { margin-top: 4px }
+@media (min-width: 551px) and (max-height: 420px) {
+    #tilt-panel .tilt-settings details { margin-top: 2px }
+    #tilt-panel .tilt-settings details label { margin-top: 0 }
+    #tilt-panel summary { padding: 5px 0 }
+}
+#settings #input-settings:has(#touch.active, #tilt-steering.active, #wheel.active) .keys { display: none }
+@media (max-width: 540px), (max-width: 620px) and (orientation: portrait) {
+    .pause-card { grid-template-columns: minmax(0,1fr); max-width: 390px }
+}
+@media (max-width: 720px), (max-height: 420px) {
+    .pause-card { padding: 12px; gap: 10px }
+    .pause-options { gap: 7px }
+    .pause-card :is(button,select) { font-size: 13px }
+    .pause-card h2 { font-size: 24px }
+    #pause-location { margin: 6px 0 10px }
+}
+#install-guide { width: min(420px, 95vw); line-height: 1.45; overflow: auto }
+#install-guide h2 { margin: 0; font-size: 19px }
+#install-guide ol { padding-left: 22px }
+#install-guide li + li { margin-top: 8px }
+#install-guide p { color: #c3d6e9 }
+#install-guide button { width: 100% }

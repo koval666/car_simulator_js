@@ -1,0 +1,61 @@
+.hud {
+    --size: 64px;
+    position: absolute; right: max(3cqw, var(--right)); bottom: max(4cqh, var(--bottom));
+    display: grid; grid-template-columns: 1.84em auto 1em;
+    align-items: center; gap: .1em .18em; color: white;
+    font: italic 900 var(--size)/1 var(--display);
+    font-variant-numeric: tabular-nums; pointer-events: none;
+    text-shadow: 0 2px 5px #0009;
+}
+.hud::before {
+    content: ''; position: absolute; inset: -35% -20%; z-index: -1;
+    background: radial-gradient(ellipse, #020912ef 12%, #050d18aa 46%, transparent 72%);
+}
+.hud { isolation: isolate }
+.tach {
+    grid-column: 1/-1; background: linear-gradient(to right,#ffffff47 87%,#ff4739cf 87%);
+    height: .17em; transform: skewX(-28deg) translateX(.1em);
+    mask-image: repeating-linear-gradient(90deg,black 0 5.8%,transparent 5.8% 6.66667%);
+}
+.tach i { display: block; background: var(--accent); width: var(--revs); height: 100% }
+.tach.limit i, .shift-now #gear::before { background: #ff674a }
+#speed { font: inherit; min-width: 0; text-align: right; letter-spacing: -.045em }
+.units { font-size: max(11px,.29em); white-space: nowrap }
+#direction { position: absolute; right: 100%; color: var(--accent); font-size: 1.4em }
+#rpm { display: block; font: 600 12px monospace; min-width: 11ch; margin-top: 4px }
+#gear { position: relative; font-size: .82em; color: var(--ink); text-align: center; text-shadow: none }
+#gear::before {
+    content: ''; position: absolute; inset: 0; z-index: -1;
+    background: var(--accent); transform: skewX(-23deg);
+}
+.signals {
+    position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 3px; margin-bottom: 7px; font: 800 clamp(10px,.29em,14px) system-ui;
+    white-space: nowrap;
+}
+.signals span:not(:empty) { background: #091420ed; color: #ffc26b; padding: 2px 5px; border-radius: 3px }
+.signals :is(#abs-signal,#tc-signal):not(.active) { opacity: 0; transition: opacity .08s .18s }
+.hud.cockpit { --size: 44px }
+:is(.cockpit,.touch-mode) #rpm { display: none }
+.touch-mode .hud {
+    --size: clamp(28px,min(10cqh,5cqw),46px);
+    left: 50%; right: auto; transform: translateX(-50%); bottom: max(4cqh,var(--bottom));
+}
+.touch-mode .hud.cockpit { --size: clamp(24px,min(8cqh,4.5cqw),38px) }
+.touch-mode:has(.tilting) .signals { margin-bottom: 34px }
+@container (width < 810px) or (height < 440px) {
+    main:not(.touch-mode) .hud { --size: 32px }
+    main:not(.touch-mode) #rpm { display: none }
+}
+@container (width >= 540px) {
+    .touch-mode:has(.touch-right .clutch:not([hidden])) .hud {
+        --pedals-width: calc(3 * var(--pedal) + 2 * var(--pedal-gap));
+        left: min(50%, 100% - var(--pedal-right) - var(--pedals-width) - 1.6em - 24px);
+    }
+}
+@container (width < 540px) {
+    .touch-mode .hud, .touch-mode .hud.cockpit { --size: min(7cqw,28px) }
+    .touch-mode:has(.touch-right .clutch:not([hidden])) .hud { left: 38%; --size: 5cqw }
+    #drive-again { bottom: calc(var(--bottom) + 75px) }
+    .touch-mode #starter { top: calc(var(--top) + 160px) }
+}

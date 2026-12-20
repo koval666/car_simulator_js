@@ -1,0 +1,139 @@
+* { box-sizing: border-box }
+body { margin: 0; background: #091321; color: #edf6ff; font: 14px system-ui, sans-serif }
+main {
+    --gap: clamp(16px, 2.8vw, 48px);
+    display: grid;
+    grid-template-areas: 'header header' 'panel scene' 'legend legend' 'footer footer';
+    grid-template-columns: clamp(276px, 24vw, 340px) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    min-height: 460px;
+    height: 100dvh;
+    padding: env(safe-area-inset-top) max(var(--gap), env(safe-area-inset-right)) env(safe-area-inset-bottom) max(var(--gap), env(safe-area-inset-left));
+}
+canvas {
+    grid-area: scene;
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    touch-action: none;
+    border-radius: 12px;
+}
+header, footer, .legend, .heading { display: flex; justify-content: space-between; align-items: center }
+header { grid-area: header; padding: 22px 0 6px }
+h1 { margin: 3px 0 0; font-size: clamp(25px, 3.5vw, 48px); letter-spacing: -.05em; font-weight: 650; line-height: 1.1 }
+h1 span { color: #92abc5; font-weight: 300 }
+small { color: #68e8ef; font: 600 11px monospace; letter-spacing: .13em }
+header i, .legend b { display: inline-block; width: 8px; height: 8px; border-radius: 100%; background: #65f1fa; margin-right: 6px }
+.legend b:last-of-type { background: #ffaf44; margin-left: 18px }
+button { background: #101f31; color: inherit; border: 1px solid #344963; border-radius: 7px; padding: 11px 16px; font: 500 14px system-ui; cursor: pointer }
+button:hover, button.active { border-color: #65f1fa; color: #65f1fa }
+#pause { background: #69e1e9; color: #041322; min-width: 120px }
+.views { flex-wrap: wrap }
+.views, .actions { display: flex; gap: 6px }
+aside { grid-area: panel; align-self: center; font-variant-numeric: tabular-nums }
+.heading { color: #abc1d9; padding-bottom: 14px }
+#roll { color: #edf6ff; min-width: 5ch; display: inline-block; text-align: right }
+table { width: 100%; border-collapse: collapse; text-align: right; table-layout: fixed }
+th { color: #9db5cb; font-size: 12px; font-weight: 500; padding: 6px 0 }
+th:first-child { width: 52px; text-align: left }
+th:nth-child(3) { width: 25% }
+th:last-child { width: 16% }
+td { height: 40px; border-top: 1px solid #21354c; font-size: 15px; padding: 0 }
+td:first-child { text-align: left; color: #b0c4d9; font-size: 12px; font-weight: 600 }
+td:nth-child(4) { position: relative; color: #65f1fa; padding-bottom: 5px }
+td:nth-child(4)::after {
+    content: '';
+    position: absolute;
+    bottom: 5px;
+    right: 0;
+    width: 87%;
+    height: 3px;
+    background: linear-gradient(to right, #65f1fa var(--bar), #2a4056 var(--bar));
+}
+td.unloaded { color: #ffb157 }
+.patch {
+    display: inline-grid;
+    vertical-align: middle;
+    margin-left: 6px;
+    grid-template-columns: repeat(3, 6px);
+    grid-auto-rows: 6px;
+    gap: 2px;
+}
+.patch span { border-radius: 2px; background: #324961 }
+.patch-key { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 11px; color: #b0c4d9 }
+.patch-key span:first-child { margin-right: auto }
+.ramp { width: 24%; height: 5px; border-radius: 2px; background: linear-gradient(90deg, #324961 8%, #157ca0 8%, #65f1fa 55%, #ffb157) }
+.actions { margin-top: 16px }
+.actions button { flex: auto; padding-inline: 7px }
+.legend { grid-area: legend; color: #b0c4d9; font-size: 12px; padding: 10px 0 18px }
+footer { grid-area: footer; min-height: 94px; border-top: 1px solid #30445a; gap: 10px }
+.time, output { font-family: monospace; font-variant-numeric: tabular-nums }
+.time small { display: block }
+strong { font-size: 24px; font-weight: 500; display: inline-block; min-width: 9ch }
+#counter, output { color: #abc1d9 }
+output { white-space: pre; line-height: 1.5; text-align: right }
+@media (max-width: 900px), (max-height: 610px) {
+    main { --gap: 12px; grid-template-columns: 250px minmax(0, 1fr) }
+    header { padding: 12px 0 4px }
+    button { padding: 9px 10px; font-size: 12px }
+    small { font-size: 10px }
+    th, td:first-child, output, #counter { font-size: 11px }
+    .patch { grid-template-columns: repeat(3, 5px); grid-auto-rows: 5px; margin-left: 5px }
+    th:first-child { width: 43px }
+    td { font-size: 13px; height: 33px }
+    td:nth-child(4)::after { bottom: 3px }
+    .legend { padding: 5px 0 10px; font-size: 11px }
+    #counter { display: block }
+    strong { font-size: 19px }
+    footer { min-height: 74px }
+}
+@media (max-width: 620px), (max-aspect-ratio: 4/5) {
+    main {
+        grid-template-areas: 'header' 'scene' 'legend' 'panel' 'footer';
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto minmax(120px, 1fr) auto auto auto;
+        min-height: 566px;
+    }
+    .legend { justify-content: center }
+    #size { display: none }
+    .heading { padding-bottom: 0 }
+    .actions { margin: 6px 0 10px }
+    .actions button { flex: 1; padding-inline: 3px }
+    footer { flex-wrap: wrap; padding: 8px 0 12px; gap: 6px }
+    .views { gap: 3px }
+    .views button { padding: 9px 7px }
+    h1 { font-size: 22px }
+    small { font-size: 9px }
+    td { height: 29px }
+    td:nth-child(4)::after { bottom: 2px }
+}
+@media (max-height: 470px) and (min-width: 621px) {
+    main { min-height: 320px; --gap: 10px }
+    header { padding: 7px 0 0 }
+    h1 { font-size: 19px }
+    button { padding: 7px 9px }
+    .heading { padding-bottom: 0 }
+    th { padding: 3px 0 }
+    td { height: 26px }
+    td:nth-child(4)::after { bottom: 2px }
+    .patch-key { margin-top: 1px }
+    .actions { margin-top: 5px }
+    .legend { display: none }
+    footer { min-height: 56px }
+    strong { font-size: 15px }
+}
+section { position: relative; grid-area: scene; min-height: 0; min-width: 0; overflow: hidden }
+#model-loading {
+    width: min(300px, 82vw); padding: 14px; background: #071424ed;
+    border: 1px solid #47617b; border-radius: 12px; text-align: center;
+}
+#home-card #model-loading { max-width: 100%; margin: auto }
+#model-loading p { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums }
+#model-loading progress { width: 100%; margin-top: 8px; accent-color: #65f1fa }
+#model-loading button { width: 100%; margin-top: 10px; padding: 8px }
+#model-retry { background: #69e1e9; color: #041322 }
+section > #model-loading {
+    position: absolute; top: 78px; left: 12px; max-width: calc(100% - 24px); padding: 8px 12px;
+}

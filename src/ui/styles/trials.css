@@ -1,0 +1,24 @@
+#trials { width: min(550px,96vw); padding: clamp(12px,3vw,22px) }
+#trials form, #reports { display: grid; gap: 12px; min-width: 0 }
+#trials .heading { padding: 0 }
+.trial-actions { display: flex; flex-wrap: wrap; gap: 8px }
+.trial-actions button { flex: 1 0 auto; min-height: 44px }
+#trials p { color: #b9cbdf; font-size: 13px; line-height: 1.45; margin: 0 }
+.lane-picker { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px }
+.lane-picker label { color: #9db5cb; font-size: 12px }
+.lane-picker select { display: block; width: 100%; max-width: none; margin-top: 5px; padding: 9px 4px }
+@media (max-width: 460px) {
+    .lane-picker { grid-template-columns: minmax(0,1fr) }
+    .lane-picker select { min-height: 44px }
+}
+#profile-title { color: #abc1d9; font-size: 12px }
+#profile-bars { display: flex; align-items: end; gap: 4px; height: 50px; border-bottom: 1px solid #344963; color: #6de7e1 }
+#profile-bars.curbs { color: #ffbf38 }
+#profile-bars span { flex: 1; text-align: center; font: 12px/18px monospace }
+#profile-bars span::after { content: ''; display: block; margin: auto; max-width: 36px; height: var(--height); background: currentColor; border-radius: 3px 3px 0 0 }
+#reports:empty, #reports:empty + p { display: none }
+#reports table { font-variant-numeric: tabular-nums; table-layout: auto }
+#reports caption { text-align: left; color: #65f1fa; font-weight: 600 }
+#reports th { width: auto }
+#reports td { height: 26px; padding: 0; font-size: 13px }
+#reports td::after { display: none }

@@ -1,0 +1,26 @@
+    <dialog id="track-menu" class="game-menu">
+        <form method="dialog" class="heading">
+            <h2>Выбор трассы</h2>
+            <button id="close-tracks">Назад</button>
+        </form>
+        <div class="courses">
+            <div class="venue-list"><small>Автодром</small><div id="venues"></div></div>
+            <div class="preview">
+                <div class="route-title"><h3 id="route-name"></h3><div id="variants"></div></div>
+                <div class="map-board"><svg><path/><circle/></svg></div>
+                <div class="course-info">
+                    <div><small id="distance-label"></small><strong id="distance"></strong></div>
+                    <div id="record"><small id="record-label"></small><strong id="best-time"></strong></div>
+                </div>
+            </div>
+        </div>
+        <form method="dialog"><button value="apply" id="apply-track" class="primary">Выбрать</button></form>
+    </dialog>
+    <dialog id="replace" class="game-menu">
+        <h2>Заменить заезд?</h2>
+        <p></p>
+        <form method="dialog" class="menu-grid">
+            <button autofocus>Отмена</button>
+            <button value="yes" class="primary">Начать</button>
+        </form>
+    </dialog>

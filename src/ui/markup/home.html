@@ -1,0 +1,53 @@
+    <dialog id="start-screen">
+        <div class="brand">
+            <div class="wordmark">yaGonka</div>
+            <h1>Toyota GR86</h1>
+        </div>
+        <div class="home-tools">
+            <button id="install-game" hidden title="Установить игру">
+                <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 14v6h16v-6"/></svg>
+            </button>
+            <button id="home-settings" title="Настройки">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.6" stroke-width="4"/>
+                    <path stroke-width="4" d="M12 1v4m0 14v4M1 12h4m14 0h4M4.2 4.2 7 7m10 10 2.8 2.8M4.2 19.8 7 17M17 7l2.8-2.8"/></svg>
+            </button>
+            <button id="home-full" hidden>
+                <svg viewBox="0 0 24 24">
+                    <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>
+                    <path d="M10 4v6H4m16 0h-6V4m0 16v-6h6M4 14h6v6"/>
+                </svg>
+            </button>
+        </div>
+        <div id="showroom"></div>
+        <div id="home-card">
+            <button id="continue" hidden><span><span id="continue-action"></span><span id="continue-ride"></span></span></button>
+            <div class="home-actions">
+                <button id="tracks">
+                    <svg><path/></svg>
+                    <span><span id="venue-name"></span><span id="configuration-name"></span></span>
+                </button>
+                <button id="next-setup">
+                    <svg viewBox="0 0 24 24"><path d="M2 5h5m4 0h11M2 12h11m4 0h5M2 19h5m4 0h11"/>
+                        <circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="19" r="2"/></svg>
+                    Настроить автомобиль
+                </button>
+                <div id="model-loading">
+                    <p>Загружаем GR86…</p>
+                    <progress></progress>
+                    <button id="model-retry" hidden>Повторить</button>
+                    <button id="model-fallback" hidden>Ехать на упрощённой модели</button>
+                </div>
+                <button id="start" hidden>Ехать</button>
+            </div>
+        </div>
+    </dialog>
+    <dialog id="install-guide" class="game-menu">
+        <h2>yaGonka на экране «Домой»</h2>
+        <ol>
+            <li>Откройте игру в Safari и нажмите <b>«Поделиться»</b>. Если кнопки не видно, откройте меню страницы.</li>
+            <li>Выберите <b>«На экран „Домой“»</b>.</li>
+            <li>Если есть переключатель <b>«Открыть как веб-приложение»</b>, включите его и нажмите «Добавить». Если его нет, сразу нажмите «Добавить».</li>
+        </ol>
+        <p>Запускайте игру со значка yaGonka без панелей Safari. Для загрузки нужен интернет.</p>
+        <form method="dialog"><button class="primary">Понятно</button></form>
+    </dialog>

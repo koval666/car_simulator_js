@@ -1,0 +1,114 @@
+#circuit-map {
+    position: absolute; right: 12px; top: 62px; pointer-events: none;
+    width: clamp(106px, 16cqw, 192px); padding: 3px; border-radius: 14px;
+    background: #071321ba; border: 1px solid #91b2ce47;
+}
+#circuit-map svg { display: block; width: 100%; fill: #82eef3; stroke: #081421; stroke-width: 6px }
+#map-route { fill: none; stroke-linejoin: round; stroke: inherit; vector-effect: non-scaling-stroke }
+#circuit-map use { stroke: #d7e5ef; stroke-width: 3px }
+#map-car { stroke-width: 2px; stroke-linejoin: round; vector-effect: non-scaling-stroke; fill: #55fff5 }
+.ghost-option { display: flex; align-items: center; gap: 8px; padding: 12px 0 0; cursor: pointer }
+#lap-ghost { accent-color: #65f1fa; width: 18px; height: 18px }
+@container (max-width: 875px) or (max-height: 420px) {
+    #circuit-map { width: clamp(84px, 14cqw, 124px); top: 54px; right: 6px; padding: 0 }
+    #circuit-map use { stroke-width: 2px }
+}
+@container (max-width: 590px) {
+    #circuit-map { top: 42px; width: clamp(80px, 23cqw, 100px) }
+}
+@container (max-width: 405px) {
+    #circuit-map { top: 6px }
+}
+.timing { pointer-events: none }
+#lap-panel {
+    position: absolute; top: var(--top); left: var(--left);
+    width: 220px; padding: 10px 14px; background: linear-gradient(110deg,#06111cf2,#06111cc9);
+    color: white; font: italic 900 20px/1.15 var(--display);
+    border-radius: 9px; font-variant-numeric: tabular-nums;
+}
+#lap-panel > div:not([hidden],:empty) { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+#lap-number { color: var(--accent); font-size: .85em }
+#lap-reference {
+    position: absolute; top: var(--top); left: 50%; transform: translateX(-50%);
+    width: min(36cqw, 510px, 100cqw - 2 * (max(var(--left),var(--right)) + 232px));
+    color: white; pointer-events: none; text-align: center;
+    font: italic 900 clamp(16px,2cqw,24px)/1.1 var(--display);
+    font-variant-numeric: tabular-nums;
+}
+#lap-delta {
+    display: inline-block; margin-top: 4px; padding: 2px .55em 4px;
+    border-radius: 5px; background: #06111ce8; min-width: 7ch;
+}
+@container (width < 650px) or (height < 400px) {
+    #lap-reference {
+        width: min(36cqw, 100cqw - 2 * (max(var(--left),var(--right)) + 158px));
+        font-size: 15px;
+    }
+}
+@container (width < 540px) {
+    #lap-reference { width: 55cqw }
+    section:not(.hide-timing):has(#lap-panel:not([hidden])) :is(.timing,.drive-actions,.touch-actions,#starter,#circuit-map,#lap-panel) {
+        --top: max(56px, env(safe-area-inset-top) + 46px);
+    }
+}
+#lap-reference.ahead { color: #70ffa0 }
+#lap-reference.behind { color: #ff897a }
+#lap-reference i {
+    display: block; position: relative; height: clamp(9px,1.6cqh,14px);
+    background: #06111cdb; border: 2px solid #06111c; border-radius: 4px;
+    box-shadow: 0 1px 4px #0005;
+}
+#lap-reference i::before, #lap-reference i::after { content: ''; position: absolute; left: 50% }
+#lap-reference i::before { width: var(--delta); height: 100%; background: currentColor }
+#lap-reference.ahead i::before { transform: translateX(-100%) }
+#lap-reference i::after { width: 2px; transform: translateX(-50%); background: white; inset-block: -2px }
+#lap-splits { margin-top: 9px }
+#lap-splits span { flex: 1; height: 3px; background: #ffffff42 }
+#lap-splits .done { background: #75efac }
+#lap-splits .active { background: var(--accent) }
+#lap-state:not(:empty) { font: 700 .76em/1.25 system-ui; padding-top: 4px; color: #ffe0a6 }
+#lap-panel.invalid :is(#lap-number,#lap-state) { color: #ff9686 }
+#circuit-map { right: var(--right); top: calc(var(--top) + 52px) }
+.touch-mode .timing {
+    position: absolute; top: var(--top); left: var(--left); display: grid; justify-items: start; gap: 6px;
+}
+.touch-mode #lap-panel, .touch-mode #circuit-map { position: static }
+.touch-mode #lap-panel { padding: 7px 9px; font-size: 15px; width: 158px }
+.touch-mode #lap-splits { display: none !important }
+.touch-mode #circuit-map { width: clamp(60px,18cqh,100px); padding: 1px }
+@container (width < 650px) or (height < 400px) {
+    #lap-panel, .touch-mode #lap-panel { padding: 6px 8px; font-size: 14px; width: 148px }
+    #lap-state:not(:empty) { font-size: 11px }
+    main:not(.touch-mode) #circuit-map { width: min(20cqw,88px) }
+}
+@container (width < 330px) {
+    .timing #lap-panel { width: 43cqw; font-size: 12px }
+    .touch-mode #circuit-map { width: 76px }
+    .touch-mode:has(.tilting .clutch:not([hidden])) .hud { left: 54% }
+}
+#starter {
+    position: absolute;
+    top: calc(var(--top) + 74px);
+    z-index: 1;
+    left: 50%;
+    transform: translateX(-50%);
+    min-height: 46px;
+    padding: 10px 20px;
+    background: #ffb157;
+    color: #111b27;
+    border: 1px solid #ffd49f;
+    border-radius: 12px;
+    font: 700 15px system-ui;
+    white-space: nowrap;
+    touch-action: manipulation;
+}
+section:has(#starter:not([hidden]),#lap-state:not(:empty),#engine:not(:empty)) .steering-hint { visibility: hidden }
+@container (width >= 540px) and (width < 760px) {
+    .touch-mode #starter { top: calc(var(--top) + 102px); padding: 5px 10px; font-size: 13px }
+}
+#starter:disabled { background: #081423ef; color: #ffbf71; opacity: 1; cursor: default }
+#starter-hint { display: none }
+#starter:disabled #starter-hint { display: block; font: 500 12px system-ui; color: white; margin-top: 2px }
+@container (height < 320px) {
+    #starter { padding: 5px 12px; font-size: 13px }
+}

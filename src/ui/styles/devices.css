@@ -1,0 +1,17 @@
+#channels { margin: 10px 0 }
+#channels label { display: grid; grid-template-columns: 6em 1fr 3em; gap: 8px; align-items: center }
+#channels label:first-child { color: #65f1fa; border-bottom: 1px solid #344963; padding-bottom: 6px; margin-bottom: 6px }
+#channels input { width: 100%; min-width: 0; height: 38px; margin: 0; cursor: pointer }
+#audio-status, #audio-storage { color: #ffbf71 }
+#audio-diagnostics:not(:empty) {
+    border-top: 1px solid #344963; margin-top: 14px; padding-top: 10px;
+    color: #abc1d9; font: 12px/1.6 monospace; white-space: pre-line
+}
+@media (max-width: 800px) {
+    .views { gap: 3px }
+    .views button { padding-inline: 4px; font-size: 11px }
+}
+dialog > .wheel-actions { margin-top: 14px }
+@media (min-width: 981px) and (max-width: 1220px) {
+    .views button { padding-inline: 9px }
+}

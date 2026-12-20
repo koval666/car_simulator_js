@@ -1,0 +1,11 @@
+.primary { background: #69e1e9; color: #041322; font-weight: 600 }
+.primary:hover { background: #abf8ff; color: #041322 }
+@media (min-width:981px) and (max-width:1350px) {
+    .views button { padding-inline: 7px; font-size: 13px }
+    .views { gap: 4px; justify-content: flex-end }
+}
+@media (max-height: 440px) {
+    #channels { margin: 4px 0 }
+    #channels input { height: 32px }
+    #audio-diagnostics:not(:empty) { margin-top: 6px; padding-top: 5px; font-size: 11px }
+}

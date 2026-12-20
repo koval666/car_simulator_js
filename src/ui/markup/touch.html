@@ -1,0 +1,43 @@
+    <dialog id="touch-settings" class="game-menu">
+        <h2>Кнопки на экране</h2>
+        <p>Выберите, что показывать дополнительно. Нужные для езды кнопки появляются автоматически.</p>
+        <div class="options">
+            <label><input type="checkbox" name="clutch"> Сцепление</label>
+            <label><input type="checkbox" name="shift"> Передачи − и +</label>
+            <label><input type="checkbox" name="direction"> Выбор направления</label>
+            <label><input type="checkbox" name="starter"> Стартер</label>
+        </div>
+        <form method="dialog"><button type="button" id="touch-defaults">По умолчанию</button><button>Готово</button></form>
+    </dialog>
+    <dialog id="tilt-panel" class="game-menu">
+        <div class="tilt-grid">
+            <div class="tilt-preview">
+                <small>РУЛЕНИЕ НАКЛОНОМ</small>
+                <p>Держите телефон как руль и установите центр. Проверьте поворот в обе стороны.</p>
+                <div class="tilt-meter"><i></i></div>
+                <div class="tilt-readings">
+                    <span>Телефон <b id="tilt-angle"></b></span>
+                    <span>Руль <b id="tilt-command"></b></span>
+                    <b id="tilt-rate"></b>
+                </div>
+                <p id="tilt-status"></p>
+                <button id="tilt-center">Установить центр</button>
+                <button id="tilt-retry" hidden>Повторить запрос</button>
+            </div>
+            <div class="tilt-settings">
+                <label>Полный ход <b></b><input type="range" id="tilt-range" min="15" max="90"></label>
+                <details>
+                    <summary>Дополнительно</summary>
+                    <label>Мёртвая зона <b></b><input type="range" id="tilt-deadZone" min="0" max="5" step="0.5"></label>
+                    <label>Смягчение до 30 км/ч <b></b><input type="range" id="tilt-sensitivity" min="0" max="100"></label>
+                    <label>Смягчение от 160 км/ч <b></b><input type="range" id="tilt-highSpeedSensitivity" min="0" max="100"></label>
+                    <label>Сглаживание <b></b><input type="range" id="tilt-smoothing" min="0" max="150" step="5"></label>
+                    <label><input type="checkbox" id="tilt-inverted"> Инверсия руля</label>
+                </details>
+            </div>
+        </div>
+        <div class="tilt-actions">
+            <button id="tilt-finger">Пальцем</button>
+            <button id="tilt-apply" disabled>Наклоном</button>
+        </div>
+    </dialog>

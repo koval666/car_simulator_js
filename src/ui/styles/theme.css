@@ -1,0 +1,22 @@
+@font-face {
+    font-family: 'Exo 2'; font-style: italic; font-weight: 900; font-display: swap;
+    src: url('@fontsource/exo-2/files/exo-2-latin-900-italic.woff2') format('woff2');
+}
+@font-face {
+    font-family: 'Exo 2'; font-style: italic; font-weight: 900; font-display: swap;
+    src: url('@fontsource/exo-2/files/exo-2-cyrillic-900-italic.woff2') format('woff2');
+    unicode-range: U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;
+}
+:root {
+    --graphite: #101114;
+    --surface: #191b20;
+    --line: #454850;
+    --text: #f5f5f5;
+    --secondary: #b8bbc4;
+    --accent: #52e5df;
+    --ink: #061314;
+    --display: 'Exo 2', Arial, sans-serif;
+    --icon: clamp(22px,2.5vw,42px);
+    --space: clamp(10px,1.5vw,24px);
+    --slant: -25deg;
+}

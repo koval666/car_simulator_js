@@ -37,6 +37,16 @@ function gr86Package(build) {
 
 export default defineConfig(({ mode, command }) => {
     const model = gr86Package(command === 'build')
+    const markup = {
+        name: 'simulator-markup',
+        transformIndexHtml: {
+            order: 'pre',
+            handler(html) {
+                return html.replace(/^ +<template data-fragment="([a-zA-Z]+)"><\/template>/gm, (_, name) =>
+                    readFileSync('src/ui/markup/' + name + '.html', 'utf8').trimEnd())
+            }
+        }
+    }
     const resources = {
         name: 'simulator-resources',
         transformIndexHtml(html) {
@@ -96,6 +106,7 @@ export default defineConfig(({ mode, command }) => {
             __GAME_VERSION__: JSON.stringify(process.env.GITHUB_SHA?.slice(0, 12) ||
                 (command === 'serve' ? 'dev' : 'local') + '-' + new Date().toISOString())
         },
+        optimizeDeps: { entries: ['index.html', 'tools/track-inspect.html'] },
         server: {
             host: '127.0.0.1',
             port: 5173,
@@ -103,6 +114,6 @@ export default defineConfig(({ mode, command }) => {
             allowedHosts: [loadEnv(mode, process.cwd(), 'DEV_ALLOWED_HOST').DEV_ALLOWED_HOST].filter(Boolean)
         },
         build: { copyPublicDir: false },
-        plugins: [resources]
+        plugins: [markup, resources]
     }
 })

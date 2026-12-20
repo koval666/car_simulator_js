@@ -1,0 +1,31 @@
+    <div id="pause-menu" hidden>
+        <div class="pause-card game-menu">
+            <div class="pause-primary">
+                <h2 id="pause-title">Пауза</h2>
+                <div id="pause-location"></div>
+                <div id="trip"></div>
+                <button id="open-laps" hidden>Круги</button>
+                <button id="resume" class="primary">Продолжить</button>
+                <div class="menu-grid">
+                    <button id="reset">Начать заново</button>
+                    <button id="replay">Посмотреть повтор</button>
+                </div>
+            </div>
+            <div class="pause-options">
+                <button id="setup">Автомобиль <span id="diff-name"></span><span id="abs-state">ABS</span><span id="tc-state">TC</span></button>
+                <button id="pause-settings">Настройки</button>
+                <button id="pause-hide" title="Скрыть интерфейс · H">Скрыть интерфейс</button>
+                <button id="home">В главное меню</button>
+                <button id="diagnostics">Инженерный режим · F3</button>
+            </div>
+        </div>
+    </div>
+    <dialog id="laps" class="game-menu">
+        <form method="dialog" class="heading"><h2>Круги</h2><button>‹ Назад</button></form>
+        <div id="laps-title"></div>
+        <div class="lap-bests"><div>Лучший в заезде<b id="session-best"></b></div>
+            <div><span id="record-kind"></span><b id="personal-best"></b></div>
+        </div>
+        <div class="lap-columns"><span>Круг</span><span>S1</span><span>S2</span><span>S3</span><span>Итог</span></div>
+        <div id="lap-list"></div>
+    </dialog>

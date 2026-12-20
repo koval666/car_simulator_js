@@ -1,0 +1,72 @@
+        <header>
+            <div><small><i></i><span id="site">ПАРКОВКА · 120 × 120 М</span></small><h1>GR86 <span>/ 6MT</span></h1></div>
+            <div class="views">
+                <button id="leave-diagnostics">Скрыть данные</button>
+                <button id="engineering-menu">Меню</button>
+                <button id="pause">Пауза</button>
+                <button id="step">+1 шаг</button>
+            </div>
+        </header>
+        <section>
+            <canvas></canvas>
+            <nav class="drive-actions">
+                <details id="cameras">
+                    <summary title="Камера"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="13" height="14" rx="2.5"/><path d="M15 10l7-4v12l-7-4Z"/></svg></summary>
+                    <div>
+                        <button id="chase" title="Нажмите ещё раз для сброса ракурса и расстояния">Сзади</button>
+                        <button id="driver">Салон</button>
+                        <button id="orbit">3D</button>
+                        <button id="plan">Сверху</button>
+                        <button id="side">Сбоку</button>
+                    </div>
+                </details>
+                <button id="open-pause" title="Пауза · P"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+                <button id="fullscreen" hidden>
+                    <svg viewBox="0 0 24 24">
+                        <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>
+                        <path d="M10 4v6H4m16 0h-6V4m0 16v-6h6M4 14h6v6"/>
+                    </svg>
+                </button>
+            </nav>
+            <div class="hud">
+                <div class="tach"><i></i></div>
+                <strong id="speed">0</strong>
+                <div class="units">км/ч <span id="direction"></span><span id="rpm"></span></div>
+                <span id="gear">N</span>
+                <div class="signals"><span id="engine"></span><span id="hand"></span><span id="abs-signal">ABS</span><span id="tc-signal">TC</span></div>
+            </div>
+            <button id="drive-again" hidden>За руль</button>
+            <div id="playback" hidden>
+                <button id="play-toggle" title="Пауза · P"><svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/><path d="M6 3l15 9-15 9Z"/></svg></button>
+                <button id="play-restart" title="С начала"><svg viewBox="0 0 24 24"><path d="M3 5h3v14H3zM20 4L7 12l13 8Z"/></svg></button>
+                <div class="play-time">
+                    <b>Повтор</b>
+                    <div><span id="play-position"></span> / <span id="play-duration"></span></div>
+                    <div class="play-line"><i></i></div>
+                </div>
+                <button id="play-hide" title="Скрыть интерфейс · H"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l18 18M9 5Q16 3 22 12l-3 4M6 7l-4 5q6 9 14 6"/><path d="M9 9a4 4 0 0 0 6 6"/></svg></button>
+                <button id="play-drive">За руль</button>
+            </div>
+            <div id="play-hint">Вернуть интерфейс · касание, клик или H</div>
+            <div id="key-hint" hidden></div>
+            <div id="lap-reference" hidden><i></i><b id="lap-delta"></b></div>
+            <div class="timing">
+                <div id="lap-panel" hidden>
+                    <div><b id="lap-number"></b><span id="lap-clock"></span></div>
+                    <div id="lap-splits" hidden><span></span><span></span><span></span></div>
+                    <div id="lap-state"></div>
+                </div>
+                <div id="circuit-map" hidden>
+                    <svg>
+                        <path id="map-route" />
+                        <use href="#map-route" />
+                        <circle fill="#ffc26b" /><circle /><circle />
+                        <path id="map-car" d="M0 -11L8 8L0 5L-8 8Z" />
+                    </svg>
+                </div>
+            </div>
+            <button id="starter" hidden>
+                Заглох · Запустить двигатель
+                <span id="starter-hint">Выжмите сцепление или включите N</span>
+            </button>
+        </section>

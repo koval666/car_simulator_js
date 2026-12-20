@@ -14,6 +14,6 @@
 | [Три экрана и VR](plans/DISPLAYS.md) | Подготовлены планы калибровки, отрисовки и проверки. | Оба режима отложены. Для VR первый комплект — Quest 2 через Link. |
 | [Производительность и приёмка](plans/PERFORMANCE.md) | Структура исходников (PERFORMANCE-3), статическая поставка, контрольная поездка на ПК и события Umami. | На прогретом Galaxy S21 FE измерить шаг, кадр и память, завершить маршрут с парковкой. |
 
-[Решения](DECISIONS.md) · [Архитектура](ARCHITECTURE.md) · [Заезды и замеры](DRIVES.md)
+[Решения](docs/architecture/DECISIONS.md) · [Архитектура](docs/architecture/ARCHITECTURE.md) · [Заезды и замеры](docs/DRIVES.md)
 
 Старые номера в журналах относятся к [этапам 01–50 до разделения плана](https://github.com/koval666/car_simulator_js/blob/cc6816f8ddd184f5351312bf60cfa8c54e21606a/PLAN.md). История изменений хранится в Git.

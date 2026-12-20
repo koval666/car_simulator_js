@@ -9,7 +9,7 @@ import { createTorqueMonitor } from './ui/diagnostics/torqueMonitor'
 import { setupFfbLab } from './ui/diagnostics/ffbLab'
 import { setupLiveForcePanel } from './ui/diagnostics/liveForcePanel'
 import { isPulse } from './ffb/liveForce'
-import { createWheelInput } from './input/wheel/wheelInput'
+import { createWheelSettings } from './ui/controls/wheelSettings'
 import { setupHidPanel } from './ui/diagnostics/hidPanel'
 import { Vector3 } from 'three'
 import { createTouch } from './ui/controls/touch'
@@ -106,11 +106,12 @@ element('audio').addEventListener('click', () => {
     torque.stop('Настройки звука')
 })
 document.querySelector('aside')!.append(torque.panel)
-const wheel = createWheelInput(() => {
+const wheelSettings = createWheelSettings(() => {
     if (!wheelEnabled) return
     liveForce.stop('Состав устройств изменился')
     torque.stop('Состав устройств изменился')
 })
+const wheel = wheelSettings.input
 const liveForce = setupLiveForcePanel(forceMode => {
     if (document.hidden || !document.hasFocus() || document.querySelector('dialog[open]')) return 'Окно игры неактивно'
     if (pending || failed || mode.kind !== 'drive') return 'Нужен свободный заезд'
@@ -119,7 +120,7 @@ const liveForce = setupLiveForcePanel(forceMode => {
     if (!wheelEnabled || !wheel.simucubeSteering) return 'Назначьте A0 Simucube 2 Pro и включите руль'
     return ffbRestriction()
 })
-element('assignments').append(wheel.panel)
+element('assignments').append(wheelSettings.panel)
 setupHidPanel(wheel.startProfileObservation)
 const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
 const useWheel = document.querySelector<HTMLButtonElement>('#use-wheel')!
@@ -136,7 +137,7 @@ const tilt = new TiltPanel(() => frame?.instruments.speed ?? 0, pauseForInterrup
 })
 let touchEnabled = matchMedia('(pointer: coarse)').matches
 function clearInput() {
-    wheel.clear()
+    wheelSettings.clear()
     touch.clear()
 }
 
@@ -178,7 +179,7 @@ element('wheel').onclick = () => {
     dialog.scrollTop = 0
 }
 element('close-wheel').onclick = () => dialog.close()
-dialog.addEventListener('close', wheel.clear)
+dialog.addEventListener('close', wheelSettings.clear)
 function selectWheel(enabled: boolean) {
     wheelEnabled = enabled
     touchEnabled = false
@@ -207,7 +208,7 @@ function steeringSource() {
 function sampleInput(): Input | undefined {
     const polled = dialog.open || wheelEnabled
     if (polled) {
-        wheel.poll(!paused && mode.kind === 'drive')
+        wheelSettings.poll(!paused && mode.kind === 'drive')
         liveForce.poll()
         useWheel.disabled = !wheel.connected
         if (wheelEnabled && !wheel.connected) {

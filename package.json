@@ -7,7 +7,7 @@
     "dev": "vite",
     "track": "node tools/tsukuba.mjs",
     "car": "node tools/gr86.mjs",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && node tools/checkArchitecture.mjs",
     "build": "npm run check && vite build --base=./",
     "build:track": "npm run check && vite build --mode track --base=./ --outDir dist-track",
     "preview": "vite preview"

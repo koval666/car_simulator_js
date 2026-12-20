@@ -1,7 +1,10 @@
 const layout = process.argv[2] ?? 'full'
-if (process.argv.length > 3 || !['full', 'short', 'kazan', 'kazan-winter', 'moscow', 'moscow-race', 'moscow-sprint'].includes(layout)) {
-    throw new Error('Укажите full, short, kazan, kazan-winter, moscow, moscow-race или moscow-sprint')
+const layouts = ['full', 'short', 'kazan', 'kazan-winter', 'moscow', 'moscow-race', 'moscow-sprint',
+    'togliatti', 'togliatti-chicane']
+if (process.argv.length > 3 || !layouts.includes(layout)) {
+    throw new Error('Укажите конфигурацию из списка ' + layouts.join(', '))
 }
 if (layout.startsWith('kazan')) await import('./kazan.mjs')
 else if (layout.startsWith('moscow')) await import('./moscow.mjs')
+else if (layout.startsWith('togliatti')) await import('./togliatti.mjs')
 else await import('./tsukuba.mjs')

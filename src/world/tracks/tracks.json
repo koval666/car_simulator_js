@@ -23,5 +23,13 @@
             { "slug": "moscow-race", "id": "moscow-race", "name": "Race", "length": 3877 },
             { "slug": "moscow-sprint", "id": "moscow-sprint", "name": "Sprint", "length": 2594 }
         ]
+    },
+    {
+        "id": "togliatti",
+        "name": "Тольятти-ринг",
+        "configurations": [
+            { "slug": "togliatti", "id": "togliatti-race", "name": "Без шиканы", "length": 3255 },
+            { "slug": "togliatti-chicane", "id": "togliatti-chicane", "name": "С шиканой", "length": 3261 }
+        ]
     }
 ]

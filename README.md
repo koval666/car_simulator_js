@@ -39,6 +39,10 @@ npm run dev
 
 Автор исходного мода Moscow Raceway — [SMP Racing](https://smpracing.ru/). [SMP Esports](https://smpesports.ru/ru/), [SMP Racing ВКонтакте](https://vk.com/smp_racing), [SMP Esports ВКонтакте](https://vk.com/smpesports), [официальный комплект](https://disk.yandex.ru/d/ocqaKlO0sRLfEw), [условия использования](public/licenses/SMP-Racing-MoscowRaceway.txt).
 
+**Тольятти-ринг** доступен [без шиканы](https://ya-gonka.teadev.ru/?track=togliatti) и [с шиканой](https://ya-gonka.teadev.ru/?track=togliatti-chicane). Для пересборки используйте `npm run track -- togliatti` и `npm run track -- togliatti-chicane`. [Инструкция](docs/TRACK_IMPORT.md#тольятти-ринг).
+
+Автор исходного мода «Тольятти-ринг» — [SMP Racing](https://smpracing.ru/). [SMP Esports](https://smpesports.ru/ru/), [SMP Racing ВКонтакте](https://vk.com/smp_racing), [SMP Esports ВКонтакте](https://vk.com/smpesports), [условия использования](public/licenses/SMP-Racing-TogliattiRing.txt).
+
 В гравийных ловушках Казани и Tsukuba автомобиль замедляется даже без тормоза. Если в ловушку попали колёса с одной стороны, машину тянет в эту сторону. На Winter снежные валы могут перекрывать прямой возврат на трассу. С версии физики 26-v2 рекорды и призраки ведутся отдельно от старой модели.
 
 Автор исходного мода KazanRing Canyon — [SMP Racing](https://smpracing.ru/). [SMP Esports](https://smpesports.ru/ru/), [SMP Racing ВКонтакте](https://vk.com/smp_racing), [SMP Esports ВКонтакте](https://vk.com/smpesports), [официальный комплект](https://disk.yandex.ru/d/ocqaKlO0sRLfEw), [условия использования](public/licenses/SMP-Racing-KazanRing.txt).

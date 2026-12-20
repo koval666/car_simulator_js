@@ -77,7 +77,8 @@ export default defineConfig(({ mode, command }) => {
                 source: readFileSync('node_modules/@fontsource/exo-2/LICENSE')
             })
             for (const fileName of ['game.webmanifest', 'yagonka.png', 'licenses/SMP-Racing-KazanRing.txt',
-                'licenses/SMP-Racing-MoscowRaceway.txt']) {
+                'licenses/SMP-Racing-MoscowRaceway.txt',
+                'licenses/SMP-Racing-TogliattiRing.txt']) {
                 this.emitFile({ type: 'asset', fileName, source: readFileSync('public/' + fileName) })
             }
 

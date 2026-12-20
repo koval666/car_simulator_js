@@ -4,6 +4,11 @@ node_modules/
 dist/
 dist-track/
 /references/
+/public/tracks/togliatti*/*
+!/public/tracks/togliatti*/manifest.json
+!/public/tracks/togliatti*/*.bin
+!/public/tracks/togliatti*/*.jpg
+!/public/tracks/togliatti*/*.ktx2
 /public/tracks/moscow*/*
 !/public/tracks/moscow*/manifest.json
 !/public/tracks/moscow*/*.bin

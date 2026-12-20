@@ -34,6 +34,7 @@ export async function convertSmp(profile, slug) {
     function trajectory(lane) {
         const path = layout + '/ai/' + lane + '_lane'
         const data = read(path + '.ai')
+        if (profile.readLine) return profile.readLine(data, lane)
         const payload = inflateSync(read(path + '_payloads.bin'))
         const count = data.readUInt32LE(4)
         const extra = 20 + count * 20
@@ -66,18 +67,22 @@ export async function convertSmp(profile, slug) {
         if (!mesh.active) return
         const {vertices, material, name} = mesh
         let {indices} = mesh
-        const key = profile.closedRoads?.has(name) ? 'CLOSED' : name.match(/^\d+([A-Z]+)/)?.[1]
+        const sourceKey = name.match(/^\d+([A-Z]+)/)?.[1]
+        const key = profile.closedRoads?.has(name) ? 'CLOSED' : profile.surfaceKeys?.[sourceKey] ?? sourceKey
         const index = surfaces.findIndex(s => s.KEY === key)
         if (key && key !== 'WALL' && index < 0) throw new Error('Неизвестная поверхность ' + name)
         const draw = mesh.visible && mesh.renderable && !mesh.lodIn && !skip.has(material.name)
-        const asphalt = draw && material.name === asphaltName
+        const asphalt = draw && (material.name === asphaltName || profile.extraAsphalt?.includes(material.name))
         const snow = winter && ['grass', 'Background', 'snow', 'sand'].includes(material.name)
         const color = snow ? 0xd8e2ec : grassNames.includes(material.name) ? 0x81954d : material.name === sandName ? 0xb8a381 : undefined
         if (asphalt && winter) {
             const {txDiffuse, txDetail, txNormalDetail} = material.textures
             output.textures.addAsphalt(mesh, {txDiffuse, txDetailR: txDetail, txDetailNM: txNormalDetail})
         } else if (asphalt) output.textures.addAsphalt(mesh)
-        if (material.name === grassNames[0]) output.textures.groundNames[0] = material.textures.txDetailG
+        if (material.name === grassNames[0]) {
+            output.textures.groundNames[0] = material.textures.txDetailG
+            if (!sandName) output.textures.groundNames[1] = material.textures.txDetailR
+        }
         if (material.name === sandName) output.textures.groundNames[1] = material.textures.txDetail
         const foliage = material.shader === 'ksTree' || material.name === 'treeline'
         const blended = transparent.has(material.name)
@@ -98,7 +103,8 @@ export async function convertSmp(profile, slug) {
             if (key || color !== undefined) {
                 const values = []
                 for (const v of face) values.push(vertices[3 * v], vertices[3 * v + 1], vertices[3 * v + 2])
-                if (key === 'WALL') output.walls.push(...values)
+                const wall = key === 'WALL' ? values : profile.wallFace?.(name, i, values)
+                if (wall) output.walls.push(...wall)
                 else if (key) {
                     if (name === profile.seamMesh) profile.alignSeam(values)
                     output.surface.push(...values, index)
@@ -162,7 +168,8 @@ export async function convertSmp(profile, slug) {
     const output = {surface: [], walls: [], scene: [], blended: [], textures: new TrackTextures({asphaltLimit: 2048, adjustMap}), faces: new SceneryFaces()}
     const transforms = []
     // В пакете v8 все текстуры после foliageStart считаются листвой.
-    const trees = models.find(m => ['1.kn5', '1_w.kn5'].includes(m.FILE))
+    const trees = models.find(m => profile.trees ? m.FILE === profile.trees : ['1.kn5', '1_w.kn5'].includes(m.FILE))
+    if (!trees) throw new Error('Нет модели деревьев для ' + slug)
     const ordered = models.filter(m => m !== trees).concat(trees)
     for (const {FILE, POSITION, ROTATION} of ordered) {
         if (POSITION !== '0,0,0' || ROTATION !== '0,0,0') throw new Error('Ненулевая поза ' + FILE)
@@ -173,7 +180,11 @@ export async function convertSmp(profile, slug) {
     }
     const grid = start(transforms, 'AC_START_0', points)
     const box = start(transforms, 'AC_PIT_0', pit)
+    profile.prepareSections?.(points, output.walls)
+    profile.sealRoad?.(output.surface, materials)
     measureLimits(points, output.surface)
+    profile.smoothSections?.(points)
+    console.log('Треугольников окружения', (output.textures.vertices.length + output.blended.length) / 18)
     const left = points.flatMap(p => [p.x + p.dz * p.left, p.z - p.dx * p.left])
     const right = points.flatMap(p => [p.x - p.dz * p.right, p.z + p.dx * p.right])
     const result = prepareLap(output, points, transforms, grid, box, pit, left, right)

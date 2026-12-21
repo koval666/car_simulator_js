@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Смена хоста · yaGonka</title>
+    <link rel="stylesheet" href="./helm.css">
+</head>
+<body>
+<main>
+    <header>
+        <strong><i></i>yaGonka</strong>
+        <a href="./">‹ Стенд</a>
+        <small>LOCAL · WEBRTC</small>
+    </header>
+    <div class="bar">
+        <h1>Смена хоста</h1>
+        <button id="start" class="primary">Запустить 5 узлов</button>
+        <button id="stop" disabled>Остановить</button>
+    </div>
+    <div class="layout">
+        <section class="map">
+            <div class="summary">
+                <h2 id="generation">Поколение —</h2>
+                <span id="authority">Ожидание запуска</span>
+            </div>
+            <div class="roles">
+                <div>Хост<b id="host">—</b></div>
+                <div>Резерв 1<b id="first">—</b></div>
+                <div>Резерв 2<b id="second">—</b></div>
+            </div>
+            <footer>
+                <span id="status">Запустите обмен и выберите сценарий.</span>
+                <span id="links"></span>
+            </footer>
+        </section>
+        <section class="panel">
+            <h2>Сценарии</h2>
+            <div class="actions" id="actions"></div>
+            <div id="error" class="error"></div>
+            <p>Для независимого замера запустите группу заново.</p>
+            <details>
+                <summary>Чем отличаются отказы?</summary>
+                <p>При потере ответа участники повторяют запрос. При сбое во время передачи хост теряет связь после голосования.</p>
+                <p>В сценарии «Второй резерв» первый резерв перестаёт получать данные одной машины, но может голосовать. Для проверки работы без большинства хост теряет связь с обоими резервами.</p>
+            </details>
+        </section>
+    </div>
+    <section class="log">
+        <h2>Участники</h2>
+        <div class="scroll">
+            <table>
+                <thead><tr>
+                    <th>Узел</th><th>Роль</th><th>Поколение</th><th>Готов</th>
+                    <th>Видит</th><th>Возраст, мс</th><th>Гц</th><th>RTT, мс</th><th>Потери, %</th>
+                </tr></thead>
+                <tbody id="nodes"></tbody>
+            </table>
+        </div>
+        <p>Готовность координатора зависит от поколения и свежести прямых данных. В число видимых машин входит своя. Для чужих машин показаны наибольший возраст данных и минимальная частота обновлений за секунду. Максимальный RTT и потери взяты из последней серии проб.</p>
+        <p>Пять узлов работают в одной вкладке. Локальные замеры не отражают задержку в интернете. Прочерк означает, что данных нет.</p>
+    </section>
+    <section class="log">
+        <h2>Результаты переходов</h2>
+        <div class="scroll">
+            <table>
+                <thead><tr>
+                    <th>Сценарий</th><th>Хост</th><th>Пауза, мс</th><th>Свежий пакет, мс</th>
+                    <th>Управление, мс</th><th>Пакеты вне поколения или роли</th>
+                </tr></thead>
+                <tbody id="results"></tbody>
+            </table>
+        </div>
+        <p>Пауза — самый длинный перерыв между сводками у одного контрольного водителя до первого пакета нового хоста. Получение сводки не гарантирует свежесть данных всех машин.</p>
+        <p>Время до первого свежего пакета и до подтверждения полномочий считаем от начала сценария. Полномочия проверяем каждые 10 мс, поэтому замер может показать восстановление управления позже получения пакета.</p>
+        <p>Последний столбец показывает, сколько пакетов за весь сценарий суммарно отклонили все узлы из-за несовпадения поколения или роли.</p>
+    </section>
+    <section class="log">
+        <h2>Журнал</h2>
+        <div id="events"></div>
+    </section>
+</main>
+<script type="module" src="./helm.js"></script>
+</body>
+</html>

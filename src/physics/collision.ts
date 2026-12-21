@@ -15,6 +15,7 @@ const tail = nose + coupe.length
 const bodyOffsetZ = halfLength + nose - sprungCenter[2]
 const signs = [-1, 1]
 const margin = .25
+const wallFriction = .35
 
 class ContactNormal extends Constraint {
     minimumSpeed = 0
@@ -33,6 +34,16 @@ class WallContact extends ContactNormal {
     normalSpeed = 0
     tangentSpeed = 0
     gap = 0
+
+    solve(velocity: Float64Array) {
+        super.solve(velocity)
+        const { tangent } = this
+        if (!this.impulse && !tangent.impulse) return
+
+        const limit = wallFriction * this.impulse
+        const impulse = tangent.impulse - dot(tangent.row, velocity) / tangent.inverseMass
+        tangent.apply(velocity, Math.max(-limit, Math.min(limit, impulse)))
+    }
 }
 
 export abstract class BarrierContacts {
@@ -71,6 +82,7 @@ export abstract class BarrierContacts {
             const contact = this.contacts[i]
             contact.minimumSpeed = -Math.max(0, contact.gap) / dt
             contact.prepare(inertia)
+            contact.tangent.prepare(inertia)
             contact.normalSpeed = dot(contact.row, velocity)
             contact.tangentSpeed = dot(contact.tangent.row, velocity)
         }

@@ -14,7 +14,7 @@ const expected = ['sochi_autodrom', 'layout_' + variant, '1', '2', 'sa_flags_ani
 const skip = new Set(['PHY', 'groove', 'van_4', 'mat_kamaz5490', 'Material #714', 'hino', 'light_glow',
     'helicopter', 'Props_pitlane', 'DRIVER_Suit', 'Pannello_Skin_00'])
 
-const preserveUV = new Set(['sponsors', 'sponsors_fix', 'sponsors_fence', 'brigde_banner1',
+const preserveUV = new Set(['road_painted', 'sponsors', 'sponsors_fix', 'sponsors_fence', 'brigde_banner1',
     'banner_fij', 'banner_fij_fix', 'banner_siniy', 'banner_dlinnyi', 'banner_ramp', 'banner_svetofor'])
 
 function separatePanels(mesh) {

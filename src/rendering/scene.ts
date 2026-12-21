@@ -3,12 +3,14 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { coupe, hubs, massCenter, mountHeight, steeringLock } from '../vehicle/coupe'
 import type { Run } from '../simulation/recording'
 import type { Pose } from './poses'
-import type { PairPose } from '../simulation/simulationProtocol'
+import type { Multiplayer } from '../simulation/simulationProtocol'
+import type { OpponentPose } from '../multiplayer/types'
+import { slots } from '../multiplayer/groupTypes'
 
 import { createShowroom } from './vehicle/showroom'
 import { buildBody } from './vehicle/body'
 import { buildCabin } from './vehicle/cabin'
-import { loadGR86, type ModelProgress } from './vehicle/gr86'
+import { createBodyPaint, loadGR86, type ModelProgress } from './vehicle/gr86'
 import { createOpponent } from './vehicle/opponent'
 import { createChase } from './chase'
 import { createTireSmoke } from './tireSmoke'
@@ -263,6 +265,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     }
 
     const body = buildBody()
+    const setPanelPaint = createBodyPaint(body)
     const ghost = body.clone()
     const tint = new T.MeshBasicMaterial({
         color: 0x74eaff, transparent: true, depthWrite: false, side: T.DoubleSide
@@ -332,7 +335,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     let mirrored = false
 
     let exterior: Exterior | undefined
-    let opponent: ReturnType<typeof createOpponent> | undefined
+    const opponents: ReturnType<typeof createOpponent>[] = []
     let interior: Awaited<ReturnType<Exterior['loadInterior']>> | undefined
 
     function needsInterior() {
@@ -518,9 +521,9 @@ export function createStand(canvas: HTMLCanvasElement) {
         }
     }
 
-    function updateContactShadow(opacity: number) {
+    function updateContactShadow() {
         if (track) {
-            track.updateContactShadow(car, opponent?.car, opacity)
+            track.updateContactShadow(car, opponents)
             return
         }
 
@@ -536,21 +539,35 @@ export function createStand(canvas: HTMLCanvasElement) {
         points.needsUpdate = true
     }
 
-    function prepareOpponent() {
-        if (!opponent) {
-            opponent = createOpponent(exterior?.body ?? body, exterior?.low.cabin, wheels.map(wheel => wheel.copyWheel()))
-            scene.add(opponent.car)
+    function prepareOpponents(multiplayer?: Multiplayer) {
+        const setPaint = exterior?.setPaint ?? setPanelPaint
+        setPaint()
+        for (const opponent of opponents) opponent.car.visible = false
+        if (!multiplayer) return
+
+        const colors = [0x2169d5, 0xde3029, 0xe8edf4]
+        const peers = 'slot' in multiplayer ? slots.filter(slot => slot !== multiplayer.slot) : undefined
+        const count = peers?.length ?? 1
+        for (let i = 0; i < count; i++) {
+            if (!opponents[i]) {
+                const copy = wheels.map(wheel => wheel.copyWheel())
+                const opponent = createOpponent(exterior?.body ?? body, exterior?.low.cabin, copy)
+                scene.add(opponent.car)
+                opponents.push(opponent)
+            }
+            opponents[i].setPaint(peers && colors[peers[i]])
+            opponents[i].prepare(renderer, chase, scene)
         }
-        opponent.prepare(renderer, chase, scene)
+        if ('slot' in multiplayer) setPaint(colors[multiplayer.slot])
     }
 
     function draw(pose: Pose,
         stepsAgo: number,
         reference?: Pick<Pose, 'position' | 'orientation'>,
-        remote?: PairPose,
+        remotes: (OpponentPose | undefined)[] = [],
         time = 0) {
 
-        opponent?.update(remote, time)
+        for (let i = 0; i < opponents.length; i++) opponents[i].update(remotes[i], time)
         car.position.copy(pose.position)
         car.quaternion.copy(pose.orientation)
         grid.position.set(Math.round(car.position.x / 10) * 10, 0, Math.round(car.position.z / 10) * 10)
@@ -561,7 +578,7 @@ export function createStand(canvas: HTMLCanvasElement) {
         }
         center.position.y = massCenter[1] + totalTravel * coupe.wheelMass / coupe.mass
         forward.set(0,0,-1).applyQuaternion(pose.orientation).setY(0).normalize()
-        updateContactShadow(remote?.alpha ?? 0)
+        updateContactShadow()
         target.copy(car.position)
         const inside = view === 'driver'
         const steering = pose.steering * T.MathUtils.degToRad(steeringLock)
@@ -610,7 +627,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     }
     return {
         renderer, showroom, showFallback, resize, loadExterior, loadInterior, needsInterior, setView, toggleFixedCamera,
-        resetCamera, draw, setDiagnostics, setArea, prepareOpponent, waitingForFirstFrame, stepChase: follow.step,
+        resetCamera, draw, setDiagnostics, setArea, prepareOpponents, waitingForFirstFrame, stepChase: follow.step,
         updateSmoke: smoke.update, resetSmoke: smoke.reset
     }
 }

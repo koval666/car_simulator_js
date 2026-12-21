@@ -187,6 +187,23 @@ function buildMirrors(body: Panels, side: number) {
     fascia(body, side, -.414, chrome, [.928,.882,.937], [1.016,.894,.935])
 }
 
+export function createPanelPaint(material: T.MeshStandardMaterial) {
+    const paint = new T.Color(-1, -1, -1)
+    material.onBeforeCompile = shader => {
+        shader.uniforms.panelPaint = { value: paint }
+        shader.vertexShader = 'uniform vec3 panelPaint;\n' + shader.vertexShader.replace('#include <color_vertex>', `
+            #include <color_vertex>
+            if (panelPaint.r >= 0.0 && color.b > 0.3 && color.r < 0.1) {
+                vColor.rgb = panelPaint * color.b;
+            }
+        `)
+    }
+    return (color?: number) => {
+        if (color === undefined) paint.setRGB(-1, -1, -1)
+        else paint.setHex(color)
+    }
+}
+
 export function buildBody(): T.Group {
     const body = new Panels()
     const lights = new Panels()
@@ -200,7 +217,7 @@ export function buildBody(): T.Group {
 
     const group = new T.Group()
     group.add(body.mesh(new T.MeshStandardMaterial({
-        vertexColors: true, side: T.DoubleSide, roughness: .29, metalness: .18
+        name: 'panels', vertexColors: true, side: T.DoubleSide, roughness: .29, metalness: .18
     })))
     group.add(lights.mesh(new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide })))
     return group

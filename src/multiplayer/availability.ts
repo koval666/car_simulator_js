@@ -24,3 +24,21 @@ export function invitedPair(): { room: string, track: PairTrack } | undefined {
     if (!match) return undefined
     return { track: match[1] as PairTrack, room: match[2] }
 }
+
+export function createGroupInvitation(track: PairTrack) {
+    const room = crypto.randomUUID()
+    function address(slot: 1 | 2) {
+        const url = new URL(location.pathname, location.origin)
+        url.hash = 'gr86-group-v1/' + slot + '/' + track + '/' + room
+        return url.href
+    }
+
+    const urls: [string, string] = [address(1), address(2)]
+    return { room, urls }
+}
+
+export function invitedGroup(): { room: string, track: PairTrack, slot: 1 | 2 } | undefined {
+    const match = canStartPair() && /^#gr86-group-v1\/([12])\/(kazan|bridge)\/([a-f0-9-]{36})$/.exec(location.hash)
+    if (!match) return undefined
+    return { slot: match[1] === '1' ? 1 : 2, track: match[2] as PairTrack, room: match[3] }
+}

@@ -88,7 +88,7 @@ function pause(run: Simulation, interruption?: Interruption) {
     cancelWake()
     resetWakePolicy()
     run.clock.paused = true
-    run.pair?.stop()
+    run.multiplayer?.stop()
     run.controls.clear()
     torque.stop(interruption?.reason ?? 'Пауза')
     publish(run)
@@ -206,7 +206,7 @@ function prepare(message: Extract<ToSimulation, { type: 'prepare' }>) {
         } else return send({ type: 'error', reason: 'Нет данных трассы.' }, target)
     }
     const run = new Simulation(selection, simulation?.recording, circuit, {
-        generation: (simulation?.pair?.generation ?? 0) + 1, send,
+        generation: (simulation?.multiplayer?.generation ?? 0) + 1, send,
     })
     prepared = { generation: target, run, circuit }
     send({ type: 'prepared' }, target)
@@ -253,6 +253,15 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
     const run = simulation
     if (!run || message.generation !== generation) return
     switch (message.type) {
+        case 'groupLink':
+            run.group?.link(message.peer, message.connected, message.offsetMs, message.host)
+            break
+        case 'groupSnapshot':
+            run.group?.receive(message.snapshot)
+            break
+        case 'groupEvent':
+            run.group?.receiveEvent(message.event)
+            break
         case 'pairLink':
             run.pair?.link(message.connected, message.offsetMs)
             break
@@ -295,7 +304,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             break
         case 'resume':
             if (run.finished || !run.clock.paused) return
-            run.pair?.resume()
+            run.multiplayer?.resume()
             if (!run.replay) run.controls.queue.push(message)
             lastInputMs = message.timeMs
             run.clock.resume(nowMs())
@@ -303,7 +312,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             tick()
             break
         case 'singleStep':
-            if (run.finished || run.pair) return
+            if (run.finished || run.multiplayer) return
             cancelWake()
             resetWakePolicy()
             run.clock.paused = true

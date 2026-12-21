@@ -28,7 +28,7 @@ import { updateInstruments } from './ui/instruments'
 import { createStand } from './rendering/scene'
 import { initialChoice, savePosition } from './ui/tracks/trackMenu'
 import { bridge, findConfiguration } from './world/tracks/trackChoice'
-import { setupPairMenu } from './app/pairMenu'
+import { setupMultiplayerMenu } from './app/pairMenu'
 
 const choice = initialChoice()
 const parkingArea = { position: 'parking' as const, track: undefined, quality: choice.quality }
@@ -127,13 +127,13 @@ const { cameras, laps, displayTrip, displayClock, displayPauseMenu, requestEngin
     toggleInterface, restoreInterface, closePauseMenu, openPauseMenu } = display
 const cameraControls = createCameraControls(stand, canvas, cameras, restoreInterface, () => {
     navigation.allowStart()
-    if (!mainMenu.inert) pairMenu.enable()
+    if (!mainMenu.inert) multiplayerMenu.enable()
 }, () => start.click())
 const { cancelInteriorView } = cameraControls
 function acceptDisplay(data: Display) {
     const finishStart = data.results ? nowMs() : undefined
     const previous = timeAttack.personalBest
-    if (session.mode.kind === 'drive' && !session.pair) timeAttack.accept(data.completedLap)
+    if (session.mode.kind === 'drive' && !session.multiplayer) timeAttack.accept(data.completedLap)
     laps.accept(data, timeAttack, previous)
     if (finishStart !== undefined) frameHistory.recordFinish(nowMs() - finishStart)
     if (session.paused) displayTrip(data)
@@ -159,12 +159,12 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     if (session.mode.kind === 'drive') void recordFirstTrackLoad(track?.entry.slug ?? 'parking')
     const parking = session.parking
     drive.applySetup(message.setup)
-    timeAttack.start(session.pair ? undefined : track)
+    timeAttack.start(session.multiplayer ? undefined : track)
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
-    if (session.pair) stand.prepareOpponent()
-    pairMenu.ready(fromMenu)
+    stand.prepareOpponents(session.multiplayer)
+    multiplayerMenu.ready(fromMenu)
     if (oldView && oldView !== session.area.track?.view) oldView.dispose()
-    if (session.mode.kind === 'drive' && !session.pair) savePosition(session.area.position)
+    if (session.mode.kind === 'drive' && !session.multiplayer) savePosition(session.area.position)
     display.start(message)
     sound.reset()
     vibration?.stop()
@@ -241,9 +241,9 @@ const navigation = createNavigation(session, stand, choice, {
     startDrive: title => void launch({ kind: 'drive' }, title)
 })
 const { leaveMenu, describeSettings, showHome } = navigation
-const pairMenu = setupPairMenu(client, session, (role, slug) => {
+const multiplayerMenu = setupMultiplayerMenu(client, session, (multiplayer, slug) => {
     const track = slug === 'bridge' ? bridge : findConfiguration(slug)!
-    void launch({ kind: 'drive', pair: role }, track.title, track)
+    void launch({ kind: 'drive', multiplayer }, track.title, track)
 })
 
 setupKeyboardShortcuts(session, {
@@ -287,9 +287,9 @@ function render(time: number) {
     updateInstruments(instruments, display.starterVisible)
     engineering.frame(time)
     renderLoop.draw(frame, time)
-    if (session.pair) pairMenu.update(time, frame)
+    if (session.multiplayer) multiplayerMenu.update(time, frame)
     if (!session.paused) frameHistory.record(startMs, frame, timeAttack.deltaMs)
-    if (!stand.waitingForFirstFrame() && !client.preparingPair && session.takeStart()) resume()
+    if (!stand.waitingForFirstFrame() && !client.preparingNetwork && session.takeStart()) resume()
 }
 
 try {
@@ -301,7 +301,7 @@ try {
     showHome()
     void revealHome(mainMenu, canvas, cameraControls.loadExterior(), stand.showroom.draw)
         .then(() => {
-            if (!start.hidden) pairMenu.enable()
+            if (!start.hidden) multiplayerMenu.enable()
             requestAnimationFrame(render)
         })
         .catch(failWorker)

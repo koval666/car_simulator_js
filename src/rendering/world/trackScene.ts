@@ -8,19 +8,21 @@ import type { TrackSurface } from '../../world/tracks/trackSurface'
 
 type ContactShadows = {
     local: T.Matrix4
-    remote: T.Matrix4
-    opacity: T.IUniform<number>
+    remote: T.Matrix4[]
+    opacity: T.Vector2
 }
 
 export function createContactShadows() {
     const local = new T.Matrix4().multiplyScalar(0)
-    const remote = new T.Matrix4()
-    const opacity = { value: 0 }
-    function update(car: T.Object3D, opponent?: T.Object3D, alpha = 0) {
+    const remote = [new T.Matrix4(), new T.Matrix4()]
+    const opacity = new T.Vector2()
+    function update(car: T.Object3D, opponents: { car: T.Object3D, opacity: number }[]) {
         local.makeRotationFromQuaternion(car.quaternion).setPosition(car.position).invert()
-        opacity.value = alpha
-        if (opponent && alpha > 0) {
-            remote.makeRotationFromQuaternion(opponent.quaternion).setPosition(opponent.position).invert()
+        for (let i = 0; i < remote.length; i++) {
+            const opponent = opponents[i]
+            opacity.setComponent(i, opponent?.opacity ?? 0)
+            if (!opponent?.opacity) continue
+            remote[i].makeRotationFromQuaternion(opponent.car.quaternion).setPosition(opponent.car.position).invert()
         }
     }
     return { local, remote, opacity, update }
@@ -28,17 +30,22 @@ export function createContactShadows() {
 
 export function projectContactShadow(shader: T.WebGLProgramParametersWithUniforms, shadows: ContactShadows) {
     shader.uniforms.worldToCar = { value: shadows.local }
-    shader.uniforms.worldToOpponent = { value: shadows.remote }
-    shader.uniforms.opponentOpacity = shadows.opacity
-    const varyings = 'varying vec4 contactPoint, opponentPoint; uniform float opponentOpacity;\n'
-    shader.vertexShader = varyings + 'uniform mat4 worldToCar, worldToOpponent;\n' +
+    shader.uniforms.worldToFirstOpponent = { value: shadows.remote[0] }
+    shader.uniforms.worldToSecondOpponent = { value: shadows.remote[1] }
+    shader.uniforms.opponentOpacity = { value: shadows.opacity }
+    const varyings = 'varying vec4 contactPoint, firstOpponentPoint, secondOpponentPoint; uniform vec2 opponentOpacity;\n'
+    shader.vertexShader = varyings + 'uniform mat4 worldToCar, worldToFirstOpponent, worldToSecondOpponent;\n' +
         shader.vertexShader.replace('#include <begin_vertex>', `
             #include <begin_vertex>
             contactPoint = worldToCar * vec4(position, 1.0);
             contactPoint.w *= abs(normal.y);
-            if (opponentOpacity > 0.0) {
-                opponentPoint = worldToOpponent * vec4(position, 1.0);
-                opponentPoint.w *= abs(normal.y);
+            if (opponentOpacity.x > 0.0) {
+                firstOpponentPoint = worldToFirstOpponent * vec4(position, 1.0);
+                firstOpponentPoint.w *= abs(normal.y);
+            }
+            if (opponentOpacity.y > 0.0) {
+                secondOpponentPoint = worldToSecondOpponent * vec4(position, 1.0);
+                secondOpponentPoint.w *= abs(normal.y);
             }
         `)
     shader.fragmentShader = varyings + `
@@ -52,7 +59,8 @@ export function projectContactShadow(shader: T.WebGLProgramParametersWithUniform
     ` + shader.fragmentShader.replace('#include <colorspace_fragment>', `
             #include <colorspace_fragment>
             float contact = contactShade(contactPoint);
-            if (opponentOpacity > 0.0) contact = max(contact, opponentOpacity * contactShade(opponentPoint));
+            if (opponentOpacity.x > 0.0) contact = max(contact, opponentOpacity.x * contactShade(firstOpponentPoint));
+            if (opponentOpacity.y > 0.0) contact = max(contact, opponentOpacity.y * contactShade(secondOpponentPoint));
             gl_FragColor.rgb *= 1.0 - contact;
         `)
 }

@@ -1,11 +1,10 @@
-import { Euler, Vector3 } from 'three'
 import type { Dynamics } from '../physics/dynamics'
 import { stepsPerSecond } from '../simulation/clock'
 import type { PairMessage } from '../simulation/simulationProtocol'
-import { coupe } from '../vehicle/coupe'
+import { DriveSampler, OpponentView } from './drivePose'
 import { grGap, grPose } from './grContact'
 import { DriveContacts, freshMs, sample, state } from './grDriveContact'
-import { predictPose, trackVisiblePose, type DriveSample } from './grPrediction'
+import { predictPose, type DriveSample } from './grPrediction'
 import { bodyCenter, PairContact } from './grSpatial'
 import type { DriveEvent, DriveSnapshot, OpponentPose } from './types'
 
@@ -14,7 +13,6 @@ const receiving = 2
 const admitted = 4
 const recoveryMs = 100
 const idleMs = 60_000
-const zero = { x: 0, z: 0, yaw: 0 }
 
 export class LivePair {
     private readonly contacts: DriveContacts
@@ -33,10 +31,8 @@ export class LivePair {
     private freshSince = Infinity
     private roomMs = 0
     private remote?: DriveSample
-    private previous?: DriveSample
-    private correction = zero
-    private readonly angles = new Euler(0, 0, 0, 'YXZ')
-    private readonly angular = new Vector3()
+    private readonly sampler = new DriveSampler()
+    private readonly view = new OpponentView()
 
     constructor(private readonly host: boolean,
         private car: Dynamics,
@@ -97,7 +93,7 @@ export class LivePair {
         this.history.length = 0
         this.latest = undefined
         this.remote = undefined
-        this.previous = undefined
+        this.view.reset()
     }
 
     receive(snapshot: DriveSnapshot) {
@@ -140,20 +136,8 @@ export class LivePair {
         else this.contacts.receiveDecision(event, car, this.roomMs)
     }
 
-    private own(brake: number): DriveSample {
-        const { car, angles, angular } = this
-        if (!this.flat) angles.setFromQuaternion(car.orientation)
-        return {
-            ms: this.roomMs, ...grPose(car),
-            vx: car.linear.x, vz: car.linear.z,
-            speed: Math.hypot(car.linear.x, car.linear.z),
-            yawRate: angular.copy(car.angular).applyQuaternion(car.orientation).y,
-            elevation: {
-                y: this.flat ? 0 : car.center.y, vy: this.flat ? 0 : car.linear.y,
-                pitch: angles.x, roll: angles.z,
-            },
-            steering: (car.wheels[0].steer + car.wheels[1].steer) / 2, brake, torqueNm: 0,
-        }
+    private own(brake: number) {
+        return this.sampler.capture(this.car, this.roomMs, brake, this.flat)
     }
 
     step(step: number, dueMs: number, brake: number) {
@@ -193,27 +177,7 @@ export class LivePair {
 
         const other = this.contacts.project(predicted)
         if (active) this.contacts.step(own, other, this.car, this.generation, latest)
-        this.remote = this.visible(own, other, reliable)
-    }
-
-    private visible(own: DriveSample, raw: DriveSample, reliable: boolean) {
-        const expected = reliable && this.previous && predictPose([this.previous], own.ms)?.pose
-        this.previous = reliable ? { ...raw, ms: own.ms } : undefined
-        const previous = this.correction
-        this.correction = zero
-        if (!expected) return raw
-        const dx = expected.x - raw.x
-        const dz = expected.z - raw.z
-        const angle = expected.yaw - raw.yaw
-        const yaw = Math.atan2(Math.sin(angle), Math.cos(angle))
-        if (Math.hypot(dx, dz) > coupe.width / 2 || Math.abs(yaw) > Math.PI / 4) return raw
-        const change = { x: previous.x + dx, z: previous.z + dz, yaw: previous.yaw + yaw }
-        const vertical = Math.abs(own.elevation.y - raw.elevation.y) - coupe.height
-        this.correction = trackVisiblePose(own, raw, change, vertical)
-        return {
-            ...raw, x: raw.x + this.correction.x, z: raw.z + this.correction.z,
-            yaw: raw.yaw + this.correction.yaw,
-        }
+        this.remote = this.view.visible(own, other, reliable)
     }
 
     display() {

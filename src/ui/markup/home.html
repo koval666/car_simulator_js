@@ -24,10 +24,16 @@
         </div>
         <div id="showroom"></div>
         <div id="home-card">
-            <button id="pair-open" hidden>
-                <svg viewBox="0 0 24 24"><path d="M2 9h12l-2-5H4L2 9v6h4M4 12h2m4 2h12l-2-5h-8l-2 5v6h12v-6m-9 3h2m2 0h2"/></svg>
-                Заезд вдвоём
-            </button>
+            <div class="multiplayer-actions">
+                <button id="pair-open" hidden>
+                    <svg viewBox="0 0 24 24"><path d="M2 9h12l-2-5H4L2 9v6h4M4 12h2m4 2h12l-2-5h-8l-2 5v6h12v-6m-9 3h2m2 0h2"/></svg>
+                    Заезд вдвоём
+                </button>
+                <button id="group-open" hidden>
+                    <svg viewBox="0 0 24 24"><path d="M1 6h10L9 2H3L1 6v5h3M7 11h10l-2-4H9l-2 4v5h3M13 16h10l-2-4h-6l-2 4v5h10v-5m-8 2h2m2 0h2"/></svg>
+                    Заезд втроём
+                </button>
+            </div>
             <button id="continue" hidden><span><span id="continue-action"></span><span id="continue-ride"></span></span></button>
             <div class="home-actions">
                 <button id="tracks">
@@ -58,9 +64,15 @@
         </select>
         <p id="pair-details"></p>
         <p id="pair-notice"></p>
-        <input id="pair-link" readonly>
-        <button id="pair-copy">Скопировать ссылку</button>
-        <p>Без записи кругов и повтора. При подключении ваш IP могут видеть второй водитель, реле и сервер STUN Cloudflare.</p>
+        <div class="invitation">
+            <input id="pair-link" readonly>
+            <button id="pair-copy">Скопировать ссылку</button>
+        </div>
+        <div class="invitation" hidden>
+            <input id="group-link" readonly>
+            <button id="group-copy">Ссылка для №3</button>
+        </div>
+        <p>Без записи кругов и повтора. При подключении ваш IP могут видеть другие водители, реле и сервер STUN Cloudflare.</p>
         <form method="dialog">
             <button>Назад</button>
             <button class="primary" type="button" id="pair-enter">На трассу</button>

@@ -8,14 +8,14 @@ export type Impact = { ms: number, contact: GrContact, responses: Response[] }
 
 const up = new Vector3(0, 1, 0)
 
-function restoreBody(body: Dynamics, pose: GrSample) {
+export function restoreBody(body: Dynamics, pose: GrSample) {
     body.orientation.setFromAxisAngle(up, pose.yaw)
     body.center.set(pose.x - boxOffset * Math.sin(pose.yaw), 0, pose.z - boxOffset * Math.cos(pose.yaw))
     body.linear.set(pose.vx, 0, pose.vz)
     body.angular.set(0, pose.yawRate, 0)
 }
 
-function response(body: Dynamics, pose: GrSample): Response {
+export function response(body: Dynamics, pose: GrSample): Response {
     const center = grPose(body)
     return {
         x: center.x - pose.x, z: center.z - pose.z,

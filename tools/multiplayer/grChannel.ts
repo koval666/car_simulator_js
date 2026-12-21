@@ -7,6 +7,7 @@ import type { PairCallbacks, PairChannel } from '../../src/multiplayer/types'
 
 type Protocol<S, E> = {
     invitation: string
+    peerClock?: boolean
     snapshotBytes: number
     readSnapshot(data: unknown): S | null
     writeSnapshot(packet: DataView, snapshot: S): boolean
@@ -41,7 +42,7 @@ export function startTrackChannel(options: PairCallbacks): PairChannel {
     return startChannel({ ...options, room: options.track + ':' + options.room }, trackProtocol)
 }
 
-function startChannel<S extends SnapshotHeader, E extends object>(options: ChannelOptions<S, E>,
+export function startChannel<S extends SnapshotHeader, E extends object>(options: ChannelOptions<S, E>,
     protocol: Protocol<S, E>) {
 
     const { snapshotBytes, writeSnapshot, readSnapshot, isDriveEvent } = protocol
@@ -171,7 +172,7 @@ function startChannel<S extends SnapshotHeader, E extends object>(options: Chann
         samples.push({ rtt: rttMs, offset: remote - (time + arrival) / 2 })
         if (samples.length > 10) samples.shift()
         const best = samples.reduce((a, b) => a.rtt <= b.rtt ? a : b)
-        const offsetMs = options.role === 'host' ? 0 : best.offset
+        const offsetMs = options.role === 'host' && !protocol.peerClock ? 0 : best.offset
         if (connected) {
             options.onClock(offsetMs)
         } else {

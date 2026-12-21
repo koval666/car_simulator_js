@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { coupe, hubs, sprungCenter } from '../../vehicle/coupe'
-import type { PairPose } from '../../simulation/simulationProtocol'
-import { setBrakeLights } from './gr86'
+import type { OpponentPose } from '../../multiplayer/types'
+import { createBodyPaint, setBrakeLights } from './gr86'
 
 export function createOpponent(body: T.Object3D,
     cabin: T.Object3D | undefined,
@@ -53,9 +53,9 @@ export function createOpponent(body: T.Object3D,
     let lastTime = 0
     let generation: number | undefined
     let spin = 0
-    function update(pose: PairPose | undefined, time: number) {
+    function update(pose: OpponentPose | undefined, time: number) {
         car.visible = !!pose && pose.alpha > 0
-        if (!pose) {
+        if (!pose || !car.visible) {
             generation = undefined
             return
         }
@@ -84,5 +84,5 @@ export function createOpponent(body: T.Object3D,
         car.visible = false
     }
 
-    return { car, update, prepare }
+    return { car, update, prepare, setPaint: createBodyPaint(shell), get opacity() { return car.visible ? opacity : 0 } }
 }

@@ -4,6 +4,8 @@ import { BoxContacts, WallContacts } from '../physics/collision'
 import { bounds, parkingSurface, storeBox } from '../world/parking/parking'
 import { Dynamics } from '../physics/dynamics'
 import { LivePair } from '../multiplayer/livePair'
+import { LiveGroup } from '../multiplayer/liveGroup'
+import type { GroupMessage, GroupSlot } from '../multiplayer/groupTypes'
 import { DriverAssists, Keyboard } from './driver'
 import { SteeringAssist } from '../assists/steeringAssist'
 import { SteeringGyro } from '../assists/steeringGyro'
@@ -20,17 +22,19 @@ import { LapTimer } from '../timing/lapTimer'
 import type { TrackSurface } from '../world/tracks/trackSurface'
 import type { ChaseStep, Display, Input, PairMessage, Selection, Snapshot, ToSimulation, TrackStart } from './simulationProtocol'
 
-function pairStart(track: TrackStart, surface: TrackSurface, host: boolean) {
+function multiplayerStart(track: TrackStart, surface: TrackSurface, slot: GroupSlot) {
     const { gridStart } = track
-    if (!gridStart) throw new Error('Для заезда вдвоём нужна стартовая решётка')
-    if (surface.multiLevel) return host ? track.start : gridStart
-    if (host) return gridStart
+    if (!gridStart) throw new Error('Для сетевого заезда нужна стартовая решётка')
+    if (surface.multiLevel && slot === 1) return gridStart
+    const first = surface.multiLevel ? track.start : gridStart
+    if (!slot) return first
 
-    const { yaw } = gridStart
-    const x = gridStart.x + 12 * Math.sin(yaw)
-    const z = gridStart.z + 12 * Math.cos(yaw)
-    const y = surface.heightAt(x, z)
-    if (!Number.isFinite(y)) throw new Error('Под второй машиной нет покрытия трассы')
+    const { yaw } = first
+    const behind = surface.multiLevel ? 12 : slot * 12
+    const x = first.x + behind * Math.sin(yaw)
+    const z = first.z + behind * Math.cos(yaw)
+    const y = surface.heightAt(x, z, first.y)
+    if (!Number.isFinite(y)) throw new Error('Под машиной нет покрытия трассы')
     return { x, y, z, yaw }
 }
 
@@ -135,6 +139,8 @@ export class Simulation {
     readonly controls = new Controls()
     readonly car: Dynamics
     readonly pair?: LivePair
+    readonly group?: LiveGroup
+    get multiplayer() { return this.group ?? this.pair }
     readonly recording: Recording
     readonly replay?: Replay
     readonly title: string
@@ -155,7 +161,7 @@ export class Simulation {
     constructor(selection: Selection,
         previousRecording?: Recording,
         circuit?: { surface: TrackSurface, course: Course },
-        network?: { generation: number, send: (message: PairMessage) => void }) {
+        network?: { generation: number, send: (message: PairMessage | GroupMessage) => void }) {
 
         this.surface = circuit?.surface
 
@@ -163,8 +169,9 @@ export class Simulation {
         const run: Run | undefined = mode.kind === 'replay' ? previousRecording
             : mode.kind === 'maneuver' ? maneuvers[mode.index]
             : mode.kind === 'trial' ? new Trial(mode.lane, mode.speed) : undefined
-        const role = mode.kind === 'drive' ? mode.pair : undefined
-        this.title = role ? 'Заезд вдвоём' : mode.kind === 'maneuver' ? maneuvers[mode.index].name
+        const multiplayer = mode.kind === 'drive' ? mode.multiplayer : undefined
+        this.title = multiplayer ? ('slot' in multiplayer ? 'Заезд втроём' : 'Заезд вдвоём')
+            : mode.kind === 'maneuver' ? maneuvers[mode.index].name
             : run instanceof Trial ? run.title : run ? 'Повтор' : 'Свободный заезд'
         if (run) this.replay = new Replay(run)
         const setup = this.replay?.setup ?? selection.setup
@@ -173,15 +180,20 @@ export class Simulation {
         const friction = run?.surface === 'split' ? (x: number) => x < 0 ? .25 : 1
             : run?.surface === 'slippery' ? () => .45 : undefined
         let start = track?.start
-        if (role) {
-            if (!track || !circuit || !network) throw new Error('Не подготовлен заезд вдвоём')
-            start = pairStart(track, circuit.surface, role === 'host')
+        if (multiplayer) {
+            if (!track || !circuit || !network) throw new Error('Не подготовлен сетевой заезд')
+            const slot = 'slot' in multiplayer ? multiplayer.slot : multiplayer.role === 'host' ? 0 : 1
+            start = multiplayerStart(track, circuit.surface, slot)
         }
         this.car = new Dynamics(roll, start?.y ?? lift, run instanceof Trial ? 0 : undefined, friction,
             environment(this.surface, mode), setup)
         if (start) this.car.startRolling(start.x, start.z, start.yaw, 0)
-        if (role && network) {
-            this.pair = new LivePair(role === 'host', this.car, network.generation, network.send)
+        if (multiplayer && network) {
+            if ('slot' in multiplayer) {
+                this.group = new LiveGroup(multiplayer.slot, this.car, network.generation, network.send)
+            } else {
+                this.pair = new LivePair(multiplayer.role === 'host', this.car, network.generation, network.send)
+            }
         } else if (circuit && track) {
             this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center)
             if (!this.replay) this.trace = new LapTrace()
@@ -210,12 +222,12 @@ export class Simulation {
     step(dueMs: number) {
         const { car, clock } = this
         const command = this.replay ? this.replay.command(clock.steps) : this.controls.command(car, dueMs)
-        if (!this.replay && !this.pair) this.recording.append(command)
+        if (!this.replay && !this.multiplayer) this.recording.append(command)
         this.handbrake = command.handbrake
         this.acceleration.copy(car.linear)
         const { x, z } = car.center
         car.step(dt, command)
-        this.pair?.step(clock.steps + 1, dueMs, command.brake)
+        this.multiplayer?.step(clock.steps + 1, dueMs, command.brake)
         this.distance += Math.hypot(car.center.x - x, car.center.z - z)
         const finish = this.timer?.step(car, clock.steps * dt, dt)
         this.playbackSignals.append(this.audio.step(car, dt), clock.playbackRate)
@@ -235,6 +247,7 @@ export class Simulation {
         const { clock, car } = this
         const data = {
             pair: this.pair?.display(),
+            group: this.group?.display(),
             previous: this.previous, current: this.current, playbackRate: clock.playbackRate,
             completedLap: this.trace?.takeCompleted(),
             distance: this.distance, results: this.timer?.takeResults(),

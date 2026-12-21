@@ -1,98 +1,135 @@
-import { canStartPair, createPairInvitation, invitedPair } from '../multiplayer/availability'
+import { canStartPair, createGroupInvitation, createPairInvitation, invitedGroup, invitedPair } from '../multiplayer/availability'
 import type { PairTrack } from '../multiplayer/types'
-import type { Display } from '../simulation/simulationProtocol'
+import type { Display, Multiplayer } from '../simulation/simulationProtocol'
 import type { SimulationClient } from './simulationClient'
 import type { Session } from './session'
 
-type Role = 'host' | 'guest'
+function invitationRow(name: string) {
+    const link = document.querySelector<HTMLInputElement>('#' + name + '-link')!
+    const copy = document.querySelector<HTMLButtonElement>('#' + name + '-copy')!
+    link.onclick = () => link.select()
+    copy.onclick = async () => {
+        const url = link.value
+        try {
+            await navigator.clipboard.writeText(url)
+            if (link.value === url) copy.textContent = 'Ссылка скопирована'
+        } catch {
+            if (link.value !== url) return
+            link.select()
+            copy.textContent = 'Скопируйте ссылку'
+        }
+    }
+    return {
+        set hidden(value: boolean) { link.parentElement!.hidden = value },
+        show(url: string, label: string) {
+            link.value = url
+            copy.textContent = label
+        }
+    }
+}
 
-export function setupPairMenu(client: SimulationClient,
+function opponentStatus(pair: NonNullable<Display['pair']>) {
+    const state = !pair.remote ? 'Ждём соперника' : pair.ghost ? 'Призрак' : 'В заезде'
+    const gap = pair.gap?.toFixed(1)
+    const distance = gap === undefined ? '' : ' · ' + (gap === '-0.0' ? '0.0' : gap) + ' м'
+    const contacts = pair.contacts ? ' · Касания ' + pair.contacts : ''
+    return state + distance + contacts
+}
+
+export function setupMultiplayerMenu(client: SimulationClient,
     session: Session,
-    launch: (role: Role, track: PairTrack) => void) {
-    const button = document.querySelector<HTMLButtonElement>('#pair-open')!
+    launch: (multiplayer: Multiplayer, track: PairTrack) => void) {
+    const pairButton = document.querySelector<HTMLButtonElement>('#pair-open')!
+    const groupButton = document.querySelector<HTMLButtonElement>('#group-open')!
     const menu = document.querySelector<HTMLDialogElement>('#pair-menu')!
-    const link = document.querySelector<HTMLInputElement>('#pair-link')!
-    const copy = document.querySelector<HTMLButtonElement>('#pair-copy')!
+    const heading = menu.querySelector('h2')!
     const notice = document.getElementById('pair-notice')!
     const hud = document.getElementById('pair-status')!
     const enter = document.querySelector<HTMLButtonElement>('#pair-enter')!
     const leave = document.querySelector<HTMLButtonElement>('#pair-leave')!
     const route = document.querySelector<HTMLSelectElement>('#pair-track')!
     const details = document.getElementById('pair-details')!
-    let guest = invitedPair()
+    const second = invitationRow('pair')
+    const third = invitationRow('group')
+    let group = false
     let track: PairTrack = 'kazan'
+    let driver: Multiplayer
     let room = ''
     let nextUpdate = 0
 
     function selectTrack() {
+        const groupGuest = group ? invitedGroup() : undefined
+        const guest = group ? groupGuest : invitedPair()
         track = guest?.track ?? (route.value === 'bridge' ? 'bridge' : 'kazan')
         route.value = track
         route.disabled = !!guest
-        details.textContent = track === 'bridge'
-            ? 'Восьмёрка · 610 м. Хост стартует под мостом, гость на верхней дороге.'
-            : 'Race · 3476 м. Обе машины стартуют на прямой с интервалом 12 м.'
+        heading.textContent = group ? 'Заезд втроём' : 'Заезд вдвоём'
+        details.textContent = track === 'kazan' ? 'Race · 3476 м. Старт на прямой с интервалом 12 м.'
+            : group ? 'Восьмёрка · 610 м. №1 и №3 стартуют под мостом, №2 на верхней дороге.'
+            : 'Восьмёрка · 610 м. Хост стартует под мостом, гость на верхней дороге.'
+        second.hidden = !!guest
+        third.hidden = !group || !!guest
+        enter.textContent = guest ? 'Присоединиться' : 'На трассу'
+
         if (guest) {
             room = guest.room
-            notice.textContent = 'Вас пригласили в заезд. Вы за рулём второй GR86.'
-            enter.textContent = 'Присоединиться'
+            driver = groupGuest ? { slot: groupGuest.slot } : { role: 'guest' }
+            const number = groupGuest ? groupGuest.slot + 1 : 2
+            notice.textContent = 'Вас пригласили в заезд. Вы за рулём GR86 №' + number + '.'
+        } else if (group) {
+            driver = { slot: 0 }
+            const invitation = createGroupInvitation(track)
+            room = invitation.room
+            second.show(invitation.urls[0], 'Копировать для №2')
+            third.show(invitation.urls[1], 'Копировать для №3')
+            notice.textContent = 'Вы за рулём №1. Отправьте каждому водителю его ссылку и выезжайте на трассу.'
         } else {
+            driver = { role: 'host' }
             const invitation = createPairInvitation(track)
             room = invitation.room
-            link.value = invitation.url
+            second.show(invitation.url, 'Скопировать ссылку')
             notice.textContent = 'Передайте ссылку второму водителю и выезжайте на трассу.'
-            enter.textContent = 'На трассу'
         }
-        link.hidden = copy.hidden = !!guest
-        copy.textContent = 'Скопировать ссылку'
     }
 
-    function open() {
+    function open(three: boolean) {
         if (!session.canLaunch || menu.open) return
+        group = three
         selectTrack()
         menu.showModal()
     }
 
     route.onchange = selectTrack
-    button.onclick = open
-    copy.onclick = async () => {
-        try {
-            await navigator.clipboard.writeText(link.value)
-            copy.textContent = 'Ссылка скопирована'
-        } catch {
-            link.select()
-            copy.textContent = 'Скопируйте выделенную ссылку'
-        }
-    }
-    link.onclick = () => link.select()
+    pairButton.onclick = () => open(false)
+    groupButton.onclick = () => open(true)
     enter.onclick = () => {
         menu.close()
-        launch(guest ? 'guest' : 'host', track)
+        launch(driver, track)
     }
     leave.onclick = () => {
-        client.stopPair()
+        client.stopNetwork()
         location.replace(location.pathname + location.search)
     }
 
     function enable() {
         if (!canStartPair()) return
-        button.hidden = false
-        if (guest) open()
+        pairButton.hidden = groupButton.hidden = false
+        if (invitedGroup()) open(true)
+        else if (invitedPair()) open(false)
     }
 
     function ready(fromMenu: boolean) {
-        const role = session.pair
-        hud.hidden = leave.hidden = !role
-        if (!role) {
-            client.stopPair()
+        const multiplayer = session.multiplayer
+        hud.hidden = leave.hidden = !multiplayer
+        if (!multiplayer) {
+            client.stopNetwork()
             return
         }
         if (!fromMenu) return
-        if (guest) {
-            history.replaceState(null, '', location.pathname + location.search)
-            guest = undefined
-        }
+        if (invitedPair() || invitedGroup()) history.replaceState(null, '', location.pathname + location.search)
+        leave.textContent = 'slot' in multiplayer ? 'Выйти из группы' : 'Выйти из пары'
         hud.textContent = 'Подключение…'
-        void client.startPair({ role, room, track }, message => {
+        client.startNetwork({ ...multiplayer, room, track }, message => {
             hud.textContent = message
             nextUpdate = 0
         })
@@ -101,14 +138,16 @@ export function setupPairMenu(client: SimulationClient,
     function update(time: number, frame: Display) {
         if (hud.hidden || time < nextUpdate) return
         nextUpdate = time + 250
-        const stats = client.pairStats()
-        const pair = frame.pair
-        if (!stats?.connected || !pair) return
-        const state = !pair.remote ? 'Ждём соперника' : pair.ghost ? 'Призрак' : 'В заезде'
-        const distance = pair.gap === null ? '' : ' · ' + pair.gap.toFixed(1) + ' м'
+        const stats = client.networkStats()
+        if (!stats?.connected) return
         const ping = stats.rttMs === null ? '' : ' · ' + Math.round(stats.rttMs) + ' мс'
-        const contacts = pair.contacts ? ' · Касания ' + pair.contacts : ''
-        hud.textContent = state + distance + ping + contacts
+        if (frame.pair) {
+            hud.textContent = opponentStatus(frame.pair) + ping
+        } else if (frame.group && session.multiplayer && 'slot' in session.multiplayer) {
+            const local = 'Вы №' + (session.multiplayer.slot + 1) + ' · Хост №' + (frame.group.host + 1)
+            const peers = frame.group.opponents.map(item => '№' + (item.slot + 1) + ' · ' + opponentStatus(item))
+            hud.textContent = [local + ping, ...peers].join('\n')
+        }
     }
 
     return { enable, ready, update }

@@ -7,7 +7,7 @@ import type { Response } from './types'
 
 const up = new Vector3(0, 1, 0)
 
-function orientation(pose: DriveSample) {
+export function orientation(pose: DriveSample) {
     const { pitch, roll } = pose.elevation
     return new Quaternion().setFromEuler(new Euler(pitch, pose.yaw, roll, 'YXZ'))
 }
@@ -17,7 +17,7 @@ export function bodyCenter(pose: DriveSample) {
         pose.z - boxOffset * Math.cos(pose.yaw))
 }
 
-function project(pose: DriveSample, rotation: Quaternion, toPlane: Quaternion) {
+export function project(pose: DriveSample, rotation: Quaternion, toPlane: Quaternion) {
     const center = bodyCenter(pose).applyQuaternion(toPlane)
     const velocity = new Vector3(pose.vx, pose.elevation.vy, pose.vz).applyQuaternion(toPlane)
     const back = new Vector3(0, 0, 1).applyQuaternion(rotation).applyQuaternion(toPlane)
@@ -28,7 +28,7 @@ function project(pose: DriveSample, rotation: Quaternion, toPlane: Quaternion) {
     }
 }
 
-function response(delta: PlanarResponse, toWorld: Quaternion): Response {
+export function response(delta: PlanarResponse, toWorld: Quaternion): Response {
     const shift = new Vector3(delta.x, 0, delta.z).applyQuaternion(toWorld)
     const speed = new Vector3(delta.vx, 0, delta.vz).applyQuaternion(toWorld)
     return { x: shift.x, y: shift.y, z: shift.z, vx: speed.x, vy: speed.y, vz: speed.z, spin: delta.spin }

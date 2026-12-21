@@ -1,0 +1,71 @@
+import type { DriveSnapshot, OpponentPose, PairStats, PairTrack, Response } from './types'
+
+export const slots = [0, 1, 2] as const
+export type GroupSlot = typeof slots[number]
+export type GroupOptions = { slot: GroupSlot, room: string, track: PairTrack }
+export type GroupStats = PairStats & { host: GroupSlot, peers: number }
+
+export function pairBit(a: number, b: number) {
+    return 1 << (a + b - 1)
+}
+
+export function involving(slot: GroupSlot) {
+    return [3, 5, 6][slot]
+}
+
+export type GroupCallbacks = GroupOptions & {
+    peer: GroupSlot
+    onStatus(message: string): void
+    onReady(offsetMs: number): void
+    onClock(offsetMs: number): void
+    onSnapshot(snapshot: GroupSnapshot): void
+    onEvent(event: GroupSignal): void
+    onClose(reason: string): void
+}
+
+export type GroupChannel = {
+    sendSnapshot(snapshot: GroupSnapshot): void
+    sendEvent(event: GroupSignal): void
+    stats(): PairStats
+    close(): void
+}
+
+export type GroupSnapshot = Omit<DriveSnapshot, 'peerGeneration'> & {
+    slot: GroupSlot
+    host: GroupSlot
+    generations: number[]
+    grants: number[]
+}
+
+export type GroupDecision = {
+    type: 'impact'
+    slot: GroupSlot
+    time: number
+    decision: number
+    generations: number[]
+    grants: number[]
+    pairs: number
+    started: number
+    changes: Response[]
+    singles: { pair: number, first: Response, second: Response }[]
+}
+
+export type GroupEvent = GroupDecision | { type: 'stop', slot: GroupSlot, generation: number }
+export type GroupSignal = GroupEvent | { type: 'transfer', slot: GroupSlot }
+export type GroupMessage =
+    | { type: 'groupSnapshot', snapshot: GroupSnapshot }
+    | { type: 'groupEvent', event: GroupEvent }
+export type GroupInput = GroupMessage
+    | { type: 'groupLink', peer: GroupSlot, connected: boolean, offsetMs: number, host: GroupSlot }
+
+export type GroupDisplay = {
+    host: GroupSlot
+    opponents: {
+        slot: GroupSlot
+        remote: OpponentPose | null
+        ghost: boolean
+        contacts: number
+        gap: number | null
+        ageMs: number | null
+    }[]
+}

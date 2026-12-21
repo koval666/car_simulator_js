@@ -30,7 +30,7 @@ export class Session {
     mode: Mode = { kind: 'drive' }
 
     get paused() { return this.phase !== 'running' }
-    get pair() { return this.mode.kind === 'drive' ? this.mode.pair : undefined }
+    get multiplayer() { return this.mode.kind === 'drive' ? this.mode.multiplayer : undefined }
     get playbackRate() { return this.rate }
 
     setPlaybackRate(rate: number) {

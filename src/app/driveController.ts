@@ -150,7 +150,7 @@ export function createDriveController(session: Session,
             }
             if (selection.interrupted) continueDriving = false
         }
-        if (session.pair && !roll && !lift) {
+        if (session.multiplayer && !roll && !lift) {
             restart(session.mode, session.area, continueDriving)
             return
         }

@@ -107,19 +107,23 @@ export const trackProtocol = {
     },
     readSnapshot(data: unknown): TrackSnapshot | null {
         if (!(data instanceof ArrayBuffer) || data.byteLength !== trackBytes) return null
-        const packet = new DataView(data)
-        if (packet.getUint16(0) !== 2 || packet.getUint8(3) > 1) return null
-        const base = readBase(packet)
-        if (!base) return null
-
-        const snapshot = {
-            ...base, brake: !!packet.getUint8(3),
-            y: packet.getFloat32(64),
-            vy: packet.getFloat32(68),
-            pitch: packet.getFloat32(72),
-            roll: packet.getFloat32(76),
-            steer: packet.getFloat32(80)
-        }
-        return validTrack(snapshot) ? snapshot : null
+        return readTrackPacket(new DataView(data))
     }
+}
+
+export function readTrackPacket(packet: DataView): TrackSnapshot | null {
+
+    if (packet.getUint16(0) !== 2 || packet.getUint8(3) > 1) return null
+    const base = readBase(packet)
+    if (!base) return null
+
+    const snapshot = {
+        ...base, brake: !!packet.getUint8(3),
+        y: packet.getFloat32(64),
+        vy: packet.getFloat32(68),
+        pitch: packet.getFloat32(72),
+        roll: packet.getFloat32(76),
+        steer: packet.getFloat32(80)
+    }
+    return validTrack(snapshot) ? snapshot : null
 }

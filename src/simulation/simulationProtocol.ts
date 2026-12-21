@@ -7,16 +7,17 @@ import type { TrackPackage } from '../world/tracks/trackPackage'
 import type { TrialReport } from '../scenarios/trials'
 import type { TorqueRequest, TorqueResponse } from '../ffb/torqueWorker'
 import type { PoseData, Instruments, captureForceContact } from './telemetry'
-import type { DriveEvent, DriveSnapshot, OpponentPose } from '../multiplayer/types'
+import type { DriveEvent, DriveSnapshot, OpponentPose, PairOptions } from '../multiplayer/types'
+import type { GroupDisplay, GroupInput, GroupMessage, GroupOptions } from '../multiplayer/groupTypes'
 
 export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials' | 'course' | 'kerbs'> & { multiLevel?: boolean }
 export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start'> & {
     gridStart?: TrackPackage['manifest']['gridStart']
 }
-export type PairPose = OpponentPose
+export type Multiplayer = Pick<PairOptions, 'role'> | Pick<GroupOptions, 'slot'>
 
 export type Mode =
-    | { kind: 'drive', roll?: number, lift?: number, pair?: 'host' | 'guest' }
+    | { kind: 'drive', roll?: number, lift?: number, multiplayer?: Multiplayer }
     | { kind: 'replay' }
     | { kind: 'maneuver', index: number }
     | { kind: 'trial', lane: number, speed: number }
@@ -42,7 +43,8 @@ export type Button = { code: string, pressed: boolean }
 export type Snapshot = { pose: PoseData, step: number, dueMs: number }
 export type ChaseStep = { orientation: number[], height: number, velocity: number[], acceleration: number }
 export type Display = {
-    pair?: { remote: PairPose | null, ghost: boolean, contacts: number, gap: number | null, ageMs: number | null }
+    pair?: { remote: OpponentPose | null, ghost: boolean, contacts: number, gap: number | null, ageMs: number | null }
+    group?: GroupDisplay
     playbackRate: number
     completedLap?: LapSample[]
     distance: number
@@ -82,6 +84,7 @@ export type PairMessage =
     | { type: 'pairEvent', event: DriveEvent }
 
 export type Request =
+    | GroupInput
     | PairMessage
     | { type: 'pairLink', connected: boolean, offsetMs: number }
     | { type: 'playbackRate', rate: number }
@@ -102,6 +105,7 @@ export type Interruption = {
 }
 
 export type Response =
+    | GroupMessage
     | PairMessage
     | { type: 'maneuvers', names: string[] }
     | { type: 'prepared' }

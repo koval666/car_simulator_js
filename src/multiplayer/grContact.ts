@@ -223,6 +223,12 @@ export function sameNormal(contact: Pick<GrContact, 'nx' | 'nz'>, nx: number, nz
 export class GrContacts {
     private readonly touching = new Set<string>()
 
+    copy() {
+        const copy = new GrContacts()
+        for (const key of this.touching) copy.touching.add(key)
+        return copy
+    }
+
     solve(cars: readonly Dynamics[],
         previous?: GrContact,
         allowed?: (a: number, b: number) => boolean): GrContact[] {

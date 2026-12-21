@@ -8,13 +8,13 @@ import type { DriveClaim, DriveDecision, DriveEvent, DriveSnapshot, Response } f
 type Impact = NonNullable<ReturnType<PairContact['resolve']>>
 type Motion = Response & { yaw: number }
 
-function motion(): Motion {
+export function motion(): Motion {
     return { ...planarMotion(), y: 0, vy: 0 }
 }
 
 export const freshMs = 250
 
-export function sample(state: DriveSnapshot | DriveClaim): DriveSample {
+export function sample(state: Omit<DriveSnapshot, 'peerGeneration'> | DriveClaim): DriveSample {
     const { x, z, yaw, vx, vz, spin, time } = state
     return {
         ms: time, x, z, yaw, vx, vz, yawRate: spin, speed: Math.hypot(vx, vz),
@@ -28,7 +28,7 @@ export function state(pose: DriveSample) {
     return { ...pose.elevation, x, z, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)), vx, vz, spin: yawRate, time: ms }
 }
 
-function addDelta(total: Motion, delta: Response, elapsedMs: number, sign = 1) {
+export function addDelta(total: Motion, delta: Response, elapsedMs: number, sign = 1) {
     const seconds = elapsedMs / 1000
     total.x += sign * (delta.x + seconds * delta.vx)
     total.y += sign * (delta.y + seconds * delta.vy)
@@ -40,7 +40,7 @@ function addDelta(total: Motion, delta: Response, elapsedMs: number, sign = 1) {
     total.spin += sign * delta.spin
 }
 
-function correct(car: Dynamics, delta: Motion) {
+export function correct(car: Dynamics, delta: Motion) {
     const factor = Math.min(1, .08 / Math.hypot(delta.x, delta.y, delta.z))
     delta.x *= factor
     car.center.y += delta.y * factor
@@ -50,7 +50,7 @@ function correct(car: Dynamics, delta: Motion) {
     applyMotion(car, 0, delta, true)
 }
 
-function shifted(pose: DriveSample, delta: Motion) {
+export function shifted(pose: DriveSample, delta: Motion) {
     const result = offsetPose({ ...pose, ms: 0 }, delta)
     const { y, vy } = pose.elevation
     return { ...result, ms: pose.ms, elevation: { ...pose.elevation, y: y + delta.y, vy: vy + delta.vy } }

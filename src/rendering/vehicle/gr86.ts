@@ -2,6 +2,7 @@ import * as T from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { createPanelPaint } from './body'
 
 declare const __GR86_PATH__: string
 
@@ -180,6 +181,22 @@ export function setBrakeLights(lights: Set<T.MeshStandardMaterial>, braking: boo
     for (const light of lights) light.emissiveIntensity = braking ? 3 : .03
 }
 
+export function createBodyPaint(body: T.Object3D) {
+    const colors = new Map<T.MeshStandardMaterial, T.Color>()
+    let panels: ReturnType<typeof createPanelPaint> | undefined
+    forEachMaterial(body, material => {
+        if (!(material instanceof T.MeshStandardMaterial)) return
+        if (material.name === 'panels') panels = createPanelPaint(material)
+        if (material.name === 'ext_body' || material.name === 'ext_door_handle_divet') {
+            colors.set(material, material.color.clone())
+        }
+    })
+    return (color?: number) => {
+        panels?.(color)
+        for (const [material, original] of colors) material.color.set(color ?? original)
+    }
+}
+
 export async function loadGR86(renderer: T.WebGLRenderer,
     road: T.Plane,
     report: ModelProgress,
@@ -210,5 +227,5 @@ export async function loadGR86(renderer: T.WebGLRenderer,
         setBrakeLights(brakeLights, braking)
     }
 
-    return { body, low, wheels, setBraking, loadInterior }
+    return { body, low, wheels, setBraking, setPaint: createBodyPaint(body), loadInterior }
 }

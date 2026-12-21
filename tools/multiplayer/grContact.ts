@@ -166,7 +166,7 @@ class Impulse {
     }
 }
 
-function preparePair(a: Body, b: Body, geometry: ReturnType<typeof separatingAxis>, started: boolean) {
+function preparePair(a: Body, b: Body, geometry: ReturnType<typeof separatingAxis>, started: boolean, positionOnly: boolean) {
     const { normal, reference, depth } = geometry
     const points = reference === a ? contactPoints(a, b, normal) : contactPoints(b, a, normal.clone().negate())
     const tangent = perpendicular(normal)
@@ -177,16 +177,18 @@ function preparePair(a: Body, b: Body, geometry: ReturnType<typeof separatingAxi
         const bounce = started && speed >= 1 ? speed * restitution : 0
         return { point, push, slide, speed, bounce }
     })
-    return { a, b, normal, depth, started, constraints }
+    return { a, b, normal, depth, started, constraints, positionOnly }
 }
 
 type Pair = ReturnType<typeof preparePair>
 
-function solvePair({ a, b, normal, depth, constraints }: Pair) {
-    for (const { push, slide, bounce } of constraints) {
-        push.solve(bounce, 0, Infinity)
-        const limit = friction * push.value
-        slide.solve(0, -limit, limit)
+function solvePair({ a, b, normal, depth, constraints, positionOnly }: Pair) {
+    if (!positionOnly) {
+        for (const { push, slide, bounce } of constraints) {
+            push.solve(bounce, 0, Infinity)
+            const limit = friction * push.value
+            slide.solve(0, -limit, limit)
+        }
     }
     const remaining = depth + a.shift.dot(normal) - b.shift.dot(normal)
     const correction = Math.max(0, remaining - penetrationTolerance) / 2
@@ -210,10 +212,14 @@ function describePair(pair: Pair, bodies: Body[]): GrContact {
     }
 }
 
+export function sameNormal(contact: Pick<GrContact, 'nx' | 'nz'>, nx: number, nz: number) {
+    return contact.nx * nx + contact.nz * nz > Math.SQRT1_2
+}
+
 export class GrContacts {
     private readonly touching = new Set<string>()
 
-    solve(cars: readonly Dynamics[]): GrContact[] {
+    solve(cars: readonly Dynamics[], previous?: GrContact): GrContact[] {
         const bodies = cars.map(car => new Body(car))
         const pairs: Pair[] = []
         for (let i = 0; i < bodies.length; i++) {
@@ -223,7 +229,9 @@ export class GrContacts {
                 if (geometry.depth < -releaseGap) this.touching.delete(key)
                 if (geometry.depth < 0) continue
 
-                pairs.push(preparePair(bodies[i], bodies[j], geometry, !this.touching.has(key)))
+                const confirmed = !!previous && previous.a === i && previous.b === j
+                    && sameNormal(previous, geometry.normal.x, geometry.normal.z)
+                pairs.push(preparePair(bodies[i], bodies[j], geometry, !confirmed && !this.touching.has(key), confirmed))
                 this.touching.add(key)
             }
         }

@@ -29,6 +29,7 @@
                 <option value="opponent">Физика соперника</option>
                 <option value="interval">Продолжительный контакт</option>
                 <option value="stable">Стабилизация контакта</option>
+                <option value="pair">Согласование пары</option>
             </select>
         </label>
         <label>Отклик
@@ -93,10 +94,10 @@
                             <option value="torque">Скачок момента на руле</option>
                         </select>
                     </div>
-                    <div class="bar"><span>Продолжительный контакт</span><output id="intervalValue"></output><button id="intervalPeak"></button></div>
-                    <canvas id="intervalTrace"></canvas>
-                    <div class="bar"><span>Стабилизация контакта</span><output id="stableValue"></output><button id="stablePeak"></button></div>
-                    <canvas id="stableTrace"></canvas>
+                    <div class="bar"><span id="controlName"></span><output id="controlValue"></output><button id="controlPeak"></button></div>
+                    <canvas id="controlTrace"></canvas>
+                    <div class="bar"><span id="trialName"></span><output id="trialValue"></output><button id="trialPeak"></button></div>
+                    <canvas id="trialTrace"></canvas>
                     <p id="signalNote"></p>
                     <p>На общей шкале показан ближайший замер к выбранному моменту. Нажмите на график или на значение пика, чтобы открыть соответствующий кадр.</p>
                 </div>

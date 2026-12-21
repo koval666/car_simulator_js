@@ -46,8 +46,11 @@ const modes: GrMode[] = ['predict', 'adaptive', 'wait']
 const scopeNames = {
     first: 'Первый удар', episodes: 'Все эпизоды', trajectory: 'Все эпизоды + коррекция',
     rollback: 'Откат владельца', opponent: 'Физика соперника', interval: 'Продолжительный контакт',
-    stable: 'Стабилизация контакта',
+    stable: 'Стабилизация контакта', pair: 'Согласование пары',
 }
+const controlScopes = {
+    rollback: 'episodes', opponent: 'episodes', interval: 'episodes', stable: 'interval', pair: 'stable',
+} as const
 let scopes: GrScope[] = []
 const format = (n: number, digits = 1) => n.toFixed(digits).replace('.', ',')
 const time = (ms: number | null) => ms === null ? '—' : format(ms, 0) + ' мс'
@@ -61,7 +64,7 @@ function describeGap(gap: number) {
 }
 
 const runs: Record<GrScope, GrNetworkRun[]> = {
-    first: [], episodes: [], trajectory: [], rollback: [], opponent: [], interval: [], stable: [],
+    first: [], episodes: [], trajectory: [], rollback: [], opponent: [], interval: [], stable: [], pair: [],
 }
 let controller: AbortController | undefined
 let animation = 0
@@ -77,7 +80,7 @@ function pause() {
 }
 
 function selectedExperiment() {
-    return experiment.value as 'rollback' | 'opponent' | 'interval' | 'stable' | ''
+    return experiment.value as keyof typeof controlScopes | ''
 }
 
 function selectedRun(scope: GrScope) {
@@ -187,22 +190,29 @@ function stabilitySignals(run: GrNetworkRun, index: number) {
     const owner = run.owners[index]
     const { depthM, shiftM } = owner.stability!
     const playback = rivalPlayback(owner, index, 'predicted', true)
-    const poses = run.frames.map(({ cars }, step) => run.owners.some(view => view.ghostFlags[step].some(Boolean))
-        ? 0 : Math.max(0, -grGap(cars[0], cars[1])))
+    let ghostSteps = 0
+    const poses = run.frames.map(({ cars }, step) => {
+        if (run.owners.some(view => view.ghostFlags[step].some(Boolean))) {
+            if (step > 0) ghostSteps++
+            return 0
+        }
+        return Math.max(0, -grGap(cars[0], cars[1]))
+    })
     return {
         depth: depthM,
         poses,
+        ghostSteps,
         shake: sampleGrShake(owner.smoothing.predicted.frames, playback, owner.ghostFlags),
         shift: shiftM,
         torque: torqueSteps(run, index),
     }
 }
 
-const charts = ['interval', 'stable'].map((scope, i) => ({
-    scope,
-    canvas: get<HTMLCanvasElement>(scope + 'Trace'),
-    button: get<HTMLButtonElement>(scope + 'Peak'),
-    output: get(scope + 'Value'),
+const charts = ['control', 'trial'].map((role, i) => ({
+    label: get(role + 'Name'),
+    canvas: get<HTMLCanvasElement>(role + 'Trace'),
+    button: get<HTMLButtonElement>(role + 'Peak'),
+    output: get(role + 'Value'),
     color: i ? '#c3ff56' : '#65d7fc',
     values: [] as number[],
     scale: 0,
@@ -215,6 +225,8 @@ function prepareCharts(a: number[], b: number[]) {
     const last = Number(position.max)
     const stepMs = current().frames[1].ms - current().frames[0].ms
     for (const [i, chart] of charts.entries()) {
+        const scope = scopes[i]
+        chart.label.textContent = scopeNames[scope]
         const values = i === 0 ? a : b
         chart.values = values
         chart.scale = scale
@@ -223,16 +235,16 @@ function prepareCharts(a: number[], b: number[]) {
         const at = values.indexOf(peak) * chart.stepsPerPoint
         chart.button.disabled = !peak
         chart.button.textContent = peak ? 'Пик ' + display(peak) + ' · ' + time(at * stepMs) : 'Нет пика'
-        chart.button.parentElement!.classList.toggle('current', scopeSelect.value === chart.scope)
-        chart.button.onclick = () => openChartFrame(chart.scope, at)
+        chart.button.parentElement!.classList.toggle('current', scopeSelect.value === scope)
+        chart.button.onclick = () => openChartFrame(scope, at)
         chart.canvas.onclick = event => {
             const point = Math.round(event.offsetX / chart.canvas.clientWidth * (values.length - 1))
-            openChartFrame(chart.scope, point * chart.stepsPerPoint)
+            openChartFrame(scope, point * chart.stepsPerPoint)
         }
     }
 }
 
-function openChartFrame(scope: string, step: number) {
+function openChartFrame(scope: GrScope, step: number) {
     pause()
     scopeSelect.value = scope
     if (signal.value === 'poses') actual.checked = true
@@ -242,6 +254,29 @@ function openChartFrame(scope: string, step: number) {
     }
     cursor = step
     describe()
+}
+
+function countAbove(values: number[], threshold: number) {
+    let count = 0
+    for (const value of values) if (value > threshold) count++
+    return count
+}
+
+function ownerStarts(owner: View) {
+    let starts = 0
+    let simultaneous = 0
+    let firstMs: number | null = null
+    for (const { ms, contacts } of owner.frames) {
+        if (!contacts.length) continue
+        let count = 0
+        for (const contact of contacts) if (contact.started) count++
+        starts += count
+        if (count > 1) {
+            simultaneous++
+            firstMs ??= ms
+        }
+    }
+    return { starts, simultaneous, firstMs }
 }
 
 function compareStability(control: GrNetworkRun, trial: GrNetworkRun, index: number) {
@@ -254,15 +289,28 @@ function compareStability(control: GrNetworkRun, trial: GrNetworkRun, index: num
     const left = control.owners[index].stability!
     const right = trial.owners[index].stability!
     const peak = (values: number[]) => distance(Math.max(...values))
-    const strong = (values: number[]) => String(values.filter(value => value > .2).length)
+    const stepMs = control.frames[1].ms - control.frames[0].ms
+    const durations = [5, 20, 50].map(cm => [
+        'Время с глубиной свыше ' + cm + ' см по позам владельцев',
+        time(countAbove(a.poses, cm / 100) * stepMs),
+        time(countAbove(b.poses, cm / 100) * stepMs),
+    ])
+    const before = ownerStarts(control.owners[index])
+    const after = ownerStarts(trial.owners[index])
     return [
         ['Глубина при проверке, пик', peak(a.depth), peak(b.depth)],
         ['Глубина по позам владельцев, пик', peak(a.poses), peak(b.poses)],
+        ...durations,
+        ['Время с призраком хотя бы у одного водителя', time(a.ghostSteps * stepMs), time(b.ghostSteps * stepMs)],
+        ['Эпизодов хоста', String(control.episodes.length), String(trial.episodes.length)],
+        ['Начал ударов у водителя', String(before.starts), String(after.starts)],
+        ['Тактов с несколькими началами у водителя', String(before.simultaneous), String(after.simultaneous)],
+        ['Первый такт с несколькими началами', time(before.firstMs), time(after.firstMs)],
         ['Суммарный сдвиг владельца за такт, пик', peak(a.shift), peak(b.shift)],
         ['Сдвигов свыше 5 см за такт', String(left.sharpShifts), String(right.sharpShifts)],
         ['Скачков момента свыше 1 Н·м за такт', String(left.sharpTorqueSteps), String(right.sharpTorqueSteps)],
         ['Тряска при 60 кадрах/с, пик', peak(a.shake), peak(b.shake)],
-        ['Кадров с тряской свыше 20 см', strong(a.shake), strong(b.shake)],
+        ['Кадров с тряской свыше 20 см', String(countAbove(a.shake, .2)), String(countAbove(b.shake, .2))],
     ]
 }
 
@@ -332,7 +380,7 @@ function compareTraffic(control: GrNetworkRun, trial: GrNetworkRun, index: numbe
         packetRow('Снимки', 'snapshot'),
         packetRow('Заявки', 'claim'),
     ]
-    if (control.scope !== 'interval') rows.push(packetRow('Решения по шагам', 'decision'))
+    if (!control.owners[index].interval) rows.push(packetRow('Решения по шагам', 'decision'))
     if (trial.owners[index].interval) rows.push(packetRow('Решения по интервалам', 'interval'))
     rows.push(
         packetRow('Статусы участия', 'ghost'),
@@ -348,7 +396,8 @@ function compareTraffic(control: GrNetworkRun, trial: GrNetworkRun, index: numbe
 
 function compareExperiment(index: number) {
     const extra = selectedExperiment()
-    stability.hidden = extra !== 'stable'
+    const showStability = extra === 'stable' || extra === 'pair'
+    stability.hidden = !showStability
     get('costs').hidden = !extra
     if (!extra) return
 
@@ -365,7 +414,7 @@ function compareExperiment(index: number) {
         ['Сдвиг по решению хоста, пик', distance(a.correctionM), distance(b.correctionM)],
         ['Скачок сырого момента за 2 мс, пик', torque(a.stability!.maxTorqueStepNm), torque(b.stability!.maxTorqueStepNm)],
     ]
-    if (extra === 'stable') rows.push(...compareStability(control, trial, index))
+    if (showStability) rows.push(...compareStability(control, trial, index))
     if (b.rollback) rows.push(['Скачок момента при подстановке, пик', '—', format(b.rollback.maxTorqueJumpNm, 3) + ' Н·м'])
     if (b.interval) rows.push(...compareContactSteps(a, b))
     rows.push(...compareOwnerCosts(a, b))
@@ -373,7 +422,10 @@ function compareExperiment(index: number) {
     get('costTitle').textContent = 'Прогноз и затраты водителя ' + driver.value
     get('costControl').textContent = scopeNames[control.scope]
     get('costExperiment').textContent = scopeNames[extra]
-    get('costScope').textContent = 'Ошибка прогноза с импульсом до сглаживания относительно позы владельца соперника на том же шаге, без призраков.'
+    const forecastNote = 'Ошибка прогноза с импульсом до сглаживания относительно позы владельца соперника на том же шаге, без призраков.'
+    const stabilityNote = ' Из расчёта пика и времени пересечения по позам владельцев исключены шаги с призраком хотя бы у одного водителя.' +
+        ' У водителя считаем локальные начала ударов и решения хоста о начале удара, применённые без уточнения прогноза.'
+    get('costScope').textContent = showStability ? forecastNote + stabilityNote : forecastNote
     showRows('costRows', rows, scopeSelect.selectedIndex + 1)
     const note = get('costNote')
     if (b.interval) {
@@ -583,7 +635,7 @@ function settings(): GrLinkOptions {
 function prepareScopes(includeTrajectory: boolean) {
     const previousScope = scopeSelect.value as GrScope
     const extra = selectedExperiment()
-    scopes = extra ? [extra === 'stable' ? 'interval' : 'episodes', extra] : ['first', 'episodes']
+    scopes = extra ? [controlScopes[extra], extra] : ['first', 'episodes']
     if (!extra && includeTrajectory) scopes.push('trajectory')
 
     scopeSelect.replaceChildren(...scopes.map(scope => new Option(scopeNames[scope], scope)))

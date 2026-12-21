@@ -32,11 +32,11 @@ export class GrSteps {
         this.contacts = new GrContacts()
     }
 
-    resolve(a: GrSample, b: GrSample): Impact | undefined {
+    resolve(a: GrSample, b: GrSample, previous?: GrContact): Impact | undefined {
         const [first, second] = this.bodies
         restoreBody(first, a)
         restoreBody(second, b)
-        const [contact] = this.contacts.solve(this.bodies)
+        const [contact] = this.contacts.solve(this.bodies, previous)
         if (!contact) return
 
         return { ms: a.ms, contact, responses: [response(first, a), response(second, b)] }

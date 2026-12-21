@@ -1,5 +1,5 @@
 import { dt } from '../../src/simulation/clock'
-import type { GrSample } from './grDetect'
+import { expiryMs, predictPose, type GrSample } from './grDetect'
 import { accumulate, motion, offsetPose } from './grEpisodes'
 import { addMotion, type GrInterval } from './grInterval'
 import type { Impact } from './grSteps'
@@ -52,5 +52,53 @@ export class GrStable {
         pose.yaw = expected.yaw + yaw * gain
         pose.speed = Math.hypot(pose.vx, pose.vz)
         return pose
+    }
+}
+
+const maxShiftM = .02
+
+export class GrPair {
+    private startMs = -1
+    private lastMs = -Infinity
+    private deep = false
+    private confirmedStart?: Impact
+
+    reset() {
+        this.lastMs = -Infinity
+        this.confirmedStart = undefined
+    }
+
+    clearConfirmation() {
+        this.confirmedStart = undefined
+    }
+
+    confirm(hit: Impact) {
+        this.confirmedStart = hit
+    }
+
+    previousContact(ms: number, releasedMs: number) {
+        const start = this.confirmedStart
+        if (!start || start.ms <= releasedMs || ms - start.ms > expiryMs) return
+        return start.contact
+    }
+
+    predict(impact: Impact) {
+        if (impact.ms - this.lastMs > expiryMs) {
+            this.startMs = impact.ms
+            this.deep = impact.contact.depth > maxShiftM
+        }
+        this.lastMs = impact.ms
+        for (const response of impact.responses) {
+            const shift = Math.hypot(response.x, response.z)
+            if (shift <= maxShiftM) continue
+            response.x *= maxShiftM / shift
+            response.z *= maxShiftM / shift
+        }
+    }
+
+    project(latest: GrSample, ms: number, expected: GrSample) {
+        if (ms - this.lastMs > expiryMs) return
+        if (latest.ms < this.startMs) return expected
+        if (this.deep) return predictPose([latest], ms)!.pose
     }
 }

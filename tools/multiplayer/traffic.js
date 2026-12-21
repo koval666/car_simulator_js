@@ -114,7 +114,11 @@ async function runRecovery(signal) {
     signal.throwIfAborted()
     setDownload(reports)
     for (let index = 0; index < reports.length; index += 2) {
-        results.append(createRecoveryComparison(reports[index].recovery, reports[index + 1].recovery))
+        const pair = [reports[index].recovery, reports[index + 1].recovery]
+        const comparison = pair[0].agreement
+            ? createAgreementComparison(pair, reports[index].profile.stableIntervals)
+            : createRecoveryComparison(pair)
+        results.append(comparison)
     }
     return reports.length / 2
 }
@@ -317,7 +321,62 @@ function createProfileDetails(pair, dense, columns) {
     return details
 }
 
-function createRecoveryComparison(baseline, retry) {
+function createAgreementComparison(pair, stableIntervals) {
+    const box = document.createElement('article')
+    box.className = 'panel'
+    const heading = document.createElement('h2')
+    heading.textContent = pair[0].title
+    const description = document.createElement('p')
+    description.textContent = 'Машины 15 и 10 · RTT 200 мс · без досылки. По сети хост разрешает контакт для исходного такта после ответа обеих машин. Время указано от старта, задержка допуска — от восстановления связи у обеих машин.'
+    const table = createTable('В памяти', 'По сети')
+    const agreements = pair.map(report => report.agreement)
+    appendMetrics(table, 'Допуск к контакту', agreements, [
+        ['Проверок контакта', 'attempts'],
+        ['Согласны обе машины', 'bilateral'],
+        ['Согласна только одна', 'unilateral'],
+        ['Из них при старой позе или пересечении', 'unsafeUnilateral'],
+        ['Запрет по возрасту', 'staleBlocked'],
+        ['Запрет при пересечении', 'overlapBlocked'],
+        ['Итоговых допусков', 'admitted'],
+        ['Ошибочных допусков', 'unsafe']
+    ])
+    for (const index of agreements[0].periods.keys()) {
+        const periods = agreements.map(({ periods }) => periods[index])
+        const { pauseMs, pauseToMs, resumeFromMs, resumeToMs } = periods[0]
+        const pause = index === 0 ? `Пауза доставки всей группе с ${pauseMs} до ${resumeFromMs} мс`
+            : `Паузы приёма у №15 с ${pauseMs} до ${resumeFromMs} мс и у №10 с ${pauseToMs} до ${resumeToMs} мс`
+        const { startMs, endMs } = stableIntervals[index]
+        const title = `${pause}. Без искусственных потерь и перестановок с ${startMs} до ${endMs} мс`
+        appendMetrics(table, title, periods.map(period => ({
+            ...period, entryAdmitted: period.entryMs === null ? null : period.entryAdmitted
+        })), [
+            ['Вход в 30 м, мс', 'entryMs', 1],
+            ['Допуск при входе', 'entryAdmitted'],
+            ['Готов №15, мс', 'readyFromMs', 1],
+            ['Готов №10, мс', 'readyToMs', 1],
+            ['Машины разошлись, мс', 'releaseMs', 1],
+            ['Согласны обе машины, мс', 'bilateralMs', 1],
+            ['Итоговый допуск, мс', 'contactMs', 1],
+            ['Задержка допуска, мс', 'delayMs', 1]
+        ])
+    }
+    appendMetrics(table, 'Обмен статусами', agreements, [
+        ['Отправлено', 'sent'],
+        ['Получено', 'received'],
+        ['Из них отклонено', 'rejected'],
+        ['Статусы, Б', 'statusBytes']
+    ])
+    appendMetrics(table, 'Вся группа', pair, [
+        ['Отправлено, Б', 'bytes'],
+        ['Работа за такт P95, мс', 'workP95Ms', 2],
+        ['Пропущено тактов', 'skipped']
+    ])
+    box.append(heading, description, table)
+    return box
+}
+
+function createRecoveryComparison(pair) {
+    const [baseline, retry] = pair
     const box = document.createElement('article')
     box.className = 'panel'
     const heading = document.createElement('h2')
@@ -325,7 +384,6 @@ function createRecoveryComparison(baseline, retry) {
     const description = document.createElement('p')
     const difference = retry.bytes - baseline.bytes
     description.textContent = `Изменение объёма отправки по всей группе с учётом квитанций ${difference > 0 ? '+' : ''}${difference} Б.`
-    const pair = [baseline, retry]
     const table = createTable('Обычная', 'Досрочная')
     appendMetrics(table, 'Машина 15 → клиент 10', pair, [
         ['Пауза, мс', 'gapMs', 1],

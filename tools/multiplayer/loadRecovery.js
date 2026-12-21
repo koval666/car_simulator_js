@@ -1,3 +1,4 @@
+import { measureAgreement } from './loadAgreement.js'
 import { measureLoad, sampleApproach } from './load.js'
 import { createReturnProbe } from './loadReturn.js'
 
@@ -74,6 +75,11 @@ function createRecoveryProbe({ title, fault, migrate }, enabled) {
 
 export async function compareRecovery({ signal, onProgress }) {
     const reports = new Array()
+    const total = (cases.length + 1) * 2
+    function progress(label, fraction) {
+        onProgress?.(label, (reports.length + fraction) / total)
+    }
+
     for (const scenario of cases) {
         const { migrate, fault, title } = scenario
         const sampleCar = fault === 'return' ? sampleReturn : sampleApproach
@@ -85,9 +91,12 @@ export async function compareRecovery({ signal, onProgress }) {
             const label = `${title} · ${enabled ? 'Досрочная отправка' : 'Обычная отправка'}`
             const probe = createRecoveryProbe(scenario, enabled)
             const report = await measureLoad(settings, sampleCar, signal,
-                fraction => onProgress?.(label, (reports.length + fraction) / (cases.length * 2)), probe)
+                fraction => progress(label, fraction), probe)
             reports.push({ ...report, recovery: probe.report(report) })
         }
+    }
+    for (const enabled of [false, true]) {
+        reports.push(await measureAgreement(enabled, signal, progress))
     }
     return reports
 }

@@ -36,7 +36,7 @@ export function sampleDenseGroup(car, id, seconds) {
     car.z = id % 4 * 3 + 3 * Math.sin(seconds)
 }
 
-export async function measureLoad(settings, sampleCar, signal, onProgress, probe) {
+export async function measureLoad(settings, sampleCar, signal, onProgress, probe, network = {}) {
     signal?.throwIfAborted()
     const cars = Array.from({ length: settings.count }, () => ({ x: 0, z: 0, vx: 0, vz: 0, appearance: 1 }))
 
@@ -47,7 +47,7 @@ export async function measureLoad(settings, sampleCar, signal, onProgress, probe
     }
 
     const metrics = createLoadMetrics(settings, cars, probe)
-    const result = await runDistribution({ ...settings, sample, metrics, signal, onProgress })
+    const result = await runDistribution({ ...settings, sample, metrics, signal, onProgress, ...network })
     return { ...settings, ...result, ...metrics.report(result.elapsedMs) }
 }
 

@@ -1,17 +1,4 @@
-const length = 4.3
-const clearance = 0.005
-const windowMs = 100
-
-function position(frame, atMs) {
-    return frame[4] + frame[6] * (atMs - frame[3] * 2) / 1000
-}
-
-function clearUntilPrediction(a, b, nowMs) {
-    const commonMs = Math.min(a[3], b[3]) * 2
-    const start = position(a, commonMs) - position(b, commonMs)
-    const end = position(a, nowMs + windowMs) - position(b, nowMs + windowMs)
-    return start * end > 0 && Math.min(Math.abs(start), Math.abs(end)) > length + clearance
-}
+import { clearUntilPrediction, carLength, windowMs } from './distributionAgreement.js'
 
 function expired(frame, nowMs, allowedMs = windowMs) {
     return !frame || nowMs - frame[3] * 2 > allowedMs
@@ -68,7 +55,7 @@ export function createReturnProbe(from, to, middleMs) {
             blocked = false
         }
 
-        const overlap = Math.abs(cars[from].x - cars[to].x) <= length
+        const overlap = Math.abs(cars[from].x - cars[to].x) <= carLength
             && Math.abs(cars[from].z - cars[to].z) <= 1.8
         if (overlap) crossed = true
         if (crossed && !overlap) safety.releaseMs ??= nowMs

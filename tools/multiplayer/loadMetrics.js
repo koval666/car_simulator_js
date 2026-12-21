@@ -315,7 +315,7 @@ export function createLoadMetrics({ count, scenario, migrate = true, profile = n
         },
         accepted(to, owner, sourceMs, intervalMs, host, nowMs, state, contactEligible) {
             roleOf(to, host).accepted++
-            probe?.accepted(to, owner, sourceMs, intervalMs, host, nowMs, state)
+            probe?.accepted?.(to, owner, sourceMs, intervalMs, host, nowMs, state)
             if (to < nodeCount) {
                 direct[to][owner]++
                 return

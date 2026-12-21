@@ -8,7 +8,14 @@ function wait(ms) {
     return new Promise(resolve => setTimeout(resolve, Math.ceil(ms)))
 }
 
-function faultSample(from, to, tick) {
+function faultSample(from, to, tick, stableIntervals) {
+    if (stableIntervals) {
+        const sentMs = tick * 1000 / 60
+        for (const interval of stableIntervals) {
+            if (sentMs >= interval.startMs && sentMs < interval.endMs) return 100
+        }
+    }
+
     let value = tick * 256 + from * 16 + to
     value = Math.imul(value ^ (value >>> 16), 0x7feb352d)
     value = Math.imul(value ^ (value >>> 15), 0x846ca68b)
@@ -31,8 +38,12 @@ class DistributionLinks {
     #targetTick
     #profile
     #pauseStartMs
+    #agreement
+    #paused
 
-    constructor({ count, fault, durationMs, target, profile }, feed, metrics) {
+    constructor({ count, fault, durationMs, target, profile, agreement, paused }, feed, metrics) {
+        this.#paused = paused
+        this.#agreement = agreement
         this.#profile = profile
         this.#pauseStartMs = durationMs / 4
         this.#target = target
@@ -71,12 +82,14 @@ class DistributionLinks {
     send = (from, to, packet, count) => {
         const host = this.#feed.host
         this.#transport.peakBufferedAmount = 0
-        if (!this.#routes[from][to].sendSnapshot(from, packet)) {
+        const payload = this.#agreement?.attach(from, to, packet) ?? packet
+        if (!this.#routes[from][to].sendSnapshot(from, payload)) {
             this.#metrics.dropped(from, to, 'queue', count, host)
             this.#feed.declineBatch(to, packet, 'queue')
             return false
         }
-        this.#metrics.sent(from, to, packet.byteLength, count, this.#transport.peakBufferedAmount, host)
+        if (payload !== packet) this.#agreement.sent()
+        this.#metrics.sent(from, to, payload.byteLength, count, this.#transport.peakBufferedAmount, host)
         return true
     }
 
@@ -84,13 +97,15 @@ class DistributionLinks {
         const start = performance.now()
         try {
             const nowMs = start - this.#start
-            const packet = new Float64Array(data)
+            const payload = new Float64Array(data)
+            const status = this.#agreement?.carriesStatus(from, to) ? payload[payload.length - 1] : null
+            const packet = status === null ? payload : payload.subarray(0, -1)
             const host = packet[0] % 2
             this.#metrics.received(from, to, data.byteLength, host)
 
             let releaseMs = to >= nodeCount ? packet[1] : 0
             const tick = Math.floor(packet[0] / 2)
-            const fault = this.#fault === 'loss' ? faultSample(from, to, tick) : 100
+            const fault = this.#fault === 'loss' ? faultSample(from, to, tick, this.#profile?.stableIntervals) : 100
             const targeted = this.#target && (this.#fault !== 'clean' || this.#profile?.partial)
             if (fault < 5 || (targeted && this.#applyFault(from, to, packet, tick))) {
                 const count = to >= nodeCount ? (packet.length - 4) / 8 : 1
@@ -101,7 +116,7 @@ class DistributionLinks {
             if (fault < 15) releaseMs = nowMs + 50
             if (this.#profile) releaseMs = Math.max(nowMs, releaseMs) + this.#profile.rttMs / 2
 
-            if (releaseMs > nowMs) this.#pending.push({ from, to, packet, releaseMs })
+            if (releaseMs > nowMs) this.#pending.push({ from, to, packet, releaseMs, status })
             else this.#feed.receive(from, to, packet, nowMs)
         } catch (error) {
             this.#failure = error
@@ -147,8 +162,14 @@ class DistributionLinks {
 
         let waiting = 0
         for (const entry of this.#pending) {
-            if (entry.releaseMs <= nowMs) this.#feed.receive(entry.from, entry.to, entry.packet, nowMs)
-            else this.#pending[waiting++] = entry
+            if (entry.releaseMs > nowMs || this.#paused?.(entry.to, nowMs)) {
+                this.#pending[waiting++] = entry
+                continue
+            }
+            this.#feed.receive(entry.from, entry.to, entry.packet, nowMs)
+            if (entry.status !== null) {
+                this.#agreement.receive(entry.from, entry.to, Math.floor(entry.packet[0] / 2), entry.status, nowMs)
+            }
         }
         this.#pending.length = waiting
         return receiveMs
@@ -200,7 +221,7 @@ export async function runDistribution(settings) {
             const receiveMs = links.deliver(nowMs)
             if (migrate && feed.host === 0 && nowMs >= durationMs / 2) feed.switchHost(nowMs, fault)
             const step = Math.floor(tick * 500 / 60)
-            feed.sample(tick, step, sample)
+            feed.sample(tick, step, sample, nowMs, settings.agreement)
             metrics.tick(nowMs, step, feed.host)
             feed.publish(tick, nowMs, links.send)
             metrics.work(performance.now() - before + receiveMs)

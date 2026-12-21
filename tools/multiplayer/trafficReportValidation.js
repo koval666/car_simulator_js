@@ -2,7 +2,8 @@ const overload = { fault: 'congested', durationMs: 18000, rttMs: 200 }
 const cases = {
     batch: [{}, { scenario: 'dense' }, { fault: 'loss' }, { fault: 'congested' }],
     recovery: [
-        {}, { fault: 'handover', migrate: false }, { fault: 'handover' }, { fault: 'return' }, { fault: 'ackLoss' }
+        {}, { fault: 'handover', migrate: false }, { fault: 'handover' }, { fault: 'return' }, { fault: 'ackLoss' },
+        { fault: 'loss', migrate: false, rttMs: 200, pauseMs: 274, agreement: true }
     ],
     profiles: [
         { fault: 'loss', rttMs: 88 }, { fault: 'loss', rttMs: 200 },
@@ -37,21 +38,27 @@ function matches(mode, report, row, second) {
 
     const batch = mode === 'batch'
     const partial = mode === 'partial'
-    const display = mode === 'profiles' || mode === 'congested' && second
+    const agreement = row.agreement === true
+    const display = agreement || mode === 'profiles' || mode === 'congested' && second
     if (report.mode !== (batch && !second ? 'uniform' : 'adaptive')
-        || report.display !== display || report.selective !== (!batch && second)) return false
+        || report.display !== display || report.selective !== (!batch && !agreement && second)) return false
 
-    if (mode === 'recovery' || partial) {
+    if (mode === 'recovery' && !agreement || partial) {
         if (report.target?.from !== 15 || report.target.to !== 10) return false
     } else if (report.target != null) return false
 
     if (batch) return report.profile == null && report.recovery == null
+    const profile = report.profile
+    if (!agreement && profile?.stableIntervals != null) return false
     if (mode === 'recovery') {
         const data = report.recovery
-        return report.profile == null && report.target.blackoutMs === 300 && data?.enabled === second
-            && data.migrate === migrate && data.from === 15 && data.to === 10
+        if (data?.enabled !== second || data.migrate !== migrate || data.from !== 15 || data.to !== 10) return false
+        if (agreement) {
+            return profile?.rttMs === rttMs && profile.pauseMs === pauseMs && profile.partial === false
+                && data.agreement != null
+        }
+        return profile == null && report.target.blackoutMs === 300 && data.agreement == null
     }
-    const profile = report.profile
     return profile?.rttMs === rttMs && profile.pauseMs === pauseMs && profile.partial === partial
         && report.recovery === (mode === 'profiles' ? second : true)
 }
@@ -102,6 +109,49 @@ function checkProfile(report) {
     }
 }
 
+function checkAgreementPeriod(period, start, startTo, end, report) {
+    const { pauseMs } = report.profile
+    check(period?.pauseMs === start && period.pauseToMs === startTo
+        && period.resumeFromMs === start + pauseMs && period.resumeToMs === startTo + pauseMs, 'agreement.pauseMs')
+    const times = 'entryMs readyFromMs readyToMs releaseMs bilateralMs'
+    numbers(period, times + ' contactMs delayMs', true)
+    for (const key of times.split(' ')) {
+        const time = period[key]
+        check(time === null || time >= start && time < end, key)
+    }
+    check(typeof period.entryAdmitted === 'boolean' && (!period.entryAdmitted || period.entryMs !== null),
+        'entryAdmitted')
+    check(period.readyFromMs === null || period.readyFromMs >= period.resumeFromMs, 'readyFromMs')
+    check(period.readyToMs === null || period.readyToMs >= period.resumeToMs, 'readyToMs')
+    check(period.bilateralMs === null || period.bilateralMs >= period.resumeToMs, 'bilateralMs')
+    check(period.contactMs === null || period.bilateralMs !== null && period.contactMs >= period.bilateralMs
+        && period.contactMs < report.durationMs, 'contactMs')
+    const delay = period.contactMs === null ? null : period.contactMs - period.resumeToMs
+    check(period.delayMs === delay, 'delayMs')
+}
+
+function checkAgreement(report) {
+    const intervals = report.profile.stableIntervals
+    check(Array.isArray(intervals) && intervals.length === 2
+        && intervals[0]?.startMs === 2500 && intervals[0].endMs === 3500
+        && intervals[1]?.startMs === 4500 && intervals[1].endMs === report.durationMs, 'profile.stableIntervals')
+    const { agreement, enabled, bytes, skipped, workP95Ms } = report.recovery
+    check(bytes === report.roles.reduce((sum, role) => sum + role.sentBytes, 0)
+        && skipped === report.skipped && workP95Ms === report.workP95Ms, 'recovery')
+    counters(agreement, 'statusBytes sent received rejected attempts admitted bilateral unilateral')
+    counters(agreement, 'unsafe unsafeUnilateral staleBlocked overlapBlocked')
+    const { statusBytes, sent, received, rejected, attempts, admitted, bilateral, unilateral, periods } = agreement
+    check(statusBytes === sent * 8 && statusBytes <= bytes && received <= sent && rejected <= received
+        && (enabled || sent === 0), 'agreement.sent')
+    check(bilateral + unilateral <= attempts && admitted <= bilateral && agreement.unsafe <= admitted
+        && agreement.unsafeUnilateral <= unilateral && agreement.staleBlocked <= attempts
+        && agreement.overlapBlocked <= attempts, 'agreement.attempts')
+    if (!enabled) check(bilateral === admitted && unilateral === 0, 'agreement.bilateral')
+    check(Array.isArray(periods) && periods.length === 2, 'agreement.periods')
+    checkAgreementPeriod(periods[0], 1500, 1500, 3500, report)
+    checkAgreementPeriod(periods[1], 3500, 3600, report.durationMs, report)
+}
+
 function checkRun(mode, report) {
     counters(report, 'links ticks skipped')
     check(report.links === 42 && report.ticks > 0 && report.ticks + report.skipped === report.durationMs * 60 / 1000,
@@ -133,7 +183,12 @@ function checkRun(mode, report) {
     }
     if (mode === 'recovery') {
         const data = report.recovery
-        counters(data, 'ackBytes bytes lostAcks retries')
+        counters(data, 'bytes')
+        if (data.agreement) {
+            checkAgreement(report)
+            return
+        }
+        counters(data, 'ackBytes lostAcks retries')
         numbers(data, 'beforeMs afterMs gapMs intervalMs excessMs lostTick retryTick', true)
         if (report.fault === 'return') {
             counters(data.safety, 'attempts staleBlocked overlapBlocked unsafe')

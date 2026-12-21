@@ -4,7 +4,7 @@ export { reportCounts, validateReports } from './trafficReportValidation.js'
 
 const headings = {
     batch: 'Распределение нагрузки',
-    recovery: 'Восстановление направления 15 → 10',
+    recovery: 'Восстановление потока и возврат контакта',
     profiles: 'Мобильные профили',
     congested: 'Перегрузка при 55% пропускной способности',
     partial: 'Частичный приём у клиента 10'
@@ -24,6 +24,7 @@ function variant(mode, run) {
     if (mode === 'batch') return run.mode === 'adaptive' ? 'Адаптивная' : 'Равномерная'
     if (mode === 'partial') return run.selective ? 'По машинам' : 'Пачка'
     if (mode === 'congested') return run.display ? '500 мс, по машинам' : '250 мс, пачка'
+    if (run.recovery?.agreement) return run.recovery.enabled ? 'По сети' : 'В памяти'
     return run.selective ? 'С досылкой' : 'Без досылки'
 }
 
@@ -59,6 +60,48 @@ const common = [
     ['Пропусков такта', run => run.skipped]
 ]
 
+function agreementSection(lines, current, previous) {
+    lines.push('### Возврат контакта 15 ↔ 10 при RTT 200 мс', '',
+        'Без досылки. По сети хост подтверждает исходный такт после ответа обеих машин. Локальное согласие одной или двух машин само по себе контакт не разрешает.', '',
+        'Время указано от старта. Задержка допуска отсчитывается от восстановления связи у обеих машин.', '')
+    table(lines, 'recovery', current, previous, [
+        ['Проб', run => run.recovery.agreement.attempts],
+        ['Согласны обе', run => run.recovery.agreement.bilateral],
+        ['Согласна одна', run => run.recovery.agreement.unilateral],
+        ['Из них опасных', run => run.recovery.agreement.unsafeUnilateral],
+        ['Запрет по возрасту', run => run.recovery.agreement.staleBlocked],
+        ['При пересечении', run => run.recovery.agreement.overlapBlocked],
+        ['Итоговых допусков', run => run.recovery.agreement.admitted],
+        ['Ложных допусков', run => run.recovery.agreement.unsafe]
+    ])
+    for (const index of current[0].recovery.agreement.periods.keys()) {
+        const period = run => run.recovery.agreement.periods[index]
+        const { pauseMs, pauseToMs, resumeFromMs, resumeToMs } = period(current[0])
+        lines.push(index === 0 ? `Пауза доставки всей группе с ${pauseMs} до ${resumeFromMs} мс.`
+            : `Паузы приёма у №15 с ${pauseMs} до ${resumeFromMs} мс и у №10 с ${pauseToMs} до ${resumeToMs} мс.`, '')
+        const { startMs, endMs } = current[0].profile.stableIntervals[index]
+        lines.push(`Отправки всей группы с ${startMs} до ${endMs} мс без искусственных потерь и перестановок. RTT остаётся 200 мс.`, '')
+        table(lines, 'recovery', current, previous, [
+            ['Вход в 30 м, мс', run => period(run).entryMs, 1],
+            ['Допуск при входе', run => period(run).entryMs == null ? null : period(run).entryAdmitted],
+            ['Готов №15, мс', run => period(run).readyFromMs, 1],
+            ['Готов №10, мс', run => period(run).readyToMs, 1],
+            ['Разошлись, мс', run => period(run).releaseMs, 1],
+            ['Согласны обе, мс', run => period(run).bilateralMs, 1],
+            ['Итоговый допуск, мс', run => period(run).contactMs, 1],
+            ['Задержка допуска, мс', run => period(run).delayMs, 1]
+        ])
+    }
+    table(lines, 'recovery', current, previous, [
+        ['Отправлено статусов', run => run.recovery.agreement.sent],
+        ['Получено', run => run.recovery.agreement.received],
+        ['Отклонено', run => run.recovery.agreement.rejected],
+        ['Статусы, Б', run => run.recovery.agreement.statusBytes],
+        ['Группа, Б', run => run.recovery.bytes],
+        ...common
+    ])
+}
+
 function section(lines, mode, current, previous) {
     lines.push(`## ${headings[mode]}`, '')
     if (mode === 'batch') {
@@ -71,7 +114,8 @@ function section(lines, mode, current, previous) {
             ...common
         ])
     } else if (mode === 'recovery') {
-        table(lines, mode, current, previous, [
+        const start = current.findIndex(run => run.recovery.agreement)
+        table(lines, mode, current.slice(0, start), previous?.slice(0, start), [
             ['Пауза, мс', run => run.recovery.gapMs, 1],
             ['Досылок', run => run.recovery.retries],
             ['Квитанции, Б', run => run.recovery.ackBytes],
@@ -79,6 +123,7 @@ function section(lines, mode, current, previous) {
             ['Ложных допусков', run => run.recovery.safety?.unsafe],
             ...common
         ])
+        agreementSection(lines, current.slice(start), previous?.slice(start))
     } else if (mode === 'partial') {
         table(lines, mode, current, previous, [
             ['Такт пачки', run => run.partial.targetTick],

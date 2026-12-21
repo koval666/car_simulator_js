@@ -12,6 +12,10 @@ const periods = [1, 2, 4, 12, distantPeriod]
 const enter = [30 ** 2, 100 ** 2, 300 ** 2, 1000 ** 2]
 const leave = [40 ** 2, 120 ** 2, 350 ** 2, 1100 ** 2]
 
+export function batchWords(count) {
+    return batchHeader + words * (count - 1)
+}
+
 function distanceSquared(a, b) {
     const dx = a[4] - b[4]
     const dz = a[5] - b[5]
@@ -94,7 +98,7 @@ class Recipient {
         this.#routes = Array.from({ length: count }, (_, owner) => ({
             owner, band: 0, sentTick: -1, sequence: 0, dueTick: 0, retryTick: Infinity
         }))
-        this.#packet = new Float64Array(batchHeader + words * (count - 1))
+        this.#packet = new Float64Array(batchWords(count))
         this.#rates = new Uint8Array(this.#packet.buffer, 16, count)
         this.#bytesPerMs = congested ? this.#packet.byteLength * 60 * 0.55 / 1000 : 0
     }
@@ -231,7 +235,7 @@ export class DistributionFeed {
         this.#metrics.switched(nowMs, this.host)
     }
 
-    sample(tick, step, sample) {
+    sample(tick, step, sample, nowMs, agreement) {
         for (let id = 0; id < this.#owners.length; id++) {
             const { x, z, vx, vz, appearance = 1 } = sample(id, step)
             const packet = this.#owners[id]
@@ -244,6 +248,11 @@ export class DistributionFeed {
             packet[6] = z
             packet[7] = vx
             packet[8] = vz
+        }
+
+        if (agreement) {
+            agreement.update(tick, nowMs, this.#states[this.host],
+                this.#states[agreement.from], this.#states[agreement.to])
         }
     }
 

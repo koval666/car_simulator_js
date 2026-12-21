@@ -213,8 +213,26 @@ export function createStand(canvas: HTMLCanvasElement) {
     scene.add(slick)
     let track: TrackScene | undefined
     let heightAt: HeightAt = flatHeight
+    const gl = renderer.getContext()
+    let firstFrame = false
+    let fence: WebGLSync | null = null
+    let deadline = 0
+
+    function releaseFence() {
+        if (fence && 'deleteSync' in gl) gl.deleteSync(fence)
+        fence = null
+    }
+
+    function waitingForFirstFrame() {
+        if (!fence || !('clientWaitSync' in gl)) return false
+        if (performance.now() < deadline && gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) return true
+        releaseFence()
+        return false
+    }
 
     function setArea(area: 'parking' | 'grid' | TrackScene, surface?: Run['surface']) {
+        releaseFence()
+        firstFrame = typeof area === 'object' && area !== track
         if (track) scene.remove(track.mesh)
         track = typeof area === 'object' ? area : undefined
         if (track) scene.add(track.mesh)
@@ -558,11 +576,18 @@ export function createStand(canvas: HTMLCanvasElement) {
         showGhost(active.position, reference)
         if (!fixed && view === 'side') renderSideView()
         else renderer.render(scene, active)
+        if (firstFrame) {
+            firstFrame = false
+            if ('fenceSync' in gl) {
+                fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+                deadline = performance.now() + 250
+            }
+        }
         return { camera: active, inside, fixed }
     }
     return {
         renderer, showroom, showFallback, resize, loadExterior, loadInterior, needsInterior, setView, toggleFixedCamera,
-        resetCamera, draw, setDiagnostics, setArea, stepChase: follow.step,
+        resetCamera, draw, setDiagnostics, setArea, waitingForFirstFrame, stepChase: follow.step,
         updateSmoke: smoke.update, resetSmoke: smoke.reset
     }
 }

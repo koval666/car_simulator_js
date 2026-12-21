@@ -267,7 +267,7 @@ function render(time: number) {
     engineering.frame(time)
     renderLoop.draw(frame)
     if (!session.paused) frameHistory.record(startMs, frame, timeAttack.deltaMs)
-    if (session.takeStart()) resume()
+    if (!stand.waitingForFirstFrame() && session.takeStart()) resume()
 }
 
 try {

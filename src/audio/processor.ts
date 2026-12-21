@@ -277,9 +277,11 @@ export class CarProcessor {
         if (this.origin === undefined || lead < -this.reserve || lead > .18 * sampleRate) {
             this.diagnostics.skipped += this.queue.length
             this.queue.length = 0
-            const delay = Math.max(this.reserve, message.frames.length * samplesPerStep * 1.2)
-            this.origin = currentFrame + delay - offset
-            this.anchorPending = true
+            const duration = message.frames.length * samplesPerStep
+            // Догоняющий пакет сам даёт запас. Ожидание всей его длины повторно срывает синхронизацию.
+            const delay = this.active ? Math.min(0, this.reserve - duration) : this.reserve
+            this.origin = currentFrame + Math.round(delay) - offset
+            this.anchorPending = !this.active
         }
 
         for (let i = 0; i < message.frames.length; i++) {
@@ -319,7 +321,7 @@ export class CarProcessor {
             this.diagnostics.underruns++
             this.starved = true
         }
-        const present = elapsed < samplesPerStep + .016 * sampleRate
+        const present = elapsed < samplesPerStep + .08 * sampleRate
         this.gain += fade * (Number(present) - this.gain)
         const frame = this.active.frame
         const t = future ? Math.min(1, Math.max(0, elapsed / (future.at - this.active.at))) : 0

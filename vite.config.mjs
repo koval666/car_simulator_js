@@ -120,7 +120,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
             __GR86_PATH__: JSON.stringify(model.directory),
             'import.meta.env.VITE_GAME_VERSION': JSON.stringify(version),
             'import.meta.env.VITE_PHONE_RELAY': JSON.stringify(phoneRelay ? `wss://${host}${phoneRelayPath}` : ''),
-            'import.meta.env.VITE_PHONE_STUN': JSON.stringify(''),
+            'import.meta.env.VITE_PHONE_STUN': JSON.stringify(phoneRelay ? 'stun:stun.l.google.com:19302' : ''),
             __GAME_VERSION__: JSON.stringify(version + ' (' + revision + ')')
         },
         optimizeDeps: { entries: ['index.html', 'tools/track-inspect.html', 'tools/multiplayer/index.html'] },

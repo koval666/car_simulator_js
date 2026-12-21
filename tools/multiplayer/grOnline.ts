@@ -621,7 +621,8 @@ function advance(now: number) {
 }
 
 function settings(): GrLinkOptions {
-    const direction = select('cut').value
+    const cut = select('cut').value
+    const early = cut === 'early'
     return {
         delayMs: Number(select('rtt').value) / 2,
         jitterMs: Number(select('jitter').value),
@@ -629,8 +630,9 @@ function settings(): GrLinkOptions {
         seed: seed.valueAsNumber,
         phaseMs: Number(phase.value),
         repeatDecisions: repeat.checked,
-        cut: direction === 'none' ? undefined : {
-            owner: 0, fromMs: 500, toMs: 1300, direction: direction as 'up' | 'down' | 'both'
+        cut: cut === 'none' ? undefined : {
+            owner: 0, fromMs: early ? 350 : 500, toMs: early ? 800 : 1300,
+            direction: early ? 'both' : cut as 'up' | 'down' | 'both'
         }
     }
 }
@@ -651,7 +653,7 @@ function prepareScopes(includeTrajectory: boolean) {
     for (const records of Object.values(runs)) records.length = 0
 }
 
-async function startComparison() {
+async function startComparison(initialMs?: number) {
     if (controller) {
         controller.abort()
         return
@@ -694,7 +696,7 @@ async function startComparison() {
         position.max = String(current().reference.length - 1)
         cursor = 0
         describe()
-        seek(current().referenceMs ?? 1200)
+        seek(initialMs ?? current().referenceMs ?? 1200)
     } catch (error) {
         notice.textContent = pending.signal.aborted ? 'Сравнение остановлено.' : 'Ошибка опыта. ' + String(error)
     } finally {
@@ -720,16 +722,20 @@ for (const item of grScenarios) {
     if (item.drivers.length === 2) scenario.add(new Option(item.title, item.id))
     if (item.drivers.length >= 2) sample.add(new Option(item.title, item.id))
 }
-scenario.value = 'spin'
+const rearCut = new URLSearchParams(location.search).get('experiment') === 'rear-cut'
+scenario.value = rearCut ? 'rear' : 'spin'
 sample.value = 'touch'
 for (let ms = 0; ms < 20; ms += 2) phase.add(new Option(String(ms)))
 phase.value = '12'
-if (new URLSearchParams(location.search).get('experiment') === 'smooth') {
-    experiment.value = 'smooth'
-    select('rtt').value = '200'
+for (const id of 'AB') driver.add(new Option('Водитель ' + id, id))
+if (rearCut) {
+    experiment.value = 'pair'
+    select('cut').value = 'early'
+    driver.value = 'B'
+} else {
     signal.value = 'shake'
 }
-for (const id of 'AB') driver.add(new Option('Водитель ' + id, id))
+
 function invalidateComparison() {
     get('rtcOptions').hidden = transport.value !== 'rtc' || !!experiment.value
     pause()
@@ -743,7 +749,7 @@ mode.onchange = () => {
     if (experiment.value) invalidateComparison()
     else if (!result.hidden) describe()
 }
-compare.onclick = startComparison
+compare.onclick = () => startComparison()
 contact.onclick = () => seek(current().referenceMs)
 reaction.onclick = () => seek(current().owners[driver.selectedIndex].reactionMs)
 trajectory.onclick = () => seek(current().owners[driver.selectedIndex].trajectory?.startMs ?? null)
@@ -816,4 +822,4 @@ document.onvisibilitychange = () => {
     }
 }
 window.onpagehide = () => controller?.abort()
-startComparison()
+startComparison(rearCut ? 1848 : undefined)

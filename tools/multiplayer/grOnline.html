@@ -10,7 +10,12 @@
 </head>
 <body>
 <main>
-    <header><strong><i></i>yaGonka</strong><a href="./gr86.html">← Физика GR86</a><small>TRACK DAY · ОТДЕЛЬНЫЙ ХОСТ</small></header>
+    <header>
+        <strong><i></i>yaGonka</strong>
+        <a href="./gr86.html">← Физика GR86</a>
+        <a href="./grChain.html">Цепочка трёх GR86 →</a>
+        <small>TRACK DAY · ОТДЕЛЬНЫЙ ХОСТ</small>
+    </header>
     <div class="bar">
         <h1>GR86 по сети</h1>
         <select id="scenario" title="Сценарий"></select>
@@ -30,7 +35,7 @@
                 <option value="interval">Продолжительный контакт</option>
                 <option value="stable">Стабилизация контакта</option>
                 <option value="pair">Согласование пары</option>
-                <option value="smooth">Плавность при развороте</option>
+                <option value="smooth" selected>Плавность при развороте</option>
             </select>
         </label>
         <label>Отклик
@@ -43,13 +48,24 @@
         <button class="primary" id="run">Сравнить</button>
     </div>
     <fieldset id="params">
-        <label>RTT до хоста, мс<select id="rtt"><option>20</option><option>50</option><option selected>100</option><option>200</option></select></label>
+        <label>RTT до хоста, мс<select id="rtt"><option>20</option><option>50</option><option>100</option><option selected>200</option></select></label>
         <label>Разброс, мс<select id="jitter"><option>0</option><option>5</option><option>10</option><option selected>20</option></select></label>
         <label>Потери, %<select id="loss"><option>0</option><option>1</option><option>5</option><option selected>10</option></select></label>
         <label>Фаза, мс<select id="phase"></select></label>
         <label>Серия<input id="seed" type="number" min="1" max="99999" value="1"></label>
-        <label>Обрыв 0,5–1,3 с<select id="cut"><option value="none">Нет</option><option value="up">От A к хосту</option><option value="down">От хоста к A</option><option value="both">Оба пути A</option></select></label>
+        <label>Обрыв связи A, мс
+            <select id="cut">
+                <option value="none">Нет</option>
+                <optgroup label="500–1300 мс">
+                    <option value="up">К хосту</option>
+                    <option value="down">От хоста</option>
+                    <option value="both">Оба пути</option>
+                </optgroup>
+                <option value="early">Оба · 350–800</option>
+            </select>
+        </label>
     </fieldset>
+    <p>Готовые опыты · <a href="?experiment=smooth">Разворот после удара в крыло</a> · <a href="?experiment=rear-cut">Удар сзади после обрыва связи A</a></p>
     <p id="notice">Подготовка записей GR86…</p>
     <div id="result" hidden>
         <div class="layout">

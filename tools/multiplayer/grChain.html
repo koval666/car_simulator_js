@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>GR86 · Цепная авария по сети</title>
+    <link rel="stylesheet" href="./lab.css">
+    <link rel="stylesheet" href="./gr86.css">
+    <link rel="stylesheet" href="./grOnline.css">
+    <style>
+        #episodes { max-height:300px }
+        #episodes button, .eventHead { display:grid; grid-template-columns:3em 3em 2.5em 1fr 3.8em; gap:6px }
+        .eventHead { font-size:14px; color:var(--muted); padding:4px 11px }
+        #episodes button span:last-child { text-align:right }
+        #errors td:not(:first-child) { padding-left:5px }
+        @media(max-width:540px) {
+            #episodes button, .eventHead { font-size:12px; padding:6px 4px; gap:4px }
+            table { font-size:12px }
+        }
+    </style>
+</head>
+<body>
+<main>
+    <header>
+        <strong><i></i>yaGonka</strong>
+        <a href="./grOnline.html">← Две GR86 по сети</a>
+        <a href="./gr86.html">Физика GR86</a>
+        <small>TRACK DAY · ОТДЕЛЬНЫЙ ХОСТ</small>
+    </header>
+    <form id="settings">
+        <div class="bar">
+            <h1>Цепочка трёх GR86</h1>
+            <label>Отклик
+                <select name="mode" id="mode">
+                    <option value="predict">Прогноз</option>
+                    <option value="adaptive" selected>Гибрид</option>
+                    <option value="wait">Ожидание хоста</option>
+                </select>
+            </label>
+            <label><input name="repeat" id="repeat" type="checkbox"> Дубли решений</label>
+            <button class="primary">Запустить</button>
+        </div>
+        <fieldset>
+            <label>RTT до хоста, мс<select name="rtt" id="rtt"><option>20</option><option>50</option><option>100</option><option selected>200</option></select></label>
+            <label>Разброс, мс<select name="jitter" id="jitter"><option>0</option><option>5</option><option>10</option><option selected>20</option></select></label>
+            <label>Потери, %<select name="loss" id="loss"><option>0</option><option>1</option><option>5</option><option selected>10</option></select></label>
+            <label>Фаза, мс<select name="phase" id="phase"></select></label>
+            <label>Серия<input name="seed" id="seed" type="number" min="1" max="99999" value="1" required></label>
+            <label>Обрыв 750–1150 мс
+                <select name="cut" id="cut">
+                    <option value="none">Нет</option>
+                    <option value="up">От B к хосту</option>
+                    <option value="down">От хоста к B</option>
+                    <option value="both">Оба пути B</option>
+                </select>
+            </label>
+        </fieldset>
+    </form>
+    <p>Готовые опыты · <a href="./grChain.html">Без обрыва</a> · <a href="?cut=both">Обрыв между ударами</a> · <a href="?cut=down&amp;repeat=on">Обрыв к B и дубли</a></p>
+    <p id="notice">Модель сети · расчёт проезда…</p>
+    <div id="result" hidden>
+        <div class="layout">
+            <section class="map">
+                <div class="bar">
+                    <select id="driver" title="Водитель">
+                        <option>A</option><option selected>B</option><option>C</option>
+                    </select>
+                    <select id="view" title="Вид на карте">
+                        <option value="driver">Вид водителя</option>
+                        <option value="actual">Позы владельцев</option>
+                        <option value="local">Локальный проезд</option>
+                    </select>
+                    <label><input id="reference" type="checkbox" checked> Эталон пунктиром</label>
+                </div>
+                <canvas id="track"></canvas>
+                <div class="bar">
+                    <button id="play" class="primary">Старт</button>
+                    <button id="peak">К пику</button>
+                    <select id="rate" title="Скорость воспроизведения"><option value=".1">×0,1</option><option value=".25" selected>×0,25</option><option value="1">×1</option></select>
+                    <output id="time"></output>
+                </div>
+                <p id="traceCaption"></p>
+                <canvas id="trace" title="Выбрать кадр"></canvas>
+                <input id="position" type="range" min="0" value="0" title="Шаг физики">
+                <footer id="status"></footer>
+                <p id="physical"></p>
+                <h2>Контакты в локальном проезде</h2>
+                <div id="starts"></div>
+            </section>
+            <section class="panel">
+                <h2>Порядок событий</h2>
+                <div class="bar">
+                    <select id="source" title="Источник событий"><option value="driver">Водитель B</option><option value="host">Хост</option></select>
+                    <select id="pair" title="Пара"><option value="">Все пары</option><option>AB</option><option>BC</option><option>AC</option></select>
+                    <label><input type="checkbox" id="startsOnly" checked> Только начала контактов</label>
+                </div>
+                <p id="summary"></p>
+                <p>Время события и шаг контакта даны в мс. Нажмите на строку для перехода к событию.</p>
+                <div class="eventHead"><span>Время</span><span>Шаг</span><span>Пара</span><span>Действие</span><span>Н·с</span></div>
+                <div id="episodes"></div>
+                <p>«Снят прогноз» означает, что водитель больше не ждёт подтверждения. При свежем решении хоста отклик компенсируется. Если прошло больше 300 мс или включён режим призрака, внесённый отклик сохраняется.</p>
+                <p id="stats"></p>
+            </section>
+        </div>
+        <div id="analysis" class="layout">
+            <section class="panel">
+                <h2>Отклонение от локального проезда</h2>
+                <table>
+                    <thead><tr><th>За 3 секунды</th><th>A</th><th>B</th><th>C</th></tr></thead>
+                    <tbody id="errors"></tbody>
+                </table>
+                <p>Положение, курс и момент на руле измеряются у владельца каждой машины. Перекрытие измеряется на экране водителя без участия призраков.</p>
+                <p>Время расчёта такта владельца за 2 мс игрового времени не включает доставку и упаковку данных. P95 — граница для 95% замеров.</p>
+            </section>
+            <section class="panel">
+                <h2 id="frameTitle"></h2>
+                <table>
+                    <thead><tr><th>Свой автомобиль</th><th>Сеть</th><th>Эталон</th></tr></thead>
+                    <tbody id="detail"></tbody>
+                </table>
+                <p id="network"></p>
+            </section>
+        </div>
+        <footer><p>Адрес страницы сохраняет параметры проезда. В JSON входят все кадры и события трёх водителей.</p><button id="save">Скачать JSON</button></footer>
+    </div>
+</main>
+<script type="module" src="./grChainOnline.ts"></script>
+</body>
+</html>

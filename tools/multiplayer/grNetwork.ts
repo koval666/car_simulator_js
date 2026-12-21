@@ -505,9 +505,11 @@ class Owner {
 
         if (this.mode === 'wait') return
         if (this.mode === 'adaptive') {
-            const recent = this.lastImpact && ms - this.lastImpact.ms < expiryMs
+            if (!prediction.reliable) return
             const continuing = this.stable && this.predictedEpisode
-            if (!prediction.reliable || !continuing && !recent && !confidentContact(a, b, prediction.ageMs)) return
+            const recent = this.lastImpact && ms - this.lastImpact.ms < expiryMs
+                && (!this.pair || this.pair.canContinueAfterRelease(a, b, this.lastImpact, this.releasedMs))
+            if (!continuing && !recent && !confidentContact(a, b, prediction.ageMs)) return
         }
         const impact = this.steps.resolve(a, b, this.pair?.previousContact(ms, this.releasedMs))
         if (!impact) return

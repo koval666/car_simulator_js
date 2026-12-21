@@ -1,5 +1,7 @@
 import { dt } from '../../src/simulation/clock'
-import { expiryMs, predictPose, type GrSample } from './grDetect'
+import { coupe } from '../../src/vehicle/coupe'
+import { boxOffset, releaseGap } from './grContact'
+import { expiryMs, predictPose, snapshotMs, type GrSample } from './grDetect'
 import { accumulate, motion, offsetPose } from './grEpisodes'
 import { addMotion, type GrInterval } from './grInterval'
 import type { Impact } from './grSteps'
@@ -56,6 +58,7 @@ export class GrStable {
 }
 
 const maxShiftM = .02
+const cornerRadius = Math.hypot(coupe.length / 2 + Math.abs(boxOffset), coupe.width / 2)
 
 export class GrPair {
     private startMs = -1
@@ -80,6 +83,19 @@ export class GrPair {
         const start = this.confirmedStart
         if (!start || start.ms <= releasedMs || ms - start.ms > expiryMs) return
         return start.contact
+    }
+
+    canContinueAfterRelease(a: GrSample,
+        b: GrSample,
+        last: GrInterval | Impact,
+        releasedMs: number) {
+        if (last.ms >= releasedMs) return true
+
+        const { nx, nz } = last.contact
+        const sliding = Math.abs((a.vx - b.vx) * nz - (a.vz - b.vz) * nx)
+        const turning = cornerRadius * (Math.abs(a.yawRate) + Math.abs(b.yawRate))
+        const seconds = Math.max(snapshotMs, a.ms - releasedMs) / 1000
+        return (sliding + turning) * seconds > releaseGap
     }
 
     predict(impact: Impact) {

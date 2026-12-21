@@ -4,6 +4,7 @@ node_modules/
 dist/
 dist-track/
 dist-multiplayer/
+/reports/multiplayer/
 /references/
 /public/tracks/togliatti*/*
 !/public/tracks/togliatti*/manifest.json

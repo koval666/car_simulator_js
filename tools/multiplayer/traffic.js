@@ -1,8 +1,11 @@
 import { compareLoad } from './load.js'
 import { compareRecovery } from './loadRecovery.js'
+import { compareProfiles } from './loadProfiles.js'
 
 const settings = document.querySelector('#settings')
 const recovery = document.querySelector('#recovery')
+const profiles = document.querySelector('#profiles')
+const congested = document.querySelector('#congested')
 const count = document.querySelector('#count')
 const duration = document.querySelector('#duration')
 const scenario = document.querySelector('#scenario')
@@ -25,6 +28,8 @@ for (let size = 16; size >= 5; size--) count.add(new Option(String(size)))
 document.querySelector('#start').onclick = () => run(signal => runLoad([[scenario.value, fault.value]], signal))
 document.querySelector('#batch').onclick = () => run(signal => runLoad(series, signal))
 recovery.onclick = () => run(runRecovery)
+profiles.onclick = () => run(runProfiles)
+congested.onclick = () => run(signal => runProfiles(signal, true))
 
 function describe(path, channel) {
     const pathLabel = scenario.querySelector(`option[value="${path}"]`).text
@@ -48,6 +53,8 @@ async function run(experiment) {
     const controller = new AbortController()
     settings.disabled = true
     recovery.disabled = true
+    profiles.disabled = true
+    congested.disabled = true
     stop.hidden = false
     stop.onclick = () => controller.abort()
     progress.hidden = false
@@ -66,6 +73,8 @@ async function run(experiment) {
     } finally {
         settings.disabled = false
         recovery.disabled = false
+        profiles.disabled = false
+        congested.disabled = false
         stop.hidden = true
         progress.hidden = true
         stop.onclick = null
@@ -97,20 +106,159 @@ async function runLoad(cases, signal) {
     return cases.length
 }
 
+function showProgress(label, fraction) {
+    progress.value = fraction
+    status.textContent = `${label} · ${Math.round(fraction * 100)}%`
+}
+
 async function runRecovery(signal) {
-    const reports = await compareRecovery({
-        signal,
-        onProgress(label, fraction) {
-            progress.value = fraction
-            status.textContent = `${label} · ${Math.round(fraction * 100)}%`
-        }
-    })
+    const reports = await compareRecovery({ signal, onProgress: showProgress })
     signal.throwIfAborted()
     setDownload(reports)
     for (let index = 0; index < reports.length; index += 2) {
         results.append(createRecoveryComparison(reports[index].recovery, reports[index + 1].recovery))
     }
     return reports.length / 2
+}
+
+async function runProfiles(signal, congestedOnly = false) {
+    const completed = []
+    const reports = await compareProfiles({
+        signal,
+        congestedOnly,
+        onProgress: showProgress,
+        onPair(pair) {
+            signal.throwIfAborted()
+            completed.push(...pair)
+            setDownload(completed)
+            results.append(createProfileComparison(pair))
+        }
+    })
+    signal.throwIfAborted()
+    return reports.length / 2
+}
+
+function createProfileComparison(pair) {
+    const [baseline] = pair
+    const dense = baseline.scenario === 'dense'
+    const box = document.createElement('article')
+    box.className = 'panel'
+    const heading = document.createElement('h2')
+    const { title, rttMs, pauseMs } = baseline.profile
+    heading.textContent = `${title} · RTT ${rttMs} мс · ${baseline.durationMs / 1000} с`
+    if (pauseMs) heading.textContent += ` · пауза ${pauseMs} мс`
+    const table = createTable('Без досылки', 'С досылкой')
+    const summary = pair.map(report => ({
+        host: report.roles.find(role => role.role === 'host').outMbps,
+        client: report.roles.find(role => role.role === 'client').outMbps,
+        reserve: report.roles.find(role => role.role === 'reserve').outMbps,
+        age: (dense ? report.approach : report.near).p95Ms,
+        work: report.workP95Ms,
+        exceeded: report.gaps.directions ? report.gaps.exceeded * 100 / report.gaps.directions : null,
+        distant: report.distant.directions ? report.distant.exceeded * 100 / report.distant.directions : null,
+        extra: report.delivery.retryExtra,
+        late: report.delivery.ackLate,
+        useful: report.delivery.retryUseful
+    }))
+    appendMetrics(table, 'Сводка по группе', summary, [
+        ['Направлений с превышением, %', 'exceeded', 1],
+        ['С превышением на 2 Гц, %', 'distant', 1],
+        [dense ? 'Возраст в группе P95, мс' : 'Возраст на 30 м P95, мс', 'age'],
+        ['Работа за такт P95, мс', 'work', 2],
+        ['Полезных досылок', 'useful'],
+        ['Лишних досылок', 'extra'],
+        ['Из них с поздней квитанцией', 'late']
+    ])
+    appendMetrics(table, 'Отправка на участника, Мбит/с', summary, [
+        ['Хост', 'host', 3],
+        ['Резерв', 'reserve', 3],
+        ['Обычный игрок', 'client', 3]
+    ])
+    box.append(heading, table, createProfileDetails(pair, dense))
+    return box
+}
+
+function createProfileDetails(pair, dense) {
+    const details = document.createElement('details')
+    const summary = document.createElement('summary')
+    summary.textContent = 'Свежесть, интервалы, квитанции и очереди'
+    const note = document.createElement('p')
+    note.textContent = 'Доля направлений учитывает хотя бы одно превышение среди направлений с замерами. Досылка считается по состояниям машин, квитанция — по пакетам. Время до квитанции включает ожидание такта клиента.'
+    const table = createTable('Без досылки', 'С досылкой')
+    const fields = [
+        ['Проб', 'samples'],
+        ['Без снимка', 'missing'],
+        ['Старше 250 мс', 'stale'],
+        ['Проб с целью 60 Гц', 'fullRate'],
+        ['Возраст P95, мс', 'p95Ms'],
+        ['Макс. возраст, мс', 'maxMs', 1]
+    ]
+    if (dense) {
+        appendMetrics(table, 'В плотной группе после прогрева', pair.map(report => report.approach), fields)
+    } else {
+        appendMetrics(table, 'При каждом входе в зону 30 м', pair.map(report => report.near), fields)
+        appendMetrics(table, 'Встречная пара 3 и 4 на 30 м', pair.map(report => report.entry), fields)
+    }
+    const intervals = [
+        ['Направлений', 'directions'],
+        ['С превышением', 'exceeded'],
+        ['Интервалов', 'intervals'],
+        ['Сверх периода', 'overdue'],
+        ['Из них незакрытых', 'unfinished'],
+        ['Пауза P95, мс', 'p95Ms', 1],
+        ['Пауза P99, мс', 'p99Ms', 1],
+        ['Макс. пауза, мс', 'maxMs', 1],
+        ['Превышение P95, мс', 'excessP95Ms', 1],
+        ['Макс. превышение, мс', 'excessMaxMs', 1]
+    ]
+    appendMetrics(table, 'Все частоты', pair.map(report => report.gaps), intervals)
+    appendMetrics(table, 'Дальние потоки · 2 Гц', pair.map(report => report.distant), intervals)
+    if (pair.some(report => report.distant.worst)) {
+        const worst = pair.map(report => report.distant.worst ?? {})
+        appendMetrics(table, 'Наибольшая пауза на 2 Гц', worst, [
+            ['Машина', 'from'],
+            ['Клиент', 'to'],
+            ['Начало, мс', 'startMs', 1],
+            ['Конец замера паузы, мс', 'endMs', 1],
+            ['Поступил свежий снимок', 'closed'],
+            ['Потери', 'loss'],
+            ['Пропуски при перегрузке, включая повторные', 'congested'],
+            ['Пропуски из-за очереди', 'queue']
+        ])
+        appendMetrics(table, 'Отклонено в течение паузы', worst, [
+            ['По возрасту', 'age'],
+            ['Мин. возраст отказа, мс', 'minAgeMs', 1],
+            ['Макс. возраст отказа, мс', 'maxAgeMs', 1],
+            ['По номеру снимка', 'sequence'],
+            ['Дубликаты', 'duplicate'],
+            ['Другое появление', 'appearance'],
+            ['Другое поколение', 'generation']
+        ])
+    }
+    appendMetrics(table, 'Доставка', pair.map(report => report.delivery), [
+        ['Всего досылок', 'retries'],
+        ['Не приняты оба снимка', 'retryMissed'],
+        ['Пакетов с квитанцией', 'ackPackets'],
+        ['Квитанции, Б', 'ackBytes'],
+        ['До квитанции P95, мс', 'ackP95Ms', 1],
+        ['До квитанции макс., мс', 'ackMaxMs', 1],
+        ['Осталось в очереди', 'pending']
+    ])
+    for (const { role } of pair[0].roles) {
+        const group = pair.map(report => report.roles.find(entry => entry.role === role))
+        appendMetrics(table, roles[role], group, [
+            ['Пик очереди канала, Б', 'queueBytes'],
+            ['Пик очереди модели, Б', 'simulatedQueueBytes'],
+            ['Отправок с пропусками', 'dropped'],
+            ['Пропущено снимков', 'droppedStates']
+        ])
+    }
+    appendMetrics(table, 'Вся группа', pair, [
+        ['Направлений без снимков', 'unseen'],
+        ['Пропущено тактов', 'skipped']
+    ])
+    details.append(summary, note, table)
+    return details
 }
 
 function createRecoveryComparison(baseline, retry) {
@@ -203,7 +351,9 @@ function appendMetrics(table, title, pair, fields) {
         row.append(name)
         for (const report of pair) {
             const value = report[key]
-            row.insertCell().textContent = Number.isFinite(value) ? value.toFixed(precision) : '—'
+            const cell = row.insertCell()
+            if (typeof value === 'boolean') cell.textContent = value ? 'Да' : 'Нет'
+            else cell.textContent = Number.isFinite(value) ? value.toFixed(precision) : '—'
         }
     }
 }

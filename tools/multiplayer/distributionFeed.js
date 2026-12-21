@@ -3,7 +3,7 @@ export const stateBytes = 64
 const words = stateBytes / Float64Array.BYTES_PER_ELEMENT
 export const receiptIndex = 1 + words
 const batchHeader = 4
-const maxAgeMs = 250
+export const maxAgeMs = 250
 const distantPeriod = 30
 const retryDelay = 15
 const periods = [1, 2, 4, 12, distantPeriod]
@@ -124,8 +124,11 @@ class Recipient {
             const capacity = Math.max(0, Math.floor((available - batchHeader * 8) / stateBytes))
             if (count > capacity) {
                 metrics.dropped(host, this.#id, 'congested', count - capacity, host)
+                if (capacity) due.sort(priority)
+                if (metrics.declined) {
+                    for (let i = capacity; i < count; i++) metrics.declined(this.#id, due[i].owner, 'congested')
+                }
                 if (!capacity) return
-                due.sort(priority)
                 count = capacity
             }
             releaseMs = startMs + (batchHeader * 8 + count * stateBytes) / this.#bytesPerMs
@@ -147,13 +150,17 @@ class Recipient {
         }
         for (let i = 0; i < count; i++) {
             const route = due[i]
+            const period = periods[route.band]
+            const retry = tick < route.dueTick
+            if (period === distantPeriod) {
+                metrics.delivery?.sent(this.#id, tick, nowMs, route.owner, retry ? route.sentTick : tick)
+            }
             route.sentTick = tick
             route.sequence = states[route.owner][2]
-            if (tick < route.dueTick) {
+            if (retry) {
                 route.retryTick = Infinity
                 metrics.retry?.(host, this.#id, route.owner, tick)
             } else {
-                const period = periods[route.band]
                 route.dueTick = tick + period
                 route.retryTick = this.#recovery && period === distantPeriod ? tick + retryDelay : Infinity
             }
@@ -238,7 +245,10 @@ export class DistributionFeed {
                 if (to === this.host && mask) {
                     this.#withReceipt.set(packet)
                     this.#withReceipt[receiptIndex] = mask
-                    if (send(from, to, this.#withReceipt, 1)) this.#metrics.ack?.(Float64Array.BYTES_PER_ELEMENT)
+                    if (send(from, to, this.#withReceipt, 1)) {
+                        this.#metrics.ack?.(Float64Array.BYTES_PER_ELEMENT)
+                        this.#metrics.delivery?.sentReceipt(Float64Array.BYTES_PER_ELEMENT)
+                    }
                 } else {
                     send(from, to, packet, 1)
                 }
@@ -257,19 +267,31 @@ export class DistributionFeed {
         }
     }
 
+    declineBatch(to, packet, reason, nowMs) {
+        if (to < nodeCount || !this.#metrics.declined) return
+
+        for (let i = batchHeader; i < packet.length; i += words) {
+            this.#metrics.declined(to, packet[i], reason, nowMs, packet[i + 3] * 2)
+        }
+    }
+
     receive(from, to, packet, nowMs) {
         const batch = to >= nodeCount
         if (packet[0] % 2 !== this.host || (batch && from !== this.host)) {
             this.#metrics.rejected(to, 'generation', this.host)
+            this.declineBatch(to, packet, 'generation', nowMs)
             return
         }
 
         const tick = Math.floor(packet[0] / 2)
         if (to === this.host && packet.length === 2 + words) {
-            this.#recipients[from].acknowledge(tick, packet[receiptIndex])
+            const mask = packet[receiptIndex]
+            this.#recipients[from].acknowledge(tick, mask)
+            this.#metrics.delivery?.acknowledged(from, tick, mask, nowMs)
         }
 
         const rates = batch ? new Uint8Array(packet.buffer, 16, this.#owners.length) : null
+        const declined = batch ? this.#metrics.declined : null
         const end = batch ? packet.length : 1 + words
         let distant = false
         for (let i = batch ? batchHeader : 1; i < end; i += words) {
@@ -282,17 +304,23 @@ export class DistributionFeed {
             const sourceMs = packet[i + 3] * 2
             if (appearance < latest[1]) {
                 this.#metrics.rejected(to, 'appearance', this.host)
+                declined?.(to, owner, 'appearance', nowMs, sourceMs)
             } else if (appearance === latest[1] && sequence === latest[2]) {
                 this.#metrics.rejected(to, 'duplicate', this.host)
+                declined?.(to, owner, 'duplicate', nowMs, sourceMs)
             } else if (sequence < latest[2] || nowMs - sourceMs > maxAgeMs) {
                 this.#metrics.rejected(to, 'late', this.host)
+                declined?.(to, owner, sequence < latest[2] ? 'sequence' : 'age', nowMs, sourceMs)
             } else {
                 if (this.#recovery && to === this.host && latest[1] && latest[1] !== appearance) {
                     this.#changed.add(owner)
                 }
                 for (let j = 0; j < words; j++) latest[j] = packet[i + j]
                 const rate = rates?.[owner] ?? 60
-                if (rate === 60 / distantPeriod) distant = true
+                if (rate === 60 / distantPeriod) {
+                    distant = true
+                    this.#metrics.delivery?.accepted(to, tick, owner)
+                }
                 this.#metrics.accepted(to, owner, sourceMs, 1000 / rate, this.host, nowMs, latest)
             }
         }

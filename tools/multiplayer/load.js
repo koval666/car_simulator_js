@@ -29,7 +29,7 @@ export function sampleApproach(car, id, seconds) {
     }
 }
 
-function sampleDenseGroup(car, id, seconds) {
+export function sampleDenseGroup(car, id, seconds) {
     car.vx = 32
     car.vz = 3 * Math.cos(seconds)
     car.x = seconds * car.vx - Math.floor(id / 4) * 6

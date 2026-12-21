@@ -1,4 +1,4 @@
-import { nodeCount, stateBytes } from './distribution.js'
+import { maxAgeMs, nodeCount, stateBytes } from './distribution.js'
 
 function createRole(role, members) {
     return {
@@ -8,12 +8,22 @@ function createRole(role, members) {
     }
 }
 
-function createAgeSample() {
-    const ages = []
+export function histogramPercentile(bins, count, fraction) {
+    let remaining = Math.ceil(count * fraction)
+    for (let ms = 0; remaining > 0 && ms < bins.length; ms++) {
+        remaining -= bins[ms] ?? 0
+        if (remaining <= 0) return ms
+    }
+    return null
+}
+
+function createAgeSample(profile) {
+    const ages = new Array()
     let samples = 0
     let missing = 0
+    let stale = 0
     let fullRate = 0
-    let maxMs = null
+    let peakAgeMs = 0
 
     function observe(sourceMs, intervalMs, nowMs) {
         samples++
@@ -23,32 +33,31 @@ function createAgeSample() {
         }
 
         const age = nowMs - sourceMs
+        if (profile && age > maxAgeMs) stale++
         const bin = Math.round(age)
         ages[bin] = (ages[bin] ?? 0) + 1
         if (intervalMs <= 17) fullRate++
-        if (maxMs === null || age > maxMs) maxMs = age
+        peakAgeMs = Math.max(peakAgeMs, age)
     }
 
     function report() {
-        let p95Ms = null
-        let remaining = Math.ceil((samples - missing) * 0.95)
-        for (let i = 0; remaining > 0 && i < ages.length; i++) {
-            remaining -= ages[i] ?? 0
-            if (remaining <= 0) p95Ms = i
-        }
-        return { samples, missing, fullRate, p95Ms, maxMs }
+        const p95Ms = histogramPercentile(ages, samples - missing, 0.95)
+        const summary = { samples, missing, fullRate, p95Ms, maxMs: samples > missing ? peakAgeMs : null }
+        return profile ? { ...summary, stale } : summary
     }
 
     return { observe, report }
 }
 
-function createFreshnessProbe(cars, dense) {
+function createFreshnessProbe(cars, dense, profile) {
     const count = cars.length
     const source = new Float64Array(count * count).fill(-1)
     const intervals = new Float64Array(count * count)
-    const approach = createAgeSample()
-    const headOn = createAgeSample()
-    const entry = createAgeSample()
+    const approach = createAgeSample(profile)
+    const headOn = createAgeSample(profile)
+    const entry = createAgeSample(profile)
+    const near = profile && !dense ? createAgeSample(profile) : null
+    const inside = near ? new Uint8Array(count * count) : null
     let entered = false
 
     function observePair(sample, i, j, nowMs) {
@@ -68,6 +77,12 @@ function createFreshnessProbe(cars, dense) {
                 const dx = b.x - a.x
                 const dz = b.z - a.z
                 const distance2 = dx * dx + dz * dz
+                if (inside && near) {
+                    const index = i * count + j
+                    const close = distance2 <= 30 ** 2
+                    if (close && !inside[index]) observePair(near, i, j, nowMs)
+                    inside[index] = Number(close)
+                }
                 if (dense) {
                     if (distance2 > 30 ** 2) continue
                 } else {
@@ -90,7 +105,8 @@ function createFreshnessProbe(cars, dense) {
 
     function report() {
         if (dense) return { approach: approach.report() }
-        return { approach: approach.report(), headOn: headOn.report(), entry: entry.report() }
+        const summary = { approach: approach.report(), headOn: headOn.report(), entry: entry.report() }
+        return near ? { ...summary, near: near.report() } : summary
     }
 
     function accepted(to, owner, sourceMs, intervalMs) {
@@ -159,13 +175,13 @@ function createTransferProbe(count) {
     return { switched, accepted, transfer, streams }
 }
 
-export function createLoadMetrics({ count, scenario, migrate = true }, cars, probe) {
+export function createLoadMetrics({ count, scenario, migrate = true, profile = null }, cars, probe) {
     const roles = [createRole('host', 1), createRole('reserve', nodeCount - 1),
         createRole('client', count - nodeCount)]
     const direct = Array.from({ length: nodeCount }, () => new Uint32Array(count))
-    const freshness = createFreshnessProbe(cars, scenario === 'dense')
+    const freshness = createFreshnessProbe(cars, scenario === 'dense', profile)
     const handover = createTransferProbe(count)
-    const workTimes = []
+    const workTimes = new Array()
     const reasons = {}
 
     function roleOf(id, host) {
@@ -201,6 +217,7 @@ export function createLoadMetrics({ count, scenario, migrate = true }, cars, pro
         report,
         switched: handover.switched,
         retry: probe?.retry,
+        declined: probe?.declined,
         loss: probe?.loss,
         ack: probe?.ack,
         ackLoss: probe?.ackLoss,

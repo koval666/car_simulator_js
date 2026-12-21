@@ -1,7 +1,8 @@
 import { DistributionFeed, includesOwner, nodeCount, receiptIndex } from './distributionFeed.js'
+import { DeliveryProbe } from './distributionDelivery.js'
 import { RtcLink } from './rtcLink.js'
 
-export { nodeCount, stateBytes } from './distributionFeed.js'
+export { maxAgeMs, nodeCount, stateBytes } from './distributionFeed.js'
 
 function wait(ms) {
     return new Promise(resolve => setTimeout(resolve, Math.ceil(ms)))
@@ -28,8 +29,12 @@ class DistributionLinks {
     #midpoint
     #target
     #targetTick
+    #profile
+    #pauseStartMs
 
-    constructor(count, feed, fault, metrics, durationMs, target) {
+    constructor({ count, fault, durationMs, target, profile }, feed, metrics) {
+        this.#profile = profile
+        this.#pauseStartMs = durationMs / 4
         this.#target = target
         this.#midpoint = durationMs * 30 / 1000
         this.#routes = Array.from({ length: count }, () => [])
@@ -68,6 +73,7 @@ class DistributionLinks {
         this.#transport.peakBufferedAmount = 0
         if (!this.#routes[from][to].sendSnapshot(from, packet)) {
             this.#metrics.dropped(from, to, 'queue', count, host)
+            this.#feed.declineBatch(to, packet, 'queue')
             return false
         }
         this.#metrics.sent(from, to, packet.byteLength, count, this.#transport.peakBufferedAmount, host)
@@ -89,9 +95,11 @@ class DistributionLinks {
             if (fault < 5 || (targeted && this.#applyFault(from, to, packet, tick))) {
                 const count = to >= nodeCount ? (packet.length - 4) / 8 : 1
                 this.#metrics.dropped(from, to, 'loss', count, host)
+                this.#feed.declineBatch(to, packet, 'loss')
                 return
             }
             if (fault < 15) releaseMs = nowMs + 50
+            if (this.#profile) releaseMs = Math.max(nowMs, releaseMs) + this.#profile.rttMs / 2
 
             if (releaseMs > nowMs) this.#pending.push({ from, to, packet, releaseMs })
             else this.#feed.receive(from, to, packet, nowMs)
@@ -129,21 +137,26 @@ class DistributionLinks {
 
     deliver(nowMs) {
         if (this.#failure) throw this.#failure
+        const receiveMs = this.#receiveMs
+        this.#receiveMs = 0
+        const elapsed = nowMs - this.#pauseStartMs
+        if (this.#profile && elapsed >= 0 && elapsed < this.#profile.pauseMs) return receiveMs
+
         let waiting = 0
         for (const entry of this.#pending) {
             if (entry.releaseMs <= nowMs) this.#feed.receive(entry.from, entry.to, entry.packet, nowMs)
             else this.#pending[waiting++] = entry
         }
         this.#pending.length = waiting
-        const receiveMs = this.#receiveMs
-        this.#receiveMs = 0
         return receiveMs
     }
 
     report() {
         const values = this.#links.map(link => link.rttMs).filter(Number.isFinite)
         const rttMs = values.length ? values.reduce((a, b) => a + b) / values.length : null
-        return { links: this.#links.length, rttMs }
+        const result = { links: this.#links.length, rttMs }
+        if (this.#profile) result.delivery = { ...this.#metrics.delivery.report(), pending: this.#pending.length }
+        return result
     }
 
     close() {
@@ -151,11 +164,13 @@ class DistributionLinks {
     }
 }
 
-export async function runDistribution({ count, mode, fault, durationMs, sample, metrics, signal, onProgress,
-    recovery = false, migrate = true, target }) {
+export async function runDistribution(settings) {
+    const { count, mode, fault, durationMs, sample, signal, onProgress,
+        recovery = false, migrate = true, profile } = settings
     if (!Number.isInteger(count) || count < 5 || count > 16) throw new RangeError('Нужно от 5 до 16 машин')
+    const metrics = profile ? { ...settings.metrics, delivery: new DeliveryProbe(count) } : settings.metrics
     const feed = new DistributionFeed(count, mode, fault, metrics, recovery)
-    const links = new DistributionLinks(count, feed, fault, metrics, durationMs, target)
+    const links = new DistributionLinks(settings, feed, metrics)
     const totalTicks = Math.ceil(durationMs * 60 / 1000)
     let nextTick = 0
     let skipped = 0
@@ -194,7 +209,8 @@ export async function runDistribution({ count, mode, fault, durationMs, sample, 
 
         skipped += totalTicks - nextTick
         const elapsedMs = performance.now() - start
-        for (let i = 0; i < 6; i++) {
+        const drainTicks = profile ? Math.ceil((profile.rttMs / 2 + 100) * 60 / 1000) : 6
+        for (let i = 0; i < drainTicks; i++) {
             await wait(1000 / 60)
             signal?.throwIfAborted()
             links.deliver(performance.now() - start)

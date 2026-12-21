@@ -15,7 +15,7 @@ const tail = nose + coupe.length
 const bodyOffsetZ = halfLength + nose - sprungCenter[2]
 const signs = [-1, 1]
 const margin = .25
-const wallFriction = .35
+const wallFriction = .55
 
 class ContactNormal extends Constraint {
     minimumSpeed = 0

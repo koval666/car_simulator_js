@@ -525,7 +525,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     }
 
     function draw(pose: Pose,
-        alpha: number,
+        stepsAgo: number,
         reference?: Pick<Pose, 'position' | 'orientation'>) {
 
         car.position.copy(pose.position)
@@ -564,7 +564,7 @@ export function createStand(canvas: HTMLCanvasElement) {
             chase.quaternion.copy(pose.orientation)
             chase.rotateX(interior ? -.145 : -.085)
         } else if (view === 'chase') {
-            follow.position(chase.position,target,forward,lot.visible,alpha)
+            follow.position(chase.position,target,forward,lot.visible,stepsAgo)
             track?.limitCamera(chase.position,car.position)
             chase.lookAt(target)
         } else {

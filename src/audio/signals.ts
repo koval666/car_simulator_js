@@ -21,7 +21,8 @@ function wheelSignal(wheel: Wheel, dt: number) {
         slip: work.slip / dt,
         longitudinal: work.slip ? work.longitudinal / work.slip : 0,
         grip: Math.min(1, wheel.appliedUtilization),
-        rough: Math.min(1, work.curbShare),
+        // Math.min с нулём на асфальте переводит поле в целочисленное представление V8 до первого поребрика.
+        rough: work.curbShare > 1 ? 1 : work.curbShare,
         roughSlip: work.curbSlip / dt,
         grass: work.grassShare,
         gravel: work.gravelShare,

@@ -37,44 +37,43 @@ export function createPose(): Pose {
     }
 }
 
-function copyPose(target: Pose, source: Pose) {
-    target.steering = source.steering
-    target.brake = source.brake
-    target.rpm = source.rpm
-    target.position.copy(source.position)
-    target.orientation.copy(source.orientation)
-    for (let i = 0; i < source.wheels.length; i++) {
-        Object.assign(target.wheels[i], source.wheels[i])
-    }
-}
+export const historySteps = 8
 
 export class PoseHistory {
-    private readonly previous = createPose()
-    private readonly current = createPose()
+    private readonly samples: { step: number, pose: Pose }[] = []
 
-    constructor(initial: Pose) {
-        this.reset(initial)
+    keepLatest() {
+        if (this.samples.length > 1) this.samples.splice(0, this.samples.length - 1)
     }
 
-    reset(initial: Pose) {
-        copyPose(this.previous, initial)
-        copyPose(this.current, initial)
+    push(step: number, pose: Pose) {
+        const samples = this.samples
+        const latest = samples.at(-1)?.step
+        if (step > 0 && step === latest) return
+        if (latest !== undefined && step <= latest) samples.length = 0
+        samples.push({ step, pose })
+        while (samples.length > 1 && samples[0].step < step - historySteps) samples.shift()
     }
 
-    push(next: Pose) {
-        copyPose(this.previous, this.current)
-        copyPose(this.current, next)
-    }
-
-    interpolate(target: Pose, alpha: number) {
-        target.steering = MathUtils.lerp(this.previous.steering, this.current.steering, alpha)
-        target.brake = MathUtils.lerp(this.previous.brake, this.current.brake, alpha)
-        target.rpm = MathUtils.lerp(this.previous.rpm, this.current.rpm, alpha)
-        target.position.lerpVectors(this.previous.position, this.current.position, alpha)
-        target.orientation.slerpQuaternions(this.previous.orientation, this.current.orientation, alpha)
+    interpolate(target: Pose, stepsAgo: number) {
+        const samples = this.samples
+        const latest = samples[samples.length - 1].step
+        const step = MathUtils.clamp(latest - stepsAgo, samples[0].step, latest)
+        let i = samples.length - 1
+        while (i > 0 && samples[i - 1].step >= step) i--
+        const a = samples[Math.max(0, i - 1)]
+        const b = samples[i]
+        const alpha = a === b ? 1 : (step - a.step) / (b.step - a.step)
+        const previous = a.pose
+        const current = b.pose
+        target.steering = MathUtils.lerp(previous.steering, current.steering, alpha)
+        target.brake = MathUtils.lerp(previous.brake, current.brake, alpha)
+        target.rpm = MathUtils.lerp(previous.rpm, current.rpm, alpha)
+        target.position.lerpVectors(previous.position, current.position, alpha)
+        target.orientation.slerpQuaternions(previous.orientation, current.orientation, alpha)
         for (let i = 0; i < target.wheels.length; i++) {
-            const from = this.previous.wheels[i]
-            const to = this.current.wheels[i]
+            const from = previous.wheels[i]
+            const to = current.wheels[i]
             const wheel = target.wheels[i]
             wheel.camber = MathUtils.lerp(from.camber, to.camber, alpha)
             wheel.travel = MathUtils.lerp(from.travel, to.travel, alpha)
@@ -91,5 +90,6 @@ export class PoseHistory {
             wheel.pressureX = MathUtils.lerp(from.pressureX, to.pressureX, blend)
             wheel.pressureZ = MathUtils.lerp(from.pressureZ, to.pressureZ, blend)
         }
+        return latest - step
     }
 }

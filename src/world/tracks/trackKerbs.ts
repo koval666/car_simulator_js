@@ -16,7 +16,8 @@ function strip(start: Section, end: Section, distance: number, profile: KerbProf
     return {
         x, z, alongX, alongZ, acrossX, acrossZ, bendX, bendZ, determinant,
         curvature: alongZ * bendX - alongX * bendZ,
-        distance, length, profile, total: 0
+        distance, length, halfHeight: profile.height * .5, phase: profile.phase,
+        frequency: 2 * Math.PI / profile.pitch, total: 0, fade: 0
     }
 }
 
@@ -47,21 +48,19 @@ function reliefAt(part: Strip, x: number, z: number, normal?: Vector3) {
     const v = ((px - u * alongX) * crossX + (pz - u * alongZ) * crossZ) / (crossX * crossX + crossZ * crossZ)
     if (!(v > 0 && v < 1)) return
 
-    const { pitch, height, phase } = part.profile
+    const { fade, frequency, halfHeight, phase } = part
     const distance = part.distance + part.length * u
-    const fade = Math.min(pitch, part.total / 2)
     const end = Math.min(1, Math.max(0, Math.min(distance, part.total - distance)) / fade)
     const widthRate = v < .75 ? 1 / .75 : -4
     const width = v < .75 ? v * widthRate : (v - 1) * widthRate
-    const frequency = 2 * Math.PI / pitch
     const angle = (distance - phase) * frequency
-    const rise = height * .5 * (1 + Math.cos(angle))
+    const rise = halfHeight * (1 + Math.cos(angle))
     const envelope = smooth(end)
     const amplitude = smooth(width)
 
     if (normal) {
         const endRate = derivative(end) * (distance < part.total / 2 ? 1 : -1) / fade
-        const riseRate = -height * .5 * Math.sin(angle) * frequency
+        const riseRate = -halfHeight * Math.sin(angle) * frequency
         const du = (riseRate * envelope + rise * endRate) * amplitude * part.length
         const dv = rise * envelope * derivative(width) * widthRate
         const tangentX = alongX + v * bendX
@@ -88,7 +87,10 @@ export class TrackKerbs {
                 distance += part.length
                 this.index(part, start, end)
             }
-            for (const part of parts) part.total = distance
+            for (const part of parts) {
+                part.total = distance
+                part.fade = Math.min(profile.pitch, distance / 2)
+            }
         }
     }
 

@@ -98,6 +98,24 @@ export class TrackSurface implements Surface {
 
         this.indices = new Uint32Array(count)
         this.visitCells(data, (index, face) => this.indices[--this.offsets[index]] = face)
+        if (kerbs?.length) this.warmKerbContacts(kerbs)
+    }
+
+    private warmKerbContacts(profiles: KerbProfile[]) {
+        // Иначе после разгона по асфальту V8 переоптимизирует запросы опоры при первом наезде.
+        const normal = new Vector3()
+        let remaining = 2048
+        for (const { sections } of profiles) {
+            for (const [x, z, outerX, outerZ] of sections) {
+                for (let i = 1; i <= 32; i++) {
+                    const px = x + (outerX - x) * i / 33
+                    const pz = z + (outerZ - z) * i / 33
+                    this.heightAt(px, pz)
+                    this.contactAt(px, pz, normal)
+                    if (--remaining === 0) return
+                }
+            }
+        }
     }
 
     private visitCells(data: Float32Array, visit: (index: number, face: number) => void) {

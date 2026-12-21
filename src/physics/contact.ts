@@ -4,11 +4,16 @@ import { addScaled, Constraint, dot, Inertia } from './inertia'
 import type { SurfaceFriction, Surface } from '../world/surface'
 import { ContactPatch } from './tires/patch'
 import { Tire } from './tires/tire'
-import { longitudinalSlipRatio, Traction } from './tires/traction'
+import { type ContactWork, longitudinalSlipRatio, Traction } from './tires/traction'
 import { wheelInertia } from './powertrain'
 
 const gravelResistance = .25
 const gravelTransitionSpeed = 3
+
+function resetWork(work: ContactWork) {
+    work.slip = work.longitudinal = work.curbSlip = work.curbShare = 0
+    work.grassShare = work.gravelShare = work.looseSlip = 0
+}
 
 export function centerSteeringAngle(command: number) {
     return command * 35 * Math.PI / 180
@@ -75,7 +80,11 @@ export class Wheel {
     contactSpeed = 0
     rimSpeed = 0
     rollingWork = 0
-    readonly work = { slip: 0, longitudinal: 0, curbSlip: 0, curbShare: 0, grassShare: 0, gravelShare: 0, looseSlip: 0 }
+    // До обнуления задаём дробное представление полей, иначе V8 меняет его при первом съезде с асфальта.
+    readonly work = {
+        slip: NaN, longitudinal: NaN, curbSlip: NaN, curbShare: NaN,
+        grassShare: NaN, gravelShare: NaN, looseSlip: NaN
+    }
 
     get solvedSlipRatio() {
         if (!this.load || !this.appliedLoad) return 0
@@ -97,6 +106,7 @@ export class Wheel {
         frictionAt?: SurfaceFriction,
         surface?: Surface,
         coldPressure?: number) {
+        resetWork(this.work)
         this.tire = new Tire(coldPressure)
         this.patch = new ContactPatch(frictionAt, surface)
         this.traction = this.patch.samples.map(sample => new Traction(sample))
@@ -139,8 +149,7 @@ export class Wheel {
     updateTire(velocity: Float64Array, dt: number) {
         const speed = Math.hypot(velocity[0], velocity[2])
         const work = this.work
-        work.slip = work.longitudinal = work.curbSlip = work.curbShare = 0
-        work.grassShare = work.gravelShare = work.looseSlip = 0
+        resetWork(work)
         this.contactSpeed = this.appliedLoad ? dot(this.forward.row, velocity) : 0
         this.rimSpeed = this.rollingRadius * this.omega
         if (this.appliedLoad) {

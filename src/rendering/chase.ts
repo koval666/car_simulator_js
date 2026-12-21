@@ -1,6 +1,7 @@
 import { Box3, Ray, MathUtils, Quaternion, Vector3 } from 'three'
 import type { ChaseStep } from '../simulation/simulationProtocol'
 import { bounds, storeBox } from '../world/parking/parking'
+import { historySteps } from './poses'
 
 const fullLookAheadDistance = 6.8
 const initialDistance = 5.85
@@ -67,12 +68,13 @@ export function createChase(canvas: HTMLCanvasElement) {
     canvas.addEventListener('lostpointercapture', release)
 
     const forward = new Vector3()
-    const previous = { heading: 0, height: 0, offset: 0 }
-    const current = { ...previous }
-    let tracking = false
+    const current = { heading: 0, height: 0, offset: 0 }
+    const history = Array.from({ length: historySteps + 1 }, () => ({ ...current }))
+    let cursor = 0
+    let count = 0
 
     function resetMotion() {
-        tracking = false
+        count = 0
     }
 
     const orientation = new Quaternion()
@@ -85,13 +87,13 @@ export function createChase(canvas: HTMLCanvasElement) {
         velocity.fromArray(data.velocity)
         forward.set(0,0,-1).applyQuaternion(orientation).setY(0).normalize()
         const heading = Math.atan2(-forward.x, -forward.z)
-        if (!tracking) {
+        if (!count) {
             current.heading = heading
             current.height = height
             current.offset = 0
-            tracking = true
+            Object.assign(history[cursor], current)
+            count = 1
         }
-        Object.assign(previous, current)
 
         const speed = forward.dot(velocity)
         const lateral = forward.z * velocity.x - forward.x * velocity.z
@@ -104,6 +106,9 @@ export function createChase(canvas: HTMLCanvasElement) {
         const offset = MathUtils.clamp(acceleration * .05, -.35, .35) * MathUtils.smoothstep(Math.abs(speed), 0, 2)
         current.offset = MathUtils.damp(current.offset, offset, 6, dt)
         current.height = MathUtils.damp(current.height, height, 8, dt)
+        cursor = (cursor + 1) % history.length
+        Object.assign(history[cursor], current)
+        count = Math.min(count + 1, history.length)
     }
 
     function reset(active: boolean) {
@@ -128,17 +133,21 @@ export function createChase(canvas: HTMLCanvasElement) {
         target: Vector3,
         displayForward: Vector3,
         parking: boolean,
-        alpha: number) {
+        stepsAgo: number) {
 
         const now = performance.now()
         distance = MathUtils.damp(distance, desiredDistance, 14, (now - previousTime) / 1000)
         previousTime = now
 
-        const heading = tracking ? MathUtils.lerp(previous.heading, current.heading, alpha)
+        const age = Math.min(stepsAgo, Math.max(0, count - 1))
+        const from = history[(cursor + history.length - Math.ceil(age)) % history.length]
+        const to = history[(cursor + history.length - Math.floor(age)) % history.length]
+        const alpha = Math.ceil(age) - age
+        const heading = count ? MathUtils.lerp(from.heading, to.heading, alpha)
             : Math.atan2(-displayForward.x, -displayForward.z)
-        const offset = tracking ? MathUtils.lerp(previous.offset, current.offset, alpha) : 0
+        const offset = count ? MathUtils.lerp(from.offset, to.offset, alpha) : 0
         const range = MathUtils.clamp(distance + offset, minimumDistance, maximumDistance)
-        if (tracking) target.y = MathUtils.lerp(previous.height, current.height, alpha)
+        if (count) target.y = MathUtils.lerp(from.height, to.height, alpha)
         target.y += .56
         back.set(Math.sin(heading + yaw), 0, Math.cos(heading + yaw))
         const radius = range * Math.cos(initialPitch + pitch)

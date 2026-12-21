@@ -265,7 +265,7 @@ function render(time: number) {
     garage.indicate(instruments.absActive, instruments.tcActive)
     updateInstruments(instruments, display.starterVisible)
     engineering.frame(time)
-    renderLoop.draw(frame)
+    renderLoop.draw(frame, time)
     if (!session.paused) frameHistory.record(startMs, frame, timeAttack.deltaMs)
     if (!stand.waitingForFirstFrame() && session.takeStart()) resume()
 }

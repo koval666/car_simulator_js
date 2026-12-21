@@ -66,6 +66,7 @@ function readSettings(): GrLinkOptions {
     smooth.checked = smoothing.value !== 'off'
     raw.checked = !smooth.checked
     const direction = select('cut').value
+    const longCut = direction === 'long'
     return {
         delayMs: Number(select('rtt').value) / 2,
         jitterMs: Number(select('jitter').value),
@@ -74,7 +75,8 @@ function readSettings(): GrLinkOptions {
         seed: seed.valueAsNumber,
         repeatDecisions: repeat.checked,
         cut: direction === 'none' ? undefined : {
-            owner: 1, fromMs: 750, toMs: 1150, direction: direction as 'up' | 'down' | 'both',
+            owner: 1, fromMs: longCut ? 0 : 750, toMs: longCut ? 1600 : 1150,
+            direction: longCut ? 'both' : direction as 'up' | 'down' | 'both',
         },
     }
 }
@@ -326,6 +328,10 @@ function showMotion(metrics: DriverViews[number]['metrics'],
         }
     }
     row('Скачок, пик', 'jump')
+    if (metrics.raw.ghostJump.m || metrics.smooth.ghostJump.m) {
+        row('При допуске', 'activeJump')
+        row('С призраком', 'ghostJump')
+    }
     row('Скачков > 10 см', 'jumpsOver10Cm')
     row('Рывок, пик', 'shake')
     row('Сдвиг, пик', 'offset')
@@ -389,7 +395,9 @@ function exportChain(run: GrChainRun, presentation: ReturnType<typeof exportPres
     const owners: BlobPart[] = ['[']
     for (const owner of run.owners) {
         if (owners.length > 1) owners.push(',')
-        owners.push(objectBlob({ ...owner, frames: framesBlob(owner.frames) }))
+        owners.push(objectBlob({
+            ...owner, frames: framesBlob(owner.frames), snapshotAgeMs: owner.snapshotAgeMs.map(ages => Array.from(ages)),
+        }))
     }
     owners.push(']')
     return objectBlob({
@@ -425,7 +433,13 @@ function startPlayback(run: GrChainRun) {
     }
     let reports: DepthReport[]
     let chart: DepthReport
-    let cursor = 3000 / stepMs
+    const query = new URLSearchParams(location.search)
+    const observer = query.get('driver')
+    if (observer && /^[ABC]$/.test(observer)) driver.value = observer
+    const initialPair = pairs.findIndex(([a, b]) => 'ABC'[a] + 'ABC'[b] === query.get('pair'))
+    if (initialPair >= 0) tracePair.selectedIndex = initialPair
+    const initialMs = Number(query.get('ms') ?? 3000)
+    let cursor = initialMs >= 0 && initialMs <= run.frames[last].ms ? Math.round(initialMs / stepMs) : 3000 / stepMs
     let previous = 0
     let animation = 0
     let previousDetailStep = -1
@@ -443,6 +457,24 @@ function startPlayback(run: GrChainRun) {
 
     let scene = sceneWindow(trailStart(cursor))
 
+    const appearance = drivers.raw.map(() => ({ opacity: 1, trailStart: 0 }))
+    function ghostAppearance(image: DriverViews[number], step: number, from: number) {
+        if (!image.filtered.ghostFades.length) return
+        for (const style of appearance) {
+            style.opacity = 1
+            style.trailStart = 0
+        }
+        for (const fade of image.filtered.ghostFades) {
+            if (step < fade.firstStep) continue
+            const style = appearance[fade.car]
+            style.opacity = fade.opacity[step - fade.firstStep] ?? 1
+            if (fade.returnStep !== undefined && step >= fade.returnStep) {
+                style.trailStart = Math.max(0, fade.returnStep - from)
+            }
+        }
+        return appearance
+    }
+
     function pause() {
         cancelAnimationFrame(animation)
         animation = 0
@@ -458,16 +490,21 @@ function startPlayback(run: GrChainRun) {
         if (scene.from !== from) scene = sceneWindow(from)
         const overlay = reference.checked && !reference.disabled ? scene.records.at(-1) : undefined
         const hold = view.value === 'driver' && views[i].resets.has(step + 1)
+        const display = ghosts && filter === 'smooth' ? ghostAppearance(views[i], step, from) : undefined
         const frame = drawScene(track, scene.records[records.indexOf(chart.record)], (hold ? step : index) - scene.from,
-            overlay, ghosts, scene.records[0])
+            overlay, ghosts, scene.records[0], undefined, display)
         marker.style.left = Math.min(100, 100 * index / last) + '%'
         eventButtons.get(Math.floor(cursor))?.forEach(button => button.classList.remove('current'))
         eventButtons.get(step)?.forEach(button => button.classList.add('current'))
         cursor = index
         position.valueAsNumber = step
         get('time').textContent = time(frame.ms)
-        get('status').textContent = frame.cars.map((car, j) =>
-            'ABC'[j] + ' · ' + format(car.speed * 3.6) + ' км/ч' + (ghosts?.[j] ? ' · призрак' : '')).join('  /  ')
+        get('status').textContent = frame.cars.map((car, j) => {
+            const opacity = display?.[j]?.opacity ?? 1
+            if (!opacity) return 'ABC'[j] + ' · скрыта · данным ' + time(owner.snapshotAgeMs[j][step])
+            const visibility = opacity < 1 ? ' ' + format(opacity * 100, 0) + '%' : ''
+            return 'ABC'[j] + ' · ' + format(car.speed * 3.6) + ' км/ч' + (ghosts?.[j] ? ' · призрак' + visibility : '')
+        }).join('  /  ')
         const pairName = tracePair.value
         const blocked = chart.record.flags?.[step][tracePair.selectedIndex]
         get('traceCaption').textContent = chart.record.label + ' · ' + chart.describe(step) +
@@ -550,6 +587,23 @@ function startPlayback(run: GrChainRun) {
         show(cursor)
     }
 
+    function showFades() {
+        const fades = views[driver.selectedIndex].filtered.ghostFades
+        get('fadeNote').hidden = !fades.length
+        get('fades').replaceChildren(...fades.flatMap(({ car, firstStep, hiddenStep, returnStep, opacity }) => {
+            function jumpTo(label: string, step: number) {
+                const ms = step * stepMs
+                return frameButton('ABC'[car] + ' · ' + label + ' · ' + time(ms), () => switchImage('smooth', { car, ms }))
+            }
+            const buttons = [jumpTo('затухание', firstStep)]
+            if (hiddenStep !== undefined) buttons.push(jumpTo('скрыта', hiddenStep))
+            if (returnStep !== undefined) buttons.push(jumpTo('возврат', returnStep))
+            const end = firstStep + opacity.length
+            if (end <= last && end !== returnStep) buttons.push(jumpTo('видна', end))
+            return buttons
+        }))
+    }
+
     function openFrame(record: RecordView, ms: number) {
         pause()
         cursor = ms / stepMs
@@ -558,6 +612,7 @@ function startPlayback(run: GrChainRun) {
             driver.selectedIndex = record.driver
             showMetrics(run)
             showEvents()
+            showFades()
             showMotion(views[driver.selectedIndex].metrics, filter, switchImage)
         }
         if (tracePair.selectedIndex !== depthPair.selectedIndex) measurePair()
@@ -568,11 +623,12 @@ function startPlayback(run: GrChainRun) {
     function changeDriver() {
         showMetrics(run)
         showEvents()
+        showFades()
         showMotion(views[driver.selectedIndex].metrics, filter, switchImage)
         changeView()
     }
 
-    function switchImage(mode: Filter, point?: ViewPeak) {
+    function switchImage(mode: Filter, point?: Pick<ViewPeak, 'car' | 'ms'>) {
         pause()
         view.value = 'driver'
         if (point) {
@@ -629,6 +685,7 @@ function startPlayback(run: GrChainRun) {
         '. Отброшено снимков и копий решений ' + stats.dropped + ', повторных отправок событий ' + stats.retries + '.'
     get('stats').textContent = 'Прозрачные машины — призраки. Переключайте водителя на одном кадре для сравнения.'
     position.max = String(last)
+    get('rewind').onclick = () => seek(cursor * stepMs - 500)
     get('three').onclick = () => seek(3000)
     get('end').onclick = () => seek(10000)
     get('impact').onclick = () => {
@@ -677,10 +734,11 @@ function startPlayback(run: GrChainRun) {
         notice.textContent = 'Настройки изменены. Нажмите «Запустить» для нового расчёта.'
     }
     result.hidden = false
-    notice.textContent = 'Модель сети · 10 с. Запись открывается на 3 с. Переключение сглаживания ставит запись на паузу и меняет только изображение соперников.'
+    notice.textContent = 'Модель сети · 10 с. Переключение сглаживания ставит запись на паузу и меняет только изображение соперников.'
     showRecovery([actual, ...drivers.raw], stepMs, openFrame)
     showImpact(run, impactStep.valueAsNumber, seek)
     showEvents()
+    showFades()
     showMetrics(run)
     showMotion(views[driver.selectedIndex].metrics, filter, switchImage)
     measurePair()

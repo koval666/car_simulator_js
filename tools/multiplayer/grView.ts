@@ -122,7 +122,8 @@ export function drawScene(canvas: HTMLCanvasElement,
     reference?: Frames,
     ghosts?: readonly boolean[],
     camera?: Frames,
-    rival?: RivalPlayback) {
+    rival?: RivalPlayback,
+    appearance?: readonly { opacity: number, trailStart: number }[]) {
 
     const { ctx, width, height } = surface(canvas)
     const frame = sampleGrFrame(frames, cursor, rival)
@@ -151,13 +152,15 @@ export function drawScene(canvas: HTMLCanvasElement,
     ctx.stroke()
 
     function path(record: Frames, carIndex: number, dashed: boolean) {
+        const style = dashed ? undefined : appearance?.[carIndex]
+        if (style?.opacity === 0) return
         ctx.beginPath()
         ctx.strokeStyle = colors[carIndex]
-        ctx.globalAlpha = dashed ? .6 : .95
+        ctx.globalAlpha = dashed ? .6 : .95 * (style?.opacity ?? 1)
         ctx.lineWidth = (dashed ? 1.5 : 2) / scale
         ctx.setLineDash(dashed ? [5 / scale, 5 / scale] : [])
         const gaps = !dashed && rival?.car === carIndex ? rival.steps : undefined
-        for (let i = 0; i <= cursor; i += gaps ? 1 : 2) {
+        for (let i = style?.trailStart ?? 0; i <= cursor; i += gaps ? 1 : 2) {
             const car = record[i].cars[carIndex]
             if (gaps?.has(i)) ctx.moveTo(-car.z, car.x)
             else ctx.lineTo(-car.z, car.x)
@@ -181,8 +184,10 @@ export function drawScene(canvas: HTMLCanvasElement,
         path(frames, i, false)
     })
     cars.forEach((car, i) => {
+        const opacity = appearance?.[i]?.opacity ?? 1
+        if (!opacity) return
         ctx.save()
-        if (ghosts?.[i]) ctx.globalAlpha = .33
+        ctx.globalAlpha = ghosts?.[i] ? .33 * opacity : opacity
         ctx.translate(-car.z, car.x)
         ctx.rotate(-car.yaw)
         ctx.fillStyle = colors[i]

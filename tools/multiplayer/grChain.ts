@@ -11,6 +11,7 @@ import { grScenarios, sampleGrDriver, startGrDriver, updateGrCommand, type Frame
 const stepMs = dt * 1000
 const pairs = [[0, 1], [0, 2], [1, 2]] as const
 const recoveryMs = 100
+export const maxVisibleAgeMs = 800
 const drivers = grScenarios.find(scenario => scenario.id === 'chain')!.drivers
 export type GrChainVariant = 'original' | 'revised'
 
@@ -40,6 +41,7 @@ export type GrChainAction = {
 }
 
 export type GrChainOwner = {
+    snapshotAgeMs: Uint16Array[]
     pairGhostFlags: boolean[][]
     actions: GrChainAction[]
     frames: Frame[]
@@ -72,6 +74,7 @@ export type GrChainRun = {
 }
 
 type Snapshot = { pose: GrSample, free: GrSample, stale: boolean | number, pendingMs?: number, resetMs?: number }
+type VisibleMotion = { pose: GrSample, throughMs: number }
 type Message = { type: 'decision', steps: ChainStep[] | number[], throughMs: number } | { type: 'ghost', ms: number, flags: boolean[] }
 type Link = GrLink<Snapshot | number[], Message>
 
@@ -191,7 +194,13 @@ class ChainHost {
             if (blocked || !this.flags[i]) return blocked
             const start = Math.max(this.stableSince[i], this.historyFrom[a], this.historyFrom[b])
             const latest = Math.min(this.poses[a].at(-1)?.ms ?? 0, this.poses[b].at(-1)?.ms ?? 0)
-            return (this.revised ? latest : ms) - start < recoveryMs || !this.separated(a, b, ms)
+            if ((this.revised ? latest : ms) - start < recoveryMs) return true
+            if (this.revised) {
+                const first = this.recoveryPose(a, latest)
+                const second = this.recoveryPose(b, latest)
+                if (!first || !second || grGap(first, second) <= releaseGap) return true
+            }
+            return !this.separated(a, b, ms)
         })
         if (!this.revised) flags.fill(flags.some(Boolean))
         if (flags.every((active, i) => active === this.flags[i])) return
@@ -206,6 +215,17 @@ class ChainHost {
         for (const i of chainIndices) link.sendDecision(i, { type: 'ghost', ms, flags }, this.revised ? 8 : undefined)
     }
 
+    private recoveryPose(index: number, ms: number) {
+        const history = this.poses[index]
+        for (let i = history.length - 1; i >= 0; i--) {
+            const pose = history[i]
+            if (pose.ms === ms) return pose
+            if (pose.ms > ms) continue
+            if (!history[i + 1] || history[i + 1].ms - pose.ms > recoveryMs) return
+            return predictPose(history, ms)?.pose
+        }
+    }
+
     private separated(a: number, b: number, ms: number) {
         if (this.revised && (!predictPose(this.poses[a], ms + recoveryMs)?.reliable
             || !predictPose(this.poses[b], ms + recoveryMs)?.reliable)) return false
@@ -217,6 +237,7 @@ class ChainHost {
 }
 
 class ChainOwner {
+    readonly snapshotAgeMs: Uint16Array[]
     private readonly resetMs = drivers.map(() => 0)
     private waiting = 0
     readonly pairGhostFlags: boolean[][] = []
@@ -241,13 +262,17 @@ class ChainOwner {
     private throughMs = -1
     private ghostMs = -1
     private readonly resyncMs = drivers.map(() => Infinity)
+    private readonly visibleMotion: (VisibleMotion | undefined)[] = []
 
     constructor(private readonly index: number,
         private readonly mode: GrMode,
         grid: GrSample[],
         private readonly revised: boolean,
-        private readonly timeoutMs: number) {
+        private readonly timeoutMs: number,
+        frameCount: number) {
+
         this.entry = startGrDriver(drivers[index])
+        this.snapshotAgeMs = drivers.map(() => new Uint16Array(frameCount))
         this.history = grid.map(pose => [pose])
         this.latest = [...grid]
     }
@@ -280,8 +305,10 @@ class ChainOwner {
         const samples = this.history.map(history => predictPose(history, ms)!)
         let stale = 0
         for (const i of chainIndices) {
-            if (i !== this.index && samples[i].ageMs > this.timeoutMs) stale |= 1 << i
-            else if (this.revised && i !== this.index && samples[i].ghost) {
+            if (i === this.index) continue
+            this.snapshotAgeMs[i][this.frames.length] = Math.min(65535, samples[i].ageMs)
+            if (samples[i].ageMs > this.timeoutMs) stale |= 1 << i
+            else if (this.revised && samples[i].ghost) {
                 samples[i].pose = predictPose([samples[i].pose], ms)!.pose
             }
         }
@@ -307,8 +334,11 @@ class ChainOwner {
 
         const flags = pairs.map(([a, b]) => blocked(a, b))
         const ghosts = drivers.map((_, i) => i === this.index ? !this.revised && flags.every(Boolean) : blocked(i, this.index))
-        for (const i of chainIndices) {
-            if (ghosts[i]) this.resyncMs[i] = 0
+        for (let pair = 0; pair < flags.length; pair++) {
+            if (!flags[pair] || this.pairGhostFlags.at(-1)?.[pair]) continue
+            const [a, b] = pairs[pair]
+            this.resyncMs[a] = 0
+            this.resyncMs[b] = 0
         }
         if (this.revised && this.pendingPairs.size) {
             if (pairs.some(([a, b], i) => flags[i] && this.pendingPairs.has('ABC'[a] + 'ABC'[b]))) {
@@ -371,19 +401,33 @@ class ChainOwner {
             for (const i of chainIndices) {
                 if (!pending.contacts.some(c => c.a === i || c.b === i)) continue
                 if (i === this.index) this.resetMotion(ms)
-                else if (pending.ms > this.resetMs[i]) accumulate(this.offsets[i], contributions(pending), i, -1)
+                else if (pending.ms > this.resetMs[i]) {
+                    this.continueVisibleMotion(i, pending.ms + snapshotMs)
+                    accumulate(this.offsets[i], contributions(pending), i, -1)
+                }
             }
         }
         this.record(ms, pending, 'cancel')
     }
 
+    private continueVisibleMotion(i: number, throughMs: number) {
+        if (this.latest[i].ms >= throughMs) return
+        const previous = this.frames.at(-1)
+        if (!previous || previous.ms >= this.latest[i].ms + maxVisibleAgeMs) return
+        this.visibleMotion[i] = { pose: { ...previous.cars[i], ms: previous.ms }, throughMs }
+    }
+
     private visiblePose(ms: number, i: number, free: GrSample) {
         const latest = this.latest[i]
         if (latest.ms < this.resyncMs[i]) return offsetPose(free, this.offsets[i])
-        const pose = predictPose([latest], ms)!.pose
+        const continuation = this.visibleMotion[i]
+        const start = continuation && latest.ms < continuation.throughMs ? continuation.pose : latest
+        const until = this.revised ? Math.min(ms, latest.ms + maxVisibleAgeMs) : ms
+        let pose = predictPose([start], until)!.pose
+        while (this.revised && pose.ms < until) pose = predictPose([pose], until)!.pose
         const offset = motion()
         for (const step of this.predictions) {
-            if (step.ms > latest.ms) accumulate(offset, contributions(step), i)
+            if (step.ms > start.ms) accumulate(offset, contributions(step), i)
         }
         return offsetPose(pose, offset)
     }
@@ -490,6 +534,12 @@ class ChainOwner {
 
     private change(ms: number, step: ChainStep, kind: GrChainAction['kind']) {
         const sign = kind === 'revert' ? -1 : 1
+        if (this.revised && sign > 0) {
+            for (const { a, b } of step.contacts) {
+                if (this.resyncMs[a] === 0) this.resyncMs[a] = Infinity
+                if (this.resyncMs[b] === 0) this.resyncMs[b] = Infinity
+            }
+        }
         const delta = motion()
         accumulate(delta, contributions(step), this.index, sign)
         applyMotion(this.entry.car, ms, delta, true)
@@ -508,6 +558,7 @@ class ChainOwner {
 function measure(owner: ChainOwner, index: number, reference: Frame[]): GrChainOwner {
     const { frames, events, duplicates, costs, ghostFlags } = owner
     const result: GrChainOwner = {
+        snapshotAgeMs: owner.snapshotAgeMs,
         frames, events, duplicates, ghostFlags, ghostMs: 0, actions: owner.actions, pairGhostFlags: owner.pairGhostFlags,
         maxErrorM: 0, finalErrorM: 0, maxYawErrorRad: 0, maxTorqueErrorNm: 0,
         maxOverlapM: 0, peakMs: 0, overlapMs: 0, overlapM: [],
@@ -567,7 +618,7 @@ export function runGrChain(options: GrLinkOptions,
     const grid = reference[0].cars.map(car => ({ ms: 0, ...car }))
     const revised = variant === 'revised'
     const timeoutMs = revised ? expiryMs + options.delayMs : expiryMs
-    const owners = drivers.map((_, index) => new ChainOwner(index, mode, grid, revised, timeoutMs))
+    const owners = drivers.map((_, index) => new ChainOwner(index, mode, grid, revised, timeoutMs, reference.length))
     const host = new ChainHost(revised, grid)
     const frames: Frame[] = []
     const link = createVirtualLink<Snapshot | number[], Message>(owners.length, { ...options, measureTraffic: true }, {

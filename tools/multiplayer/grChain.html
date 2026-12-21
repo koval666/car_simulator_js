@@ -28,6 +28,8 @@
         #starts { max-height:108px; overflow:auto }
         #physical { min-height:3em }
         #traceCaption { margin:0 }
+        #fades:not(:empty) { display:flex; gap:6px; flex-wrap:wrap; padding:4px 0 8px }
+        #fades button { font-size:13px; padding:6px; color:var(--blue) }
         #impactStep { width:92px }
         #recovery button { margin:2px }
         #effects td { vertical-align:top }
@@ -89,18 +91,22 @@
             <label>Потери, %<select name="loss" id="loss"><option>0</option><option>1</option><option>5</option><option selected>10</option></select></label>
             <label>Фаза, мс<select name="phase" id="phase"></select></label>
             <label>Серия<input name="seed" id="seed" type="number" min="1" max="99999" value="1" required></label>
-            <label>Обрыв 750–1150 мс
+            <label>Обрыв связи B
                 <select name="cut" id="cut">
                     <option value="none">Нет</option>
-                    <option value="up">От B к хосту</option>
-                    <option value="down">От хоста к B</option>
-                    <option value="both">Оба пути B</option>
+                    <optgroup label="750–1150 мс">
+                        <option value="up">От B к хосту</option>
+                        <option value="down">От хоста к B</option>
+                        <option value="both">Оба пути B</option>
+                    </optgroup>
+                    <option value="long">Оба · 0–1600 мс</option>
                 </select>
             </label>
         </fieldset>
     </form>
     <p>Готовые опыты · <a href="./grChain.html">Со сглаживанием</a> · <a href="?smoothing=off">Без сглаживания</a> · <a href="?variant=original">Исходный проезд</a> · <a href="?variant=original&amp;loss=0">Исходный без потерь</a> · <a href="?loss=0">Доработанный без потерь</a></p>
-    <p>Обрыв связи B · <a href="?cut=up">К хосту</a> · <a href="?cut=down">От хоста</a> · <a href="?cut=both">Оба пути</a> · <a href="?cut=down&amp;repeat=on">От хоста и дубли</a></p>
+    <p>Обрыв связи B · <a href="?cut=up">К хосту</a> · <a href="?cut=down">От хоста</a> · <a href="?cut=both">Оба пути</a> · <a href="?cut=down&amp;repeat=on">От хоста и дубли</a> · <a href="?cut=long&amp;driver=A&amp;pair=AB&amp;ms=800">Долгий обрыв · 0–1600 мс</a></p>
+    <p>Восстановление связи · <a href="?cut=down&amp;seed=42&amp;phase=6&amp;driver=A&amp;pair=AC&amp;ms=1494">Активная C у A · 1494 мс</a> · <a href="?cut=both&amp;driver=A&amp;pair=AB&amp;ms=1372">Оба пути · 1372 мс</a> · <a href="?cut=up&amp;driver=A&amp;pair=AB&amp;ms=1384">Призрак B у A · 1384 мс</a></p>
     <p id="notice">Модель сети · расчёт проезда…</p>
     <div id="result" hidden>
         <div class="layout">
@@ -125,6 +131,7 @@
                 <canvas id="track"></canvas>
                 <div class="bar">
                     <button id="play" class="primary">Старт</button>
+                    <button id="rewind" title="На полсекунды назад от выбранного кадра">← 0,5 с</button>
                     <button id="peak">К пику</button>
                     <button id="three">3 с</button>
                     <button id="end">10 с</button>
@@ -138,6 +145,8 @@
                 <div class="chart"><canvas id="trace" title="Выбрать кадр"></canvas><div id="cursor"></div></div>
                 <input id="position" type="range" min="0" value="0" title="Шаг физики">
                 <footer id="status"></footer>
+                <div id="fades"></div>
+                <p id="fadeNote" hidden>Если обе пары соперника отключены, его изображение гаснет при возрасте снимка от 700 до 800 мс. На свежих данных оно возвращается за 100 мс или сразу при допуске к контакту. Скрытые кадры остаются в замерах движения. Режим без сглаживания показывает все позы.</p>
                 <p id="physical"></p>
                 <div id="comparison">
                     <h2 id="motionTitle"></h2>
@@ -145,8 +154,8 @@
                         <thead><tr><th>За 10 секунд</th><th>Без сглаживания</th><th>Со сглаживанием</th></tr></thead>
                         <tbody id="motion"></tbody>
                     </table>
-                    <p>Скачок — поправка положения за вычетом движения по предыдущей скорости. Рывок — изменение смещения соперника относительно водителя между двумя соседними интервалами. Оба показателя измеряются при 60 кадрах/с, включая призраков.</p>
-                    <p>Сдвиг измеряется относительно изображения без сглаживания, ошибка — относительно позы владельца. Обе величины проверяются каждые 2 мс. Нажмите значение для перехода к пику.</p>
+                    <p>Скачок — поправка положения за вычетом движения по предыдущей скорости. Скачки при включении и отключении контактов учитываются в строке «С призраком». Рывок — изменение смещения соперника относительно водителя между двумя соседними интервалами. Оба показателя измеряются при 60 кадрах/с.</p>
+                    <p>Сдвиг измеряется относительно изображения без сглаживания, ошибка — относительно позы владельца. Обе величины проверяются каждые 2 мс. Предел сдвига — 80 см, при отключении обеих пар соперника — 1 м. Для повтора нажмите пик, «← 0,5 с» и «Старт».</p>
                 </div>
                 <h2>Контакты в локальном проезде</h2>
                 <div id="starts"></div>

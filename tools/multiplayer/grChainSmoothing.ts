@@ -1,6 +1,6 @@
 import { coupe } from '../../src/vehicle/coupe'
 import { grSeparation, releaseGap } from './grContact'
-import type { GrChainOwner } from './grChain'
+import { maxVisibleAgeMs, type GrChainOwner } from './grChain'
 import type { Frame } from './grRun'
 import { sampleGrFrame } from './grView'
 
@@ -8,9 +8,18 @@ type Car = Frame['cars'][number]
 type Pose = Pick<Car, 'x' | 'z' | 'yaw'>
 type Peak = { m: number, ms: number, car: number }
 
+type GhostFade = {
+    car: number
+    firstStep: number
+    opacity: number[]
+    hiddenStep?: number
+    returnStep?: number
+}
+
 export type GrChainView = {
     frames: Frame[]
     resetSteps: number[]
+    ghostFades: GhostFade[]
     maxOffsetM: number
     maxOffsetMs: number
     maxYawOffsetRad: number
@@ -20,6 +29,8 @@ export type GrChainView = {
 
 export type GrChainViewMetrics = {
     jump: Peak
+    activeJump: Peak
+    ghostJump: Peak
     shake: Peak
     jumpsOver10Cm: number
     offset: Peak
@@ -33,6 +44,9 @@ const trackingSeconds = .03
 const maxCorrectionSpeed = 4
 const directDistance = .04
 const maxOffset = .8
+const ghostCorrectionSpeed = 5
+const ghostOffset = 1
+const fadeMs = 100
 const resetDistance = 2 * maxOffset
 const maxTurnRate = 1
 
@@ -70,14 +84,54 @@ function separate(cars: Car[], index: number, ghosts: boolean[]) {
     }
 }
 
-function track(previous: Car, velocity: Car, raw: Car, target: Car, seconds: number) {
+function fullyGhosted(flags: boolean[], car: number) {
+    if (car === 0) return flags[0] && flags[1]
+    if (car === 1) return flags[0] && flags[2]
+    return flags[1] && flags[2]
+}
+
+function ghostFades(owner: GrChainOwner, rivals: number[], stepMs: number) {
+    const fades: GhostFade[] = []
+    for (const car of rivals) {
+        const ages = owner.snapshotAgeMs[car]
+        let fade: GhostFade | undefined
+        let opacity = 1
+        for (let step = 1; step < ages.length; step++) {
+            if (!fade && ages[step] <= maxVisibleAgeMs - fadeMs) continue
+            const limit = Math.max(0, (maxVisibleAgeMs - ages[step]) / fadeMs)
+            opacity = fullyGhosted(owner.pairGhostFlags[step], car)
+                ? Math.min(1, limit, opacity + stepMs / fadeMs) : 1
+            if (opacity === 1) {
+                if (fade?.hiddenStep !== undefined) fade.returnStep ??= step
+                fade = undefined
+                continue
+            }
+            if (!fade) {
+                fade = { car, firstStep: step, opacity: [] }
+                fades.push(fade)
+            }
+            fade.opacity.push(opacity)
+            if (opacity === 0) fade.hiddenStep ??= step
+            else if (fade.hiddenStep !== undefined) fade.returnStep ??= step
+        }
+    }
+    return fades
+}
+
+function track(previous: Car,
+    velocity: Car,
+    raw: Car,
+    target: Car,
+    seconds: number,
+    ghost: boolean) {
+
     const expectedX = previous.x + velocity.vx * seconds
     const expectedZ = previous.z + velocity.vz * seconds
     const expectedYaw = previous.yaw + velocity.yawRate * seconds
     const dx = target.x - expectedX
     const dz = target.z - expectedZ
     const changedSpeed = (raw.vx - velocity.vx) ** 2 + (raw.vz - velocity.vz) ** 2 > 1
-    const maxStep = maxCorrectionSpeed * seconds
+    const maxStep = (ghost ? ghostCorrectionSpeed : maxCorrectionSpeed) * seconds
     const direct = changedSpeed ? maxStep : Math.min(directDistance, maxStep)
     const yaw = angle(raw.yaw - expectedYaw)
     if (dx * dx + dz * dz <= direct * direct && Math.abs(yaw) <= seconds * maxTurnRate
@@ -123,12 +177,14 @@ export function smoothGrChain(owner: GrChainOwner, index: number): GrChainView {
     const begin = performance.now()
     const { frames: source, pairGhostFlags } = owner
     const view: GrChainView = {
-        frames: source.slice(), resetSteps: [], maxOffsetM: 0, maxOffsetMs: 0, maxYawOffsetRad: 0, elapsedMs: 0, samples: 0,
+        frames: source.slice(), resetSteps: [], ghostFades: [],
+        maxOffsetM: 0, maxOffsetMs: 0, maxYawOffsetRad: 0, elapsedMs: 0, samples: 0,
     }
     const last = source.length - 1
     if (!last) return view
     const stepMs = source[1].ms - source[0].ms
     const rivals = [0, 1, 2].filter(i => i !== index)
+    view.ghostFades = ghostFades(owner, rivals, stepMs)
     let prior = 0
     let sample = 1
     let velocity = source[0].cars
@@ -154,7 +210,7 @@ export function smoothGrChain(owner: GrChainOwner, index: number): GrChainView {
                 if (view.resetSteps.at(-1) !== next) view.resetSteps.push(next)
                 continue
             }
-            track(previous.cars[i], velocity[i], raw.cars[i], targets[i], seconds)
+            track(previous.cars[i], velocity[i], raw.cars[i], targets[i], seconds, fullyGhosted(pairGhostFlags[next], i))
             if (distance(targets[i], raw.cars[i]) < 1e-5 && Math.abs(targets[i].yaw - raw.cars[i].yaw) < 1e-6) {
                 targets[i] = raw.cars[i]
             }
@@ -175,10 +231,11 @@ export function smoothGrChain(owner: GrChainOwner, index: number): GrChainView {
                 }
                 const original = frame.cars[i]
                 let offset = distance(cars[i], original)
-                if (offset > maxOffset) {
-                    cars[i].x = original.x + (cars[i].x - original.x) * maxOffset / offset
-                    cars[i].z = original.z + (cars[i].z - original.z) * maxOffset / offset
-                    offset = maxOffset
+                const limit = fullyGhosted(pairGhostFlags[step], i) ? ghostOffset : maxOffset
+                if (offset > limit) {
+                    cars[i].x = original.x + (cars[i].x - original.x) * limit / offset
+                    cars[i].z = original.z + (cars[i].z - original.z) * limit / offset
+                    offset = limit
                 }
                 if (offset > view.maxOffsetM) {
                     view.maxOffsetM = offset
@@ -201,7 +258,10 @@ export function measureChainView(owner: GrChainOwner,
     actual: Frame[] = owner.frames): GrChainViewMetrics {
 
     const peak = () => ({ m: 0, ms: 0, car: index === 0 ? 1 : 0 })
-    const report = { jump: peak(), shake: peak(), jumpsOver10Cm: 0, offset: peak(), ownerError: peak() }
+    const report = {
+        jump: peak(), activeJump: peak(), ghostJump: peak(), shake: peak(),
+        jumpsOver10Cm: 0, offset: peak(), ownerError: peak(),
+    }
     if (frames.length < 2) return report
     const stepMs = frames[1].ms - frames[0].ms
     let prior = 0
@@ -229,6 +289,8 @@ export function measureChainView(owner: GrChainOwner,
             const previous = frames[prior].cars[car]
             const dt = (ms - frames[prior].ms) / 1000
             const jump = Math.hypot(pose.x - previous.x - dt * previous.vx, pose.z - previous.z - dt * previous.vz)
+            const key = owner.ghostFlags[prior][car] || owner.ghostFlags[step][car] ? 'ghostJump' : 'activeJump'
+            if (jump > report[key].m) report[key] = { m: jump, ms, car }
             if (jump > report.jump.m) report.jump = { m: jump, ms, car }
             if (jump > .1) report.jumpsOver10Cm++
         }

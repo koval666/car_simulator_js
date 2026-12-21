@@ -1,11 +1,9 @@
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import { decrypt, encrypt, getConversationKey } from 'nostr-tools/nip44'
 import { AbstractRelay } from 'nostr-tools/relay'
-import { findRoom, listingKind, pairTag, refreshSeconds, signListing, transferRoom, ttlSeconds } from './directory.js'
+import { findRoom, listingKind, pairTag, refreshSeconds, signalKind, signalSeconds, signListing, transferRoom, ttlSeconds } from './directory.js'
 
-const signalKind = 21375
 const timeoutMs = 3000
-const signalSeconds = 30
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 const key = /^[a-f0-9]{64}$/
 

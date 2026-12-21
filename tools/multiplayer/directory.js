@@ -16,6 +16,8 @@ const compatibility = {
     car: 'GR86-lab'
 }
 
+export const signalKind = 21375
+export const signalSeconds = 30
 export const listingKind = 31376
 export const pairTag = 'yagonka-lab-pair'
 export const refreshSeconds = 15

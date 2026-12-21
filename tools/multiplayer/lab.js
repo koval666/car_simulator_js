@@ -6,7 +6,8 @@ const $ = id => document.getElementById(id)
 const standalone = import.meta.env.VITE_MULTIPLAYER_STATIC
 const preview = standalone && location.origin === 'http://127.0.0.1:5180'
 const relay = import.meta.env.VITE_MULTIPLAYER_RELAY
-const relayUrl = relay + '/a'
+const localLab = !standalone && Boolean(relay) && location.hostname === '127.0.0.1'
+const relayUrl = localLab || preview ? relay + '/a' : null
 const formatter = new Intl.NumberFormat('ru', { maximumFractionDigits: 2 })
 const number = value => value == null ? '—' : formatter.format(value)
 const pair = (a, b) => number(a) + ' / ' + number(b)
@@ -110,7 +111,7 @@ function showMetrics(metrics) {
 }
 
 function usesExternalRelay() {
-    return standalone && !(preview && $('localRelay').checked)
+    return !localLab && !(preview && $('localRelay').checked)
 }
 
 function selectedRelay() {
@@ -212,7 +213,7 @@ function controls() {
     for (const button of $('rooms').querySelectorAll('button')) button.disabled = locked
     for (const id of ['stop','swap','cut','burst']) $(id).disabled = busy || !lab
     $('status').textContent = busy || (lab ? 'Обмен идёт' : room ? 'Опыт в двух вкладках' : 'Ожидание запуска')
-    if (!standalone) refresh()
+    if (localLab) refresh()
     showRoom()
 }
 
@@ -294,7 +295,7 @@ function clearSearch() {
 }
 
 function configureManualLab() {
-    if (standalone) {
+    if (!localLab) {
         document.body.classList.add('standalone')
         $('localRelay').onchange = () => {
             clearSearch()
@@ -341,5 +342,5 @@ function configureManualLab() {
 const checkSide = new URLSearchParams(location.search).get('check')
 if (checkSide !== null) {
     $('check').hidden = false
-    configurePhoneCheck(checkSide, !standalone || preview ? relayUrl : null)
+    configurePhoneCheck(checkSide, relayUrl)
 } else configureManualLab()

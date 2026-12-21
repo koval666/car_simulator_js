@@ -54,6 +54,8 @@ a { color:var(--blue) }
 #check select, #check button { min-height:44px; font-size:16px }
 #check button { width:100%; margin-top:6px }
 #checkLink, #check pre { padding:12px; border:1px solid var(--line); background:#10171c; border-radius:6px; margin:10px 0 0 }
+#checkLink { display:block; width:100%; color:var(--text); font-size:16px; resize:vertical; overflow-wrap:anywhere }
+#invitation label { color:var(--blue); font-size:18px }
 #check pre { white-space:pre-wrap; user-select:all }
 #check #checkStatus.error { color:#ff948a }
 #external { margin:16px 0 }

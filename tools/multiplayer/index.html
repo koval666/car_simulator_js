@@ -13,6 +13,7 @@
     <section class="panel">
         <h2 id="checkRole"></h2>
         <div id="settings" hidden>
+            <p id="checkHint">Адрес с <b>?check=pc</b> откройте только на ПК. Нажмите «Начать проверку» и скопируйте приглашение. На телефоне откройте ссылку с <b>?check=phone#…</b> целиком и запустите проверку.</p>
             <label>Хост<select id="checkHost"><option value="pc">ПК</option><option value="phone">Телефон</option></select></label>
             <label>Сеть ПК<select id="pcNetwork">
                 <option value="unknown">Не указана</option><option value="wired">Кабель</option>
@@ -30,10 +31,11 @@
             <p>Оставьте вкладку открытой. Замер синтетического потока займёт 30 секунд. Телефон отправит отчёт прямо на ПК по WebRTC. В каталог он не попадёт.</p>
         </div>
         <div id="invitation" hidden>
+            <label for="checkLink">Приглашение для второго участника</label>
             <p id="shareHint"></p>
+            <textarea id="checkLink" rows="3" readonly></textarea>
+            <button id="copyLink" class="primary">Скопировать приглашение</button>
             <p>Для повтора сначала запустите проверку на ПК, затем на стороне телефона.</p>
-            <input id="checkLink" type="text" readonly>
-            <button id="copyLink">Скопировать ссылку</button>
         </div>
         <p id="checkStatus"></p>
         <button id="beginCheck" class="primary" hidden>Начать проверку</button>
@@ -48,7 +50,7 @@
     <section class="live">
         <div class="bar">
             <h1>Комната на двоих</h1>
-            <a href="?check=pc">Проверка с телефона →</a>
+            <a href="?check=pc">Проверка с телефоном · начать на ПК →</a>
             <a href="./" target="_blank" rel="noopener">Открыть вторую вкладку ↗</a>
         </div>
         <div class="pair">

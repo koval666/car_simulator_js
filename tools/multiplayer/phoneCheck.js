@@ -45,11 +45,15 @@ export function configurePhoneCheck(side, localRelay) {
     let relayUrl = localRelay
     if (!localRelay) {
         if (location.protocol !== 'https:' || !import.meta.env.VITE_PHONE_RELAY) {
-            showStatus('Нужны HTTPS и сборка с настроенным реле для проверки с телефона.', true)
+            showStatus('Для проверки с телефона откройте стенд по HTTPS с настроенным реле.', true)
             return
         }
         try {
             relayUrl = externalRelay(import.meta.env.VITE_PHONE_RELAY)
+            if (!import.meta.env.VITE_MULTIPLAYER_STATIC && new URL(relayUrl.url).host !== location.host) {
+                showStatus('Откройте стенд по настроенному HTTPS-адресу сервера разработки.', true)
+                return
+            }
             pairIceServers(relayUrl, stun)
         } catch (error) {
             showStatus(error.message, true)
@@ -65,6 +69,7 @@ export function configurePhoneCheck(side, localRelay) {
     let checkId = pc ? crypto.randomUUID() : link[1]
     let session
     $('settings').hidden = !pc
+    $('checkHint').hidden = Boolean(localRelay)
     $('stunChoice').hidden = !pc || !stun
     $('notice').hidden = false
     $('shareHint').textContent = localRelay ? 'Ссылка работает только на этом ПК. Откройте её во второй вкладке.'
@@ -82,7 +87,7 @@ export function configurePhoneCheck(side, localRelay) {
         $('checkRole').textContent = pc ? 'Настройка на ПК' : roles + ' · сеть телефона — ' + phoneNetwork
         $('services').textContent = 'Реле ' + (localRelay || relayUrl.url) + ' · STUN ' + ($('checkStun').checked ? stun : 'отключён')
         showStatus(localRelay ? 'Локальная проверка. Телефон имитируется второй вкладкой на этом же ПК.'
-            : pc ? 'После запуска откройте ссылку на телефоне. ПК ждёт до 3 минут.'
+            : pc ? 'Выберите фактическую сеть телефона. После запуска ПК ждёт до 3 минут.'
                 : 'Сверьте сеть и роли с ПК. Открытие ссылки ничего не публикует.')
     }
 

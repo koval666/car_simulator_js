@@ -2,6 +2,7 @@ import { courseMap } from './src/timing/courseMap.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { defineConfig, loadEnv } from 'vite'
+import { attachPhoneRelay, phoneRelayPath } from './tools/multiplayer/relay.js'
 
 import tracks from './src/world/tracks/tracks.json' with { type: 'json' }
 
@@ -37,7 +38,14 @@ function gr86Package(build) {
     return { directory, files }
 }
 
-export default defineConfig(({ mode, command }) => {
+export default defineConfig(({ mode, command, isPreview }) => {
+    const { DEV_ALLOWED_HOST: host } = loadEnv(mode, process.cwd(), 'DEV_ALLOWED_HOST')
+    const phoneRelay = command === 'serve' && !isPreview && Boolean(host) && {
+        name: 'phone-check-relay',
+        configureServer({ httpServer }) {
+            if (httpServer) attachPhoneRelay(httpServer, host)
+        }
+    }
     const model = gr86Package(command === 'build')
     const revision = process.env.GITHUB_SHA?.slice(0, 12) ||
         (command === 'serve' ? 'dev' : 'local') + '-' + new Date().toISOString()
@@ -111,16 +119,18 @@ export default defineConfig(({ mode, command }) => {
         define: {
             __GR86_PATH__: JSON.stringify(model.directory),
             'import.meta.env.VITE_GAME_VERSION': JSON.stringify(version),
+            'import.meta.env.VITE_PHONE_RELAY': JSON.stringify(phoneRelay ? `wss://${host}${phoneRelayPath}` : ''),
+            'import.meta.env.VITE_PHONE_STUN': JSON.stringify(''),
             __GAME_VERSION__: JSON.stringify(version + ' (' + revision + ')')
         },
-        optimizeDeps: { entries: ['index.html', 'tools/track-inspect.html'] },
+        optimizeDeps: { entries: ['index.html', 'tools/track-inspect.html', 'tools/multiplayer/index.html'] },
         server: {
             host: '127.0.0.1',
             port: 5173,
             strictPort: true,
-            allowedHosts: [loadEnv(mode, process.cwd(), 'DEV_ALLOWED_HOST').DEV_ALLOWED_HOST].filter(Boolean)
+            allowedHosts: [host].filter(Boolean)
         },
         build: { copyPublicDir: false },
-        plugins: [markup, resources]
+        plugins: [markup, resources, phoneRelay]
     }
 })

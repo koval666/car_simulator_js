@@ -45,7 +45,7 @@ function exitStrip({vertices, uv}, includes, count) {
     const offset = (Math.max(...drift) + Math.min(...drift)) / 2
     const phase = ((Math.ceil(4 * u0 - .5) + .5 - 4 * u0) * pitch + offset + pitch) % pitch
     if (drift.some(d => Math.abs(d - offset) > .01)) throw new Error('Фаза поребрика расходится с UV')
-    return {sections, pitch, phase, height: .006}
+    return {sections, pitch, phase, height: .012}
 }
 
 export function tsukubaKerbs(mesh) {

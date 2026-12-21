@@ -1,5 +1,7 @@
 import { canStartPair, createGroupInvitation, createPairInvitation, invitedGroup, invitedPair } from '../multiplayer/availability'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
+import { createTrackDayPanel } from '../ui/trackDayPanel'
+import { addTrackOptions, trackPosition } from '../ui/tracks/trackMenu'
 import type { PairTrack } from '../multiplayer/types'
 import type { RoomSession } from '../multiplayer/roomSession'
 import type { Display, Multiplayer } from '../simulation/simulationProtocol'
@@ -48,10 +50,12 @@ export function setupMultiplayerMenu(client: SimulationClient,
     const heading = menu.querySelector('h2')!
     const notice = document.getElementById('pair-notice')!
     const hud = document.getElementById('pair-status')!
+    const trackDay = createTrackDayPanel()
     const enter = document.querySelector<HTMLButtonElement>('#pair-enter')!
     const leave = document.querySelector<HTMLButtonElement>('#pair-leave')!
     const leaving = document.querySelector<HTMLDialogElement>('#room-leaving')!
     const route = document.querySelector<HTMLSelectElement>('#pair-track')!
+    addTrackOptions(route, 'kazan')
     const details = document.getElementById('pair-details')!
     const second = invitationRow('pair')
     const third = invitationRow('group')
@@ -65,13 +69,16 @@ export function setupMultiplayerMenu(client: SimulationClient,
     function selectTrack() {
         const groupGuest = group ? invitedGroup() : undefined
         const guest = group ? groupGuest : invitedPair()
-        track = guest?.track ?? (route.value === 'bridge' ? 'bridge' : 'kazan')
+        track = guest?.track ?? route.value
         route.value = track
         route.disabled = !!guest
         heading.textContent = group ? 'Заезд втроём' : 'Заезд вдвоём'
-        details.textContent = track === 'kazan' ? 'Race · 3476 м. Старт на прямой с интервалом 12 м.'
-            : group ? 'Восьмёрка · 610 м. №1 и №3 стартуют под мостом, №2 на верхней дороге.'
-            : 'Восьмёрка · 610 м. Хост стартует под мостом, гость на верхней дороге.'
+        const position = trackPosition(track)
+        if (position === 'parking') details.textContent = 'Площадка 120 × 120 м. Интервал на старте 12 м.'
+        else if (track === 'bridge') details.textContent = group
+            ? '610 м. №1 и №3 стартуют под мостом, №2 на верхней дороге.'
+            : '610 м. Хост стартует под мостом, гость на верхней дороге.'
+        else details.textContent = position.length + ' м. Старт на прямой с интервалом 12 м.'
         second.hidden = !!guest
         third.hidden = !group || !!guest
         enter.textContent = guest ? 'Присоединиться' : 'На трассу'
@@ -130,6 +137,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
 
     function ready(fromMenu: boolean, admitted?: RoomSession) {
         const multiplayer = session.multiplayer
+        if (fromMenu || !multiplayer) trackDay.start(session.timedTrack ? admitted?.room.name : undefined)
         hud.hidden = leave.hidden = !multiplayer
         if (!multiplayer) {
             void client.stopNetwork()
@@ -168,7 +176,11 @@ export function setupMultiplayerMenu(client: SimulationClient,
         } else if (frame.group && session.multiplayer && 'slot' in session.multiplayer) {
             const local = 'Вы №' + (session.multiplayer.slot + 1) + ' · Хост №' + ((room?.host ?? frame.group.host) + 1)
             const lines = [local + ping]
-            if (room) lines.unshift(room.name + ' · ' + room.slots.length + '/' + room.limit)
+            if (room) {
+                const view = session.timedTrack && client.trackDay()
+                const clock = view ? trackDay.update(view) + ' · ' : ''
+                lines.unshift(clock + room.slots.length + '/' + room.limit + ' · ' + room.name)
+            }
             if (roomWarning) lines.push(roomWarning)
             for (const item of frame.group.opponents) {
                 if (room && !room.slots.includes(item.slot)) continue

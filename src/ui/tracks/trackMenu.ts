@@ -1,5 +1,5 @@
 import { readText, trySaveText } from '../../storage/preferences'
-import { tracks, findConfiguration, type Position } from '../../world/tracks/trackChoice'
+import { bridge, tracks, type Position } from '../../world/tracks/trackChoice'
 import { LapRecord, lapTime } from '../../timing/lapRecord'
 import type { Choice } from '../../app/trackLoader'
 
@@ -7,6 +7,23 @@ type Preview = { physicsVersion: string, path: string, viewBox: string, x: numbe
 const previews: Record<string, Preview> = JSON.parse(document.getElementById('track-previews')!.textContent!)
 const preference = 'yaGonka.track'
 const qualityPreference = 'yaGonka.quality'
+const layouts = tracks.map(track => ({
+    ...track, configurations: track.configurations.filter(item => previews[item.slug])
+})).filter(track => track.configurations.length)
+const configurations = [bridge, ...layouts.flatMap(track => track.configurations)]
+
+export function trackPosition(slug: string): Position {
+    if (slug === 'parking') return 'parking'
+    const entry = configurations.find(item => item.slug === slug)
+    if (!entry) throw new Error('Трасса недоступна в этой сборке')
+    return entry
+}
+
+export function addTrackOptions(select: HTMLSelectElement, preferred?: string) {
+    select.add(new Option('Парковка', 'parking'))
+    for (const entry of configurations) select.add(new Option(entry.title, entry.slug))
+    if (preferred && configurations.some(entry => entry.slug === preferred)) select.value = preferred
+}
 
 export function locationName(position: Position) {
     return position === 'parking' ? 'Парковка' : position.title
@@ -14,7 +31,13 @@ export function locationName(position: Position) {
 
 function displayRoute(map: SVGSVGElement, position: Position) {
     const preview = position === 'parking' ? undefined : previews[position.slug]
-    map.classList.toggle('parking', !preview)
+    map.classList.toggle('parking', position === 'parking')
+    map.classList.toggle('bridge', position === bridge)
+    if (position === bridge) {
+        map.setAttribute('viewBox', '-110 -60 220 120')
+        map.querySelector('path')!.setAttribute('d', 'M0 0C130 -130 130 130 0 0S-130 130 0 0Z')
+        return
+    }
     map.setAttribute('viewBox', preview?.viewBox ?? '0 0 160 160')
     map.querySelector('path')!.setAttribute('d', preview?.path ?? 'M20 20H140V140H20Z')
 }
@@ -45,7 +68,7 @@ export function initialChoice(): Choice {
     const query = new URLSearchParams(location.search)
     const slug = query.get('track') ?? readText(preference) ?? 'tsukuba'
     return {
-        position: slug && previews[slug] ? findConfiguration(slug) ?? 'parking' : 'parking',
+        position: configurations.find(entry => entry.slug === slug) ?? 'parking',
         quality: initialQuality()
     }
 }
@@ -73,16 +96,17 @@ export function requestTrackChoice(initial: Position) {
     const list = menu.querySelector('#venues')!
     const variants = menu.querySelector<HTMLElement>('#variants')!
     const map = menu.querySelector('svg')!
-    const layouts = tracks.map(track => ({
-        ...track, configurations: track.configurations.filter(item => previews[item.slug])
-    })).filter(track => track.configurations.length)
     let selected = initial
 
     function display(position: Position) {
         const focus = variants.contains(document.activeElement) ? variants : list
         selected = position
         const parking = position === 'parking'
-        list.replaceChildren(option('Парковка', parking, () => display('parking')))
+        const practice = parking || position === bridge
+        list.replaceChildren(
+            option('Парковка', parking, () => display('parking')),
+            option(bridge.trackName, position === bridge, () => display(bridge))
+        )
         variants.replaceChildren()
         for (const { name, id, configurations } of layouts) {
             const active = !parking && position.trackId === id
@@ -93,16 +117,16 @@ export function requestTrackChoice(initial: Position) {
                 else variants.append(option(item.name, item === position, () => display(item)))
             }
         }
-        variants.hidden = parking
+        variants.hidden = practice
         if (menu.open) focus.querySelector<HTMLButtonElement>('.active')?.focus()
         menu.querySelector('#route-name')!.textContent = parking ? 'Парковка' : position.trackName
-        menu.querySelector('#distance-label')!.textContent = parking ? 'Площадка' : 'Длина круга'
-        menu.querySelector('#record-label')!.textContent = parking ? 'Режим' : 'Личный рекорд'
+        menu.querySelector('#distance-label')!.textContent = parking ? 'Площадка' : position === bridge ? 'Длина' : 'Длина круга'
+        menu.querySelector('#record-label')!.textContent = practice ? 'Режим' : 'Личный рекорд'
         const length = menu.querySelector('#distance')!
         const best = menu.querySelector('#best-time')!
         displayRoute(map, position)
         length.textContent = distanceLabel(position)
-        if (parking) {
+        if (practice) {
             best.textContent = 'Свободный заезд'
             return
         }

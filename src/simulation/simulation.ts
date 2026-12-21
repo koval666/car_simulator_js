@@ -17,14 +17,17 @@ import { Measurement, Trial } from '../scenarios/trials'
 import { PlaybackSignals, Signals } from '../audio/signals'
 import { captureForceContact, captureInstruments, capturePose } from './telemetry'
 import { SimulationClock, dt, nowMs } from './clock'
-import type { Course } from '../world/tracks/course'
-import { LapTimer } from '../timing/lapTimer'
+import { supportsLapTiming, type Course } from '../world/tracks/course'
+import { LapTimer, type LapEvent } from '../timing/lapTimer'
 import type { TrackSurface } from '../world/tracks/trackSurface'
-import type { ChaseStep, Display, Input, PairMessage, Selection, Snapshot, ToSimulation, TrackStart } from './simulationProtocol'
+import type {
+    ChaseStep, Display, Input, PairMessage, Selection, Snapshot, ToSimulation, TrackDayMessage, TrackStart
+} from './simulationProtocol'
 
-function multiplayerStart(track: TrackStart, surface: TrackSurface, slot: GroupSlot) {
+function multiplayerStart(track: TrackStart | undefined, surface: TrackSurface | undefined, slot: GroupSlot) {
+    if (!track) return { x: 0, y: 0, z: slot * 12, yaw: 0 }
     const { gridStart } = track
-    if (!gridStart) throw new Error('Для сетевого заезда нужна стартовая решётка')
+    if (!surface || !gridStart) throw new Error('Для сетевого заезда нужна стартовая решётка')
     if (surface.multiLevel && slot === 1) return gridStart
     const first = surface.multiLevel ? track.start : gridStart
     if (!slot) return first
@@ -161,7 +164,7 @@ export class Simulation {
     constructor(selection: Selection,
         previousRecording?: Recording,
         circuit?: { surface: TrackSurface, course: Course },
-        network?: { generation: number, send: (message: PairMessage | GroupMessage) => void }) {
+        network?: { generation: number, send: (message: PairMessage | GroupMessage | TrackDayMessage) => void }) {
 
         this.surface = circuit?.surface
 
@@ -170,7 +173,8 @@ export class Simulation {
             : mode.kind === 'maneuver' ? maneuvers[mode.index]
             : mode.kind === 'trial' ? new Trial(mode.lane, mode.speed) : undefined
         const multiplayer = mode.kind === 'drive' ? mode.multiplayer : undefined
-        this.title = multiplayer && 'limit' in multiplayer ? 'Заезд в комнате'
+        const inRoom = multiplayer && 'limit' in multiplayer
+        this.title = inRoom ? 'Заезд в комнате'
             : multiplayer ? ('slot' in multiplayer ? 'Заезд втроём' : 'Заезд вдвоём')
             : mode.kind === 'maneuver' ? maneuvers[mode.index].name
             : run instanceof Trial ? run.title : run ? 'Повтор' : 'Свободный заезд'
@@ -182,9 +186,9 @@ export class Simulation {
             : run?.surface === 'slippery' ? () => .45 : undefined
         let start = track?.start
         if (multiplayer) {
-            if (!track || !circuit || !network) throw new Error('Не подготовлен сетевой заезд')
+            if (!network) throw new Error('Не подготовлен сетевой заезд')
             const slot = 'slot' in multiplayer ? multiplayer.slot : multiplayer.role === 'host' ? 0 : 1
-            start = multiplayerStart(track, circuit.surface, slot)
+            start = multiplayerStart(track, this.surface, slot)
         }
         this.car = new Dynamics(roll, start?.y ?? lift, run instanceof Trial ? 0 : undefined, friction,
             environment(this.surface, mode), setup)
@@ -195,10 +199,14 @@ export class Simulation {
             } else {
                 this.pair = new LivePair(multiplayer.role === 'host', this.car, network.generation, network.send)
             }
-        } else if (circuit && track) {
-            this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center)
-            if (!this.replay) this.trace = new LapTrace()
         }
+
+        if (circuit && track && supportsLapTiming(track.id) && (!multiplayer || inRoom)) {
+            const report = inRoom && network ? (event: LapEvent) => network.send({ type: 'trackDay', event }) : undefined
+            this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center, report)
+            if (!this.replay && !multiplayer) this.trace = new LapTrace()
+        }
+
         if (run instanceof Trial) {
             startLane(this.car, run.lane, run.speed)
             this.measurement = new Measurement(run)
@@ -211,6 +219,11 @@ export class Simulation {
     countOutsideWheels() {
         return this.timer?.countOutsideWheels(this.car)
     }
+
+    interruptRoomLap(reason: string) {
+        if (this.multiplayer) this.timer?.invalidate(reason)
+    }
+
     get fallen() { return !this.replay && this.surface && this.car.center.y < this.surface.minimumHeight - 3 }
     get steering() { return this.current.pose.steering }
 

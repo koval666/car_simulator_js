@@ -90,5 +90,33 @@ export function createOpponent(body: T.Object3D,
         for (let i = firstNew; i < programs.length; i++) programs[i].getUniforms()
     }
 
-    return { car, update, prepare, setPaint: createBodyPaint(shell), get opacity() { return car.visible ? opacity : 0 } }
+    function prepareClippedWheels(renderer: T.WebGLRenderer, scene: T.Scene) {
+        // compile пропускает локальные плоскости отсечения. Для этих программ нужен проход render без вывода на экран.
+        const sample = new T.Scene()
+        sample.fog = scene.fog
+        for (const node of scene.children) {
+            if (node instanceof T.Light && node.visible) sample.add(node.clone())
+        }
+        for (const { carrier } of wheels) sample.add(carrier.clone())
+        const camera = new T.PerspectiveCamera(60, 1, .1, 20)
+        camera.position.z = 8
+        const region = renderer.getScissor(new T.Vector4())
+        const enabled = renderer.getScissorTest()
+        renderer.setScissor(0, 0, 0, 0)
+        renderer.setScissorTest(true)
+        try {
+            setOpacity(.5)
+            renderer.render(sample, camera)
+            setOpacity(1)
+            renderer.render(sample, camera)
+        } finally {
+            renderer.setScissor(region)
+            renderer.setScissorTest(enabled)
+        }
+    }
+
+    return {
+        car, update, prepare, prepareClippedWheels, setPaint: createBodyPaint(shell),
+        get opacity() { return car.visible ? opacity : 0 }
+    }
 }

@@ -36,10 +36,17 @@ export class SimulationClient {
                 }
                 return
             }
+            if (data.type === 'trackDay') {
+                if (data.generation === this.generation) this.timing?.record(data.generation, data.event)
+                return
+            }
             const previous = this.network
             if (data.type === 'ready') this.generation = data.generation
             receive(data)
-            if (data.type === 'ready' && this.network === previous) previous?.attach()
+            if (data.type === 'ready') {
+                if (this.network === previous) previous?.attach()
+                this.timing?.begin(this.generation)
+            }
         }
     }
 
@@ -77,6 +84,14 @@ export class SimulationClient {
         }, message => {
             if (this.network === room) onStatus(message)
         })
+    }
+
+    private get timing() {
+        return this.network && 'trackDay' in this.network ? this.network.trackDay : undefined
+    }
+
+    trackDay() {
+        return this.timing?.view()
     }
 
     get room() {

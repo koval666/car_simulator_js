@@ -5,6 +5,7 @@
                 <div id="pause-location"></div>
                 <div id="trip"></div>
                 <button id="open-laps" hidden>Круги</button>
+                <button id="open-track-day" hidden>Лучшие круги</button>
                 <button id="resume" class="primary">Продолжить</button>
                 <div class="menu-grid">
                     <button id="reset">Начать заново</button>
@@ -22,6 +23,16 @@
         </div>
     </div>
     <dialog id="room-leaving" class="game-menu">Выходим из комнаты…</dialog>
+    <dialog id="track-day" class="game-menu">
+        <form method="dialog" class="heading"><h2>Лучшие круги</h2><button>‹ Назад</button></form>
+        <div class="day-summary"><span id="day-room"></span><b id="room-clock"></b></div>
+        <table>
+            <thead><tr><th>Место</th><th>Водитель</th><th>Круг</th><th>Отрыв</th></tr></thead>
+            <tbody id="room-results"></tbody>
+        </table>
+        <p id="day-notice"></p>
+        <small>Засчитанные круги остаются в таблице до закрытия комнаты.</small>
+    </dialog>
     <dialog id="laps" class="game-menu">
         <form method="dialog" class="heading"><h2>Круги</h2><button>‹ Назад</button></form>
         <div id="laps-title"></div>

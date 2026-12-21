@@ -2,7 +2,7 @@ import type { TiltResponse } from '../input/tiltInput'
 import type { LapSample } from '../timing/lapTrace'
 import type { VehicleSetup } from '../vehicle/setup'
 import type { Frame } from '../audio/signals'
-import type { LapTimer } from '../timing/lapTimer'
+import type { LapEvent, LapTimer } from '../timing/lapTimer'
 import type { TrackPackage } from '../world/tracks/trackPackage'
 import type { TrialReport } from '../scenarios/trials'
 import type { TorqueRequest, TorqueResponse } from '../ffb/torqueWorker'
@@ -83,9 +83,12 @@ export type PairMessage =
     | { type: 'pairSnapshot', snapshot: DriveSnapshot }
     | { type: 'pairEvent', event: DriveEvent }
 
+export type TrackDayMessage = { type: 'trackDay', event: LapEvent }
+
 export type Request =
     | GroupInput
     | PairMessage
+    | { type: 'lapInterrupted' }
     | { type: 'pairLink', connected: boolean, offsetMs: number }
     | { type: 'playbackRate', rate: number }
     | { type: 'prepare', selection: Selection, geometry?: TrackGeometry }
@@ -107,6 +110,7 @@ export type Interruption = {
 export type Response =
     | GroupMessage
     | PairMessage
+    | TrackDayMessage
     | { type: 'maneuvers', names: string[] }
     | { type: 'prepared' }
     | { type: 'ready', title: string, setup: VehicleSetup, surface?: 'split' | 'slippery', data: Display }

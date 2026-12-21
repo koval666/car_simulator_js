@@ -1,4 +1,5 @@
 import { facade } from '../world/parking/parking'
+import { supportsLapTiming } from '../world/tracks/course'
 import type { Input, Mode, Request } from '../simulation/simulationProtocol'
 import type { VehicleSetup } from '../vehicle/setup'
 import type { prepareArea } from './trackLoader'
@@ -33,6 +34,10 @@ export class Session {
 
     get paused() { return this.phase !== 'running' }
     get multiplayer() { return this.mode.kind === 'drive' ? this.mode.multiplayer : undefined }
+    get inRoom() {
+        const multiplayer = this.multiplayer
+        return !!multiplayer && 'limit' in multiplayer
+    }
     get pairOpponentSlot() {
         const pair = this.multiplayer
         return pair && 'role' in pair && pair.role === 'host' ? 1 : 0
@@ -58,6 +63,11 @@ export class Session {
 
     get track() {
         return freeDrive(this.mode) ? this.area.track : undefined
+    }
+
+    get timedTrack() {
+        const track = this.track
+        return track && supportsLapTiming(track.start.id) ? track : undefined
     }
 
     get parking() {

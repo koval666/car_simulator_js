@@ -1,3 +1,4 @@
+import { networkTrack } from '../../src/multiplayer/availability'
 import { findRoom, refreshSeconds, roomTag, signListing, ttlSeconds, validRoomName } from './directory.js'
 import { pairRoute } from './grChannelSignal'
 import { nowSeconds, openSignalPeer, readListings } from './nostr.js'
@@ -12,23 +13,21 @@ const unavailable = {
     empty: 'Комната больше не найдена',
 }
 
-function version(track) {
-    return track === 'kazan' ? import.meta.env.VITE_KAZAN_VERSION : 'bridge-1'
-}
-
 export function driveSettings({ name, limit, track }) {
-    const trackVersion = version(track)
-    if (!['kazan', 'bridge'].includes(track) || !trackVersion) throw new Error('Трасса недоступна')
+    const configuration = networkTrack(track)
+    if (!configuration) throw new Error('Трасса недоступна')
     if (![2, 3].includes(limit)) throw new Error('Выберите два или три места')
     if (!validRoomName(name)) throw new Error('Укажите название комнаты от 1 до 40 символов')
     return {
-        name, limit, track, trackVersion, configuration: track === 'kazan' ? 'kazan-race' : 'bridge',
+        name, limit, track, ...configuration,
         physics: import.meta.env.VITE_GAME_VERSION, protocol: 2, car: 'GR86',
     }
 }
 
 function compatible(data) {
-    return data.trackVersion === version(data.track) && data.physics === import.meta.env.VITE_GAME_VERSION
+    const track = networkTrack(data.track)
+    return track && data.configuration === track.configuration && data.trackVersion === track.trackVersion
+        && data.physics === import.meta.env.VITE_GAME_VERSION
 }
 
 export async function listRooms() {

@@ -26,8 +26,7 @@ import { nowMs } from './simulation/clock'
 import { FrameHistory } from './app/frameHistory'
 import { updateInstruments } from './ui/instruments'
 import { createStand } from './rendering/scene'
-import { initialChoice, savePosition } from './ui/tracks/trackMenu'
-import { bridge, findConfiguration } from './world/tracks/trackChoice'
+import { initialChoice, locationName, savePosition, trackPosition } from './ui/tracks/trackMenu'
 import { setupMultiplayerMenu } from './app/pairMenu'
 import { setupRoomMenu } from './app/roomMenu'
 import { onDriverChange } from './storage/driver'
@@ -168,7 +167,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     if (session.mode.kind === 'drive') void recordFirstTrackLoad(track?.entry.slug ?? 'parking')
     const parking = session.parking
     drive.applySetup(message.setup)
-    timeAttack.start(session.multiplayer ? undefined : track)
+    timeAttack.start(session.multiplayer && !session.inRoom ? undefined : session.timedTrack, session.inRoom)
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
     stand.prepareOpponents(session.multiplayer)
     multiplayerMenu.ready(fromMenu, transition.room)
@@ -250,17 +249,13 @@ const navigation = createNavigation(session, stand, choice, {
     startDrive: title => void launch({ kind: 'drive' }, title)
 })
 const { leaveMenu, describeSettings, showHome } = navigation
-function multiplayerTrack(slug: 'bridge' | 'kazan') {
-    return slug === 'bridge' ? bridge : findConfiguration(slug)!
-}
-
 const multiplayerMenu = setupMultiplayerMenu(client, session, (multiplayer, slug) => {
-    const track = multiplayerTrack(slug)
-    void launch({ kind: 'drive', multiplayer }, track.title, track)
+    const position = trackPosition(slug)
+    void launch({ kind: 'drive', multiplayer }, locationName(position), position)
 })
 const roomMenu = setupRoomMenu(client, session, (slug, enter) => {
-    const track = multiplayerTrack(slug)
-    return launch({ kind: 'drive' }, track.title, track, enter)
+    const position = trackPosition(slug)
+    return launch({ kind: 'drive' }, locationName(position), position, enter)
 })
 
 function enableMultiplayer() {

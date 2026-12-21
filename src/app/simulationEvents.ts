@@ -55,9 +55,10 @@ export function simulationEvents(session: Session,
         switch (message.type) {
             case 'snapshots': {
                 const receivedMs = nowMs()
-                if (session.mode.kind === 'drive' && session.area.track && message.data.results) {
+                const track = message.data.results && session.timedTrack
+                if (track && session.mode.kind === 'drive' && !session.multiplayer && message.data.results) {
                     for (const result of message.data.results) {
-                        if (!result.invalid) recordGameEvent('lap_completed', { track: session.area.track.entry.slug })
+                        if (!result.invalid) recordGameEvent('lap_completed', { track: track.entry.slug })
                     }
                 }
                 acceptDisplay(message.data)

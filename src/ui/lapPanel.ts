@@ -71,16 +71,25 @@ function finishMessage(result: LapResult, replay: boolean, previous?: number, te
 
 export class LapPanel {
     private replay = false
+    private room = false
     private message = ''
     private splitCount = 0
     private currentLap = 0
     private until = 0
 
-    start(title: string, circuit: boolean, replay: boolean) {
+    start(title: string,
+        circuit: boolean,
+        replay: boolean,
+        room: boolean) {
+
         this.replay = replay
+        this.room = room
         results.replaceChildren()
         element('laps-title').textContent = title
-        open.hidden = panel.hidden = !circuit
+        open.hidden = !circuit
+        panel.hidden = !circuit && !room
+        element('room-best').hidden = !room
+        element('room-best').textContent = ''
         open.disabled = true
         open.textContent = 'Круги · Пока нет результатов'
         this.currentLap = this.splitCount = this.until = 0
@@ -96,7 +105,7 @@ export class LapPanel {
             this.currentLap = lap
             this.splitCount = this.until = 0
         }
-        if (data.results) {
+        if (data.results && !this.room) {
             for (const result of data.results) {
                 const row = createRow(result)
                 if (result.improved) {

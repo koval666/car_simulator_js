@@ -1,5 +1,6 @@
 import { canStartRooms } from '../multiplayer/availability'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
+import { addTrackOptions, locationName, trackPosition } from '../ui/tracks/trackMenu'
 import type { RoomListing, RoomSession } from '../multiplayer/roomSession'
 import type { PairTrack } from '../multiplayer/types'
 import type { Session } from './session'
@@ -16,7 +17,7 @@ function roomRow(room: RoomListing,
     const summary = document.createElement('div')
     const name = document.createElement('b')
     name.textContent = room.name
-    const track = room.track === 'kazan' ? 'KazanRing Canyon' : 'Восьмёрка · Мост'
+    const track = locationName(trackPosition(room.track))
     const seats = room.slots.length + '/' + room.limit
     const drivers = room.slots.map(slot => '№' + (slot + 1) + (slot === room.host ? ' (хост)' : ''))
     const latency = ping == null ? '' : ' · ' + Math.round(ping) + ' мс'
@@ -48,6 +49,8 @@ export function setupRoomMenu(client: SimulationClient,
     const name = document.querySelector<HTMLInputElement>('#room-name')!
     const route = document.querySelector<HTMLSelectElement>('#room-track')!
     const capacity = document.querySelector<HTMLSelectElement>('#room-limit')!
+    addTrackOptions(filter)
+    addTrackOptions(route, 'kazan')
 
     let entries: RoomListing[] | undefined
     let expiry: number | undefined
@@ -175,7 +178,7 @@ export function setupRoomMenu(client: SimulationClient,
             name.reportValidity()
             return
         }
-        const track = route.value === 'bridge' ? 'bridge' : 'kazan'
+        const track = route.value
         const limit = capacity.value === '2' ? 2 : 3
         void enter(track, async signal => {
             const { createRoom } = await import('../multiplayer/roomSession')

@@ -73,7 +73,7 @@
     </dialog>
     <dialog id="rooms-menu" class="game-menu">
         <div class="rooms-heading">
-            <h2>Открытые комнаты</h2>
+            <h2>Track Day · Открытые комнаты</h2>
             <button id="rooms-back">Назад</button>
         </div>
         <p class="rooms-notice">При поиске реле Nostr видит ваш IP. Ему также доступны объявление, временный публичный ключ и метаданные. При входе IP видят другие водители и сервер STUN. Параметры соединения зашифрованы.</p>
@@ -84,8 +84,6 @@
                 <div class="rooms-tools">
                     <select id="rooms-filter" title="Фильтр по трассе">
                         <option value="all">Все трассы</option>
-                        <option value="kazan">KazanRing Canyon</option>
-                        <option value="bridge">Восьмёрка · Мост</option>
                     </select>
                     <button id="rooms-refresh">Найти комнаты</button>
                 </div>
@@ -95,10 +93,7 @@
             <form id="room-form">
                 <h3>Новая комната</h3>
                 <label>Название<input id="room-name" required maxlength="40" placeholder="Название комнаты" autocomplete="off"></label>
-                <label>Трасса<select id="room-track">
-                    <option value="kazan">KazanRing Canyon</option>
-                    <option value="bridge">Восьмёрка · Мост</option>
-                </select></label>
+                <label>Трасса<select id="room-track"></select></label>
                 <label>Места<select id="room-limit">
                     <option value="3">3 водителя</option>
                     <option value="2">2 водителя</option>
@@ -106,16 +101,13 @@
                 <button class="primary" id="room-create">Создать и выехать</button>
             </form>
         </fieldset>
-        <p class="rooms-notice">Без записи кругов и повтора. Выйти из комнаты можно в меню паузы.</p>
+        <p class="rooms-notice">Лучшие круги — в меню паузы до закрытия комнаты. Пауза прерывает круг. На парковке и «Восьмёрке» нет хронометража. Личные рекорды и повторы не записываются.</p>
     </dialog>
     <dialog id="pair-menu" class="game-menu">
         <small>TRACK DAY · GR86</small>
         <h2>Заезд вдвоём</h2>
         <button id="pair-driver" class="driver-name"></button>
-        <select id="pair-track">
-            <option value="kazan">KazanRing Canyon</option>
-            <option value="bridge">Восьмёрка · Мост</option>
-        </select>
+        <select id="pair-track"></select>
         <p id="pair-details"></p>
         <p id="pair-notice"></p>
         <div class="invitation">

@@ -1,4 +1,6 @@
 import type { DriverProfile } from '../profile'
+import type { LapEvent } from '../timing/lapTimer'
+import type { TrackDayView } from './trackDay'
 import { canStartRooms } from './availability'
 import type { GroupInput, GroupMessage, GroupOptions, GroupSlot, GroupStats } from './groupTypes'
 import type { PairTrack } from './types'
@@ -9,7 +11,12 @@ export type RoomListing = RoomSettings & { id: string, slots: GroupSlot[], host:
 export type RoomSession = {
     readonly options: GroupOptions
     readonly room: RoomListing
-    bind(receive: (input: GroupInput) => void, status: (text: string) => void): void
+    readonly trackDay: {
+        begin(generation: number): void
+        record(generation: number, event: LapEvent): void
+        view(): TrackDayView
+    }
+    bind(receive: (input: GroupInput | { type: 'lapInterrupted' }) => void, status: (text: string) => void): void
     attach(): void
     send(message: GroupMessage): void
     setDriverProfile(profile: DriverProfile): void

@@ -112,8 +112,12 @@ function validDrive(data) {
         && slots.every(slot => Number.isInteger(slot) && slot >= 0 && slot < limit)
         && (!occupancy || slots.includes(host))
         && protocol === 2 && car === 'GR86' && typeof physics === 'string' && physics.length <= 48
-        && (track === 'kazan' && configuration === 'kazan-race' && keyPattern.test(trackVersion)
-            || track === 'bridge' && configuration === 'bridge' && trackVersion === 'bridge-1')
+        && typeof track === 'string' && /^[a-z0-9-]{1,64}$/.test(track)
+        && typeof configuration === 'string' && /^[a-z0-9-]{1,64}$/.test(configuration)
+        && typeof trackVersion === 'string'
+        && (track === 'bridge' || track === 'parking'
+            ? configuration === track && trackVersion === track + '-1'
+            : keyPattern.test(trackVersion))
 }
 
 function readListing(event, roomId, now, drive) {

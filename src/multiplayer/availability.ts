@@ -1,6 +1,18 @@
 import type { PairTrack } from './types'
 
-const invitation = /^#gr86-v2\/(kazan|bridge)\/([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/
+const invitation = /^#gr86-v2\/([a-z0-9-]+)\/([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/
+
+const versions: Record<string, { configuration: string, trackVersion: string }> = import.meta.env.VITE_ROOM_TRACKS
+
+export function networkTrack(slug: string) {
+    return Object.hasOwn(versions, slug) ? versions[slug] : undefined
+}
+
+export function driveRoute(slug: string, room: string) {
+    const track = networkTrack(slug)
+    if (!track) throw new Error('Трасса для заезда недоступна')
+    return [track.configuration, track.trackVersion, import.meta.env.VITE_GAME_VERSION, room].join(':')
+}
 
 export function canStartPair() {
     if (!import.meta.env.DEV) return false
@@ -23,8 +35,8 @@ export function createPairInvitation(track: PairTrack) {
 
 export function invitedPair(): { room: string, track: PairTrack } | undefined {
     const match = canStartPair() && invitation.exec(location.hash)
-    if (!match) return undefined
-    return { track: match[1] as PairTrack, room: match[2] }
+    if (!match || !networkTrack(match[1])) return undefined
+    return { track: match[1], room: match[2] }
 }
 
 export function createGroupInvitation(track: PairTrack) {
@@ -40,7 +52,7 @@ export function createGroupInvitation(track: PairTrack) {
 }
 
 export function invitedGroup(): { room: string, track: PairTrack, slot: 1 | 2 } | undefined {
-    const match = canStartPair() && /^#gr86-group-v2\/([12])\/(kazan|bridge)\/([a-f0-9-]{36})$/.exec(location.hash)
-    if (!match) return undefined
-    return { slot: match[1] === '1' ? 1 : 2, track: match[2] as PairTrack, room: match[3] }
+    const match = canStartPair() && /^#gr86-group-v2\/([12])\/([a-z0-9-]+)\/([a-f0-9-]{36})$/.exec(location.hash)
+    if (!match || !networkTrack(match[2])) return undefined
+    return { slot: match[1] === '1' ? 1 : 2, track: match[2], room: match[3] }
 }

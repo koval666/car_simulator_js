@@ -7,7 +7,8 @@ import { attachPhoneRelay, phoneRelayPath } from './tools/multiplayer/relay.js'
 import tracks from './src/world/tracks/tracks.json' with { type: 'json' }
 
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
-const trackIds = new Set(['parking'])
+const reserved = ['parking', 'bridge']
+const trackIds = new Set(reserved)
 for (const { id, name, configurations } of tracks) {
     if (!id || !name || trackIds.has(id) || !Array.isArray(configurations) || !configurations.length) {
         throw new Error('Некорректная трасса ' + id)
@@ -15,8 +16,8 @@ for (const { id, name, configurations } of tracks) {
     trackIds.add(id)
 }
 const configurations = tracks.flatMap(track => track.configurations)
-const ids = new Set()
-const slugs = new Set()
+const ids = new Set(reserved)
+const slugs = new Set(reserved)
 for (const { id, slug, name, length } of configurations) {
     if (!Number.isFinite(length) || length <= 0 || !slug || !/^[a-z0-9-]+$/.test(slug) || !id || !name || ids.has(id) || slugs.has(slug)) {
         throw new Error('Некорректная запись каталога трасс ' + slug)
@@ -24,6 +25,21 @@ for (const { id, slug, name, length } of configurations) {
     ids.add(id)
     slugs.add(slug)
 }
+function multiplayerTracks() {
+    const versions = {
+        parking: { configuration: 'parking', trackVersion: 'parking-1' },
+        bridge: { configuration: 'bridge', trackVersion: 'bridge-1' },
+    }
+    for (const { id, slug } of configurations) {
+        const path = 'public/tracks/' + slug + '/manifest.json'
+        if (!existsSync(path)) continue
+        const manifest = JSON.parse(readFileSync(path, 'utf8'))
+        if (manifest.id !== id) throw new Error('Неверный пакет для ' + slug)
+        versions[slug] = { configuration: id, trackVersion: manifest.physicsVersion }
+    }
+    return versions
+}
+
 const car = 'cars/gr86/'
 
 function gr86Package(build) {
@@ -119,8 +135,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
         define: {
             __GR86_PATH__: JSON.stringify(model.directory),
             'import.meta.env.VITE_GAME_VERSION': JSON.stringify(version),
-            'import.meta.env.VITE_KAZAN_VERSION': JSON.stringify(existsSync('public/tracks/kazan/manifest.json')
-                ? JSON.parse(readFileSync('public/tracks/kazan/manifest.json', 'utf8')).physicsVersion : ''),
+            'import.meta.env.VITE_ROOM_TRACKS': JSON.stringify(command === 'serve' ? multiplayerTracks() : {}),
             'import.meta.env.VITE_PHONE_RELAY': JSON.stringify(phoneRelay ? `wss://${host}${phoneRelayPath}` : ''),
             'import.meta.env.VITE_PHONE_STUN': JSON.stringify(phoneRelay ? 'stun:stun.l.google.com:19302' : ''),
             __GAME_VERSION__: JSON.stringify(version + ' (' + revision + ')')

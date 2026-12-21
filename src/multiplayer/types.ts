@@ -21,7 +21,7 @@ export type DriveSnapshot = State & Controls & {
     decision: number
 }
 
-export type PairTrack = 'kazan' | 'bridge'
+export type PairTrack = string
 export type PairOptions = { role: 'host' | 'guest', room: string, track: PairTrack }
 
 export type PairStats = {

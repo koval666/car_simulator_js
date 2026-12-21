@@ -39,14 +39,15 @@ export class TimeAttack {
     private comparison?: LapComparison
     private scale = 1
 
-    start(track?: { start: TrackStart, geometry: { course: Course } }) {
+    start(track?: { start: TrackStart, geometry: { course: Course } }, mapOnly = false) {
         map.hidden = !track
         this.comparison = undefined
         this.deltaMs = undefined
         this.record = undefined
-        this.course = track?.geometry.course
+        this.course = mapOnly ? undefined : track?.geometry.course
         if (!track) return
         this.scale = drawMap(track.geometry.course)
+        if (mapOnly) return
         this.record = new LapRecord(track.start)
         if (this.record.samples) this.comparison = new LapComparison(track.geometry.course, this.record.samples)
     }

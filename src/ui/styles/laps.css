@@ -2,8 +2,31 @@
 #laps .heading { color: var(--text) }
 #laps h2 { margin: 0; font-size: 30px }
 #laps-title { color: var(--secondary); margin-block: 4px 16px }
-#open-laps { width: 100%; margin-bottom: 10px; text-align: left; padding-inline: 12px }
-#open-laps:enabled::after { content: '›'; float: right; color: var(--accent) }
+#open-laps, #open-track-day { width: 100%; margin-bottom: 10px; text-align: left; padding-inline: 12px }
+#open-laps:enabled::after, #open-track-day::after { content: '›'; float: right; color: var(--accent) }
+#track-day { padding: clamp(12px, 3vw, 26px); overflow-y: auto }
+#track-day h2 { margin: 0; font-size: clamp(22px, 4vw, 32px) }
+.day-summary { display: flex; gap: 12px; justify-content: space-between; align-items: center; margin: 12px 0 }
+#day-room { overflow-wrap: anywhere; font-weight: 700 }
+#room-clock { font: italic 900 22px var(--display); color: var(--accent) }
+#track-day table { border-collapse: collapse; width: 100%; text-align: right }
+#track-day :is(td,th) { padding: 10px 8px; white-space: nowrap }
+#track-day :is(td,th):nth-child(2) { text-align: left; width: 100%; white-space: normal; overflow-wrap: anywhere }
+#track-day th, #track-day small { color: var(--secondary); font-size: 13px }
+#room-results tr { border-top: 1px solid var(--line) }
+#room-results td:nth-child(3) { font-weight: 700 }
+#room-results .mine { background: #52e5df14; color: var(--accent) }
+#room-results .left { color: var(--secondary) }
+#room-results bdi::before {
+    content: ''; display: inline-block; width: .72em; height: .72em; margin-right: 6px;
+    border: 1px solid #ffffff60; border-radius: 50%; background: var(--paint);
+}
+#room-results small { display: block; margin-top: 2px }
+#day-notice { color: var(--accent); font-size: 14px; margin: 12px 0 4px }
+@media (max-width: 540px) {
+    #track-day :is(td,th) { font-size: 12px; padding: 8px 4px }
+    #track-day :is(td,th):last-child { display: none }
+}
 #pause-menu #pause-location { margin-bottom: 3px }
 #trip { margin-bottom: 10px; color: var(--accent); font-weight: 700 }
 .lap-bests { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px }

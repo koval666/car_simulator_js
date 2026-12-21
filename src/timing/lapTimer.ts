@@ -56,6 +56,10 @@ class TrackLimits {
     }
 }
 
+export type LapEvent =
+    | { lap: number, gate: 0 | 1 | 2 | 3, time: number }
+    | { lap: number, invalid: string }
+
 export type LapResult = {
     lap: number
     sectors: number[]
@@ -81,7 +85,8 @@ export class LapTimer {
 
     constructor(course: Course,
         private readonly surface: TrackSurface,
-        position: Point) {
+        position: Point,
+        private readonly report?: (event: LapEvent) => void) {
 
         this.gates = course.gates
         this.validSurfaces = course.validSurfaces
@@ -114,27 +119,36 @@ export class LapTimer {
         return this.lap > 0 && (!this.invalid || this.invalid === 'Срезка')
     }
 
+    invalidate(reason: string) {
+        if (!this.lap || !reason) return
+        if (!this.invalid) this.report?.({ lap: this.lap, invalid: reason })
+        this.invalid = reason
+    }
+
     private passGate(index: number, time: number, car: Dynamics) {
         if (index !== 0) {
             if (!this.canCompare) return
             if (index !== this.sectors.length + 1) {
-                this.invalid = 'Пропуск сектора'
+                this.invalidate('Пропуск сектора')
                 return
             }
             this.sectors.push(time - this.split)
             this.split = time
+            if (!this.invalid && (index === 1 || index === 2)) this.report?.({ lap: this.lap, gate: index, time })
             return
         }
 
         const crossingReason = this.checkCourse(car)
         let improved = false
         if (this.lap > 0) {
-            const invalid = this.invalid || (this.sectors.length === 2 ? '' : 'Пропуск сектора')
+            if (!this.invalid && this.sectors.length !== 2) this.invalidate('Пропуск сектора')
+            const invalid = this.invalid
             const duration = invalid ? undefined : time - this.start
             if (duration !== undefined) {
                 this.sectors.push(time - this.split)
                 improved = duration < (this.best ?? Infinity)
                 if (improved) this.best = duration
+                this.report?.({ lap: this.lap, gate: 3, time })
             }
             this.results ??= []
             this.results.push({ lap: this.lap, sectors: this.sectors, time: duration, invalid, improved })
@@ -142,19 +156,26 @@ export class LapTimer {
         this.start = this.split = time
         this.sectors = []
         this.lap = crossingReason === 'Пит-лейн' ? 0 : this.nextLap++
-        this.invalid = this.lap ? crossingReason : ''
+        this.invalid = ''
+        if (this.lap) {
+            this.report?.({ lap: this.lap, gate: 0, time })
+            if (crossingReason) this.invalidate(crossingReason)
+        }
         return { time, improved }
     }
 
     step(car: Dynamics, elapsed: number, dt: number) {
         let finish
         const position = car.center
-        if (this.lap > 0 && !this.invalid) this.invalid = this.checkCourse(car)
+        if (this.lap > 0 && !this.invalid) {
+            const reason = this.checkCourse(car)
+            if (reason) this.invalidate(reason)
+        }
         for (let i = 0; i < this.gates.length; i++) {
             const hit = crossing(this.gates[i], this.previous, position)
             if (!hit) continue
             if (hit.forward) finish = this.passGate(i, elapsed + hit.t * dt, car) ?? finish
-            else if (this.lap > 0) this.invalid = 'Против хода'
+            else this.invalidate('Против хода')
         }
         this.previous.x = position.x
         this.previous.z = position.z

@@ -4,6 +4,7 @@ import { driveSettings, lookupRoom, openCatalog } from './grCatalog.js'
 import { startGroupChannel } from './grGroupPacket'
 import { nowSeconds } from './nostr.js'
 import { createEndpoint } from './rtcLink.js'
+import { createTrackDay } from './grTrackDay.js'
 
 export { listRooms } from './grCatalog.js'
 
@@ -53,6 +54,14 @@ export async function openRoom(settings, signal, listing) {
         slots: previous?.data.slots ?? [0], expires: previous?.expires ?? 0,
     }
 
+    function startTiming() {
+        return createTrackDay(room, slot, channels,
+            peer => peer === slot ? driverProfile : channels.get(peer)?.opponentProfile,
+            () => receive?.({ type: 'lapInterrupted' }))
+    }
+
+    let trackDay = previous ? undefined : startTiming()
+
     function status(text) {
         warning = text
         notify?.(text)
@@ -93,6 +102,7 @@ export async function openRoom(settings, signal, listing) {
         link.channel.close()
         dispatch(link.peer)
         if (closing) return
+        if (link.offset !== undefined) trackDay.depart(link.peer)
         if (!established) entry?.reject(new Error(reason))
         else if (link.peer === room.host) status('Связь с хостом прервана')
         else if (slot === room.host && link.offset !== undefined) void roster()
@@ -108,6 +118,7 @@ export async function openRoom(settings, signal, listing) {
         clearTimeout(link.timer)
         link.offset = offset
         channels.set(link.peer, link.channel)
+        trackDay.sync(link.peer)
         dispatch(link.peer)
         if (slot !== room.host) {
             finishEntry()
@@ -135,9 +146,11 @@ export async function openRoom(settings, signal, listing) {
             onReady: offset => ready(link, offset),
             onClock: offset => {
                 link.offset = offset
+                trackDay.followClock(peer, offset)
                 dispatch(peer)
             },
             onRoom: message => control(link, message),
+            onProfile: profile => trackDay.updateProfile(peer, profile),
             onEvent: event => {
                 if (event.type !== 'transfer') receive?.({ type: 'groupEvent', event })
             },
@@ -178,6 +191,7 @@ export async function openRoom(settings, signal, listing) {
         if (message.type !== 'seat' || !seats.includes(message.slot) || message.slot === room.host
             || !ticketPattern.test(message.ticket)) return
         slot = message.slot
+        trackDay = startTiming()
         connect(room.host, sender, message.ticket)
     }
 
@@ -185,6 +199,10 @@ export async function openRoom(settings, signal, listing) {
         if (!message || links.get(link.peer) !== link) return
         if (closing) {
             if (message.type === 'accepted') transferReply?.(link)
+            return
+        }
+        if (message.type === 'trackDay') {
+            if (link.offset !== undefined) trackDay.receive(link.peer, message, link.offset)
             return
         }
         if (link.peer !== room.host) return
@@ -216,6 +234,7 @@ export async function openRoom(settings, signal, listing) {
         info.slots = info.slots.filter(peer => peer !== former.peer)
         channels.delete(former.peer)
         former.offset = undefined
+        trackDay.transfer(former.peer)
         attach()
         if (successor === slot) {
             await roster()
@@ -243,6 +262,7 @@ export async function openRoom(settings, signal, listing) {
 
     function dispose() {
         window.removeEventListener('pagehide', close)
+        trackDay?.close()
         catalog.close()
         firstEndpoint?.events.close()
         firstEndpoint?.snapshots.close()
@@ -292,7 +312,7 @@ export async function openRoom(settings, signal, listing) {
 
     window.addEventListener('pagehide', close)
     return {
-        room: info,
+        room: info, trackDay,
         options: { slot, track: drive.track, room: id },
         bind(onInput, onStatus) {
             receive = onInput
@@ -309,6 +329,7 @@ export async function openRoom(settings, signal, listing) {
         },
         setDriverProfile(profile) {
             driverProfile = profile
+            trackDay.updateProfile(slot, profile)
             for (const link of links.values()) link.channel.setDriverProfile(profile)
         },
         opponentProfile(peer) {

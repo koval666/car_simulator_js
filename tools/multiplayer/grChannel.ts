@@ -1,4 +1,5 @@
 import { isPaintId, validNickname, type DriverProfile } from '../../src/profile'
+import { driveRoute } from '../../src/multiplayer/availability'
 import { nowMs } from '../../src/simulation/clock'
 import { createEndpoint } from './rtcLink.js'
 import { flatProtocol, trackProtocol } from './grChannelPacket'
@@ -22,6 +23,7 @@ type ChannelOptions<S, E> = Omit<PairCallbacks, 'track' | 'onSnapshot' | 'onEven
     onSnapshot(snapshot: S): void
     onEvent(event: E): void
     onRoom?(message: unknown): void
+    onProfile?(profile: DriverProfile): void
     endpoint?: Endpoint
     profiles?: boolean
 }
@@ -44,8 +46,8 @@ export function startGrChannel(options: ChannelOptions<DriveSnapshot, DriveEvent
 }
 
 export function startTrackChannel(options: PairCallbacks): PairChannel {
-    if (options.track !== 'kazan' && options.track !== 'bridge') throw new Error('Трасса для заезда недоступна')
-    return startChannel({ ...options, profiles: true, room: options.track + ':' + options.room }, trackProtocol)
+    const room = driveRoute(options.track, options.room)
+    return startChannel({ ...options, profiles: true, room }, trackProtocol)
 }
 
 export function startChannel<S extends SnapshotHeader, E extends object>(options: ChannelOptions<S, E>,
@@ -231,6 +233,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             const { nickname, color } = message
             if (!validNickname(nickname) || !isPaintId(color)) return fail('Неверный профиль водителя')
             opponentProfile = { nickname, color }
+            options.onProfile?.(opponentProfile)
         } else if (connected && message?.type === 'room' && options.onRoom) {
             options.onRoom(message.payload)
         } else if (connected && isDriveEvent(message)) {

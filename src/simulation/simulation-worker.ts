@@ -88,6 +88,7 @@ function pause(run: Simulation, interruption?: Interruption) {
     cancelWake()
     resetWakePolicy()
     run.clock.paused = true
+    run.interruptRoomLap(interruption ? 'Прерван расчёт' : 'Пауза')
     run.multiplayer?.stop()
     run.group?.serveGuests(nowMs())
     run.controls.clear()
@@ -254,6 +255,10 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
     const run = simulation
     if (!run || message.generation !== generation) return
     switch (message.type) {
+        case 'lapInterrupted':
+            run.interruptRoomLap('Потеря связи')
+            if (run.clock.paused) publish(run)
+            break
         case 'groupLink':
             if (run.clock.paused) run.group?.stop()
             run.group?.link(message.peer, message.connected, message.offsetMs, message.host)

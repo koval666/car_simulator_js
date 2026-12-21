@@ -1,3 +1,5 @@
+import { driveRoute } from '../../src/multiplayer/availability'
+import type { DriverProfile } from '../../src/profile'
 import type { GroupCallbacks, GroupChannel, GroupSignal, GroupSnapshot } from '../../src/multiplayer/groupTypes'
 import type { Response } from '../../src/multiplayer/types'
 import { startChannel, type Endpoint } from './grChannel'
@@ -28,13 +30,17 @@ function valid(snapshot: GroupSnapshot) {
         && snapshot.generation === snapshot.generations[snapshot.slot] && triple(snapshot.generations, identifier)
 }
 
-type RoomLink = { endpoint?: Endpoint, onRoom?(message: unknown): void }
+type RoomLink = {
+    endpoint?: Endpoint
+    onRoom?(message: unknown): void
+    onProfile?(profile: DriverProfile): void
+}
 type Channel = GroupChannel & { sendRoom(payload: unknown): void }
 
 export function startGroupChannel(options: GroupCallbacks & RoomLink): Channel {
     const { slot, peer, room, track } = options
     const role = slot < peer ? 'host' : 'guest'
-    const route = track + ':' + Math.min(slot, peer) + Math.max(slot, peer) + ':' + room
+    const route = driveRoute(track, `${Math.min(slot, peer)}${Math.max(slot, peer)}:${room}`)
 
     return startChannel<GroupSnapshot, GroupSignal>({ ...options, profiles: true, role, room: route }, {
         invitation: 'gr86-group-v2:',

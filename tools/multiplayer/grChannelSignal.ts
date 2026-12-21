@@ -39,7 +39,7 @@ export async function connectGrPair(pc: RTCPeerConnection,
     fail: (reason: string) => void) {
 
     const route = pairRoute()
-    if (!room || room.length > 128) throw new Error('Неверный код заезда')
+    if (!room || room.length > 256) throw new Error('Неверный код заезда')
     if (route.iceServers.length) pc.setConfiguration({ iceServers: route.iceServers })
 
     const invitation = createCheckInvitation(invitationPrefix + room)

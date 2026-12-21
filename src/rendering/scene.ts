@@ -337,6 +337,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     let exterior: Exterior | undefined
     let bodyColor: number | undefined
     const opponents: ReturnType<typeof createOpponent>[] = []
+    let clippedWheelsPrepared = false
     let interior: Awaited<ReturnType<Exterior['loadInterior']>> | undefined
 
     function setBodyColor(color: number) {
@@ -560,6 +561,11 @@ export function createStand(canvas: HTMLCanvasElement) {
                 opponents.push(opponent)
             }
             opponents[i].prepare(renderer, chase, scene)
+        }
+        if (renderer.localClippingEnabled && !clippedWheelsPrepared) {
+            opponents[0].prepareClippedWheels(renderer, scene)
+            clippedWheelsPrepared = true
+            firstFrame = true
         }
     }
 

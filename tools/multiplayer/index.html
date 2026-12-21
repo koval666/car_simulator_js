@@ -9,8 +9,59 @@
 <body>
 <main>
     <header><strong><i></i>yaGonka</strong><a href="./collisions.html">Столкновения →</a><small>LOCAL · WEBRTC</small></header>
+    <section class="live">
+        <div class="bar">
+            <h1>Комната на двоих</h1>
+            <a href="./" target="_blank" rel="noopener">Открыть вторую вкладку ↗</a>
+        </div>
+        <div class="pair">
+            <section class="panel">
+                <h2 id="roomTitle">Локальный каталог Nostr</h2>
+                <p id="roomStatus">Создайте комнату здесь, затем найдите её во второй вкладке или другом браузере на этом компьютере.</p>
+                <div id="lobby">
+                    <p>При прямом соединении участники могут видеть сетевые адреса друг друга. Внешние сервисы отключены.</p>
+                    <label for="hz">Моя частота отправки
+                        <select id="hz"><option value="60">60 Гц</option><option value="30">30 Гц</option></select>
+                    </label>
+                    <div class="actions">
+                        <button id="host" class="primary">Создать комнату</button>
+                        <button id="search">Найти комнаты</button>
+                    </div>
+                    <div id="rooms"></div>
+                </div>
+                <div id="session" hidden>
+                    <p>При отключении каталога WebRTC продолжит работу. Для передачи комнаты оба участника должны подключить каталог.</p>
+                    <div class="actions">
+                        <button id="transfer" class="primary">Передать и выйти</button>
+                        <button id="catalog">Отключить каталог</button>
+                        <button id="leave">Выйти</button>
+                    </div>
+                </div>
+                <p id="roomMessage" hidden></p>
+            </section>
+            <section class="panel">
+                <h2 id="exchangeTitle">Обмен по WebRTC</h2>
+                <div class="readings">
+                    <div>RTT, мс<b id="rtt">—</b></div>
+                    <div>Отправка, Гц<b id="sentHz">—</b></div>
+                    <div>Приём, Гц<b id="receivedHz">—</b></div>
+                </div>
+                <dl id="pairStats">
+                    <div><dt>Канал ICE</dt><dd id="routeType">—</dd></div>
+                    <div><dt>Снимки ↑ / ↓</dt><dd id="counts">—</dd></div>
+                    <div><dt>Не хватает / опоздали</dt><dd id="losses">—</dd></div>
+                    <div><dt>Пик паузы приёма, мс</dt><dd id="maxGap">—</dd></div>
+                    <div><dt>Пик очереди, Б</dt><dd id="queue">—</dd></div>
+                    <div><dt>Пропуски таймера / очереди</dt><dd id="skips">—</dd></div>
+                    <div><dt>Данные ↑ / ↓, КиБ</dt><dd id="payload">—</dd></div>
+                    <div><dt>Транспорт ↑ / ↓, КиБ</dt><dd id="transport">—</dd></div>
+                </dl>
+                <p id="duration">После входа гостя начнётся обмен синтетическими снимками.</p>
+            </section>
+        </div>
+    </section>
     <section class="bar">
-        <h1>Связи участников</h1>
+        <h2>Связи участников в одной вкладке</h2>
         <select id="size"><option value="5">5 узлов</option><option value="16">16 узлов</option></select>
         <button id="start" class="primary">Запустить</button>
         <button id="stop" disabled>Остановить</button>
@@ -33,15 +84,6 @@
             </div>
         </section>
     </div>
-    <section class="log">
-        <div class="bar">
-            <h2>Комната для двух вкладок</h2>
-            <button id="host">Создать комнату</button>
-            <button id="join">Найти и войти</button>
-            <button id="leave" disabled>Выйти</button>
-        </div>
-        <p id="roomStatus">Создайте комнату и откройте <a href="./" target="_blank" rel="noopener">вторую вкладку</a>. В ней нажмите «Найти и войти». Результат появится в журнале.</p>
-    </section>
     <section class="log">
         <div class="bar"><h2>Журнал опытов</h2>
             <button id="directory">Проверить каталог</button>

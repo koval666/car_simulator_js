@@ -1,14 +1,19 @@
 const queueLimit = 16 * 1024
 const connectionTimeoutMs = 20000
 
-function createEndpoint() {
-    const pc = new RTCPeerConnection({ iceServers: [] })
-    const events = pc.createDataChannel('events', { negotiated: true, id: 0, ordered: true })
-    const snapshots = pc.createDataChannel('snapshots', {
-        negotiated: true, id: 1, ordered: false, maxRetransmits: 0
-    })
-    snapshots.binaryType = 'arraybuffer'
-    return { pc, events, snapshots }
+export function createEndpoint(iceServers = []) {
+    const pc = new RTCPeerConnection({ iceServers })
+    try {
+        const events = pc.createDataChannel('events', { negotiated: true, id: 0, ordered: true })
+        const snapshots = pc.createDataChannel('snapshots', {
+            negotiated: true, id: 1, ordered: false, maxRetransmits: 0
+        })
+        snapshots.binaryType = 'arraybuffer'
+        return { pc, events, snapshots }
+    } catch (error) {
+        pc.close()
+        throw error
+    }
 }
 
 export async function describe(pc) {

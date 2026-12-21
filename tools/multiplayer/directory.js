@@ -18,6 +18,8 @@ export const refreshSeconds = 15
 export const ttlSeconds = 45
 
 export function transferRoom(room, successor, now) {
+    if (room.chain.length >= maximumTransfers) throw new Error('Достигнут предел передач комнаты')
+
     const proof = finalizeEvent({
         kind: handoverKind,
         created_at: now,
@@ -46,6 +48,14 @@ export function signListing(room, now, reserves = [], occupancy = 1) {
     }, room.host.secretKey)
 }
 
+export function readSuccessor(proof, author, roomId, generation) {
+    if (generation > maximumTransfers || proof?.kind !== handoverKind
+        || proof.pubkey !== author || !verifyEvent(proof)) return
+
+    const [app, id, step, next] = JSON.parse(proof.content)
+    if (app === game && id === roomId && step === generation && keyPattern.test(next)) return next
+}
+
 function readListing(event, roomId, now) {
     if (!keyPattern.test(roomId) || event.kind !== listingKind || !Number.isSafeInteger(event.created_at)
         || event.created_at > now + maximumClockLead || !verifyEvent(event)) return
@@ -62,10 +72,8 @@ function readListing(event, roomId, now) {
 
     const authors = [roomId]
     for (const [index, proof] of chain.entries()) {
-        if (proof.kind !== handoverKind || proof.pubkey !== authors[index] || !verifyEvent(proof)) return
-
-        const [app, id, step, next] = JSON.parse(proof.content)
-        if (app !== game || id !== roomId || step !== index + 1 || !keyPattern.test(next)) return
+        const next = readSuccessor(proof, authors[index], roomId, index + 1)
+        if (!next) return
         authors.push(next)
     }
 

@@ -12,7 +12,9 @@ function createIdentity() {
 }
 
 function connect(url) {
-    if (!/^ws:\/\/127\.0\.0\.1:47891\/(a|b|reject|offline)$/.test(url)) {
+    const base = import.meta.env.VITE_MULTIPLAYER_RELAY
+    if (!/^ws:\/\/127\.0\.0\.1:\d+$/.test(base)
+        || !['/a', '/b', '/reject', '/offline'].some(path => url === base + path)) {
         throw new Error('Стенд допускает только локальное реле')
     }
     return Relay.connect(url, { timeout: timeoutMs })
@@ -64,14 +66,14 @@ function receiveSignal(peer, event, onMessage) {
     onMessage(event.pubkey, message)
 }
 
-export async function openSignalPeer(relayUrl, onMessage) {
-    const identity = createIdentity()
+export async function openSignalPeer(relayUrl, onMessage, identity = createIdentity()) {
     const relay = await connect(relayUrl)
     try {
         await subscribe(relay, { kinds: [signalKind], '#p': [identity.publicKey] },
             event => receiveSignal(identity, event, onMessage))
         return {
             identity,
+            get connected() { return relay.connected },
             send: (recipient, message) => relay.publish(signSignal(identity, recipient, message)),
             publish: listing => relay.publish(listing),
             close: () => relay.close()

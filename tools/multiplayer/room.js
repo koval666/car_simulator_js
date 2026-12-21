@@ -1,41 +1,84 @@
 import { describe } from './rtcLink.js'
-import { findRoom, refreshSeconds, signListing } from './directory.js'
+import { createLiveLink } from './liveLink.js'
+import { findRoom, readSuccessor, refreshSeconds, signListing, transferRoom } from './directory.js'
 import { nowSeconds, openSignalPeer, readListings } from './nostr.js'
 
 const deadlineMs = 15000
+const unavailable = {
+    closed: 'Комната закрыта',
+    full: 'Комната заполнена',
+    conflict: 'Спорная смена хоста',
+    expired: 'Объявление устарело',
+    incompatible: 'Несовместимая версия комнаты',
+    empty: 'Объявление не найдено'
+}
 
-async function discoverHost(relayUrl) {
+export async function listLocalRooms(relayUrl) {
     const listings = await readListings(relayUrl)
-    const rooms = new Map()
+    const groups = new Map()
     for (const listing of listings) {
         const id = listing.tags.find(([tag]) => tag === 'd')?.[1]
-        if (!rooms.has(id)) rooms.set(id, [])
-        rooms.get(id).push(listing)
+        if (!groups.has(id)) groups.set(id, [])
+        groups.get(id).push(listing)
     }
 
-    const results = Array.from(rooms, ([id, events]) => findRoom(events, id, nowSeconds()))
-    const room = results.filter(result => result.status === 'open')
-        .sort((a, b) => b.room.updated - a.room.updated)[0]?.room
-    if (room) return room.host
-    if (results.some(result => result.status === 'full')) throw new Error('Комната заполнена')
-    if (results.some(result => result.status === 'conflict')) throw new Error('Спорная смена хоста')
-    if (results.some(result => result.status === 'expired')) throw new Error('Объявление устарело')
-    throw new Error('Нет открытых комнат. Сначала создайте комнату в другой вкладке')
+    const now = nowSeconds()
+    const rooms = Array.from(groups).flatMap(([id, events]) => {
+        const { room } = findRoom(events, id, now)
+        if (room?.data.limit !== 2) return []
+        const { name, generation, occupancy, limit } = room.data
+        return [{ id, name, generation, occupancy, limit, updated: room.updated }]
+    })
+    return rooms.sort((a, b) => b.updated - a.updated || a.id.localeCompare(b.id))
 }
 
-function endpoint() {
-    const pc = new RTCPeerConnection({ iceServers: [] })
-    const channel = pc.createDataChannel('probe', { negotiated: true, id: 0, ordered: true })
-    return { pc, channel }
+export function hostLocalRoom(options) {
+    return startLocalRoom(options, null)
 }
 
-export async function hostLocalRoom({ relayUrl, log }) {
-    let guest
-    let closed = false
-    let updated = 0
+export async function joinLocalRoom(options) {
+    const { relayUrl, roomId } = options
+    const events = await readListings(relayUrl, roomId)
+    const { room, status } = findRoom(events, roomId, nowSeconds())
+    if (!room) throw new Error(unavailable[status])
+    if (room.data.limit !== 2) throw new Error('Нужна комната для двух игроков')
+    return startLocalRoom(options, room)
+}
+
+function waitForReply() {
+    let resolve, reject
+    const promise = new Promise((accept, fail) => {
+        resolve = accept
+        reject = fail
+    })
+    return { promise, resolve, reject }
+}
+
+async function startLocalRoom({ relayUrl, log, hz }, listing) {
+    let role = listing ? 'guest' : 'host'
+    let peer, connection, pendingEntry, pendingTransfer, interval
     const attempts = new Set()
-    const peer = await openSignalPeer(relayUrl, acceptOffer)
-    const room = { id: peer.identity.publicKey, host: peer.identity, chain: [], limit: 2 }
+    let updated = 0
+
+    peer = await openSignalPeer(relayUrl, receiveSignal)
+    const identity = peer.identity
+    const room = {
+        id: listing?.authors[0] ?? identity.publicKey,
+        host: identity,
+        chain: listing?.data.chain ?? [],
+        limit: 2
+    }
+
+    function report() {
+        return {
+            role,
+            id: room.id,
+            generation: room.chain.length,
+            connected: !!connection?.ready,
+            catalogEnabled: !!peer?.connected,
+            metrics: connection?.metrics
+        }
+    }
 
     function publish(occupancy) {
         updated = Math.max(updated + 1, nowSeconds())
@@ -43,113 +86,229 @@ export async function hostLocalRoom({ relayUrl, log }) {
     }
 
     function refresh() {
-        publish(guest ? 2 : 1).catch(() => log('Обновление каталога не подтверждено'))
+        if (role !== 'host' || !peer?.connected || pendingTransfer?.sent) return
+        publish(connection?.ready ? 2 : 1).catch(() => log('Обновление каталога не подтверждено'))
     }
 
-    function release(connection, reason) {
-        if (guest !== connection) return
-        guest = null
-        clearTimeout(connection.timer)
-        connection.pc.close()
-        if (!closed) {
-            log(reason)
-            refresh()
+    async function setCatalogEnabled(enabled) {
+        if (role === 'closed' || pendingTransfer) throw new Error('Недоступно при выходе из комнаты')
+        if (!enabled) {
+            peer?.close()
+            peer = null
+            log('Соединение с Nostr отключено')
+            return
+        }
+
+        if (peer?.connected) return
+        const next = await openSignalPeer(relayUrl, receiveSignal, identity)
+        if (role === 'closed') return next.close()
+
+        peer = next
+        if (role === 'host') await publish(connection?.ready ? 2 : 1)
+        log('Соединение с Nostr восстановлено')
+    }
+
+    function disconnect() {
+        clearTimeout(connection?.timer)
+        connection?.link.close()
+        connection = null
+    }
+
+    async function close() {
+        if (role === 'closed') return
+        const withdraw = role === 'host' && !pendingTransfer?.sent
+        role = 'closed'
+        clearInterval(interval)
+        disconnect()
+        pendingTransfer?.reject(new Error('Выход во время передачи комнаты'))
+        try {
+            if (withdraw) {
+                if (peer?.connected) await publish(0)
+                else log('Каталог отключён, объявление исчезнет по сроку')
+            }
+        } catch {
+            log('Закрытие не подтверждено, объявление исчезнет по сроку')
+        } finally {
+            peer?.close()
+            peer = null
         }
     }
 
-    async function acceptOffer(sender, { roomId, attempt, description }) {
-        if (closed || guest || roomId !== room.id || description?.type !== 'offer' || attempts.has(attempt)) return
+    function release(current, reason) {
+        if (current !== connection) return
+        disconnect()
+        pendingEntry?.ready.reject(new Error(reason))
+        pendingTransfer?.reject(new Error('Связь прервалась при передаче комнаты'))
+        log(reason)
+        if (role === 'guest') close()
+        else refresh()
+    }
+
+    function connect(remote, attempt) {
+        let metrics
+        const link = createLiveLink({
+            role, hz, iceServers: [],
+            onMetrics: value => { metrics = value },
+            onClose: reason => release(current, reason),
+            onReady() {
+                if (connection !== current) return
+                clearTimeout(current.timer)
+                current.ready = true
+                pendingEntry?.ready.resolve()
+                log('Обмен по двум каналам WebRTC подтверждён')
+                refresh()
+            }
+        })
+        const timer = setTimeout(() => {
+            if (pendingEntry) pendingEntry.ready.reject(new Error(pendingEntry.progress))
+            else release(current, 'Гость не подтвердил вход')
+        }, deadlineMs)
+        const current = { remote, attempt, ready: false, timer, link, get metrics() { return metrics } }
+        link.events.addEventListener('message', event => {
+            if (current !== connection || !current.ready || typeof event.data !== 'string'
+                || !event.data.startsWith('{')) return
+
+            try {
+                receiveTransfer(current, JSON.parse(event.data))
+            } catch {
+                log('Некорректное сообщение о передаче комнаты')
+            }
+        })
+        connection = current
+        return current
+    }
+
+    async function receiveSignal(sender, { roomId, attempt, description }) {
+        if (roomId !== room.id || !peer?.connected) return
+        if (role === 'guest' && pendingEntry?.awaitingAnswer && sender === connection.remote
+            && attempt === connection.attempt && description?.type === 'answer') {
+            const entry = pendingEntry
+            entry.awaitingAnswer = false
+            entry.progress = 'Хост ответил, но обмен по WebRTC не подтверждён'
+            try {
+                await connection.link.pc.setRemoteDescription(description)
+            } catch {
+                entry.ready.reject(new Error('Не удалось принять ответ WebRTC'))
+            }
+            return
+        }
+
+        if (role !== 'host' || connection || pendingTransfer || description?.type !== 'offer'
+            || attempts.has(attempt)) return
+
         attempts.add(attempt)
-        const connection = endpoint()
-        guest = connection
-        const { pc, channel } = connection
-        connection.timer = setTimeout(() => release(connection, 'Гость не подтвердил вход'), deadlineMs)
-        channel.onclose = () => release(connection, 'Гость вышел, вход снова открыт')
-        channel.onmessage = event => {
-            if (event.data !== 'ping' || guest !== connection) return
-            clearTimeout(connection.timer)
-            channel.onmessage = null
-            channel.send('pong')
-            log('Получен ping от гостя, отправлен pong по WebRTC')
-            refresh()
+        let current
+        try {
+            current = connect(sender, attempt)
+            await current.link.pc.setRemoteDescription(description)
+            const answer = await describe(current.link.pc)
+            if (current === connection) await peer.send(sender, { roomId, attempt, description: answer })
+        } catch {
+            if (current) release(current, 'Не удалось ответить гостю')
+            else log('Не удалось открыть WebRTC')
+        }
+    }
+
+    async function enter(host) {
+        const attempt = crypto.randomUUID()
+        const current = connect(host, attempt)
+        const entry = {
+            awaitingAnswer: false,
+            ready: waitForReply(),
+            progress: 'Не удалось подготовить предложение WebRTC'
+        }
+        pendingEntry = entry
+
+        async function negotiate() {
+            const description = await describe(current.link.pc)
+            if (current !== connection) return
+            entry.awaitingAnswer = true
+            entry.progress = 'Хост не ответил'
+            await peer.send(host, { roomId: room.id, attempt, description })
         }
 
         try {
-            await pc.setRemoteDescription(description)
-            const answer = await describe(pc)
-            if (guest === connection) await peer.send(sender, { roomId, attempt, description: answer })
-        } catch {
-            release(connection, 'Не удалось ответить гостю')
+            await Promise.all([negotiate(), entry.ready.promise])
+        } finally {
+            pendingEntry = null
         }
     }
 
-    try {
-        await publish(1)
-    } catch (error) {
-        peer.close()
-        throw error
-    }
+    async function transfer() {
+        if (role !== 'host' || !connection?.ready || pendingTransfer || !peer?.connected) {
+            throw new Error('Передача требует связи с гостем и каталогом')
+        }
 
-    log('Комната опубликована. Откройте стенд в другой вкладке и войдите в комнату')
-    const interval = setInterval(refresh, refreshSeconds * 1000)
-    return {
-        async close() {
-            closed = true
-            clearInterval(interval)
-            if (guest) release(guest)
-            try {
-                await publish(0)
-            } catch {
-                log('Закрытие не подтверждено, объявление исчезнет по сроку')
-            } finally {
-                peer.close()
+        const next = transferRoom(room, { publicKey: connection.remote }, nowSeconds())
+        const token = crypto.randomUUID()
+        const request = { token, proof: next.chain[room.chain.length], sent: false, ...waitForReply() }
+        pendingTransfer = request
+        const timer = setTimeout(() => request.reject(new Error('Передача не подтверждена')), deadlineMs)
+        try {
+            if (!connection.link.sendEvent(JSON.stringify({ type: 'prepare', token }))) {
+                throw new Error('Не удалось запросить передачу')
             }
+            await request.promise
+            log('Гость подтвердил публикацию и стал хостом')
+        } finally {
+            clearTimeout(timer)
+            if (request.sent) await close()
+            pendingTransfer = null
         }
     }
-}
 
-export async function joinLocalRoom({ relayUrl, log }) {
-    const host = await discoverHost(relayUrl)
-    const attempt = crypto.randomUUID()
-    let accept
-    const response = new Promise(resolve => { accept = resolve })
-    const peer = await openSignalPeer(relayUrl, (sender, message) => {
-        if (sender === host && message.roomId === host && message.attempt === attempt
-            && message.description?.type === 'answer') accept(message.description)
-    })
-    let progress = 'Не удалось подготовить предложение WebRTC'
-    let timer
-    const { pc, channel } = endpoint()
-    const confirmed = new Promise((resolve, reject) => {
-        channel.onopen = () => channel.send('ping')
-        channel.onmessage = event => {
-            if (event.data === 'pong') resolve()
+    function receiveTransfer(current, { type, token, proof }) {
+        if (typeof token !== 'string') return
+        if (role === 'guest') {
+            if (type === 'prepare') {
+                current.token = peer?.connected ? token : null
+                current.link.sendEvent(JSON.stringify({ type: current.token ? 'ready' : 'offline', token }))
+            } else if (type === 'grant' && current.token === token) {
+                current.token = null
+                const successor = readSuccessor(proof, current.remote, room.id, room.chain.length + 1)
+                if (successor === identity.publicKey) takeOver(current, token, proof)
+            }
+            return
         }
-        channel.onclose = () => reject(new Error('Канал WebRTC закрыт до подтверждения'))
-    })
 
-    async function negotiate() {
-        const description = await describe(pc)
-        await peer.send(host, { roomId: host, attempt, description })
-        progress = 'Хост не ответил'
-        const answer = await response
-        progress = 'Хост ответил, но обмен по WebRTC не подтверждён'
-        await pc.setRemoteDescription(answer)
+        if (pendingTransfer?.token !== token) return
+        if (type === 'offline') {
+            pendingTransfer.reject(new Error('Гостю нужно восстановить связь с каталогом'))
+        } else if (type === 'ready' && !pendingTransfer.sent) {
+            const grant = { type: 'grant', token, proof: pendingTransfer.proof }
+            pendingTransfer.sent = current.link.sendEvent(JSON.stringify(grant))
+            if (!pendingTransfer.sent) pendingTransfer.reject(new Error('Не удалось отправить передачу'))
+        } else if (type === 'published' && pendingTransfer.sent) {
+            pendingTransfer.resolve()
+        }
+    }
+
+    async function takeOver(current, token, proof) {
+        role = 'host'
+        room.chain.push(proof)
+        connection = null
+        try {
+            await publish(1)
+            if (role === 'closed') return
+            current.link.sendEvent(JSON.stringify({ type: 'published', token }))
+            log('Комната принята и опубликована, вы стали хостом')
+        } catch {
+            log('Публикация после передачи не подтверждена, повторим при обновлении каталога')
+        } finally {
+            setTimeout(() => current.link.close(), 1000)
+        }
     }
 
     try {
-        const deadline = new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error(progress)), deadlineMs)
-        })
-        await Promise.race([Promise.all([negotiate(), confirmed]), deadline])
-        log('Комната найдена. Получен pong от хоста по WebRTC')
-        channel.onclose = () => log('Связь с хостом закрыта')
-        return { close: () => pc.close() }
+        if (listing) await enter(listing.host)
+        else {
+            await publish(1)
+            log('Комната опубликована, ожидаем гостя')
+        }
+        interval = setInterval(refresh, refreshSeconds * 1000)
+        return { close, transfer, setCatalogEnabled, report }
     } catch (error) {
-        pc.close()
+        await close()
         throw error
-    } finally {
-        clearTimeout(timer)
-        peer.close()
     }
 }

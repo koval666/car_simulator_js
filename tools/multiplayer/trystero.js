@@ -1,6 +1,6 @@
 export { joinRoom } from 'trystero'
 
-const relayUrl = 'ws://127.0.0.1:47891/trystero'
+const relayUrl = import.meta.env.VITE_MULTIPLAYER_RELAY + '/trystero'
 
 function loadPeer(frame) {
     // Trystero допускает только один вход в комнату на экземпляр модуля.

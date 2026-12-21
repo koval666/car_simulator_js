@@ -41,7 +41,29 @@ time { margin-right:16px; color:var(--blue) }
 .error { color:#ff948a }
 p { color:var(--muted); font-size:13px }
 a { color:var(--blue) }
-#roomStatus { margin:0; font-size:15px }
+.pair { display:grid; grid-template-columns:1fr 1fr; gap:16px }
+.pair p { line-height:1.45; font-size:14px; margin:12px 0 }
+.pair p:last-child { margin-bottom:0 }
+.pair button,.pair select { min-height:44px; font-size:16px }
+.pair .actions { margin-top:16px }
+#roomTitle { color:var(--lime) }
+#roomStatus { color:var(--text); font-size:16px }
+#roomMessage.error { color:#ff948a }
+#transfer { grid-column:1/-1 }
+#rooms button { width:100%; margin-top:10px; text-align:left; overflow-wrap:anywhere }
+#rooms button span { display:block; margin-top:5px; color:var(--muted); font-size:14px }
+.readings { display:grid; grid-template-columns:repeat(3, 1fr); margin:16px 0; gap:6px; color:var(--muted); font-size:13px }
+.readings b { display:block; color:var(--blue); font-size:24px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+#pairStats { margin:0; font-size:14px }
+#pairStats dd { text-align:right; min-width:0; overflow-wrap:anywhere }
+@media(max-width:760px) {
+    .pair { grid-template-columns:1fr }
+    .pair .panel { padding:14px }
+    .live + .bar h2 { flex-basis:100% }
+}
+@media(max-width:380px) {
+    .pair .actions { grid-template-columns:1fr }
+}
 @media(max-width:900px) {
     .layout { grid-template-columns:1fr }
     h1,.log h2 { flex-basis:100% }

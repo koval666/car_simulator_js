@@ -61,13 +61,13 @@ function connectClient(socket, path, relay) {
     })
 }
 
-export function startLocalRelay() {
+export function startLocalRelay({ host, port, origin }) {
     const relays = new Map(relayPaths.map(path => [path, { clients: new Map(), records: new Map() }]))
     const server = new WebSocketServer({
-        host: '127.0.0.1',
-        port: 47891,
+        host,
+        port,
         maxPayload: 64 * 1024,
-        verifyClient: ({ origin, req }) => origin === 'http://127.0.0.1:5178' && relays.has(req.url)
+        verifyClient: ({ origin: clientOrigin, req }) => clientOrigin === origin && relays.has(req.url)
     })
 
     server.on('connection', (socket, request) => connectClient(socket, request.url, relays.get(request.url)))

@@ -3,8 +3,15 @@ import { openSignalNetwork, runDirectoryExperiment } from './nostr.js'
 import { runTrystero } from './trystero.js'
 
 const $ = id => document.getElementById(id)
-const relay = 'ws://127.0.0.1:47891'
-const number = value => value == null ? '—' : value.toLocaleString('ru', { maximumFractionDigits: 2 })
+const relay = import.meta.env.VITE_MULTIPLAYER_RELAY
+const relayUrl = relay + '/a'
+const formatter = new Intl.NumberFormat('ru', { maximumFractionDigits: 2 })
+const number = value => value == null ? '—' : formatter.format(value)
+const pair = (a, b) => number(a) + ' / ' + number(b)
+const lobbyHint = $('roomStatus').textContent
+const waitingHint = $('duration').textContent
+let searchTimer, roomTimer, displayedMetrics
+let pageGeneration = 0
 let lab, network, busy, graphKey, room
 
 function log(message, error = false) {
@@ -68,29 +75,151 @@ function refresh() {
     $('stats').innerHTML = rows.map(([name,value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('')
 }
 
+function showMessage(message, error = false) {
+    $('roomMessage').hidden = !message
+    $('roomMessage').classList.toggle('error', error)
+    $('roomMessage').textContent = message || ''
+}
+
+function showMetrics(metrics) {
+    if (metrics === displayedMetrics) return
+    displayedMetrics = metrics
+    if (!metrics) {
+        for (const value of document.querySelectorAll('.readings b, #pairStats dd')) value.textContent = '—'
+        $('duration').textContent = waitingHint
+        return
+    }
+
+    const m = metrics
+    const seconds = m.elapsedMs / 1000
+    const kib = bytes => bytes == null ? null : bytes / 1024
+    $('rtt').textContent = number(m.rttMs)
+    $('sentHz').textContent = number(seconds ? m.sent / seconds : null)
+    $('receivedHz').textContent = number(seconds ? m.received / seconds : null)
+    $('routeType').textContent = m.route || '—'
+    $('counts').textContent = pair(m.sent, m.received)
+    $('losses').textContent = pair(m.missing, m.late)
+    $('maxGap').textContent = number(m.maxGapMs)
+    $('queue').textContent = number(m.peakBufferedBytes)
+    $('skips').textContent = pair(m.skipped, m.throttled)
+    $('payload').textContent = pair(kib(m.sentBytes), kib(m.receivedBytes))
+    $('transport').textContent = pair(kib(m.transportSentBytes), kib(m.transportReceivedBytes))
+    $('duration').textContent = `За ${number(seconds)} с · средние частоты · цель отправки ${m.hz} Гц`
+}
+
+function showRoom() {
+    const state = room?.report()
+    if (state?.role === 'closed' && !busy) {
+        room = null
+        showMessage('Соединение закрыто.')
+        controls()
+        return
+    }
+
+    clearTimeout(roomTimer)
+    if (state?.connected) showMetrics(state.metrics)
+    $('exchangeTitle').textContent = displayedMetrics && !state?.connected ? 'Итог последнего обмена' : 'Обмен по WebRTC'
+
+    $('lobby').hidden = !!room
+    $('session').hidden = !room
+    if (!room) {
+        $('roomTitle').textContent = 'Локальный каталог Nostr'
+        $('roomStatus').textContent = lobbyHint
+        return
+    }
+
+    const host = state.role === 'host'
+    const status = state.connected ? 'WebRTC подключён' : host ? 'Ожидание гостя' : 'Соединение с хостом'
+    const catalog = state.catalogEnabled ? 'включён' : 'отключён'
+    $('roomTitle').textContent = `${host ? 'Хост' : 'Гость'} · ${state.id.slice(0, 8)} · поколение ${state.generation}`
+    $('roomStatus').textContent = `${status} · каталог ${catalog}`
+    $('leave').textContent = host ? 'Закрыть комнату' : 'Выйти'
+    $('leave').disabled = !!busy
+    $('transfer').hidden = !host || !state.connected
+    $('transfer').disabled = busy || !state.catalogEnabled
+    $('catalog').textContent = state.catalogEnabled ? 'Отключить каталог' : 'Включить каталог'
+    $('catalog').disabled = !!busy
+    if (!document.hidden) roomTimer = setTimeout(showRoom, 1000)
+}
+
+async function enterRoom(roomId = null) {
+    const generation = pageGeneration
+    const { hostLocalRoom, joinLocalRoom } = await import('./room.js')
+    if (generation !== pageGeneration) return
+
+    const options = { relayUrl, log, hz: Number($('hz').value) }
+    const opened = roomId ? await joinLocalRoom({ ...options, roomId }) : await hostLocalRoom(options)
+    if (generation !== pageGeneration) return opened.close()
+
+    room = opened
+    $('rooms').replaceChildren()
+    showMetrics(null)
+}
+
+function roomButton(listing) {
+    const button = document.createElement('button')
+    const description = document.createElement('span')
+    const time = new Date(listing.updated * 1000).toLocaleTimeString('ru')
+    button.textContent = `Войти · ${listing.name} · ${listing.id.slice(0, 8)}`
+    description.textContent = `${listing.occupancy} из ${listing.limit} · поколение ${listing.generation} · ${time}`
+    button.append(description)
+    button.onclick = () => runAction('Вход в комнату', () => enterRoom(listing.id), true)
+    return button
+}
+
+async function searchRooms() {
+    const { listLocalRooms } = await import('./room.js')
+    $('rooms').replaceChildren()
+    const listings = await listLocalRooms(relayUrl)
+    $('rooms').replaceChildren(...listings.map(roomButton))
+    searchTimer = setTimeout(() => {
+        if (!document.hidden) requestSearch()
+    }, 15000)
+    return listings.length ? 'Выберите комнату. Обновление каждые 15 с.' : 'Открытых комнат пока нет. Повторим поиск через 15 с.'
+}
+
 function controls() {
-    for (const id of ['size','start','directory','compare','host','join']) $(id).disabled = busy || !!lab || !!room
-    $('leave').disabled = busy || !room
+    const locked = !!busy || !!lab || !!room
+    for (const id of ['size','start','directory','compare','host','search','hz']) $(id).disabled = locked
+    for (const button of $('rooms').querySelectorAll('button')) button.disabled = locked
     for (const id of ['stop','swap','cut','burst']) $(id).disabled = busy || !lab
     $('status').textContent = busy || (lab ? 'Обмен идёт' : room ? 'Опыт в двух вкладках' : 'Ожидание запуска')
     refresh()
+    showRoom()
+}
+
+async function runAction(title, perform, live) {
+    if (busy) return
+    busy = title
+    clearTimeout(searchTimer)
+    searchTimer = null
+    if (live) showMessage(title + '…')
+    controls()
+    log(title)
+    try {
+        const message = await perform()
+        if (live) showMessage(message)
+    } catch (error) {
+        const message = error.message || String(error)
+        log(message, true)
+        if (live) showMessage(message, true)
+        else stop()
+    } finally {
+        busy = null
+        controls()
+    }
 }
 
 function action(id, title, perform) {
-    $(id).onclick = async () => {
-        busy = title
-        controls()
-        log(title)
-        try {
-            await perform()
-        } catch (error) {
-            log(error.message || error, true)
-            stop()
-        } finally {
-            busy = null
-            controls()
-        }
-    }
+    $(id).onclick = () => runAction(title, perform, false)
+}
+
+function roomAction(id, title, perform) {
+    $(id).onclick = () => runAction(title, perform, true)
+}
+
+function requestSearch() {
+    return runAction('Поиск комнат', searchRooms, true)
 }
 
 function stop() {
@@ -101,7 +230,7 @@ function stop() {
 
 action('start', 'Установка соединений', async () => {
     const size = Number($('size').value)
-    network = await openSignalNetwork({ size, relayUrl: relay + '/a' })
+    network = await openSignalNetwork({ size, relayUrl })
     lab = new TransportLab({ size, signal: network.signal, log })
     lab.setLoss(Number($('loss').value))
     await lab.start()
@@ -116,30 +245,42 @@ action('directory', 'Проверка каталога', async () => {
     log('Проверка каталога завершена')
 })
 action('compare', 'Сравнение с Trystero', () => runTrystero(log))
-action('host', 'Публикация локальной комнаты', async () => {
-    const { hostLocalRoom } = await import('./room.js')
-    room = await hostLocalRoom({ relayUrl: relay + '/a', log })
+roomAction('host', 'Публикация комнаты', () => enterRoom())
+$('search').onclick = requestSearch
+roomAction('catalog', 'Изменение подключения к каталогу', async () => {
+    await room.setCatalogEnabled(!room.report().catalogEnabled)
 })
-action('join', 'Поиск локальной комнаты', async () => {
-    const { joinLocalRoom } = await import('./room.js')
-    room = await joinLocalRoom({ relayUrl: relay + '/a', log })
-})
-action('leave', 'Выход из локальной комнаты', async () => {
-    const previous = room
+roomAction('transfer', 'Передача комнаты гостю', async () => {
+    await room.transfer()
     room = null
-    await previous.close()
+    return 'Комната передана. Найдите её в каталоге и войдите как гость.'
+})
+roomAction('leave', 'Выход из комнаты', async () => {
+    await room.close()
+    room = null
+    return 'Вы вышли из комнаты.'
 })
 $('loss').oninput = () => {
     $('percent').textContent = $('loss').value + '%'
     lab?.setLoss(Number($('loss').value))
 }
 $('size').onchange = refresh
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+        clearTimeout(searchTimer)
+        clearTimeout(roomTimer)
+    } else if (room) showRoom()
+    else if (searchTimer && !busy && !lab) requestSearch()
+})
 window.addEventListener('pagehide', () => {
+    pageGeneration++
+    clearTimeout(roomTimer)
+    clearTimeout(searchTimer)
     stop()
     Promise.resolve(room?.close()).catch(() => {})
     room = null
 })
 window.addEventListener('pageshow', controls)
-setInterval(() => { if (lab) refresh() }, 300)
+setInterval(() => { if (lab && !document.hidden) refresh() }, 300)
 log('Запустите WebRTC или выберите отдельный опыт с каталогом или Trystero.')
 controls()

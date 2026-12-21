@@ -23,6 +23,8 @@ type Snapshot = {
     throughMs: number
     predictedMs: number
 }
+type PredictedEpisode = { startMs: number, afterMs: number, releaseMs?: number }
+type Prediction = Impact & { episode: PredictedEpisode }
 type Decision = { type: 'decision', throughMs: number, hits: GrHit[], rejected: boolean }
 type Message =
     | { type: 'claim', pose: GrSample }
@@ -195,6 +197,11 @@ class Host {
     }
 }
 
+function matchesStart({ episode }: Prediction, first: GrHit) {
+    return episode.afterMs < first.ms && (episode.releaseMs === undefined || first.ms < episode.releaseMs)
+        && Math.abs(episode.startMs - first.ms) <= claimWindowMs
+}
+
 function passed(impact: Impact, a: GrSample, b: GrSample) {
     const { nx, nz } = impact.contact
     return grGap(a, b) > releaseGap || (b.x - a.x) * nx + (b.z - a.z) * nz < 0
@@ -220,7 +227,7 @@ class Owner {
     private readonly remote: GrSample[] = []
     private readonly steps = new GrSteps()
     private readonly pending: Decision[] = []
-    private readonly predictions: Impact[] = []
+    private readonly predictions: Prediction[] = []
     private latest?: Snapshot
     private offsets = [motion(), motion()]
     private throughMs = -1
@@ -229,6 +236,9 @@ class Owner {
     private expected?: { baseline: GrSample, predicted: GrSample }
     private flags = [false, false]
     private validFrom = 0
+    private resetMs = 0
+    private releasedMs = -1
+    private predictedEpisode?: PredictedEpisode
     private needsClearance = true
     private localRecoveryMs = 0
     private claimed = false
@@ -255,8 +265,10 @@ class Owner {
                 this.closed = this.scope === 'first'
                 this.result.status = 'Связь потеряна после заявки'
             }
+            this.resetMs = message.ms
             this.claimed = false
             this.lastImpact = undefined
+            this.predictedEpisode = undefined
             this.predictions.length = 0
             this.offsets = [motion(), motion()]
             this.steps.reset()
@@ -294,8 +306,7 @@ class Owner {
         this.pending.length = 0
 
         if (ghost) {
-            this.steps.reset()
-            if (this.scope === 'episodes') this.claimed = false
+            this.releaseContact(ms)
         } else if (!this.closed && prediction && (this.scope === 'episodes' || !this.predictions.length)) {
             const contact = this.predictContact(ms, prediction, link)
             if (contact) contacts.push(contact)
@@ -315,14 +326,22 @@ class Owner {
         }
     }
 
+    private releaseContact(ms: number) {
+        this.steps.reset()
+        if (this.scope === 'first' || !this.claimed) return
+        if (this.predictedEpisode) this.predictedEpisode.releaseMs = ms
+        this.predictedEpisode = undefined
+        this.releasedMs = ms
+        this.claimed = false
+    }
+
     private predictContact(ms: number, prediction: NonNullable<ReturnType<typeof predictPose>>, link: Link) {
         const own = { ms, ...sampleGrDriver(this.entry) }
         const other = this.scope === 'episodes' ? this.project(prediction.pose) : prediction.pose
         const [a, b] = this.index === 0 ? [own, other] : [other, own]
         const gap = grGap(a, b)
         if (gap > releaseGap && this.scope === 'episodes' && this.claimed) {
-            this.steps.reset()
-            this.claimed = false
+            this.releaseContact(ms)
         }
         if (gap > 0) return
         if (!this.claimed) {
@@ -339,9 +358,11 @@ class Owner {
         }
         const impact = this.steps.resolve(a, b)
         if (!impact) return
-        this.predictions.push(impact)
+        this.predictedEpisode ??= { startMs: ms, afterMs: this.releasedMs }
+        this.predictions.push({ ...impact, episode: this.predictedEpisode })
         const delta = motion()
-        this.account(delta, impact, 1)
+        this.updateOffsets(impact, 1)
+        accumulate(delta, impact, this.index)
         applyMotion(this.entry.car, ms, delta, false)
         if (this.result.decisionMs === null) this.result.status = 'Предварительный отклик'
         return impact.contact
@@ -355,7 +376,6 @@ class Owner {
             if (latest.predictedMs >= 0 || latest.throughMs >= 0) return pose
             return shiftedPose(pose, 1 - this.index, impact, false)
         }
-        if (latest.throughMs > this.throughMs || latest.predictedMs > impact.ms) return pose
         return offsetPose(pose, this.offsets[1 - this.index], latest.motion)
     }
 
@@ -395,8 +415,7 @@ class Owner {
         return flags
     }
 
-    private account(delta: Motion, impact: Impact, sign: number) {
-        accumulate(delta, impact, this.index, sign)
+    private updateOffsets(impact: Impact, sign: number) {
         for (const i of [0, 1]) accumulate(this.offsets[i], impact, i, sign)
     }
 
@@ -429,6 +448,14 @@ class Owner {
         if (shift > 1e-8) result.correctionMs += stepMs
     }
 
+    private canReplacePrediction(hits: GrHit[], ms: number) {
+        const first = hits[0]
+        if (this.scope === 'first' || !first) return true
+        if (first.contact.started) return first.ms >= this.validFrom && ms - first.ms <= expiryMs
+        const last = hits.at(-1)!
+        return first.id === this.acceptedEpisode && last.ms >= this.validFrom && ms - last.ms <= expiryMs
+    }
+
     private reconcile(a: GrSample,
         b: GrSample,
         hits: GrHit[],
@@ -442,15 +469,17 @@ class Owner {
         const next = this.predictions[0]
         const first = hits[0]
         const match = throughMs === this.throughMs && first?.contact.started && next?.contact.started
-            && next.ms - first.ms <= claimWindowMs
+            && matchesStart(next, first)
         const cutoff = match ? Math.max(throughMs, next.ms) : throughMs
 
+        const canReplace = this.canReplacePrediction(hits, ms)
         let corrected = false
         while (this.predictions.length && this.predictions[0].ms <= cutoff) {
             const predicted = this.predictions.shift()!
-            if (!valid || predicted.ms < this.validFrom || ms - predicted.ms > expiryMs) continue
-            this.account(delta, predicted, -1)
-            corrected = true
+            this.updateOffsets(predicted, -1)
+            if (!valid || !canReplace || predicted.ms < this.validFrom || ms - predicted.ms > expiryMs) continue
+            accumulate(delta, predicted, this.index, -1)
+            if (this.scope === 'first' || !first?.contact.started || matchesStart(predicted, first)) corrected = true
         }
 
         for (const hit of hits) {
@@ -462,22 +491,21 @@ class Owner {
             }
             const event: GrEvent = { id, step, ms: hit.ms, decisionMs: ms, status: 'skipped' }
             result.events.push(event)
+
+            // Хост вернёт весь импульс к следующему снимку, даже если поздний толчок уже нельзя применять.
+            if (hit.ms >= this.resetMs) this.updateOffsets(hit, 1)
             if (!valid || hit.ms < this.validFrom || ms - hit.ms > expiryMs) {
                 result.status = 'Решение устарело'
                 continue
             }
             if (!hit.contact.started && id !== this.acceptedEpisode) continue
             if (!corrected && passed(hit, a, b)) {
-                // Иначе хост повторно добавит пропущенную часть принятого эпизода к следующему снимку.
-                if (id === this.acceptedEpisode) {
-                    for (const i of [0, 1]) accumulate(this.offsets[i], hit, i)
-                }
                 result.status = 'Машины разошлись'
                 continue
             }
             this.acceptedEpisode = id
             this.lastImpact = hit
-            this.account(delta, hit, 1)
+            accumulate(delta, hit, this.index)
             event.status = corrected ? 'corrected' : 'applied'
             if (!corrected) contacts.push(hit.contact)
             result.status = corrected ? 'Прогноз уточнён' : 'По решению хоста'

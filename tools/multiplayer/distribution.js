@@ -2,7 +2,7 @@ import { DistributionFeed, includesOwner, nodeCount, receiptIndex } from './dist
 import { DeliveryProbe } from './distributionDelivery.js'
 import { RtcLink } from './rtcLink.js'
 
-export { maxAgeMs, nodeCount, stateBytes } from './distributionFeed.js'
+export { canUseForContact, displayAgeMs, maxAgeMs, nodeCount, stateBytes } from './distributionFeed.js'
 
 function wait(ms) {
     return new Promise(resolve => setTimeout(resolve, Math.ceil(ms)))
@@ -91,7 +91,7 @@ class DistributionLinks {
             let releaseMs = to >= nodeCount ? packet[1] : 0
             const tick = Math.floor(packet[0] / 2)
             const fault = this.#fault === 'loss' ? faultSample(from, to, tick) : 100
-            const targeted = this.#target && this.#fault !== 'clean'
+            const targeted = this.#target && (this.#fault !== 'clean' || this.#profile?.partial)
             if (fault < 5 || (targeted && this.#applyFault(from, to, packet, tick))) {
                 const count = to >= nodeCount ? (packet.length - 4) / 8 : 1
                 this.#metrics.dropped(from, to, 'loss', count, host)
@@ -113,6 +113,9 @@ class DistributionLinks {
     #applyFault(from, to, packet, tick) {
         const target = this.#target
         const elapsed = tick - this.#midpoint
+        if (this.#profile?.partial) {
+            return from === target.from && to === 1 && elapsed >= -12 && elapsed < 0
+        }
         if (this.#fault === 'return' && from === target.from && elapsed > 0 && elapsed < target.blackoutMs * 60 / 1000) {
             return true
         }
@@ -155,8 +158,11 @@ class DistributionLinks {
         const values = this.#links.map(link => link.rttMs).filter(Number.isFinite)
         const rttMs = values.length ? values.reduce((a, b) => a + b) / values.length : null
         const result = { links: this.#links.length, rttMs }
-        if (this.#profile) result.delivery = { ...this.#metrics.delivery.report(), pending: this.#pending.length }
-        return result
+        if (!this.#profile) return result
+
+        const delivery = { ...this.#metrics.delivery.report(), pending: this.#pending.length }
+        if (this.#profile.partial) return { ...result, delivery, partial: this.#metrics.delivery.partialReport() }
+        return { ...result, delivery }
     }
 
     close() {
@@ -165,11 +171,10 @@ class DistributionLinks {
 }
 
 export async function runDistribution(settings) {
-    const { count, mode, fault, durationMs, sample, signal, onProgress,
-        recovery = false, migrate = true, profile } = settings
+    const { count, fault, durationMs, sample, signal, onProgress, migrate = true, profile } = settings
     if (!Number.isInteger(count) || count < 5 || count > 16) throw new RangeError('Нужно от 5 до 16 машин')
-    const metrics = profile ? { ...settings.metrics, delivery: new DeliveryProbe(count) } : settings.metrics
-    const feed = new DistributionFeed(count, mode, fault, metrics, recovery)
+    const metrics = profile ? { ...settings.metrics, delivery: new DeliveryProbe(settings) } : settings.metrics
+    const feed = new DistributionFeed(settings, metrics)
     const links = new DistributionLinks(settings, feed, metrics)
     const totalTicks = Math.ceil(durationMs * 60 / 1000)
     let nextTick = 0

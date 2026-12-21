@@ -55,8 +55,8 @@ export async function compareLoad({ count, scenario, fault, durationMs, signal, 
     const sampleCar = scenario === 'dense' ? sampleDenseGroup : sampleApproach
 
     function measure(mode) {
-        return measureLoad({ count, scenario, fault, durationMs, mode }, sampleCar,
-            signal, fraction => onProgress?.(mode, fraction), null)
+        const settings = { count, scenario, fault, durationMs, mode, display: false, selective: false }
+        return measureLoad(settings, sampleCar, signal, fraction => onProgress?.(mode, fraction), null)
     }
 
     return [await measure('uniform'), await measure('adaptive')]

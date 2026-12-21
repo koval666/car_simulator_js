@@ -4,8 +4,7 @@ import { compareProfiles } from './loadProfiles.js'
 
 const settings = document.querySelector('#settings')
 const recovery = document.querySelector('#recovery')
-const profiles = document.querySelector('#profiles')
-const congested = document.querySelector('#congested')
+const profileActions = document.querySelector('.profileActions')
 const count = document.querySelector('#count')
 const duration = document.querySelector('#duration')
 const scenario = document.querySelector('#scenario')
@@ -28,8 +27,9 @@ for (let size = 16; size >= 5; size--) count.add(new Option(String(size)))
 document.querySelector('#start').onclick = () => run(signal => runLoad([[scenario.value, fault.value]], signal))
 document.querySelector('#batch').onclick = () => run(signal => runLoad(series, signal))
 recovery.onclick = () => run(runRecovery)
-profiles.onclick = () => run(runProfiles)
-congested.onclick = () => run(signal => runProfiles(signal, true))
+document.querySelector('#profiles').onclick = () => run(runProfiles)
+document.querySelector('#congested').onclick = () => run(signal => runProfiles(signal, { congestedOnly: true }))
+document.querySelector('#partial').onclick = () => run(signal => runProfiles(signal, { partialOnly: true }))
 
 function describe(path, channel) {
     const pathLabel = scenario.querySelector(`option[value="${path}"]`).text
@@ -53,8 +53,7 @@ async function run(experiment) {
     const controller = new AbortController()
     settings.disabled = true
     recovery.disabled = true
-    profiles.disabled = true
-    congested.disabled = true
+    profileActions.disabled = true
     stop.hidden = false
     stop.onclick = () => controller.abort()
     progress.hidden = false
@@ -73,8 +72,7 @@ async function run(experiment) {
     } finally {
         settings.disabled = false
         recovery.disabled = false
-        profiles.disabled = false
-        congested.disabled = false
+        profileActions.disabled = false
         stop.hidden = true
         progress.hidden = true
         stop.onclick = null
@@ -121,24 +119,25 @@ async function runRecovery(signal) {
     return reports.length / 2
 }
 
-async function runProfiles(signal, congestedOnly = false) {
+async function runProfiles(signal, options = {}) {
+    const columns = options.congestedOnly || options.partialOnly ? ['Прежние', 'Новые'] : ['Без досылки', 'С досылкой']
     const completed = []
     const reports = await compareProfiles({
         signal,
-        congestedOnly,
+        ...options,
         onProgress: showProgress,
         onPair(pair) {
             signal.throwIfAborted()
             completed.push(...pair)
             setDownload(completed)
-            results.append(createProfileComparison(pair))
+            results.append(createProfileComparison(pair, columns))
         }
     })
     signal.throwIfAborted()
     return reports.length / 2
 }
 
-function createProfileComparison(pair) {
+function createProfileComparison(pair, columns) {
     const [baseline] = pair
     const dense = baseline.scenario === 'dense'
     const box = document.createElement('article')
@@ -147,7 +146,7 @@ function createProfileComparison(pair) {
     const { title, rttMs, pauseMs } = baseline.profile
     heading.textContent = `${title} · RTT ${rttMs} мс · ${baseline.durationMs / 1000} с`
     if (pauseMs) heading.textContent += ` · пауза ${pauseMs} мс`
-    const table = createTable('Без досылки', 'С досылкой')
+    const table = createTable(...columns)
     const summary = pair.map(report => ({
         host: report.roles.find(role => role.role === 'host').outMbps,
         client: report.roles.find(role => role.role === 'client').outMbps,
@@ -156,35 +155,86 @@ function createProfileComparison(pair) {
         work: report.workP95Ms,
         exceeded: report.gaps.directions ? report.gaps.exceeded * 100 / report.gaps.directions : null,
         distant: report.distant.directions ? report.distant.exceeded * 100 / report.distant.directions : null,
-        extra: report.delivery.retryExtra,
-        late: report.delivery.ackLate,
-        useful: report.delivery.retryUseful
+        distantP99: report.distant.p99Ms,
+        unfinished: report.distant.unfinishedMaxMs,
+        unsafe: report.contact.unsafe,
+        falseCancellations: report.delivery.falseCancellations,
+        ackBytes: report.delivery.ackBytes
     }))
     appendMetrics(table, 'Сводка по группе', summary, [
         ['Направлений с превышением, %', 'exceeded', 1],
         ['С превышением на 2 Гц, %', 'distant', 1],
+        ['Пауза на 2 Гц P99, мс', 'distantP99', 1],
+        ['Макс. незакрытая на 2 Гц, мс', 'unfinished', 1],
         [dense ? 'Возраст в группе P95, мс' : 'Возраст на 30 м P95, мс', 'age'],
-        ['Работа за такт P95, мс', 'work', 2],
-        ['Полезных досылок', 'useful'],
-        ['Лишних досылок', 'extra'],
-        ['Из них с поздней квитанцией', 'late']
+        ['Ошибочных допусков', 'unsafe'],
+        ['Ложных отмен досылки', 'falseCancellations'],
+        ['Квитанции, Б', 'ackBytes'],
+        ['Работа за такт P95, мс', 'work', 2]
     ])
     appendMetrics(table, 'Отправка на участника, Мбит/с', summary, [
         ['Хост', 'host', 3],
         ['Резерв', 'reserve', 3],
         ['Обычный игрок', 'client', 3]
     ])
-    box.append(heading, table, createProfileDetails(pair, dense))
+    box.append(heading)
+    if (baseline.partial) box.append(createPartialTable(pair.map(report => report.partial), columns))
+    box.append(table, createContactDetails(pair, dense, columns), createProfileDetails(pair, dense, columns))
     return box
 }
 
-function createProfileDetails(pair, dense) {
+function createPartialTable(batch, columns) {
+    const table = createTable(...columns)
+    appendMetrics(table, 'Частичный приём у клиента 10', batch, [
+        ['Такт отправки пачки', 'targetTick'],
+        ['Маска принятых', 'acceptedMask'],
+        ['Маска отклонённых', 'rejectedMask']
+    ])
+    for (const key of ['received', 'refused']) {
+        const owners = batch.map(report => report[key])
+        appendMetrics(table, `Машина ${owners[0].owner} → клиент 10`, owners, [
+            ['Возраст, мс', 'ageMs', 1],
+            ['Снимок принят', 'accepted'],
+            ['Подтверждённый такт', 'ackTick'],
+            ['Такт отмены досылки', 'cancelTick'],
+            ['Такт досылки', 'retryTick'],
+            ['Доставка досылки, мс', 'retryDeliveryMs', 1]
+        ])
+    }
+    return table
+}
+
+function createContactDetails(pair, dense, columns) {
+    const details = document.createElement('details')
+    const summary = document.createElement('summary')
+    summary.textContent = 'Показ и допуск к контакту'
+    const note = document.createElement('p')
+    note.textContent = 'Модель проверяет свежесть в обоих направлениях без физики удара. Для контакта возраст снимка не должен превышать 250 мс. Пробы считаются по направлениям.'
+    const table = createTable(...columns)
+    const fields = [
+        ['Проб', 'samples'],
+        ['Нет снимка для показа', 'unavailable'],
+        ['Видимых старше 250 мс', 'staleVisible'],
+        ['Из них старше 250 мс при приёме', 'displayOnlyAtReceipt'],
+        ['Мин. возраст таких снимков, мс', 'minAgeMs', 1],
+        ['Макс. возраст, мс', 'maxAgeMs', 1],
+        ['Из них без допуска', 'blockedVisible'],
+        ['Всего допусков', 'admitted'],
+        ['Ошибочных допусков', 'unsafe']
+    ]
+    appendMetrics(table, 'До 30 м после прогрева', pair.map(report => report.contact), fields)
+    if (!dense) appendMetrics(table, 'При входе в зону 30 м', pair.map(report => report.nearContact), fields)
+    details.append(summary, note, table)
+    return details
+}
+
+function createProfileDetails(pair, dense, columns) {
     const details = document.createElement('details')
     const summary = document.createElement('summary')
     summary.textContent = 'Свежесть, интервалы, квитанции и очереди'
     const note = document.createElement('p')
     note.textContent = 'Доля направлений учитывает хотя бы одно превышение среди направлений с замерами. Досылка считается по состояниям машин, квитанция — по пакетам. Время до квитанции включает ожидание такта клиента.'
-    const table = createTable('Без досылки', 'С досылкой')
+    const table = createTable(...columns)
     const fields = [
         ['Проб', 'samples'],
         ['Без снимка', 'missing'],
@@ -205,6 +255,7 @@ function createProfileDetails(pair, dense) {
         ['Интервалов', 'intervals'],
         ['Сверх периода', 'overdue'],
         ['Из них незакрытых', 'unfinished'],
+        ['Макс. незакрытая пауза, мс', 'unfinishedMaxMs', 1],
         ['Пауза P95, мс', 'p95Ms', 1],
         ['Пауза P99, мс', 'p99Ms', 1],
         ['Макс. пауза, мс', 'maxMs', 1],
@@ -236,10 +287,15 @@ function createProfileDetails(pair, dense) {
         ])
     }
     appendMetrics(table, 'Доставка', pair.map(report => report.delivery), [
+        ['Только для показа', 'displayOnly'],
+        ['Частично принятых пачек', 'partialBatches'],
+        ['Отменено досылок', 'cancelled'],
         ['Всего досылок', 'retries'],
+        ['Полезных досылок', 'retryUseful'],
+        ['Лишних досылок', 'retryExtra'],
+        ['Из них с поздней квитанцией', 'ackLate'],
         ['Не приняты оба снимка', 'retryMissed'],
         ['Пакетов с квитанцией', 'ackPackets'],
-        ['Квитанции, Б', 'ackBytes'],
         ['До квитанции P95, мс', 'ackP95Ms', 1],
         ['До квитанции макс., мс', 'ackMaxMs', 1],
         ['Осталось в очереди', 'pending']

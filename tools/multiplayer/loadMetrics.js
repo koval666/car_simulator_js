@@ -1,4 +1,4 @@
-import { maxAgeMs, nodeCount, stateBytes } from './distribution.js'
+import { canUseForContact, displayAgeMs, maxAgeMs, nodeCount, stateBytes } from './distribution.js'
 
 function createRole(role, members) {
     return {
@@ -49,7 +49,44 @@ function createAgeSample(profile) {
     return { observe, report }
 }
 
-function createFreshnessProbe(cars, dense, profile) {
+function createContactSample(displayLimit) {
+    const totals = {
+        samples: 0, admitted: 0, unavailable: 0, staleVisible: 0, displayOnlyAtReceipt: 0,
+        blockedVisible: 0, unsafe: 0
+    }
+    let minAgeMs = Infinity
+    let maxVisibleAgeMs = 0
+
+    function observe(sourceMs, eligibleOnArrival, admitted, nowMs) {
+        const age = nowMs - sourceMs
+        totals.samples++
+        if (admitted) {
+            totals.admitted++
+            if (sourceMs < 0 || age > maxAgeMs) totals.unsafe++
+        }
+
+        if (sourceMs < 0 || age > displayLimit) {
+            totals.unavailable++
+        } else if (age > maxAgeMs) {
+            totals.staleVisible++
+            if (!eligibleOnArrival) totals.displayOnlyAtReceipt++
+            if (!admitted) totals.blockedVisible++
+            minAgeMs = Math.min(minAgeMs, age)
+            maxVisibleAgeMs = Math.max(maxVisibleAgeMs, age)
+        }
+    }
+
+    function report() {
+        return {
+            ...totals, minAgeMs: totals.staleVisible ? minAgeMs : null,
+            maxAgeMs: totals.staleVisible ? maxVisibleAgeMs : null
+        }
+    }
+
+    return { observe, report }
+}
+
+function createFreshnessProbe(cars, dense, profile, display) {
     const count = cars.length
     const source = new Float64Array(count * count).fill(-1)
     const intervals = new Float64Array(count * count)
@@ -58,6 +95,10 @@ function createFreshnessProbe(cars, dense, profile) {
     const entry = createAgeSample(profile)
     const near = profile && !dense ? createAgeSample(profile) : null
     const inside = near ? new Uint8Array(count * count) : null
+    const eligible = new Uint8Array(count * count)
+    const displayLimit = display ? displayAgeMs : maxAgeMs
+    const contact = createContactSample(displayLimit)
+    const nearContact = createContactSample(displayLimit)
     let entered = false
 
     function observePair(sample, i, j, nowMs) {
@@ -65,6 +106,19 @@ function createFreshnessProbe(cars, dense, profile) {
         const second = j * count + i
         sample.observe(source[first], intervals[first], nowMs)
         sample.observe(source[second], intervals[second], nowMs)
+    }
+
+    function checkContact(i, j, nowMs, entering) {
+        const first = i * count + j
+        const second = j * count + i
+        const admitted = eligible[first] && eligible[second]
+            && canUseForContact(source[first], nowMs) && canUseForContact(source[second], nowMs)
+        contact.observe(source[first], eligible[first], admitted, nowMs)
+        contact.observe(source[second], eligible[second], admitted, nowMs)
+        if (entering) {
+            nearContact.observe(source[first], eligible[first], admitted, nowMs)
+            nearContact.observe(source[second], eligible[second], admitted, nowMs)
+        }
     }
 
     function tick(nowMs) {
@@ -77,11 +131,13 @@ function createFreshnessProbe(cars, dense, profile) {
                 const dx = b.x - a.x
                 const dz = b.z - a.z
                 const distance2 = dx * dx + dz * dz
-                if (inside && near) {
+                if (profile) {
                     const index = i * count + j
                     const close = distance2 <= 30 ** 2
-                    if (close && !inside[index]) observePair(near, i, j, nowMs)
-                    inside[index] = Number(close)
+                    const entering = inside && close && !inside[index]
+                    if (entering) observePair(near, i, j, nowMs)
+                    if (close) checkContact(i, j, nowMs, entering)
+                    if (inside) inside[index] = Number(close)
                 }
                 if (dense) {
                     if (distance2 > 30 ** 2) continue
@@ -104,15 +160,18 @@ function createFreshnessProbe(cars, dense, profile) {
     }
 
     function report() {
-        if (dense) return { approach: approach.report() }
-        const summary = { approach: approach.report(), headOn: headOn.report(), entry: entry.report() }
-        return near ? { ...summary, near: near.report() } : summary
+        const summary = { approach: approach.report() }
+        if (profile) Object.assign(summary, { contact: contact.report() })
+        if (dense) return summary
+        const meeting = { ...summary, headOn: headOn.report(), entry: entry.report() }
+        return near ? { ...meeting, near: near.report(), nearContact: nearContact.report() } : meeting
     }
 
-    function accepted(to, owner, sourceMs, intervalMs) {
+    function accepted(to, owner, sourceMs, intervalMs, contactEligible) {
         const index = to * count + owner
         source[index] = sourceMs
         intervals[index] = intervalMs
+        eligible[index] = Number(contactEligible)
     }
 
     return { accepted, tick, report }
@@ -175,11 +234,11 @@ function createTransferProbe(count) {
     return { switched, accepted, transfer, streams }
 }
 
-export function createLoadMetrics({ count, scenario, migrate = true, profile = null }, cars, probe) {
+export function createLoadMetrics({ count, scenario, migrate = true, profile = null, display = false }, cars, probe) {
     const roles = [createRole('host', 1), createRole('reserve', nodeCount - 1),
         createRole('client', count - nodeCount)]
     const direct = Array.from({ length: nodeCount }, () => new Uint32Array(count))
-    const freshness = createFreshnessProbe(cars, scenario === 'dense', profile)
+    const freshness = createFreshnessProbe(cars, scenario === 'dense', profile, display)
     const handover = createTransferProbe(count)
     const workTimes = new Array()
     const reasons = {}
@@ -254,7 +313,7 @@ export function createLoadMetrics({ count, scenario, migrate = true, profile = n
             roleOf(to, host).rejected++
             reasons[reason] = (reasons[reason] ?? 0) + 1
         },
-        accepted(to, owner, sourceMs, intervalMs, host, nowMs, state) {
+        accepted(to, owner, sourceMs, intervalMs, host, nowMs, state, contactEligible) {
             roleOf(to, host).accepted++
             probe?.accepted(to, owner, sourceMs, intervalMs, host, nowMs, state)
             if (to < nodeCount) {
@@ -262,7 +321,7 @@ export function createLoadMetrics({ count, scenario, migrate = true, profile = n
                 return
             }
 
-            freshness.accepted(to, owner, sourceMs, intervalMs)
+            freshness.accepted(to, owner, sourceMs, intervalMs, contactEligible)
             handover.accepted(to, owner, intervalMs, host, nowMs)
         }
     }

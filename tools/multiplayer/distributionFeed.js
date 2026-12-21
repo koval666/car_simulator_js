@@ -4,6 +4,8 @@ const words = stateBytes / Float64Array.BYTES_PER_ELEMENT
 export const receiptIndex = 1 + words
 const batchHeader = 4
 export const maxAgeMs = 250
+export const displayAgeMs = 500
+const receiptRange = 2 ** 32
 const distantPeriod = 30
 const retryDelay = 15
 const periods = [1, 2, 4, 12, distantPeriod]
@@ -28,8 +30,12 @@ function nextBand(previous, distance) {
     return band
 }
 
+export function canUseForContact(sourceMs, nowMs) {
+    return nowMs - sourceMs <= maxAgeMs
+}
+
 function fresh(state, nowMs) {
-    return state[2] > 0 && nowMs - state[3] * 2 <= maxAgeMs
+    return state[2] > 0 && canUseForContact(state[3] * 2, nowMs)
 }
 
 function priority(a, b) {
@@ -47,25 +53,28 @@ class Receipts {
     #pending = new Array()
     #repeated = new Array()
 
-    record(tick) {
-        this.#pending.push(tick)
+    record(tick, owners) {
+        this.#pending.push({ tick, owners })
     }
 
     takeMask(tick) {
         if (!this.#pending.length && !this.#repeated.length) return 0
 
         let mask = 0
+        let partial = 0
         for (const batch of [this.#pending, this.#repeated]) {
             for (const received of batch) {
-                const age = tick - received
-                if (age >= 0 && age < 32) mask |= 1 << age
+                const age = tick - received.tick
+                if (age < 0 || age >= 32) continue
+                if (!received.owners) mask |= 1 << age
+                else if (!partial) partial = received.owners * 32 + age
             }
         }
         const spare = this.#repeated
         this.#repeated = this.#pending
         this.#pending = spare
         this.#pending.length = 0
-        return mask
+        return partial * receiptRange + (mask >>> 0)
     }
 }
 
@@ -90,11 +99,22 @@ class Recipient {
         this.#bytesPerMs = congested ? this.#packet.byteLength * 60 * 0.55 / 1000 : 0
     }
 
-    acknowledge(tick, mask) {
+    acknowledge(tick, receipt, nowMs, delivery) {
+        const partial = Math.floor(receipt / receiptRange)
+        const partialAge = partial & 31
+        const owners = partial >>> 5
         for (const route of this.#routes) {
+            if (route.retryTick === Infinity) continue
+
             const age = tick - route.sentTick
-            if (age >= 0 && age < 32 && (mask & (1 << age))) route.retryTick = Infinity
+            if (age < 0 || age >= 32) continue
+            const complete = receipt & (1 << age)
+            if (!complete && !(age === partialAge && (owners & (1 << route.owner)))) continue
+
+            route.retryTick = Infinity
+            delivery?.cancelled(this.#id, route.sentTick, route.owner, nowMs)
         }
+        delivery?.acknowledged(this.#id, tick, receipt | (partial ? 1 << partialAge : 0), nowMs)
     }
 
     adjust(owner, distance) {
@@ -181,7 +201,12 @@ export class DistributionFeed {
     #metrics
     host = 0
 
-    constructor(count, mode, fault, metrics, recovery = false) {
+    #displayLimit
+    #selective
+
+    constructor({ count, mode, fault, recovery = false, display = false, selective = false }, metrics) {
+        this.#displayLimit = display ? displayAgeMs : maxAgeMs
+        this.#selective = selective
         this.#recovery = recovery
         this.#metrics = metrics
         this.#adaptive = mode === 'adaptive'
@@ -285,15 +310,14 @@ export class DistributionFeed {
 
         const tick = Math.floor(packet[0] / 2)
         if (to === this.host && packet.length === 2 + words) {
-            const mask = packet[receiptIndex]
-            this.#recipients[from].acknowledge(tick, mask)
-            this.#metrics.delivery?.acknowledged(from, tick, mask, nowMs)
+            this.#recipients[from].acknowledge(tick, packet[receiptIndex], nowMs, this.#metrics.delivery)
         }
 
         const rates = batch ? new Uint8Array(packet.buffer, 16, this.#owners.length) : null
         const declined = batch ? this.#metrics.declined : null
         const end = batch ? packet.length : 1 + words
-        let distant = false
+        let distant = 0
+        let accepted = 0
         for (let i = batch ? batchHeader : 1; i < end; i += words) {
             const owner = packet[i]
             if (owner === to || (!batch && owner !== from)) continue
@@ -302,13 +326,19 @@ export class DistributionFeed {
             const appearance = packet[i + 1]
             const sequence = packet[i + 2]
             const sourceMs = packet[i + 3] * 2
+            const rate = rates?.[owner] ?? 60
+            const slow = rate === 60 / distantPeriod
+            if (slow) {
+                distant |= 1 << owner
+                this.#metrics.delivery?.observed(to, tick, owner, nowMs - sourceMs)
+            }
             if (appearance < latest[1]) {
                 this.#metrics.rejected(to, 'appearance', this.host)
                 declined?.(to, owner, 'appearance', nowMs, sourceMs)
             } else if (appearance === latest[1] && sequence === latest[2]) {
                 this.#metrics.rejected(to, 'duplicate', this.host)
                 declined?.(to, owner, 'duplicate', nowMs, sourceMs)
-            } else if (sequence < latest[2] || nowMs - sourceMs > maxAgeMs) {
+            } else if (sequence < latest[2] || nowMs - sourceMs > (batch ? this.#displayLimit : maxAgeMs)) {
                 this.#metrics.rejected(to, 'late', this.host)
                 declined?.(to, owner, sequence < latest[2] ? 'sequence' : 'age', nowMs, sourceMs)
             } else {
@@ -316,14 +346,19 @@ export class DistributionFeed {
                     this.#changed.add(owner)
                 }
                 for (let j = 0; j < words; j++) latest[j] = packet[i + j]
-                const rate = rates?.[owner] ?? 60
-                if (rate === 60 / distantPeriod) {
-                    distant = true
-                    this.#metrics.delivery?.accepted(to, tick, owner)
+                const contactEligible = canUseForContact(sourceMs, nowMs)
+                if (!contactEligible) this.#metrics.delivery?.displayed()
+                if (slow) {
+                    accepted |= 1 << owner
+                    this.#metrics.delivery?.accepted(to, tick, owner, nowMs)
                 }
-                this.#metrics.accepted(to, owner, sourceMs, 1000 / rate, this.host, nowMs, latest)
+                this.#metrics.accepted(to, owner, sourceMs, 1000 / rate, this.host, nowMs, latest, contactEligible)
             }
         }
-        if (distant) this.#receipts[to]?.record(tick)
+        if (accepted) {
+            const partial = accepted !== distant
+            if (partial) this.#metrics.delivery?.partialBatch()
+            this.#receipts[to]?.record(tick, partial && this.#selective ? accepted : 0)
+        }
     }
 }

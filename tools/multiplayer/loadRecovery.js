@@ -79,7 +79,8 @@ export async function compareRecovery({ signal, onProgress }) {
         const sampleCar = fault === 'return' ? sampleReturn : sampleApproach
         for (const enabled of [false, true]) {
             const settings = {
-                count: 16, scenario: 'approach', mode: 'adaptive', durationMs, fault, migrate, target, recovery: enabled
+                count: 16, scenario: 'approach', mode: 'adaptive', durationMs, fault, migrate, target,
+                recovery: enabled, display: false, selective: enabled
             }
             const label = `${title} · ${enabled ? 'Досрочная отправка' : 'Обычная отправка'}`
             const probe = createRecoveryProbe(scenario, enabled)

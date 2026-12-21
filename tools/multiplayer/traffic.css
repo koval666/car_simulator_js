@@ -11,7 +11,7 @@ article { margin-top:16px }
 .experiment { border-top:1px solid var(--line); padding-top:16px; display:flex; align-items:center; gap:14px; margin-bottom:12px }
 .experiment button { width:auto; min-width:30%; color:var(--lime) }
 .experiment p { margin:6px 0 0 }
-.profileActions { min-width:30%; display:grid; gap:8px }
+.profileActions { min-width:30%; grid-template-columns:1fr; gap:8px }
 table { width:100%; border-collapse:collapse; table-layout:fixed; font-variant-numeric:tabular-nums }
 td,th { text-align:right; padding:6px 0; border-bottom:1px solid var(--line); font-weight:600; overflow-wrap:anywhere }
 th:first-child { width:46%; text-align:left; color:var(--muted) }

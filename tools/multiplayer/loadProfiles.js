@@ -3,13 +3,17 @@ import { measureLoad, sampleApproach, sampleDenseGroup } from './load.js'
 import { histogramPercentile } from './loadMetrics.js'
 
 const count = 16
+const partial = {
+    title: 'Частичный приём', rttMs: 88, fault: 'clean', target: { from: 15, to: 10 }
+}
+const congested = { title: 'Постоянная перегрузка', rttMs: 200, fault: 'congested', durationMs: 18000 }
 const cases = [
     { title: 'Потери и перестановки', rttMs: 88 },
     { title: 'Потери и перестановки', rttMs: 200 },
     { title: 'Пауза при сближении', rttMs: 88, pauseMs: 274 },
     { title: 'Пауза при сближении', rttMs: 200, pauseMs: 274 },
     { title: 'Пауза в плотной группе', rttMs: 200, pauseMs: 274, scenario: 'dense' },
-    { title: 'Постоянная перегрузка', rttMs: 200, fault: 'congested', durationMs: 18000 }
+    congested
 ]
 
 function createGapSeries() {
@@ -20,6 +24,7 @@ function createGapSeries() {
     let intervals = 0
     let overdue = 0
     let unfinished = 0
+    let unfinishedMaxMs = 0
     let maxMs = 0
     let excessMaxMs = 0
 
@@ -27,7 +32,10 @@ function createGapSeries() {
         const excessMs = Math.max(0, gapMs - periodMs)
         seen[index] = 1
         intervals++
-        if (!ended) unfinished++
+        if (!ended) {
+            unfinished++
+            unfinishedMaxMs = Math.max(unfinishedMaxMs, gapMs)
+        }
         if (excessMs > 0) {
             delayed[index] = 1
             overdue++
@@ -43,6 +51,7 @@ function createGapSeries() {
     function report() {
         return {
             intervals, overdue, unfinished,
+            unfinishedMaxMs: unfinished ? unfinishedMaxMs : null,
             maxMs: intervals ? maxMs : null,
             excessMaxMs: intervals ? excessMaxMs : null,
             directions: seen.reduce((sum, value) => sum + value, 0),
@@ -126,20 +135,29 @@ function createGapProbe() {
     return { accepted, declined, report }
 }
 
-export async function compareProfiles({ signal, onProgress, onPair, congestedOnly = false }) {
-    const selected = congestedOnly ? cases.filter(entry => entry.fault === 'congested') : cases
+export async function compareProfiles({ signal, onProgress, onPair, congestedOnly = false, partialOnly = false }) {
+    const selected = partialOnly ? [partial] : congestedOnly ? [congested] : cases
+    const profiles = selected.map(entry => ({
+        scenario: 'approach', durationMs: 6000, fault: 'loss', pauseMs: 0, target: null, ...entry
+    }))
     const reports = new Array()
-    const totalMs = selected.reduce((sum, entry) => sum + 2 * (entry.durationMs ?? 6000), 0)
+    const totalMs = profiles.reduce((sum, entry) => sum + 2 * entry.durationMs, 0)
     let completedMs = 0
-    for (const entry of selected) {
-        const { scenario = 'approach', fault = 'loss', durationMs = 6000, rttMs, pauseMs = 0, title } = entry
-        const profile = { title, rttMs, pauseMs }
+    for (const entry of profiles) {
+        const { scenario, fault, durationMs, rttMs, pauseMs, title } = entry
+        const profile = { title, rttMs, pauseMs, partial: partialOnly }
         const sampleCar = scenario === 'dense' ? sampleDenseGroup : sampleApproach
         const pair = new Array()
-        for (const recovery of [false, true]) {
-            const settings = { count, scenario, fault, durationMs, mode: 'adaptive', recovery, profile }
+        for (const selective of [false, true]) {
+            const recovery = partialOnly || congestedOnly || selective
+            const display = !partialOnly && (!congestedOnly || selective)
+            const settings = {
+                count, scenario, fault, durationMs, mode: 'adaptive', recovery, profile, display, selective,
+                target: entry.target
+            }
             const probe = createGapProbe()
-            const label = `${title} · ${rttMs} мс · ${recovery ? 'Досрочная отправка' : 'Обычная отправка'}`
+            const mode = selective ? 'С досылкой по машине' : recovery ? 'С досылкой по пачке' : 'Без досылки'
+            const label = `${title} · ${rttMs} мс · ${mode}`
             const report = await measureLoad(settings, sampleCar, signal,
                 fraction => onProgress?.(label, (completedMs + fraction * durationMs) / totalMs), probe)
             signal.throwIfAborted()

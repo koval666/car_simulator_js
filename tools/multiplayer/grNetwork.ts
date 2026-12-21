@@ -13,7 +13,7 @@ import { createVirtualLink, openRtcLink, type GrLink, type GrLinkEvents, type Gr
 import { grScenarios, runGrScenario, sampleGrDriver, startGrDriver, updateGrCommand, type Frame } from './grRun'
 
 export type { GrEpisode, GrEvent } from './grEpisodes'
-export type GrScope = 'first' | 'episodes' | 'trajectory' | 'rollback' | 'opponent' | 'interval' | 'stable' | 'pair'
+export type GrScope = 'first' | 'episodes' | 'trajectory' | 'rollback' | 'opponent' | 'interval' | 'stable' | 'pair' | 'smooth'
 export type GrMode = 'predict' | 'adaptive' | 'wait'
 
 const stepMs = dt * 1000
@@ -109,8 +109,12 @@ export type GrNetworkRun = {
     hostStatus: string
 }
 
+function usesPair(scope: GrScope) {
+    return scope === 'pair' || scope === 'smooth'
+}
+
 function usesIntervals(scope: GrScope) {
-    return scope === 'interval' || scope === 'stable' || scope === 'pair'
+    return scope === 'interval' || scope === 'stable' || usesPair(scope)
 }
 
 function addLatest(history: GrSample[], pose: GrSample) {
@@ -319,8 +323,8 @@ class Owner {
         if (usesIntervals(scope)) {
             this.result.interval = { packets: 0, intervals: 0, starts: 0, applied: 0, corrected: 0, skipped: 0 }
         }
-        if (scope === 'stable' || scope === 'pair') this.stable = new GrStable(1 - index)
-        if (scope === 'pair') this.pair = new GrPair()
+        if (usesPair(scope)) this.pair = new GrPair()
+        if (scope === 'stable' || this.pair) this.stable = new GrStable(1 - index)
         if (scope === 'trajectory') this.trajectory = new GrTrajectory(index, entry.driver)
         if (scope === 'rollback') {
             this.rollback = new GrRollback(index)
@@ -557,10 +561,20 @@ class Owner {
         result.frames.push(predictedFrame)
 
         if (ghost) this.expected = undefined
-        const smoothSnapshots = this.baselineSmoothing.record(snapshotFrame, this.index,
-            this.expected?.baseline, !ghost && reliable, contactPose)
-        const smoothPrediction = this.predictedSmoothing.record(predictedFrame, this.index,
-            this.expected?.predicted, !ghost && reliable, contactPose)
+        let smoothSnapshots
+        let smoothPrediction
+        if (this.scope === 'smooth') {
+            const start = this.latest ? undefined : predictPose([this.grid], ms)!.pose
+            const initialFrame = start && { ms, cars: this.index === 0 ? [own, start] : [start, own], contacts }
+            smoothSnapshots = this.baselineSmoothing.track(initialFrame ?? snapshotFrame, this.index, ghost)
+            smoothPrediction = this.predictedSmoothing.track(initialFrame ?? predictedFrame, this.index, ghost)
+        } else {
+            smoothSnapshots = this.baselineSmoothing.record(snapshotFrame, this.index,
+                this.expected?.baseline, !ghost && reliable, contactPose)
+            smoothPrediction = this.predictedSmoothing.record(predictedFrame, this.index,
+                this.expected?.predicted, !ghost && reliable, contactPose)
+        }
+
         if (contactPose) {
             measureContactOffset(result.baseline, other, contactPose)
             measureContactOffset(result.predicted, visible, contactPose)

@@ -46,10 +46,10 @@ const modes: GrMode[] = ['predict', 'adaptive', 'wait']
 const scopeNames = {
     first: 'Первый удар', episodes: 'Все эпизоды', trajectory: 'Все эпизоды + коррекция',
     rollback: 'Откат владельца', opponent: 'Физика соперника', interval: 'Продолжительный контакт',
-    stable: 'Стабилизация контакта', pair: 'Согласование пары',
+    stable: 'Стабилизация контакта', pair: 'Согласование пары', smooth: 'Плавность при развороте',
 }
 const controlScopes = {
-    rollback: 'episodes', opponent: 'episodes', interval: 'episodes', stable: 'interval', pair: 'stable',
+    rollback: 'episodes', opponent: 'episodes', interval: 'episodes', stable: 'interval', pair: 'stable', smooth: 'pair',
 } as const
 let scopes: GrScope[] = []
 const format = (n: number, digits = 1) => n.toFixed(digits).replace('.', ',')
@@ -64,7 +64,7 @@ function describeGap(gap: number) {
 }
 
 const runs: Record<GrScope, GrNetworkRun[]> = {
-    first: [], episodes: [], trajectory: [], rollback: [], opponent: [], interval: [], stable: [], pair: [],
+    first: [], episodes: [], trajectory: [], rollback: [], opponent: [], interval: [], stable: [], pair: [], smooth: [],
 }
 let controller: AbortController | undefined
 let animation = 0
@@ -101,14 +101,17 @@ function sourceFrames(owner: View, key: keyof View['smoothing']) {
     return key === 'baseline' ? owner.baselineFrames : owner.frames
 }
 
-function rivalPlayback(owner: View,
+function rivalPlayback(run: GrNetworkRun,
     index: number,
     key: keyof View['smoothing'],
     smoothing: boolean): RivalPlayback {
+
+    const owner = run.owners[index]
+    const limitOverlap = smoothing && run.scope !== 'smooth'
     return {
         car: 1 - index,
         steps: new Set(owner.smoothing[key].resetSteps),
-        smoothing: smoothing ? { source: sourceFrames(owner, key), limit: limitVisiblePose } : undefined,
+        smoothing: limitOverlap ? { source: sourceFrames(owner, key), limit: limitVisiblePose } : undefined,
     }
 }
 
@@ -189,7 +192,7 @@ const signalNotes = {
 function stabilitySignals(run: GrNetworkRun, index: number) {
     const owner = run.owners[index]
     const { depthM, shiftM } = owner.stability!
-    const playback = rivalPlayback(owner, index, 'predicted', true)
+    const playback = rivalPlayback(run, index, 'predicted', true)
     let ghostSteps = 0
     const poses = run.frames.map(({ cars }, step) => {
         if (run.owners.some(view => view.ghostFlags[step].some(Boolean))) {
@@ -396,7 +399,7 @@ function compareTraffic(control: GrNetworkRun, trial: GrNetworkRun, index: numbe
 
 function compareExperiment(index: number) {
     const extra = selectedExperiment()
-    const showStability = extra === 'stable' || extra === 'pair'
+    const showStability = extra === 'stable' || extra === 'pair' || extra === 'smooth'
     stability.hidden = !showStability
     get('costs').hidden = !extra
     if (!extra) return
@@ -550,7 +553,7 @@ function describe() {
     const run = current()
     const i = driver.selectedIndex
     const owner = run.owners[i]
-    rival = actual.checked ? undefined : rivalPlayback(owner, i, forecastKey(), smooth.checked)
+    rival = actual.checked ? undefined : rivalPlayback(run, i, forecastKey(), smooth.checked)
     overlap = overlapTrace(run)
     get('traceCaption').textContent = 'Перекрытие без призраков · ' + viewLabel()
     const scene = grScenarios.find(item => item.id === run.id)!
@@ -721,6 +724,11 @@ scenario.value = 'spin'
 sample.value = 'touch'
 for (let ms = 0; ms < 20; ms += 2) phase.add(new Option(String(ms)))
 phase.value = '12'
+if (new URLSearchParams(location.search).get('experiment') === 'smooth') {
+    experiment.value = 'smooth'
+    select('rtt').value = '200'
+    signal.value = 'shake'
+}
 for (const id of 'AB') driver.add(new Option('Водитель ' + id, id))
 function invalidateComparison() {
     get('rtcOptions').hidden = transport.value !== 'rtc' || !!experiment.value

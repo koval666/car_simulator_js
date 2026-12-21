@@ -1,7 +1,7 @@
 import { dt } from '../../src/simulation/clock'
 import { coupe } from '../../src/vehicle/coupe'
-import { releaseGap } from './grContact'
-import { grGap, snapshotMs, type GrSample } from './grDetect'
+import { grSeparation, releaseGap } from './grContact'
+import { grGap, predictPose, snapshotMs, type GrSample } from './grDetect'
 import type { Frame } from './grRun'
 
 type Pose = Pick<GrSample, 'x' | 'z' | 'yaw'>
@@ -74,6 +74,21 @@ function smooth(own: Pose, raw: Pose, change: Pose, contact?: Pose) {
     return limitOverlap(own, raw, scale(change, factor), contact)
 }
 
+const trackingGain = 1 - Math.exp(-dt / .03)
+const maxCorrectionStep = 4 * dt
+const maxTurnStep = dt
+const maxSeparation = .4
+
+function trackVisiblePose(own: Pose, raw: Pose, change: Pose) {
+    const { depth, normal } = grSeparation(own, raw)
+    const separation = Math.min(maxSeparation, Math.max(0, depth))
+    const dx = normal.x * separation - change.x
+    const dz = normal.z * separation - change.z
+    const gain = Math.min(trackingGain, maxCorrectionStep / Math.hypot(dx, dz))
+    const turn = Math.max(-maxTurnStep, Math.min(maxTurnStep, change.yaw * trackingGain))
+    return { x: change.x + dx * gain, z: change.z + dz * gain, yaw: change.yaw - turn }
+}
+
 export class GrSmoothing {
     readonly view: SmoothedView = {
         frames: [], resetSteps: [], maxCorrectionM: 0, maxCorrectionMs: null,
@@ -82,12 +97,20 @@ export class GrSmoothing {
     }
     private offset: Pose = zero
     private ready = false
+    private previousRaw?: GrSample
+
+    track(frame: Frame, index: number, ghost: boolean) {
+        const expected = this.previousRaw && predictPose([this.previousRaw], frame.ms)!.pose
+        this.previousRaw = ghost ? undefined : { ...frame.cars[1 - index], ms: frame.ms }
+        return this.record(frame, index, expected, !ghost, undefined, trackVisiblePose)
+    }
 
     record(frame: Frame,
         index: number,
         expected: GrSample | undefined,
         reliable: boolean,
-        contact?: Pose) {
+        contact?: Pose,
+        filter = smooth) {
         const { ms, cars } = frame
         const raw = cars[1 - index]
         const view = this.view
@@ -101,7 +124,7 @@ export class GrSmoothing {
             const yaw = Math.atan2(Math.sin(angle), Math.cos(angle))
             if (Math.hypot(dx, dz) > coupe.width / 2 || Math.abs(yaw) > Math.PI / 4) reset = true
             const change = { x: previous.x + dx, z: previous.z + dz, yaw: previous.yaw + yaw }
-            if (!reset) this.offset = smooth(cars[index], raw, change, contact)
+            if (!reset) this.offset = filter(cars[index], raw, change, contact)
             const jump = Math.hypot(change.x - this.offset.x, change.z - this.offset.z)
             if (jump > view.maxCorrectionM) {
                 view.maxCorrectionM = jump

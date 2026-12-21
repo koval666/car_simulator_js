@@ -102,8 +102,12 @@ function grBox({ x, z, yaw }: BoxPose) {
     return new GrBox(new Vector3(x, 0, z), new Vector3(Math.sin(yaw), 0, Math.cos(yaw)))
 }
 
+export function grSeparation(a: BoxPose, b: BoxPose): { depth: number, normal: Vector3 } {
+    return separatingAxis(grBox(a), grBox(b))
+}
+
 export function grGap(a: BoxPose, b: BoxPose) {
-    return -separatingAxis(grBox(a), grBox(b)).depth
+    return -grSeparation(a, b).depth
 }
 
 function contactPoints(reference: Body, incident: Body, outward: Vector3) {

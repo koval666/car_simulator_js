@@ -1,4 +1,5 @@
 import { dt } from '../../src/simulation/clock'
+import { GrTrajectory, type TrajectoryMetrics } from './grTrajectory'
 import { releaseGap, type GrContact } from './grContact'
 import { accumulate, applyMotion, motion, offsetPose, recordHit, type GrEpisode, type GrEvent, type GrHit, type Motion } from './grEpisodes'
 import { GrSteps, shiftedPose, type Impact } from './grSteps'
@@ -7,7 +8,7 @@ import { createVirtualLink, openRtcLink, type GrLink, type GrLinkEvents, type Gr
 import { grScenarios, runGrScenario, sampleGrDriver, startGrDriver, updateGrCommand, type Frame } from './grRun'
 
 export type { GrEpisode, GrEvent } from './grEpisodes'
-export type GrScope = 'first' | 'episodes'
+export type GrScope = 'first' | 'episodes' | 'trajectory'
 export type GrMode = 'predict' | 'adaptive' | 'wait'
 
 const stepMs = dt * 1000
@@ -42,6 +43,7 @@ type ViewMetrics = {
 }
 
 type OwnerResult = {
+    trajectory?: TrajectoryMetrics
     events: GrEvent[]
     duplicates: number
     frames: Frame[]
@@ -224,6 +226,7 @@ class Owner {
         finalErrorM: 0, maxErrorM: 0, maxYawErrorRad: 0, maxTorqueErrorNm: 0,
         status: 'Нет отклика',
     }
+    private trajectory?: GrTrajectory
     private readonly remote: GrSample[] = []
     private readonly steps = new GrSteps()
     private readonly pending: Decision[] = []
@@ -248,7 +251,9 @@ class Owner {
         private readonly entry: ReturnType<typeof startGrDriver>,
         private readonly mode: GrMode,
         private readonly grid: GrSample,
-        private readonly scope: GrScope) {}
+        private readonly scope: GrScope) {
+        if (scope === 'trajectory') this.trajectory = new GrTrajectory(index, entry.driver)
+    }
 
     receivePose(snapshot: Snapshot) {
         if (this.latest && snapshot.pose.ms <= this.latest.pose.ms) return
@@ -265,6 +270,7 @@ class Owner {
                 this.closed = this.scope === 'first'
                 this.result.status = 'Связь потеряна после заявки'
             }
+            this.trajectory = undefined
             this.resetMs = message.ms
             this.claimed = false
             this.lastImpact = undefined
@@ -293,7 +299,8 @@ class Owner {
         const { ms } = own
         const prediction = predictPose(this.remote, ms)
         const other = prediction?.pose ?? this.grid
-        const flags = this.contactFlags(ms, prediction, grGap(own, other))
+        const gap = grGap(own, other)
+        const flags = this.contactFlags(ms, prediction, gap)
         const ghost = flags.some(Boolean)
         const result = this.result
         result.ghostFlags.push(flags)
@@ -307,15 +314,23 @@ class Owner {
 
         if (ghost) {
             this.releaseContact(ms)
-        } else if (!this.closed && prediction && (this.scope === 'episodes' || !this.predictions.length)) {
+        } else if (!this.closed && prediction && (this.scope !== 'first' || !this.predictions.length)) {
             const contact = this.predictContact(ms, prediction, link)
             if (contact) contacts.push(contact)
         }
 
         if (contacts.length && result.reactionMs === null) {
             result.reactionMs = ms
-            result.gapM = grGap(own, other)
+            result.gapM = gap
         }
+        if (contacts.length || prediction?.ghost) this.trajectory = undefined
+        if (this.trajectory) {
+            const clear = !ghost && !!prediction?.reliable && !this.claimed && gap > 2 * releaseGap
+            const active = this.trajectory.advance(ms, this.entry.car, this.entry.command, clear)
+            if (this.trajectory.metrics) result.trajectory = this.trajectory.metrics
+            if (!active) this.trajectory = undefined
+        }
+
         const pose = { ms, ...sampleGrDriver(this.entry) }
         this.recordViews(pose, other, ghost, contacts)
         return {
@@ -337,10 +352,10 @@ class Owner {
 
     private predictContact(ms: number, prediction: NonNullable<ReturnType<typeof predictPose>>, link: Link) {
         const own = { ms, ...sampleGrDriver(this.entry) }
-        const other = this.scope === 'episodes' ? this.project(prediction.pose) : prediction.pose
+        const other = this.scope !== 'first' ? this.project(prediction.pose) : prediction.pose
         const [a, b] = this.index === 0 ? [own, other] : [other, own]
         const gap = grGap(a, b)
-        if (gap > releaseGap && this.scope === 'episodes' && this.claimed) {
+        if (gap > releaseGap && this.scope !== 'first' && this.claimed) {
             this.releaseContact(ms)
         }
         if (gap > 0) return
@@ -427,6 +442,10 @@ class Owner {
         const { ms } = own
         const { hits, throughMs, rejected } = decision
         const result = this.result
+        if (this.trajectory && (ghost || rejected
+            || hits.some(hit => hit.ms < this.validFrom || ms - hit.ms > expiryMs)
+            || !this.trajectory.confirm(hits, throughMs, ms))) this.trajectory = undefined
+
         this.throughMs = throughMs
         this.closed = this.scope === 'first'
         if (hits.length || rejected) result.decisionMs ??= ms
@@ -443,7 +462,7 @@ class Owner {
             if (ghost || throughMs < this.validFrom || ms - throughMs > expiryMs) result.status = 'Решение устарело'
             else result.status = result.events.length ? 'Последняя заявка отклонена' : 'Заявка отклонена'
         }
-        const shift = applyMotion(this.entry.car, ms, delta, this.scope === 'episodes')
+        const shift = applyMotion(this.entry.car, ms, delta, this.scope !== 'first')
         result.correctionM = Math.max(result.correctionM, shift)
         if (shift > 1e-8) result.correctionMs += stepMs
     }

@@ -1,6 +1,7 @@
 fieldset { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px; border:0; padding:0; margin:0 }
 fieldset label { display:grid; grid-template-columns:100%; gap:6px }
 fieldset select, input[type=number] { width:100%; min-width:0; margin:0; border-radius:6px; border:1px solid #394855; background:#202931; padding:8px; color:var(--text); font:inherit }
+#rtcOptions[hidden] { display:none }
 .map .bar:first-child { margin-top:0 }
 .map label { margin-left:auto }
 .map .bar { flex-wrap:wrap }
@@ -12,7 +13,9 @@ td,th { padding:7px 0; border-bottom:1px solid var(--line) }
 th { color:var(--muted) }
 th:first-child { text-align:left }
 tr.selected td, td.active { color:var(--lime) }
-#views td:not(:first-child), #errors td:not(:first-child) { width:26%; white-space:nowrap }
+#views td:not(:first-child) { width:26%; white-space:nowrap }
+.errors :is(th, td):not(:first-child) { width:22%; padding-left:6px }
+#errors td:not(:first-child) { white-space:nowrap }
 #analysis { margin-top:16px }
 #episodes { display:grid; gap:6px; max-height:220px; overflow:auto }
 #episodes button { text-align:left; padding:7px 10px; font-size:14px }
@@ -30,4 +33,6 @@ summary { cursor:pointer; color:var(--blue) }
     .panel { padding:12px }
     .map .bar { flex-wrap:wrap }
     #time { margin-left:0 }
+    .errors { font-size:12px }
+    #errors td:not(:first-child) { white-space:normal }
 }

@@ -30,7 +30,32 @@ button, select, #guest, #again {
     cursor: pointer;
     padding: 8px;
 }
-#guest, #again { background: var(--blue); color: #0e1216 }
+#invitation:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+    align-items: center;
+    padding: 10px;
+    background: #192129;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+}
+#inviteLink {
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #0e1216;
+    font: 16px/1.4 monospace;
+    color: #d0dce6;
+    padding: 10px;
+}
+#inviteNote { grid-column: 1 / -1; margin: 0 }
+#guest, #again, #copyLink, #copyReport { min-height: 44px; padding: 10px; text-align: center }
+#copyLink, #again { background: var(--blue); color: #0e1216 }
+#status { padding: 4px 0 9px; overflow-wrap: anywhere }
+#copyStatus, #inviteNote { overflow-wrap: anywhere; user-select: text }
+#copyStatus:empty { display: none }
 #track {
     position: relative;
     height: clamp(230px, 65dvh, 780px);
@@ -71,7 +96,7 @@ button.held, button:active { background: #e9f5ff; color: #141d25 }
 button:disabled { opacity: .45 }
 #run { min-height: 36px; padding: 4px 10px; background: var(--lime); color: #141d25 }
 aside { border-bottom: 1px solid var(--line) }
-#stats { margin-left: auto }
+#stats { flex: 1 1 400px }
 p { margin: 8px 0 }
 pre { white-space: pre-wrap; overflow-wrap: anywhere }
 summary { cursor: pointer }
@@ -79,15 +104,18 @@ summary { cursor: pointer }
     body { font-size: 13px }
     header { gap: 5px }
     h1 { font-size: 16px }
-    select, #guest, #again { padding: 6px 3px }
+    select, #guest, #again, #copyLink { padding-inline: 4px }
+    #invitation:not([hidden]) { grid-template-columns: 1fr 1fr; padding: 8px }
+    #inviteLink { grid-column: 1 / -1 }
     #controls { grid-template-columns: repeat(4, 1fr) }
     #pause, #reset { grid-row: 2; grid-column: span 2; min-height: 36px }
-    #track { height: 57dvh }
+    #track { height: min(57dvh, 100dvh - 206px) }
     #speed { font-size: 24px }
 }
 @media (max-height: 530px) {
-    #track { height: calc(100dvh - 135px) }
+    #track { height: calc(100dvh - 150px) }
     header { padding: 3px 0 }
     #controls { margin: 3px 0 }
     button { min-height: 40px }
+    #status { padding: 0 0 3px }
 }

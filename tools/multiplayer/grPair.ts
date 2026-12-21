@@ -4,14 +4,15 @@ import type { DriveCar, DriveCommand, DriveFrame, DriveOutput } from './grDriveT
 
 const get = (id: string) => document.getElementById(id)!
 const params = new URLSearchParams(location.search)
-const host = params.get('role') !== 'guest'
-const room = params.get('room') || crypto.randomUUID()
-const hz = params.get('hz') === '30' ? 30 : 60
+const invitation = /^#([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})\/(host|guest)\/(60|30)$/.exec(location.hash)
+const host = (invitation?.[2] ?? params.get('start')) !== 'guest'
+const hz = (invitation?.[3] ?? params.get('hz')) === '30' ? 30 : 60
+const role = get('role') as HTMLSelectElement
 const frequency = get('hz') as HTMLSelectElement
 const guest = get('guest') as HTMLAnchorElement
 const canvas = get('road') as HTMLCanvasElement
 const ctx = canvas.getContext('2d')!
-const worker = new Worker(new URL('./grDriveWorker.ts', import.meta.url), { type: 'module' })
+let worker: Worker
 const buttons = [...document.querySelectorAll<HTMLButtonElement>('button[data-action]')]
 const keys = new Map([
     ['KeyW', 'gas'], ['ArrowUp', 'gas'], ['KeyS', 'brake'], ['ArrowDown', 'brake'],
@@ -23,6 +24,9 @@ let runStarted: number | undefined
 let connected = false
 let paused = false
 let frame: DriveFrame | undefined
+const frameIntervals: number[] = []
+let frameIndex = 0
+let lastFrameAt: number | undefined
 
 function send(command: DriveCommand) {
     worker.postMessage(command)
@@ -41,27 +45,32 @@ function log(message: string) {
 function linked(offsetMs: number) {
     connected = true
     send({ type: 'link', connected: true, offsetMs })
-    guest.hidden = true
+    get('invitation').hidden = true
+    get('driver').hidden = false
+    get('copyReport').hidden = false
+    role.hidden = true
     frequency.disabled = true
 }
 
-const channel = startGrChannel({
-    role: host ? 'host' : 'guest',
-    room,
-    onStatus: status,
-    onReady: linked,
-    onClock: linked,
-    onSnapshot: snapshot => send({ type: 'snapshot', snapshot }),
-    onEvent: event => send({ type: 'event', event }),
-    onClose(reason) {
-        connected = false
-        release()
-        send({ type: 'link', connected: false, offsetMs: 0 })
-        guest.hidden = true
-        get('again').hidden = false
-        status(reason)
-    }
-})
+function connect(room: string) {
+    return startGrChannel({
+        role: host ? 'host' : 'guest',
+        room,
+        onStatus: status,
+        onReady: linked,
+        onClock: offsetMs => send({ type: 'link', connected: true, offsetMs }),
+        onSnapshot: snapshot => send({ type: 'snapshot', snapshot }),
+        onEvent: event => send({ type: 'event', event }),
+        onClose(reason) {
+            connected = false
+            release()
+            send({ type: 'link', connected: false, offsetMs: 0 })
+            get('invitation').hidden = true
+            get('again').hidden = false
+            status(reason)
+        }
+    })
+}
 
 function toggleRun() {
     if (runStarted !== undefined) {
@@ -134,7 +143,8 @@ function bindControls() {
         button.oncontextmenu = event => event.preventDefault()
     }
     window.addEventListener('keydown', event => {
-        if (event.ctrlKey || event.altKey || event.metaKey || event.target === frequency) return
+        if (event.ctrlKey || event.altKey || event.metaKey || event.target instanceof HTMLSelectElement
+            || event.target instanceof HTMLInputElement) return
         const action = keys.get(event.code)
         if (action) event.preventDefault()
         if (event.repeat) return
@@ -150,6 +160,7 @@ function bindControls() {
     })
     window.addEventListener('blur', release)
     document.addEventListener('visibilitychange', () => {
+        lastFrameAt = undefined
         if (document.hidden) pause(true)
         else {
             release()
@@ -238,6 +249,14 @@ function showFrame(data: DriveFrame) {
     if (data.stopped && !frame?.stopped) pause(true)
     frame = data
     if (document.hidden) return
+    if (connected && !data.stopped) {
+        const now = performance.now()
+        if (lastFrameAt !== undefined) {
+            frameIntervals[frameIndex] = now - lastFrameAt
+            frameIndex = (frameIndex + 1) % 300
+        }
+        lastFrameAt = now
+    } else lastFrameAt = undefined
     draw(data)
     get('speed').textContent = String(Math.round(data.speed))
     get('gear').textContent = data.gear < 0 ? 'R' : String(data.gear || 'N')
@@ -248,32 +267,88 @@ function showFrame(data: DriveFrame) {
     get('event').textContent = data.stopped ? 'Остановка' : paused ? 'Автотормоз' : 'Удары · ' + data.contacts
 }
 
-function showStats() {
-    const { rttMs, txHz, rxHz, dropped, bytes } = channel.stats()
+function showStats(channel: ReturnType<typeof startGrChannel>) {
+    if (!connected) return
+    const { rttMs, txHz, rxHz, dropped, bytes, queueBytes } = channel.stats()
     const age = frame && frame.age >= 0 ? Math.round(frame.age) : '—'
+    const sorted = [...frameIntervals].sort((a, b) => a - b)
+    const p95 = sorted[Math.ceil(sorted.length * .95) - 1]
     get('stats').textContent = [
         'RTT ' + (rttMs?.toFixed(1) ?? '—') + ' мс',
         'Снимок ' + age + ' мс',
         '↑ ' + Math.round(txHz) + ' ↓ ' + Math.round(rxHz) + ' Гц',
-        bytes + ' Б',
+        bytes + ' Б/снимок',
         'Пропуски ' + dropped,
+        'Очередь до ' + queueBytes + ' Б',
+        'Кадр P95 ' + (p95?.toFixed(1) ?? '—') + ' мс',
         'Шаг ' + (frame?.step ?? 0),
         'Отставание ' + Math.round(frame?.lag ?? 0) + ' мс'
     ].join(' · ')
 }
 
-function start() {
-    get('driver').textContent = host ? 'A · Хост' : 'B · Гость'
-    get('driver').className = host ? 'host' : 'guest'
-    document.title = get('driver').textContent + ' · GR86'
-    frequency.value = String(hz)
-    frequency.disabled = !host
-    frequency.onchange = () => location.search = '?hz=' + frequency.value
-    guest.hidden = !host
-    guest.href = '?' + new URLSearchParams({ room, role: 'guest', hz: String(hz) })
+async function copyText(text: string, feedback: HTMLElement, success: string) {
+    try {
+        await navigator.clipboard.writeText(text)
+        feedback.textContent = success
+    } catch {
+        feedback.textContent = text
+        window.getSelection()?.selectAllChildren(feedback)
+    }
+}
+
+function offerInvitation(room: string) {
+    const url = new URL(location.pathname, location.origin)
+    url.hash = [room, host ? 'guest' : 'host', hz].join('/')
+    role.value = host ? 'host' : 'guest'
+    role.hidden = false
+    role.onchange = frequency.onchange = () => {
+        location.search = new URLSearchParams({ start: role.value, hz: frequency.value }).toString()
+    }
+    const link = get('inviteLink') as HTMLInputElement
+    link.value = url.href
+    link.onclick = () => link.select()
+    const recipient = host ? 'гостя B' : 'хоста A'
+    const note = get('inviteNote')
+    note.textContent = location.hostname === '127.0.0.1' || location.hostname === 'localhost'
+        ? 'Откройте второе окно на этом ПК. Для телефона нужен адрес стенда по HTTPS.'
+        : `Отправьте ссылку для ${recipient} на второе устройство. На подключение есть 3 минуты.`
+    get('copyLink').onclick = () => copyText(url.href, note, `Ссылка для ${recipient} скопирована`)
+    guest.href = url.href
+    guest.textContent = host ? 'Открыть гостя ↗' : 'Открыть хоста ↗'
     guest.onclick = event => {
         event.preventDefault()
         window.open(guest.href, '_blank', 'popup,noopener,width=650,height=810')
+    }
+    get('invitation').hidden = false
+}
+
+function start() {
+    window.addEventListener('hashchange', () => location.reload())
+    if (location.hash && !invitation || params.has('room') || params.has('role')) {
+        status('Неверное приглашение. Запросите новую ссылку целиком.')
+        get('again').hidden = false
+        return
+    }
+    const room = invitation?.[1] ?? crypto.randomUUID()
+    get('driver').textContent = host ? 'A · Хост' : 'B · Гость'
+    get('driver').className = host ? 'host' : 'guest'
+    get('driver').hidden = !invitation
+    document.title = get('driver').textContent + ' · GR86'
+    frequency.value = String(hz)
+    frequency.disabled = !!invitation
+    if (!invitation) offerInvitation(room)
+    worker = new Worker(new URL('./grDriveWorker.ts', import.meta.url), { type: 'module' })
+    const channel = connect(room)
+    get('copyReport').onclick = () => {
+        showStats(channel)
+        const result = [
+            document.title + ' · ' + hz + ' Гц',
+            get('status').textContent,
+            get('stats').textContent,
+            'Контакты ' + (frame?.contacts ?? 0),
+            get('log').textContent
+        ].join('\n')
+        void copyText(result, get('copyStatus'), 'Результат скопирован')
     }
     worker.onmessage = ({ data }: MessageEvent<DriveOutput>) => {
         switch (data.type) {
@@ -290,7 +365,7 @@ function start() {
     const inputTimer = setInterval(() => {
         if (!document.hidden) updateInput()
     }, 40)
-    const statsTimer = setInterval(showStats, 300)
+    const statsTimer = setInterval(() => showStats(channel), 300)
     window.addEventListener('pagehide', () => {
         release()
         clearInterval(inputTimer)

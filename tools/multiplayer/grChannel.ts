@@ -1,7 +1,7 @@
 import { nowMs } from '../../src/simulation/clock'
 import { createEndpoint } from './rtcLink.js'
 import { readSnapshot, snapshotBytes, writeSnapshot } from './grChannelPacket'
-import { connectLocalPair } from './grChannelSignal'
+import { connectGrPair } from './grChannelSignal'
 import { type DriveEvent, type DriveSnapshot, isDriveEvent } from './grDriveTypes'
 
 type ChannelOptions = {
@@ -48,6 +48,7 @@ export function startGrChannel(options: ChannelOptions) {
     let txHz = 0
     let rxHz = 0
     let dropped = 0
+    let queueBytes = 0
     let sampleAt = performance.now()
     const timeout = window.setTimeout(() => fail('За три минуты второй водитель не подключился'), 180000)
 
@@ -83,7 +84,11 @@ export function startGrChannel(options: ChannelOptions) {
             sampleAt = time
             sent = received = 0
         }
-        return { connected, rttMs, txHz, rxHz, dropped, bytes: snapshotBytes }
+        return { connected, rttMs, txHz, rxHz, dropped, queueBytes, bytes: snapshotBytes }
+    }
+
+    function recordQueue() {
+        queueBytes = Math.max(queueBytes, snapshots.bufferedAmount + events.bufferedAmount)
     }
 
     function sendSnapshot(snapshot: DriveSnapshot) {
@@ -95,6 +100,7 @@ export function startGrChannel(options: ChannelOptions) {
         }
         try {
             snapshots.send(packet.buffer)
+            recordQueue()
             sent++
         } catch {
             dropped++
@@ -123,6 +129,7 @@ export function startGrChannel(options: ChannelOptions) {
         if (size > 4096 || events.bufferedAmount + size > 16384) return fail('Переполнена очередь событий')
         try {
             events.send(data)
+            recordQueue()
         } catch {
             fail('Не удалось отправить событие WebRTC')
         }
@@ -197,7 +204,7 @@ export function startGrChannel(options: ChannelOptions) {
     pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'failed') fail('Нет прямого соединения WebRTC')
     }
-    connectLocalPair(pc, options, signaling.signal, fail).catch(error => {
+    connectGrPair(pc, options, signaling.signal, fail).catch(error => {
         if (!signaling.signal.aborted) fail(error.message)
     })
     return { close, sendSnapshot, sendEvent, stats }

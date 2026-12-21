@@ -1,13 +1,13 @@
 /// <reference types="vite/client" />
-import { createCheckInvitation } from './directory.js'
-import { nowSeconds, openSignalPeer } from './nostr.js'
-import { describe } from './rtcLink.js'
+import { createCheckInvitation, refreshSeconds } from './directory.js'
+import { externalRelay, nowSeconds, openSignalPeer, pairIceServers } from './nostr.js'
+import { stunServers } from './stunServers.js'
+import { createTrickleIce } from './trickleIce.js'
 
-type Offer = {
+type PairSignal = {
     roomId: string
     attempt: string
     proof?: string
-    description: RTCSessionDescriptionInit
 }
 
 type InvitationOptions = {
@@ -16,49 +16,79 @@ type InvitationOptions = {
     onStatus(message: string): void
 }
 
-export async function connectLocalPair(pc: RTCPeerConnection,
+function pairRoute() {
+    const base = import.meta.env.VITE_MULTIPLAYER_RELAY
+    if (base && location.hostname === '127.0.0.1') {
+        return { relay: [base + '/a', base + '/b'], iceServers: [], refreshMs: 2000, timeoutMs: 3000 }
+    }
+
+    const url = import.meta.env.VITE_PHONE_RELAY
+    if (location.protocol !== 'https:' || url !== `wss://${location.host}/__multiplayer/relay`) {
+        throw new Error('Откройте заезд через HTTPS на стенде с реле или запустите локальный стенд мультиплеера')
+    }
+    const relay = externalRelay(url)
+    const stun = stunServers.find(server => server.name === 'Cloudflare')!
+    return { relay, iceServers: pairIceServers(relay, stun.url), refreshMs: refreshSeconds * 1000, timeoutMs: 15000 }
+}
+
+export async function connectGrPair(pc: RTCPeerConnection,
     { role, room, onStatus }: InvitationOptions,
     signal: AbortSignal,
     fail: (reason: string) => void) {
 
-    const base = import.meta.env.VITE_MULTIPLAYER_RELAY
-    if (!base || location.hostname !== '127.0.0.1') throw new Error('Запустите локальный стенд мультиплеера')
+    const route = pairRoute()
     if (!room || room.length > 128) throw new Error('Неверный код заезда')
+    if (route.iceServers.length) pc.setConfiguration({ iceServers: route.iceServers })
 
     const invitation = createCheckInvitation('gr86-pair-v1:' + room)
     let roomId: string
+    let partner: string
     let attempt: string
+    let proof: string | undefined
     let negotiating = false
     let refresh: number
-    const peer = await openSignalPeer([base + '/a', base + '/b'], receive, {
-        signal,
-        onDisconnect: () => fail('Потеряна связь с локальными реле'),
+    const trickle = createTrickleIce(signal,
+        (candidate: RTCIceCandidateInit) => peer.send(partner, { roomId, attempt, proof, candidate }),
+        () => fail('Не найден путь для прямого соединения WebRTC'))
+    const peer = await openSignalPeer(route.relay, receive, {
+        signal, relayTimeoutMs: route.timeoutMs, onCandidate: receiveCandidate,
+        onDisconnect: () => fail('Потеряна связь с реле заезда'),
     })
     signal.throwIfAborted()
     signal.addEventListener('abort', () => clearInterval(refresh), { once: true })
 
-    async function sendDescription(recipient: string, proof?: string) {
-        const description = await describe(pc, signal)
-        signal.throwIfAborted()
-        await peer.send(recipient, { roomId, attempt, description, proof })
+    function matches(sender: string, message: PairSignal) {
+        if (signal.aborted || message.roomId !== roomId) return false
+        if (role === 'host') return message.proof === invitation.guestProof(roomId, sender, message.attempt)
+        return sender === roomId && message.attempt === attempt
     }
 
-    async function receive(sender: string, message: Offer) {
-        if (signal.aborted || negotiating || message.roomId !== roomId) return
-        if (role === 'host') {
-            if (message.description.type !== 'offer'
-                || message.proof !== invitation.guestProof(roomId, sender, message.attempt)) return
-            clearInterval(refresh)
-            attempt = message.attempt
-        } else if (sender !== roomId || message.attempt !== attempt || message.description.type !== 'answer') {
-            return
-        }
+    function receiveCandidate(sender: string, message: PairSignal & { candidate: RTCIceCandidateInit }) {
+        if (matches(sender, message)) trickle.receive(sender, message)
+    }
+
+    async function sendDescription() {
+        const description = await trickle.prepareDescription(role)
+        const confirmation = peer.send(partner, { roomId, attempt, description, proof })
+        trickle.sendCandidates()
+        await confirmation
+    }
+
+    async function receive(sender: string, message: PairSignal & { description: RTCSessionDescriptionInit }) {
+        if (negotiating || !matches(sender, message)) return
+        if (message.description.type !== (role === 'host' ? 'offer' : 'answer')) return
 
         negotiating = true
+        if (role === 'host') {
+            clearInterval(refresh)
+            partner = sender
+            attempt = message.attempt
+            trickle.selectPeer(pc, partner, attempt)
+        }
         onStatus('Устанавливаем соединение WebRTC')
         try {
-            await pc.setRemoteDescription(message.description)
-            if (role === 'host') await sendDescription(sender)
+            await trickle.applyDescription(message.description)
+            if (role === 'host') await sendDescription()
         } catch {
             if (!signal.aborted) fail('Ошибка согласования WebRTC')
         }
@@ -76,12 +106,15 @@ export async function connectLocalPair(pc: RTCPeerConnection,
             publish().catch(() => {
                 if (!signal.aborted && !negotiating) fail('Не удалось обновить приглашение')
             })
-        }, 2000)
+        }, route.refreshMs)
     } else {
-        onStatus('Ищем заезд на локальном стенде')
+        onStatus('Ищем заезд')
         roomId = await peer.waitForHost(invitation)
         signal.throwIfAborted()
+        partner = roomId
         attempt = crypto.randomUUID()
-        await sendDescription(roomId, invitation.guestProof(roomId, peer.identity.publicKey, attempt))
+        proof = invitation.guestProof(roomId, peer.identity.publicKey, attempt)
+        trickle.selectPeer(pc, partner, attempt)
+        await sendDescription()
     }
 }

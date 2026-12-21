@@ -1,6 +1,7 @@
 import { createCheckInvitation, refreshSeconds } from './directory.js'
 import { createLiveLink } from './liveLink.js'
-import { candidateLimit, nowSeconds, openSignalPeer, pairIceServers } from './nostr.js'
+import { createTrickleIce } from './trickleIce.js'
+import { nowSeconds, openSignalPeer, pairIceServers } from './nostr.js'
 import { createPhoneReport, createReportExchange } from './phoneReport.js'
 
 const relayTimeoutMs = 15000
@@ -14,14 +15,13 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
     const controller = new AbortController()
     const { signal } = controller
     let relayMs, publishMs, searchMs, signalingMs, directMs
-    let descriptionMs, confirmationMs, ice, preparation, stageStart
+    let descriptionMs, confirmationMs, preparation, stageStart
     let stage, timer, refresh, peer, link, host, pendingOffer
-    let partner, attempt, proof, gatheringStart
-    let remoteReady = false
-    let localReady = false
+    let partner, attempt, proof
     let signalingStart, directStart, metrics, report, phoneReport
-    const incoming = new Map()
-    const outgoing = new Map()
+    const trickle = createTrickleIce(signal,
+        candidate => peer.send(partner, { roomId: host, attempt, proof, candidate }),
+        () => finish('noCandidates'))
     const exchange = createReportExchange({
         side,
         sendEvent: data => link.sendEvent(data),
@@ -37,7 +37,7 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
     }
 
     function makeReport(failure = null, code = '') {
-        if (ice && gatheringStart !== undefined) ice.gatheringMs ??= performance.now() - gatheringStart
+        const ice = partner ? trickle.report() : undefined
         const stages = { relayMs, publishMs, searchMs, descriptionMs, confirmationMs, signalingMs, directMs }
         const diagnostic = code && {
             step: stage === 'prepare' ? preparation : stage,
@@ -73,6 +73,7 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
         if (stage === 'sending') waitForDirectLink()
         directMs = performance.now() - directStart
         changeStage('measuring')
+        trickle.stop()
         peer.close()
         timer = setTimeout(completeMeasurement, measurementMs)
     }
@@ -80,10 +81,6 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
     function openLink(sender, id) {
         partner = sender
         attempt = id
-        for (const [key, item] of incoming) {
-            if (item.sender !== partner || item.attempt !== attempt) incoming.delete(key)
-        }
-        ice = { complete: false, host: 0, srflx: 0, confirmed: 0, sendErrors: 0, applied: 0, applyErrors: 0 }
         clearInterval(refresh)
         changeStage('prepare', negotiationMs)
         signalingStart = stageStart
@@ -104,6 +101,7 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
                 }
             }
         })
+        trickle.selectPeer(link.pc, sender, id)
     }
 
     function waitForDirectLink() {
@@ -112,72 +110,17 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
         changeStage('direct', negotiationMs)
     }
 
-    async function sendCandidate(candidate) {
-        try {
-            await peer.send(partner, { roomId: host, attempt, proof, candidate })
-            ice.confirmed++
-        } catch {
-            if (!signal.aborted && directMs === undefined) ice.sendErrors++
-        }
-    }
-
-    async function applyCandidate(candidate) {
-        try {
-            await link.pc.addIceCandidate(candidate)
-            ice.applied++
-        } catch {
-            if (!signal.aborted) ice.applyErrors++
-        }
-    }
-
     function receiveCandidate(sender, message) {
         if (signal.aborted || directMs !== undefined || message.roomId !== host) return
-        if (partner) {
-            if (sender !== partner || message.attempt !== attempt) return
-        } else if (stage !== 'publish' && stage !== 'guest') return
+        if (!partner && stage !== 'publish' && stage !== 'guest') return
         if (role === 'host' && message.proof !== invitation.guestProof(host, sender, message.attempt)) return
 
-        const { candidate } = message
-        const key = `${sender}/${message.attempt}/${candidate.candidate}`
-        if (incoming.size >= candidateLimit || incoming.has(key)) return
-        incoming.set(key, { sender, attempt: message.attempt, candidate })
-        if (remoteReady) applyCandidate(candidate)
-    }
-
-    async function applyDescription(description) {
-        await link.pc.setRemoteDescription(description)
-        signal.throwIfAborted()
-        remoteReady = true
-        for (const item of incoming.values()) applyCandidate(item.candidate)
+        trickle.receive(sender, message)
     }
 
     async function prepareDescription() {
         preparation = 'setLocalDescription'
-        const { pc } = link
-        const description = role === 'guest' ? await pc.createOffer() : await pc.createAnswer()
-        signal.throwIfAborted()
-
-        gatheringStart = performance.now()
-        pc.addEventListener('icegatheringstatechange', () => {
-            if (pc.iceGatheringState !== 'complete') return
-            ice.complete = true
-            ice.gatheringMs = performance.now() - gatheringStart
-            if (!outgoing.size && directMs === undefined) finish('noCandidates')
-        }, { signal })
-        pc.addEventListener('icecandidateerror', ({ errorCode }) => {
-            ice.errorCode ??= errorCode
-        }, { signal })
-        pc.addEventListener('icecandidate', ({ candidate }) => {
-            if (!candidate?.candidate || outgoing.has(candidate.candidate)) return
-            if (candidate.type === 'host' || candidate.type === 'srflx') ice[candidate.type]++
-            if (directMs !== undefined || outgoing.size >= candidateLimit) return
-            const value = candidate.toJSON()
-            outgoing.set(candidate.candidate, value)
-            if (localReady) sendCandidate(value)
-        }, { signal })
-
-        await pc.setLocalDescription(description)
-        signal.throwIfAborted()
+        const description = await trickle.prepareDescription(role)
         descriptionMs = performance.now() - signalingStart
         return description
     }
@@ -189,8 +132,7 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
 
         try {
             const confirmation = peer.send(partner, { roomId: host, attempt, proof, description })
-            localReady = true
-            for (const candidate of outgoing.values()) sendCandidate(candidate)
+            trickle.sendCandidates()
             await confirmation
         } catch (error) {
             if (stage !== 'sending') return
@@ -218,14 +160,14 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
                 }
                 openLink(sender, message.attempt)
                 preparation = 'setRemoteDescription'
-                await applyDescription(description)
+                await trickle.applyDescription(description)
                 const answer = await prepareDescription()
                 await sendDescription(answer)
             } else {
                 if (stage !== 'host' && stage !== 'sending' || sender !== host
                     || message.attempt !== attempt || description.type !== 'answer') return
                 changeStage('signaling', negotiationMs)
-                await applyDescription(description)
+                await trickle.applyDescription(description)
                 waitForDirectLink()
             }
         } catch (error) {

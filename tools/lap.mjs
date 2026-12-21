@@ -1,6 +1,6 @@
 import { Ray, Triangle, Vector3 } from 'three'
 
-export function heightSampler(surface, audit) {
+export function supportSampler(surface, audit) {
     const cells = new Map()
     const cell = value => Math.floor(value / 5)
     const normal = new Vector3()
@@ -9,7 +9,7 @@ export function heightSampler(surface, audit) {
         const [a, b, c] = [i, i + 3, i + 6].map(j => new Vector3().fromArray(surface, j))
         normal.subVectors(b, a).cross(edge.subVectors(c, a)).normalize()
         if (Math.abs(normal.y) < .5) continue
-        const face = {a, b, c, material: surface[i + 9]}
+        const face = {a, b, c, material: surface[i + 9], offset: i}
         for (let x = cell(Math.min(a.x, b.x, c.x)); x <= cell(Math.max(a.x, b.x, c.x)); x++) {
             for (let z = cell(Math.min(a.z, b.z, c.z)); z <= cell(Math.max(a.z, b.z, c.z)); z++) {
                 const key = x + ',' + z
@@ -21,12 +21,13 @@ export function heightSampler(surface, audit) {
     const ray = new Ray(new Vector3(), new Vector3(0, -1, 0))
     const hit = new Vector3()
     const bary = new Vector3()
-    return (x, z, materialOnly = false) => {
+    return (x, z) => {
         ray.origin.set(x, 100, z)
         let y = -Infinity
         let top
+        let topOffset
         let interior = false
-        for (const {a, b, c, material} of cells.get(cell(x) + ',' + cell(z)) ?? []) {
+        for (const {a, b, c, material, offset} of cells.get(cell(x) + ',' + cell(z)) ?? []) {
             if (!ray.intersectTriangle(a, b, c, false, hit)) continue
             Triangle.getBarycoord(hit, a, b, c, bary)
             const inside = Math.min(bary.x, bary.y, bary.z) > 1e-6
@@ -40,12 +41,22 @@ export function heightSampler(surface, audit) {
             if (hit.y > y) {
                 interior = inside
                 top = material
+                topOffset = offset
                 y = hit.y
             }
         }
-        if (materialOnly) return top
+        return top === undefined ? null : {height: y, material: top, offset: topOffset}
+    }
+}
+
+export function heightSampler(surface, audit) {
+    const sample = supportSampler(surface, audit)
+    return (x, z, materialOnly = false) => {
+        const support = sample(x, z)
+        if (materialOnly) return support?.material
+        const y = support?.height
         if (!Number.isFinite(y)) throw new Error('Нет покрытия в точке X ' + x + ', Z ' + z)
-        if (audit) audit.materials[top] = (audit.materials[top] ?? 0) + 1
+        if (audit) audit.materials[support.material] = (audit.materials[support.material] ?? 0) + 1
         return y
     }
 }

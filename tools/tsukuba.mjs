@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { Box3, Vector3 } from 'three'
 import { readKn5 } from './kn5.mjs'
 import { measureHairpin } from './hairpin.mjs'
+import { KerbReport } from './kerbReport.mjs'
 import { SceneryFaces } from './sceneryFaces.mjs'
 import { TrackTextures } from './trackTextures.mjs'
 import { prepareLap } from './lap.mjs'
@@ -183,6 +184,7 @@ function collectMesh(mesh, materials, output, file) {
     const layer = mapped ? output.textures.register(file, mesh, foliage, masked) : undefined
     const draw = visible && renderable && (color !== undefined || key === 'KERB')
     if (active && (key || draw || mapped)) {
+        output.kerbs.collect(file, mesh, key, draw || mapped, output.surface.length)
         for (let i = 0; i < indices.length; i += 3) {
             const a = indices[i], b = indices[i + 1], c = indices[i + 2]
             const xyz = []
@@ -290,7 +292,7 @@ function convert() {
     const materials = surfaces.map(({KEY, FRICTION}) => ({key: KEY, friction: Number(FRICTION)}))
     if (materials.some(m => !m.key || !(m.friction > 0))) throw new Error('Неверные KEY или FRICTION в surfaces.ini')
     const line = readLine()
-    const output = {surface: [], walls: [], scene: [], blended: [], textures: new TrackTextures(), faces: new SceneryFaces()}
+    const output = {surface: [], walls: [], scene: [], blended: [], textures: new TrackTextures(), faces: new SceneryFaces(), kerbs: new KerbReport()}
     const summary = models.map(model => convertModel(model, materials, output))
     const transforms = summary.flatMap(model => model.transforms)
     const grid = transforms.find(t => t.name === 'AC_START_0')
@@ -317,7 +319,7 @@ function convert() {
     const files = writePackage(target, entry.id, output, materials, {start, gridStart, course})
     const hairpin = measureHairpin(target, output.surface, materials, line.points, title)
     writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, layers: output.textures.layers.size,
-        clippedSceneryFaces: output.faces.clipped, summary})
+        kerbs: output.kerbs.measure(target, materials, course, files.surface.sha256), clippedSceneryFaces: output.faces.clipped, summary})
     console.log('Готово — ' + target)
     console.table(files)
 }

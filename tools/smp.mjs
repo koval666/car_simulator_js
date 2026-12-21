@@ -7,8 +7,10 @@ import { heightSampler, prepareLap } from './lap.mjs'
 import { sections, writePackage } from './trackPackage.mjs'
 import { TrackTextures } from './trackTextures.mjs'
 import { SceneryFaces } from './sceneryFaces.mjs'
+import { KerbReport } from './kerbReport.mjs'
 
 export async function convertSmp(profile, slug) {
+    const kerbs = new KerbReport()
     const {root, id, variant, expected, title, grip, direction, meters, skip, masks, transparent,
         asphaltName, grassNames, sandName, adjustMap, simplify, winter} = profile
     const layout = 'layout_' + variant
@@ -91,6 +93,7 @@ export async function convertSmp(profile, slug) {
         const masked = foliage || blended || marking || material.alphaTest || material.shader.startsWith('ksPerPixelAT')
         const layer = mapped ? output.textures.register(file, mesh, foliage, masked) : undefined
         if (!draw && !key) return
+        kerbs.collect(file, mesh, key, draw, output.surface.length)
         const decor = !key && mapped && !foliage && !marking && !blended
         if (decor) profile.adjustDecor?.(mesh)
         if (decor && profile.selectFaces) indices = profile.selectFaces(mesh)
@@ -201,6 +204,7 @@ export async function convertSmp(profile, slug) {
     const entry = catalog.find(t => t.id === id)?.configurations.find(c => c.slug === slug)
     if (!entry || entry.name !== title || entry.length !== (profile.catalogLength ?? meters)) throw new Error('Проверьте каталог для ' + slug)
     const files = writePackage(target, entry.id, output, materials, result)
-    writeFileSync(join(target, 'report.json'), JSON.stringify({lap: result.lap, clipped: output.faces.clipped}, null, 2))
+    const report = {lap: result.lap, clipped: output.faces.clipped, kerbs: kerbs.measure(target, materials, result.course, files.surface.sha256)}
+    writeFileSync(join(target, 'report.json'), JSON.stringify(report, null, 2))
     console.table(files)
 }

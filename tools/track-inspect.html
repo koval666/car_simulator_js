@@ -43,6 +43,7 @@
 </main>
 <script type="module">
 import * as T from 'three'
+import { inspectionRoute } from './inspectionRoute.mjs'
 import { createTrackChoice, findConfiguration } from '../src/world/tracks/trackChoice.ts'
 import { readTrack } from '../src/world/tracks/trackPackage.ts'
 import { TrackSurface } from '../src/world/tracks/trackSurface.ts'
@@ -102,11 +103,6 @@ async function inspect() {
         guides.add(line)
     }
 
-    const centers = []
-    const c = course.corridor
-    for (let i = 0; i < c.length; i += 4) {
-        centers.push(point((c[i] + c[i + 2]) / 2, (c[i + 1] + c[i + 3]) / 2))
-    }
     for (const side of [course.left, course.right]) {
         const edge = []
         for (let i = 0; i < side.length; i += 2) edge.push(point(side[i], side[i + 1]))
@@ -118,16 +114,11 @@ async function inspect() {
         guide([a, a.clone().setY(mid.y + 4), b.clone().setY(mid.y + 4), b], 0xff6a00)
     }
 
-    const route = centers.map((_, i) => {
-        const sum = new T.Vector3()
-        for (let j = -4; j <= 4; j++) sum.add(centers[(i + j + centers.length) % centers.length])
-        return point(sum.x / 9, sum.z / 9)
-    })
-    const path = new T.CatmullRomCurve3(route, true)
-    path.arcLengthDivisions = centers.length * 5
+    const path = inspectionRoute(course.corridor, point)
     const length = path.getLength()
     slider.max = length
-    let distance = 0
+    const requested = Number(new URLSearchParams(location.search).get('distance'))
+    let distance = requested >= 0 && requested < length ? requested : 0
     let last
     let frame
     function render() {

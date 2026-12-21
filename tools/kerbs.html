@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Поребрики · проверка импорта</title>
+<style>
+    body { margin: 2vw auto; padding: 0 16px; max-width: 1160px; background: #111820; color: #e4edf6; font: 15px/1.5 system-ui }
+    header, section { display: flex; gap: 20px; align-items: center; flex-wrap: wrap }
+    h1 { font-size: 23px }
+    select { color: inherit; background: #263444; padding: 8px; border-radius: 6px }
+    section, article { background: #192431; border-radius: 12px; padding: 16px }
+    section > div { flex: 1; min-width: min(100%, 360px) }
+    canvas { width: 100%; display: block }
+    #map { width: min(100%, 380px) }
+    p { color: #becfe1 }
+    article { margin-top: 16px; max-height: 42vh; overflow: auto; padding-top: 0 }
+    table { width: 100%; text-align: left; white-space: nowrap; border-collapse: collapse; font-variant-numeric: tabular-nums }
+    th { position: sticky; top: 0; background: #192431; color: #aabed0 }
+    td, th { padding: 8px }
+    tr { border-bottom: 1px solid #334759 }
+    tbody tr { cursor: pointer }
+    tbody tr:hover, .active { background: #304960 }
+    b { font-weight: 600 }
+    a { color: #75decb }
+</style>
+<header><h1>Поребрики</h1><select></select><span id="total"></span></header>
+<main hidden>
+    <section>
+        <canvas id="map" width="800" height="520"></canvas>
+        <div>
+            <b id="title"></b>
+            <p id="position"></p>
+            <p id="slope"></p>
+            <canvas id="plot" width="1100" height="180"></canvas>
+            <div id="legend"></div>
+            <p id="quality"></p>
+            <a id="inspect" target="_blank">Открыть у первого торца в осмотрщике</a>
+        </div>
+    </section>
+    <article>
+        <table>
+            <thead><tr><th>≈ по кругу, м</th><th>Сетка</th><th>Опора</th><th>Длина, м</th><th>Ширина, м</th><th>Шаг, мм</th><th>Зубец, мм</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </article>
+    <p>Выберите строку для просмотра профиля. Оранжевыми точками отмечены торцы выбранного участка. Расстояние по кругу ориентировочное. На развилках и закрытых связках сверяйте координаты. Все размеры относятся к модели.</p>
+</main>
+<script type="module">
+import tracks from '../src/world/tracks/tracks.json'
+
+const get = id => document.getElementById(id)
+const choice = document.querySelector('select')
+for (const track of tracks) {
+    for (const entry of track.configurations) choice.add(new Option(track.name + ' · ' + entry.name, entry.slug))
+}
+const url = new URL(location.href)
+choice.value = url.searchParams.get('track') ?? choice.value
+choice.onchange = () => {
+    url.searchParams.set('track', choice.value)
+    location.assign(url)
+}
+
+function drawMap(corridor, sections) {
+    const ctx = get('map').getContext('2d')
+    const xs = [], zs = []
+    for (let i = 0; i < corridor.length; i += 4) {
+        xs.push((corridor[i] + corridor[i + 2]) / 2)
+        zs.push((corridor[i + 1] + corridor[i + 3]) / 2)
+    }
+    const all = sections.flatMap(s => [s.start, s.end])
+    const x = xs.concat(all.map(p => p[0])), z = zs.concat(all.map(p => p[2]))
+    const cx = (Math.max(...x) + Math.min(...x)) / 2, cz = (Math.max(...z) + Math.min(...z)) / 2
+    const k = Math.min(740 / (Math.max(...x) - Math.min(...x)), 460 / (Math.max(...z) - Math.min(...z)))
+    ctx.translate(400, 260)
+    ctx.scale(k, k)
+    ctx.translate(-cx, -cz)
+    ctx.lineWidth = 7 / k
+    ctx.strokeStyle = '#72889b'
+    xs.forEach((v, i) => ctx.lineTo(v, zs[i]))
+    ctx.closePath()
+    ctx.stroke()
+    function dot([x, , z], size, color) {
+        ctx.beginPath()
+        ctx.arc(x, z, size / k, 0, 2 * Math.PI)
+        ctx.fillStyle = color
+        ctx.fill()
+    }
+    for (const p of all) dot(p, 4, '#75decb')
+    const base = ctx.getImageData(0, 0, 800, 520)
+    return section => {
+        ctx.putImageData(base, 0, 0)
+        for (const p of [section.start, section.end]) dot(p, 11, '#ffac60')
+    }
+}
+
+function drawPlot(lines) {
+    const ctx = get('plot').getContext('2d')
+    ctx.clearRect(0, 0, 1100, 180)
+    const colors = ['#75decb', '#ffac60', '#c3a6ff']
+    const scale = Math.max(1, ...lines.flatMap(line => line.residualMm.map(Math.abs)))
+    ctx.lineWidth = 3
+    ctx.strokeStyle = '#50607a'
+    ctx.beginPath()
+    ctx.moveTo(0, 90)
+    ctx.lineTo(1100, 90)
+    ctx.stroke()
+    get('legend').replaceChildren()
+    lines.forEach(({fraction, residualMm}, i) => {
+        ctx.strokeStyle = colors[i]
+        ctx.beginPath()
+        let gap = true
+        residualMm.forEach((value, j) => {
+            if (value !== null) {
+                const x = 1100 * j / Math.max(1, residualMm.length - 1)
+                const y = 90 - 86 * value / scale
+                if (gap) ctx.moveTo(x, y)
+                else ctx.lineTo(x, y)
+            }
+            gap = value === null
+        })
+        ctx.stroke()
+        const label = document.createElement('b')
+        label.style.color = colors[i]
+        label.textContent = Math.round(fraction * 100) + '%  '
+        get('legend').append(label)
+    })
+    get('legend').append(lines.some(l => l.residualMm.some(v => v !== null)) ? ' ширины · до 5 м с отметки 0,5 м · ±' + scale.toFixed(1) + ' мм' : 'Профиль не определён')
+}
+
+async function show() {
+    if (!choice.value) throw new Error('Неизвестная конфигурация')
+    const read = async file => (await fetch('/tracks/' + choice.value + '/' + file, {cache: 'no-store'})).json()
+    const [manifest, report] = await Promise.all([read('manifest.json'), read('report.json')])
+    if (report.kerbs?.surfaceHash !== manifest.files.surface.sha256) throw new Error('Нет актуального отчёта')
+    const {sections, meshes, faces} = report.kerbs
+    get('total').textContent = 'Сеток ' + meshes + ' · граней ' + faces + ' · участков ' + sections.length
+    if (!sections.length) return
+    document.querySelector('main').hidden = false
+    const selectSite = drawMap(manifest.course.corridor, sections)
+    const table = document.querySelector('tbody')
+    for (const s of sections) {
+        const row = table.insertRow()
+        for (const field of [s.from.distanceM + ' → ' + s.to.distanceM, s.mesh, s.classification,
+            s.lengthM, s.widthM, s.pitchMm, s.toothMm]) row.insertCell().textContent = field ?? '—'
+        row.onclick = () => {
+            table.querySelector('.active')?.classList.remove('active')
+            row.classList.add('active')
+            selectSite(s)
+            drawPlot(s.lines ?? [])
+            get('title').textContent = s.mesh + ' · ' + s.original + ' → ' + s.key + ' · ' + s.classification
+            get('position').textContent = 'XYZ, м · ' + [s.start, s.end].map(p => p.map(v => v.toFixed(2)).join(', ')).join(' → ')
+            get('slope').textContent = s.roadEdge && s.heightMm && s.slopePercent != null
+                ? 'Относительно ROAD ' + s.heightMm.map(v => v.toFixed(1)).join(' … ') + ' мм · уклон ' + s.slopePercent.toFixed(1) + '%'
+                : 'Высота и уклон относительно дороги не определены'
+            const notes = [...s.quality]
+            if (!s.drawn) notes.push('Скрытая физическая сетка')
+            if (s.from.offsetM > 20 || s.to.offsetM > 20) notes.push('Проверьте доступность с маршрута')
+            get('quality').textContent = notes.join(' · ') || 'Без предупреждений'
+            get('inspect').href = './track-inspect.html?track=' + choice.value + '&distance=' + s.from.distanceM
+        }
+    }
+    table.rows[0].click()
+}
+
+show().catch(error => {
+    get('total').textContent = error.message + ' · Повторите локальную конвертацию.'
+    console.error(error)
+})
+</script>
+</html>

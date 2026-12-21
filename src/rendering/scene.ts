@@ -335,8 +335,15 @@ export function createStand(canvas: HTMLCanvasElement) {
     let mirrored = false
 
     let exterior: Exterior | undefined
+    let bodyColor: number | undefined
     const opponents: ReturnType<typeof createOpponent>[] = []
     let interior: Awaited<ReturnType<Exterior['loadInterior']>> | undefined
+
+    function setBodyColor(color: number) {
+        bodyColor = color
+        setPanelPaint(color)
+        exterior?.setPaint(color)
+    }
 
     function needsInterior() {
         return !!exterior && !interior
@@ -367,6 +374,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     async function loadExterior(report: ModelProgress, refresh: boolean) {
         exterior = await loadGR86(renderer, road, report, refresh)
         showroom.displayCar(exterior.body, exterior.low.cabin, exterior.wheels.map(item => item.hub))
+        exterior.setPaint(bodyColor)
         car.remove(body)
         car.add(exterior.body, exterior.low.cabin)
         for (let i = 0; i < wheels.length; i++) wheels[i].replaceWheel(exterior.wheels[i])
@@ -540,16 +548,10 @@ export function createStand(canvas: HTMLCanvasElement) {
     }
 
     function prepareOpponents(multiplayer?: Multiplayer) {
-        const setPaint = exterior?.setPaint ?? setPanelPaint
-        setPaint()
         for (const opponent of opponents) opponent.car.visible = false
         if (!multiplayer) return
 
-        const colors = [0x2169d5, 0xde3029, 0xe8edf4]
-        const peers = 'slot' in multiplayer
-            ? slots.filter(slot => slot !== multiplayer.slot && slot < (multiplayer.limit ?? slots.length))
-            : undefined
-        const count = peers?.length ?? 1
+        const count = 'slot' in multiplayer ? (multiplayer.limit ?? slots.length) - 1 : 1
         for (let i = 0; i < count; i++) {
             if (!opponents[i]) {
                 const copy = wheels.map(wheel => wheel.copyWheel())
@@ -557,10 +559,12 @@ export function createStand(canvas: HTMLCanvasElement) {
                 scene.add(opponent.car)
                 opponents.push(opponent)
             }
-            opponents[i].setPaint(peers && colors[peers[i]])
             opponents[i].prepare(renderer, chase, scene)
         }
-        if ('slot' in multiplayer) setPaint(colors[multiplayer.slot])
+    }
+
+    function setOpponentColor(index: number, color?: number) {
+        opponents[index].setPaint(color)
     }
 
     function draw(pose: Pose,
@@ -629,7 +633,8 @@ export function createStand(canvas: HTMLCanvasElement) {
     }
     return {
         renderer, showroom, showFallback, resize, loadExterior, loadInterior, needsInterior, setView, toggleFixedCamera,
-        resetCamera, draw, setDiagnostics, setArea, prepareOpponents, waitingForFirstFrame, stepChase: follow.step,
+        resetCamera, draw, setDiagnostics, setArea, setBodyColor, setOpponentColor, prepareOpponents,
+        waitingForFirstFrame, stepChase: follow.step,
         updateSmoke: smoke.update, resetSmoke: smoke.reset
     }
 }

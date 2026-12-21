@@ -33,6 +33,10 @@ export class Session {
 
     get paused() { return this.phase !== 'running' }
     get multiplayer() { return this.mode.kind === 'drive' ? this.mode.multiplayer : undefined }
+    get pairOpponentSlot() {
+        const pair = this.multiplayer
+        return pair && 'role' in pair && pair.role === 'host' ? 1 : 0
+    }
     get playbackRate() { return this.rate }
 
     setPlaybackRate(rate: number) {

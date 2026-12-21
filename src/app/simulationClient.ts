@@ -3,7 +3,8 @@ import type { FromSimulation, Request, ToSimulation } from '../simulation/simula
 import { nowMs } from '../simulation/clock'
 import { PairSession } from '../multiplayer/session'
 import { GroupSession } from '../multiplayer/groupSession'
-import type { GroupOptions } from '../multiplayer/groupTypes'
+import { isPaintId, validNickname, type DriverProfile } from '../profile'
+import type { GroupOptions, GroupSlot } from '../multiplayer/groupTypes'
 import type { PairOptions } from '../multiplayer/types'
 import type { RoomSession } from '../multiplayer/roomSession'
 
@@ -15,6 +16,7 @@ export class SimulationClient {
     private generation = 0
     private network?: PairSession | GroupSession | RoomSession
     private preparation?: Promise<void>
+    private driverProfile?: DriverProfile
 
     start(receive: (message: FromSimulation) => void, fail: () => void) {
         const worker = this.worker = new SimulationWorker()
@@ -59,7 +61,9 @@ export class SimulationClient {
         const receive = (message: Request) => this.send(message, this.generation)
         const network = 'slot' in options ? new GroupSession(options, receive) : new PairSession(options, receive)
         this.network = network
-        this.preparation = network.start(onStatus).finally(() => {
+        this.preparation = network.start(onStatus).then(() => {
+            if (this.network === network && this.driverProfile) network.setDriverProfile(this.driverProfile)
+        }).finally(() => {
             if (this.network === network) this.preparation = undefined
         })
     }
@@ -67,6 +71,7 @@ export class SimulationClient {
     bindRoom(room: RoomSession, onStatus: (text: string) => void) {
         void this.stopNetwork()
         this.network = room
+        if (this.driverProfile) room.setDriverProfile(this.driverProfile)
         room.bind(message => {
             if (this.network === room) this.send(message, this.generation)
         }, message => {
@@ -76,6 +81,18 @@ export class SimulationClient {
 
     get room() {
         return this.network && 'room' in this.network ? this.network.room : undefined
+    }
+
+    setDriverProfile({ nickname, color }: DriverProfile) {
+        if (!validNickname(nickname) || !isPaintId(color)) return
+        if (this.driverProfile?.nickname === nickname && this.driverProfile.color === color) return
+
+        this.driverProfile = { nickname, color }
+        this.network?.setDriverProfile(this.driverProfile)
+    }
+
+    opponentProfile(slot: GroupSlot) {
+        return this.network?.opponentProfile(slot)
     }
 
     networkStats() {

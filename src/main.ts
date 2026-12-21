@@ -30,6 +30,8 @@ import { initialChoice, savePosition } from './ui/tracks/trackMenu'
 import { bridge, findConfiguration } from './world/tracks/trackChoice'
 import { setupMultiplayerMenu } from './app/pairMenu'
 import { setupRoomMenu } from './app/roomMenu'
+import { onDriverChange } from './storage/driver'
+import { paintHex } from './profile'
 
 const choice = initialChoice()
 const parkingArea = { position: 'parking' as const, track: undefined, quality: choice.quality }
@@ -50,10 +52,16 @@ const mainMenu = document.querySelector<HTMLDialogElement>('#start-screen')!
 const replayError = document.querySelector<HTMLDialogElement>('#replay-error')!
 const garage = createGarage(page => {
     stand.showroom.inspect(page === 'diff' ? 'rear' : page === 'tires' ? 'wheel' : 'body')
-})
+}, stand.showroom.setPaint)
 const client = new SimulationClient()
+onDriverChange(profile => {
+    stand.setBodyColor(paintHex(profile.color))
+    stand.showroom.setPaint(profile.color)
+    client.setDriverProfile(profile)
+})
+
 const session = new Session(client, parkingArea)
-const renderLoop = createRenderLoop(session, stand, timeAttack, sound)
+const renderLoop = createRenderLoop(session, stand, timeAttack, sound, slot => client.opponentProfile(slot))
 let frame: Display | undefined
 
 function ffbRestriction(): string | undefined {

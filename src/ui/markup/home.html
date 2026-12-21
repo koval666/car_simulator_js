@@ -59,6 +59,18 @@
             </div>
         </div>
     </dialog>
+    <dialog id="driver-dialog" class="game-menu">
+        <form>
+            <h2>Профиль водителя</h2>
+            <label for="nickname">Ник в мультиплеере</label>
+            <input id="nickname" required autocomplete="nickname" autofocus>
+            <p class="rooms-notice" id="nickname-hint"></p>
+            <div class="rooms-tools">
+                <button type="button" id="driver-cancel">Отмена</button>
+                <button class="primary" id="driver-save">Сохранить</button>
+            </div>
+        </form>
+    </dialog>
     <dialog id="rooms-menu" class="game-menu">
         <div class="rooms-heading">
             <h2>Открытые комнаты</h2>
@@ -68,6 +80,7 @@
         <p id="rooms-status"></p>
         <fieldset>
             <div class="rooms-catalog">
+                <button id="rooms-driver" class="driver-name"></button>
                 <div class="rooms-tools">
                     <select id="rooms-filter" title="Фильтр по трассе">
                         <option value="all">Все трассы</option>
@@ -98,6 +111,7 @@
     <dialog id="pair-menu" class="game-menu">
         <small>TRACK DAY · GR86</small>
         <h2>Заезд вдвоём</h2>
+        <button id="pair-driver" class="driver-name"></button>
         <select id="pair-track">
             <option value="kazan">KazanRing Canyon</option>
             <option value="bridge">Восьмёрка · Мост</option>

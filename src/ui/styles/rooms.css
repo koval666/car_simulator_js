@@ -35,7 +35,16 @@
 }
 #room-form h3 { font: italic 900 21px var(--display) }
 #room-form label { display: grid; gap: 4px; min-width: 0; color: var(--secondary); font-size: 13px }
-#room-name {
+#driver-dialog { width: min(390px, 94vw); padding: 20px }
+#driver-dialog h2 { margin: 0 0 16px }
+#driver-dialog button { min-height: 44px; flex: 1; padding: 6px }
+#nickname { padding: 10px; font-size: 16px; margin-top: 6px }
+.rooms-catalog { min-width: 0 }
+#rooms-menu .driver-name, #pair-menu .driver-name {
+    display: block; width: 100%; margin-bottom: 10px; text-align: left;
+    color: var(--accent); overflow-wrap: anywhere; white-space: normal; max-width: none;
+}
+#room-name, #nickname {
     background: var(--surface); color: var(--text);
     border: 1px solid var(--line); border-radius: 3px; width: 100%;
 }

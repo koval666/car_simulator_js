@@ -1,3 +1,4 @@
+import type { DriverProfile } from '../profile'
 import { canStartRooms } from './availability'
 import type { GroupInput, GroupMessage, GroupOptions, GroupSlot, GroupStats } from './groupTypes'
 import type { PairTrack } from './types'
@@ -11,6 +12,8 @@ export type RoomSession = {
     bind(receive: (input: GroupInput) => void, status: (text: string) => void): void
     attach(): void
     send(message: GroupMessage): void
+    setDriverProfile(profile: DriverProfile): void
+    opponentProfile(slot: GroupSlot): DriverProfile | undefined
     stats(): GroupStats
     close(): Promise<void>
 }

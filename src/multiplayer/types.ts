@@ -1,3 +1,5 @@
+import type { DriverProfile } from '../profile'
+
 type Pose = { x: number, y: number, z: number, yaw: number, pitch: number, roll: number }
 type State = Pose & { vx: number, vy: number, vz: number, spin: number }
 type Controls = { steer: number, brake: boolean }
@@ -41,7 +43,12 @@ export type PairCallbacks = PairOptions & {
     onClose(reason: string): void
 }
 
-export type PairChannel = {
+export type ProfileChannel = {
+    readonly opponentProfile?: DriverProfile
+    setDriverProfile(profile: DriverProfile): void
+}
+
+export type PairChannel = ProfileChannel & {
     sendSnapshot(snapshot: DriveSnapshot): void
     sendEvent(event: DriveEvent): void
     stats(): PairStats

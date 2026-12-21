@@ -83,6 +83,7 @@ export function createDriveController(session: Session,
         vehicle = activeSetup,
         room?: RoomSession) {
 
+        if (next.kind === 'replay' && session.multiplayer) return
         if (!session.canLaunch) return
         if (session.generation) pause()
         session.prepare(next, location, vehicle, continueDriving, mainMenu.open, room)
@@ -179,7 +180,7 @@ export function createDriveController(session: Session,
     }
 
     element('next-setup').onclick = () => {
-        garage.open(nextSetup, true, actions.hasFrame ? 'Только для нового заезда. Текущий останется без изменений.'
+        garage.open(nextSetup, true, actions.hasFrame ? 'Цвет изменится и в текущем заезде. Настройки машины — со следующего старта.'
             : 'Настройки применятся при старте заезда.')
     }
     element('setup').onclick = () => {

@@ -1,4 +1,4 @@
-import type { DriveSnapshot, OpponentPose, PairStats, PairTrack, Response } from './types'
+import type { DriveSnapshot, OpponentPose, PairStats, PairTrack, ProfileChannel, Response } from './types'
 
 export const slots = [0, 1, 2] as const
 export type GroupSlot = typeof slots[number]
@@ -23,7 +23,7 @@ export type GroupCallbacks = GroupOptions & {
     onClose(reason: string): void
 }
 
-export type GroupChannel = {
+export type GroupChannel = ProfileChannel & {
     sendSnapshot(snapshot: GroupSnapshot): void
     sendEvent(event: GroupSignal): void
     stats(): PairStats

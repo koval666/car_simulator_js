@@ -1,3 +1,4 @@
+import type { DriverProfile } from '../profile'
 import { canStartPair } from './availability'
 import {
     slots, type GroupCallbacks, type GroupChannel, type GroupInput, type GroupMessage,
@@ -113,6 +114,14 @@ export class GroupSession {
             if (message.type === 'groupEvent') channel.sendEvent(message.event)
             else channel.sendSnapshot(message.snapshot)
         }
+    }
+
+    setDriverProfile(profile: DriverProfile) {
+        for (const channel of this.channels.values()) channel.setDriverProfile(profile)
+    }
+
+    opponentProfile(slot: GroupSlot) {
+        return this.channels.get(slot)?.opponentProfile
     }
 
     stats() {

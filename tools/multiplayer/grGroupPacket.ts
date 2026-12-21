@@ -36,7 +36,7 @@ export function startGroupChannel(options: GroupCallbacks & RoomLink): Channel {
     const role = slot < peer ? 'host' : 'guest'
     const route = track + ':' + Math.min(slot, peer) + Math.max(slot, peer) + ':' + room
 
-    return startChannel<GroupSnapshot, GroupSignal>({ ...options, role, room: route }, {
+    return startChannel<GroupSnapshot, GroupSignal>({ ...options, profiles: true, role, room: route }, {
         invitation: 'gr86-group-v2:',
         peerClock: true,
         snapshotBytes,

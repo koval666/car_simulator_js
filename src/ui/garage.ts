@@ -1,3 +1,5 @@
+import { isPaintId, paints, type PaintId } from '../profile'
+import { driverProfile, saveDriver } from '../storage/driver'
 import { defaultSetup, type VehicleSetup } from '../vehicle/setup'
 
 const descriptions = {
@@ -8,12 +10,40 @@ const descriptions = {
 }
 const names = { open: 'Свободный', torsen: 'Torsen', lsd: 'LSD', locked: 'Заварка' }
 
-type Page = 'diff' | 'tires' | 'electronics'
+type Page = 'diff' | 'tires' | 'electronics' | 'paint'
 
-export function createGarage(preview: (page: Page) => void) {
+function createPaintOption(id: PaintId, select: (id: PaintId) => void) {
+    const label = document.createElement('label')
+    const input = document.createElement('input')
+    input.type = 'radio'
+    input.name = 'paint'
+    input.value = id
+    input.onchange = () => select(id)
+    label.style.setProperty('--paint', '#' + paints[id].hex.toString(16).padStart(6, '0'))
+    label.append(input, paints[id].name)
+    return label
+}
+
+export function createGarage(preview: (page: Page) => void,
+    previewPaint: (color: PaintId) => void) {
+
     const dialog = document.querySelector<HTMLDialogElement>('#garage')!
     const form = dialog.querySelector('form')!
     const diff = form.elements.namedItem('diff') as RadioNodeList
+    const options = document.getElementById('paint-options')!
+    for (const id of Object.keys(paints).filter(isPaintId)) {
+        options.append(createPaintOption(id, previewPaint))
+    }
+    const paint = form.elements.namedItem('paint') as RadioNodeList
+
+    dialog.addEventListener('close', () => {
+        if (dialog.returnValue === 'apply' && isPaintId(paint.value)) {
+            saveDriver({ ...driverProfile, color: paint.value })
+        } else {
+            previewPaint(driverProfile.color)
+        }
+    })
+
     function range(name: string, unit: string) {
         const input = form.elements.namedItem(name) as HTMLInputElement
         const output = document.getElementById(name + '-value')!
@@ -84,6 +114,7 @@ export function createGarage(preview: (page: Page) => void) {
         document.getElementById('setup-warning')!.textContent = notice
         document.getElementById('apply-setup')!.textContent = inMenu ? 'Для нового заезда' : 'Начать заново'
         fill(setup)
+        paint.value = driverProfile.color
         dialog.returnValue = ''
         dialog.showModal()
         select('diff')
@@ -101,6 +132,10 @@ export function createGarage(preview: (page: Page) => void) {
     }
 
     form.oninput = describe
-    document.getElementById('defaults')!.onclick = () => fill(defaultSetup)
+    document.getElementById('defaults')!.onclick = () => {
+        fill(defaultSetup)
+        paint.value = driverProfile.color
+        previewPaint(driverProfile.color)
+    }
     return { dialog, open, read, display, indicate }
 }

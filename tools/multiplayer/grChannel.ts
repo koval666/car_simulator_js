@@ -1,3 +1,4 @@
+import { isPaintId, validNickname, type DriverProfile } from '../../src/profile'
 import { nowMs } from '../../src/simulation/clock'
 import { createEndpoint } from './rtcLink.js'
 import { flatProtocol, trackProtocol } from './grChannelPacket'
@@ -22,6 +23,7 @@ type ChannelOptions<S, E> = Omit<PairCallbacks, 'track' | 'onSnapshot' | 'onEven
     onEvent(event: E): void
     onRoom?(message: unknown): void
     endpoint?: Endpoint
+    profiles?: boolean
 }
 
 function receiveLimit(perSecond: number) {
@@ -43,7 +45,7 @@ export function startGrChannel(options: ChannelOptions<DriveSnapshot, DriveEvent
 
 export function startTrackChannel(options: PairCallbacks): PairChannel {
     if (options.track !== 'kazan' && options.track !== 'bridge') throw new Error('Трасса для заезда недоступна')
-    return startChannel({ ...options, room: options.track + ':' + options.room }, trackProtocol)
+    return startChannel({ ...options, profiles: true, room: options.track + ':' + options.room }, trackProtocol)
 }
 
 export function startChannel<S extends SnapshotHeader, E extends object>(options: ChannelOptions<S, E>,
@@ -60,6 +62,8 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     let closed = false
     let connected = false
     let previous: S | null = null
+    let driverProfile: DriverProfile | undefined
+    let opponentProfile: DriverProfile | undefined
     let rttMs: number | null = null
     let pingAt: number | null = null
     let pendingPing: number | null = null
@@ -77,6 +81,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         if (closed) return
         closed = true
         connected = false
+        opponentProfile = undefined
         rttMs = null
         txHz = rxHz = sent = received = 0
         clearTimeout(timeout)
@@ -160,6 +165,17 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         if (connected) send(event)
     }
 
+    function sendProfile() {
+        if (!options.profiles || !connected || !driverProfile) return
+        const { nickname, color } = driverProfile
+        send({ type: 'profile', nickname, color })
+    }
+
+    function setDriverProfile(profile: DriverProfile) {
+        driverProfile = profile
+        sendProfile()
+    }
+
     function ping() {
         if (pingAt !== null) {
             if (nowMs() - pingAt >= 15000) fail('Нет ответа по WebRTC 15 с')
@@ -186,6 +202,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             sampleAt = performance.now()
             options.onStatus('Соединение WebRTC установлено')
             options.onReady(offsetMs)
+            sendProfile()
         }
     }
 
@@ -210,6 +227,10 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             else send({ type: 'pong', time: message.time, remote: arrival })
         } else if (message?.type === 'pong') {
             acceptPong(message.time, message.remote, arrival)
+        } else if (connected && options.profiles && message?.type === 'profile') {
+            const { nickname, color } = message
+            if (!validNickname(nickname) || !isPaintId(color)) return fail('Неверный профиль водителя')
+            opponentProfile = { nickname, color }
         } else if (connected && message?.type === 'room' && options.onRoom) {
             options.onRoom(message.payload)
         } else if (connected && isDriveEvent(message)) {
@@ -234,5 +255,8 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         if (connected && options.onRoom) send({ type: 'room', payload })
     }
 
-    return { close, sendSnapshot, sendEvent, sendRoom, stats }
+    return {
+        close, sendSnapshot, sendEvent, sendRoom, stats, setDriverProfile,
+        get opponentProfile() { return opponentProfile },
+    }
 }

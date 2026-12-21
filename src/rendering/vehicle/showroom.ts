@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { paintHex, type PaintId } from '../../profile'
+import { createBodyPaint } from './gr86'
 import { hubs } from '../../vehicle/coupe'
 import { setupPaddockLighting } from './studio'
 
@@ -80,17 +82,30 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
         dirty = true
     }
 
+    let paint: ReturnType<typeof createBodyPaint> | undefined
+    let color: PaintId | undefined
+
+    function setPaint(id: PaintId) {
+        color = id
+        paint?.(paintHex(id))
+        invalidate()
+    }
+
     function displayCar(body: T.Object3D,
         cabin: T.Object3D,
         wheels: T.Object3D[]) {
         const car = new T.Group()
-        car.add(body.clone(), cabin.clone())
+        const shell = body.clone()
+        car.add(shell, cabin.clone())
         wheels.forEach((wheel, i) => {
             const copy = wheel.clone()
             copy.position.set(...hubs[i])
             car.add(copy)
         })
+        const materials = new Map<T.Material, T.Material>()
         const copy = (material: T.Material) => {
+            const existing = materials.get(material)
+            if (existing) return existing
             const clone = material.clone()
             clone.clippingPlanes = null
             if (clone instanceof T.MeshStandardMaterial) {
@@ -102,6 +117,7 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
                     clone.metalness = .38
                 }
             }
+            materials.set(material, clone)
             return clone
         }
         car.traverse(node => {
@@ -109,6 +125,8 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
             node.castShadow = true
             node.material = Array.isArray(node.material) ? node.material.map(copy) : copy(node.material)
         })
+        paint = createBodyPaint(shell)
+        if (color) paint(paintHex(color))
         vehicle.add(car)
         vehicle.visible = true
         invalidate()
@@ -148,5 +166,5 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
         return true
     }
 
-    return { displayCar, invalidate, draw, inspect, endInspection }
+    return { displayCar, setPaint, invalidate, draw, inspect, endInspection }
 }

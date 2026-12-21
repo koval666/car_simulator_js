@@ -1,4 +1,5 @@
 import { canStartPair, createGroupInvitation, createPairInvitation, invitedGroup, invitedPair } from '../multiplayer/availability'
+import { setupDriverButton, withNickname } from '../ui/driverDialog'
 import type { PairTrack } from '../multiplayer/types'
 import type { RoomSession } from '../multiplayer/roomSession'
 import type { Display, Multiplayer } from '../simulation/simulationProtocol'
@@ -40,6 +41,7 @@ function opponentStatus(pair: NonNullable<Display['pair']>) {
 export function setupMultiplayerMenu(client: SimulationClient,
     session: Session,
     launch: (multiplayer: Multiplayer, track: PairTrack) => void) {
+    setupDriverButton('pair-driver')
     const pairButton = document.querySelector<HTMLButtonElement>('#pair-open')!
     const groupButton = document.querySelector<HTMLButtonElement>('#group-open')!
     const menu = document.querySelector<HTMLDialogElement>('#pair-menu')!
@@ -97,9 +99,12 @@ export function setupMultiplayerMenu(client: SimulationClient,
 
     function open(three: boolean) {
         if (!session.canLaunch || menu.open) return
-        group = three
-        selectTrack()
-        menu.showModal()
+        withNickname(() => {
+            if (!session.canLaunch) return
+            group = three
+            selectTrack()
+            menu.showModal()
+        })
     }
 
     route.onchange = selectTrack
@@ -158,7 +163,8 @@ export function setupMultiplayerMenu(client: SimulationClient,
         if (!stats || !room && !stats.connected) return
         const ping = stats.rttMs === null ? '' : ' · ' + Math.round(stats.rttMs) + ' мс'
         if (frame.pair) {
-            hud.textContent = opponentStatus(frame.pair) + ping
+            const nickname = client.opponentProfile(session.pairOpponentSlot)?.nickname
+            hud.textContent = (nickname ? nickname + ' · ' : '') + opponentStatus(frame.pair) + ping
         } else if (frame.group && session.multiplayer && 'slot' in session.multiplayer) {
             const local = 'Вы №' + (session.multiplayer.slot + 1) + ' · Хост №' + ((room?.host ?? frame.group.host) + 1)
             const lines = [local + ping]
@@ -166,7 +172,9 @@ export function setupMultiplayerMenu(client: SimulationClient,
             if (roomWarning) lines.push(roomWarning)
             for (const item of frame.group.opponents) {
                 if (room && !room.slots.includes(item.slot)) continue
-                lines.push('№' + (item.slot + 1) + ' · ' + opponentStatus(item))
+                const nickname = client.opponentProfile(item.slot)?.nickname
+                const number = '№' + (item.slot + 1)
+                lines.push(number + (nickname ? ' ' + nickname : '') + ' · ' + opponentStatus(item))
             }
             hud.textContent = lines.join('\n')
         }

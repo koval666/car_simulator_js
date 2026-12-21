@@ -10,6 +10,9 @@ import type { Display } from '../simulation/simulationProtocol'
 import type { OpponentPose } from '../multiplayer/types'
 import { restorePose } from '../simulation/telemetry'
 import { showCockpit } from '../ui/instruments'
+import { createDriverNames } from '../ui/driverNames'
+import { paintHex, type DriverProfile } from '../profile'
+import type { GroupSlot } from '../multiplayer/groupTypes'
 
 type OpponentHistory = { step: number, pose: OpponentPose }[]
 
@@ -35,12 +38,15 @@ function opponentAt(history: OpponentHistory, step: number) {
 export function createRenderLoop(session: Session,
     stand: ReturnType<typeof createStand>,
     timeAttack: TimeAttack,
-    sound: Sound) {
+    sound: Sound,
+    opponentProfile: (slot: GroupSlot) => DriverProfile | undefined) {
 
     const snapshots = new PoseHistory()
     const displayPose = createPose()
     const histories: OpponentHistory[] = []
     const opponents: (OpponentPose | undefined)[] = []
+    const profiles: (DriverProfile | undefined)[] = []
+    const updateNames = createDriverNames()
     let fps = 0
     let frames = 0
     let fpsStart = performance.now()
@@ -90,8 +96,17 @@ export function createRenderLoop(session: Session,
         const ghost = timeAttack.update(displayPose, frame.timing, frame.instruments.linear, stepsAgo * dt)
         const step = frame.current.step - stepsAgo
         opponents.length = histories.length
-        for (let i = 0; i < histories.length; i++) opponents[i] = opponentAt(histories[i], step)
+        for (let i = 0; i < histories.length; i++) {
+            opponents[i] = opponentAt(histories[i], step)
+            const profile = opponentProfile(frame.group?.opponents[i].slot ?? session.pairOpponentSlot)
+            if (i >= profiles.length || profiles[i]?.color !== profile?.color) {
+                stand.setOpponentColor(i, profile && paintHex(profile.color))
+            }
+            profiles[i] = profile
+        }
+        profiles.length = histories.length
         const { camera, inside, fixed } = stand.draw(displayPose, stepsAgo, ghost, opponents, step * dt)
+        updateNames(camera, opponents, profiles, frame.group)
         showCockpit(inside)
         sound.view(camera, inside, fixed)
     }

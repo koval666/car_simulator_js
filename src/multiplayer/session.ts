@@ -1,3 +1,5 @@
+import type { DriverProfile } from '../profile'
+import type { GroupSlot } from './groupTypes'
 import type { PairMessage, Request } from '../simulation/simulationProtocol'
 import { canStartPair } from './availability'
 import type { PairCallbacks, PairChannel, PairOptions } from './types'
@@ -54,6 +56,15 @@ export class PairSession {
     send(message: PairMessage) {
         if (message.type === 'pairEvent') this.channel?.sendEvent(message.event)
         else this.channel?.sendSnapshot(message.snapshot)
+    }
+
+    setDriverProfile(profile: DriverProfile) {
+        this.channel?.setDriverProfile(profile)
+    }
+
+    opponentProfile(slot: GroupSlot) {
+        const peer = this.options.role === 'host' ? 1 : 0
+        return slot === peer ? this.channel?.opponentProfile : undefined
     }
 
     stats() {

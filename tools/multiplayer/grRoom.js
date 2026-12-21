@@ -37,6 +37,7 @@ export async function openRoom(settings, signal, listing) {
     const attempts = new Map()
     const attempt = crypto.randomUUID()
     let receive, notify, entry, transferReply, closing
+    let driverProfile
     let firstEndpoint
     let established = !previous
     let warning = ''
@@ -143,6 +144,7 @@ export async function openRoom(settings, signal, listing) {
             onSnapshot: snapshot => receive?.({ type: 'groupSnapshot', snapshot }),
             onClose: reason => disconnect(link, reason),
         })
+        if (driverProfile) link.channel.setDriverProfile(driverProfile)
         link.timer = setTimeout(() => disconnect(link, 'Участник не ответил'), linkTimeout)
         return link
     }
@@ -304,6 +306,13 @@ export async function openRoom(settings, signal, listing) {
                 if (message.type === 'groupEvent') channel.sendEvent(message.event)
                 else channel.sendSnapshot(message.snapshot)
             }
+        },
+        setDriverProfile(profile) {
+            driverProfile = profile
+            for (const link of links.values()) link.channel.setDriverProfile(profile)
+        },
+        opponentProfile(peer) {
+            return channels.get(peer)?.opponentProfile
         },
         stats: () => groupStats(room.host, channels.size, channels.values()),
     }

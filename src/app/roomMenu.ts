@@ -1,4 +1,5 @@
 import { canStartRooms } from '../multiplayer/availability'
+import { setupDriverButton, withNickname } from '../ui/driverDialog'
 import type { RoomListing, RoomSession } from '../multiplayer/roomSession'
 import type { PairTrack } from '../multiplayer/types'
 import type { Session } from './session'
@@ -6,7 +7,11 @@ import type { SimulationClient } from './simulationClient'
 
 type Admission = (signal: AbortSignal) => Promise<RoomSession>
 
-function roomRow(room: RoomListing, current: boolean, join: () => void) {
+function roomRow(room: RoomListing,
+    current: boolean,
+    ping: number | null | undefined,
+    join: () => void) {
+
     const row = document.createElement('li')
     const summary = document.createElement('div')
     const name = document.createElement('b')
@@ -14,7 +19,8 @@ function roomRow(room: RoomListing, current: boolean, join: () => void) {
     const track = room.track === 'kazan' ? 'KazanRing Canyon' : 'Восьмёрка · Мост'
     const seats = room.slots.length + '/' + room.limit
     const drivers = room.slots.map(slot => '№' + (slot + 1) + (slot === room.host ? ' (хост)' : ''))
-    summary.append(name, track + ' · ' + seats, document.createElement('br'), drivers.join(', '))
+    const latency = ping == null ? '' : ' · ' + Math.round(ping) + ' мс'
+    summary.append(name, track + ' · ' + seats + latency, document.createElement('br'), drivers.join(', '))
 
     const full = room.slots.length >= room.limit
     const button = document.createElement('button')
@@ -28,6 +34,7 @@ function roomRow(room: RoomListing, current: boolean, join: () => void) {
 export function setupRoomMenu(client: SimulationClient,
     session: Session,
     launch: (track: PairTrack, enter: () => Promise<RoomSession>) => Promise<void>) {
+    setupDriverButton('rooms-driver')
     const open = document.querySelector<HTMLButtonElement>('#rooms-open')!
     const menu = document.querySelector<HTMLDialogElement>('#rooms-menu')!
     const back = document.querySelector<HTMLButtonElement>('#rooms-back')!
@@ -57,7 +64,9 @@ export function setupRoomMenu(client: SimulationClient,
             expires = Math.min(expires, room.expires * 1000)
             if (filter.value !== 'all' && room.track !== filter.value) continue
             if (available.checked && room.slots.length >= room.limit) continue
-            const row = roomRow(room, room.id === client.room?.id, () => {
+            const current = room.id === client.room?.id
+            const ping = current ? client.networkStats()?.rttMs : undefined
+            const row = roomRow(room, current, ping, () => {
                 void enter(room.track, async signal => {
                     const { joinRoom } = await import('../multiplayer/roomSession')
                     signal.throwIfAborted()
@@ -143,9 +152,12 @@ export function setupRoomMenu(client: SimulationClient,
 
     open.onclick = () => {
         if (!canStartRooms() || !session.canLaunch || menu.open) return
-        menu.showModal()
-        menu.scrollTop = 0
-        showRooms()
+        withNickname(() => {
+            if (!session.canLaunch) return
+            menu.showModal()
+            menu.scrollTop = 0
+            showRooms()
+        })
     }
     menu.oncancel = event => {
         event.preventDefault()

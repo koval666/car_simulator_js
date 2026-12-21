@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>GR86 · Заезд вдвоём</title>
+    <link rel="stylesheet" href="./grPair.css">
+</head>
+<body>
+<main>
+    <header>
+        <a href="./">‹ Стенд</a>
+        <h1>GR86 <span id="driver"></span></h1>
+        <button id="run" hidden>Разгон</button>
+        <select id="hz"><option value="60">60 Гц</option><option value="30">30 Гц</option></select>
+        <a id="guest" target="_blank" rel="noopener" hidden>Открыть гостя ↗</a>
+        <a id="again" href="./grPair.html" hidden>Новая пара</a>
+    </header>
+    <section id="track">
+        <canvas id="road"></canvas>
+        <div id="dash"><b id="speed">0</b> км/ч <strong id="gear">N</strong><div id="rpm"></div></div>
+        <div id="cars">
+            <div class="host">A · <span id="host">—</span></div>
+            <div class="guest">B · <span id="rival">—</span></div>
+        </div>
+        <div id="distance"></div>
+        <div id="event"></div>
+    </section>
+    <section id="controls">
+        <button data-action="left">←</button>
+        <button data-action="right">→</button>
+        <button id="pause">Пауза</button>
+        <button id="reset">Сброс</button>
+        <button data-action="brake">Тормоз</button>
+        <button data-action="gas">Газ</button>
+    </section>
+    <aside>
+        <div id="status">Запуск…</div>
+        <div id="stats"></div>
+    </aside>
+    <p>Оставьте оба окна видимыми рядом. Нажмите «Разгон A», дождитесь остановки машины и нажмите «Разгон B» во втором окне. Режим призрака снимется после начала движения обеих машин. Для повтора сбросьте обе машины по очереди.</p>
+    <p>A даёт газ 1,2 с и тормозит 1,2 с. B даёт газ 4,2 с и отпускает педаль. Повторное нажатие, ручное управление или уход из окна отменяют разгон.</p>
+    <p>WASD или стрелки · P — автоторможение и продолжение · R — сброс своей машины. После скрытия окна нажмите «Продолжить».</p>
+    <details><summary>Журнал заезда</summary><pre id="log"></pre></details>
+</main>
+<script type="module" src="./grPair.ts"></script>
+</body>
+</html>

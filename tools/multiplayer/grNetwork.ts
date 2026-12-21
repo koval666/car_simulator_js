@@ -1,4 +1,6 @@
 import { dt } from '../../src/simulation/clock'
+import { GrOpponent, type OpponentMetrics } from './grOpponent'
+import { GrRollback, type RollbackMetrics } from './grRollback'
 import { GrSmoothing, type SmoothedView } from './grSmoothing'
 import { GrTrajectory, type TrajectoryMetrics } from './grTrajectory'
 import { releaseGap, type GrContact } from './grContact'
@@ -9,7 +11,7 @@ import { createVirtualLink, openRtcLink, type GrLink, type GrLinkEvents, type Gr
 import { grScenarios, runGrScenario, sampleGrDriver, startGrDriver, updateGrCommand, type Frame } from './grRun'
 
 export type { GrEpisode, GrEvent } from './grEpisodes'
-export type GrScope = 'first' | 'episodes' | 'trajectory'
+export type GrScope = 'first' | 'episodes' | 'trajectory' | 'rollback' | 'opponent'
 export type GrMode = 'predict' | 'adaptive' | 'wait'
 
 const stepMs = dt * 1000
@@ -49,6 +51,8 @@ type ViewMetrics = {
 type OwnerResult = {
     smoothing: { baseline: SmoothedView, predicted: SmoothedView }
     trajectory?: TrajectoryMetrics
+    rollback?: RollbackMetrics
+    opponent?: OpponentMetrics
     events: GrEvent[]
     duplicates: number
     frames: Frame[]
@@ -251,6 +255,8 @@ class Owner {
         status: 'Нет отклика',
     }
     private trajectory?: GrTrajectory
+    readonly rollback?: GrRollback
+    private readonly opponent?: GrOpponent
     private readonly remote: GrSample[] = []
     private readonly steps = new GrSteps()
     private readonly pending: Decision[] = []
@@ -277,6 +283,14 @@ class Owner {
         private readonly grid: GrSample,
         private readonly scope: GrScope) {
         if (scope === 'trajectory') this.trajectory = new GrTrajectory(index, entry.driver)
+        if (scope === 'rollback') {
+            this.rollback = new GrRollback(index)
+            this.result.rollback = this.rollback.metrics
+        }
+        if (scope === 'opponent') {
+            this.opponent = new GrOpponent()
+            this.result.opponent = this.opponent.metrics
+        }
     }
 
     receivePose(snapshot: Snapshot) {
@@ -295,6 +309,7 @@ class Owner {
                 this.result.status = 'Связь потеряна после заявки'
             }
             this.trajectory = undefined
+            this.rollback?.reset()
             this.resetMs = message.ms
             this.claimed = false
             this.lastImpact = undefined
@@ -316,12 +331,14 @@ class Owner {
             updateGrCommand(this.entry, ms - stepMs)
             this.entry.car.step(dt, this.entry.command)
         }
+        this.rollback?.record(ms, this.entry.command)
         return { ms, ...sampleGrDriver(this.entry) }
     }
 
     observe(own: GrSample, link: Link): Snapshot {
         const { ms } = own
         const prediction = predictPose(this.remote, ms)
+        if (this.opponent && prediction) prediction.pose = this.opponent.predict(own, this.remote.at(-1)!, prediction)
         const other = prediction?.pose ?? this.grid
         const gap = grGap(own, other)
         const flags = this.contactFlags(ms, prediction, gap)
@@ -335,6 +352,14 @@ class Owner {
             this.applyDecision(own, other, decision, ghost, contacts)
         }
         this.pending.length = 0
+        if (this.rollback) {
+            if (ghost) this.rollback.reset()
+            else {
+                const shift = this.rollback.advance(ms, this.entry.car)
+                result.correctionM = Math.max(result.correctionM, shift)
+                if (shift > 1e-8) result.correctionMs += stepMs
+            }
+        }
 
         let contactPose: GrSample | undefined
         if (ghost) {
@@ -359,12 +384,19 @@ class Owner {
 
         const pose = { ms, ...sampleGrDriver(this.entry) }
         this.recordViews(pose, other, ghost, contacts, contactPose, !!prediction?.reliable)
+        this.rollback?.save(ms, this.entry.car)
+        const applied = this.appliedMotion()
         return {
             pose, stale: prediction?.ghost ?? ms > expiryMs,
-            free: offsetPose(pose, motion(), this.offsets[this.index]),
-            motion: this.offsets[this.index], throughMs: this.throughMs,
+            free: offsetPose(pose, motion(), applied),
+            motion: applied, throughMs: this.throughMs,
             predictedMs: this.predictions.at(-1)?.ms ?? -1,
         }
+    }
+
+    private appliedMotion() {
+        const total = this.offsets[this.index]
+        return this.rollback?.applied(total) ?? total
     }
 
     private releaseContact(ms: number) {
@@ -390,7 +422,7 @@ class Owner {
         if (!this.claimed) {
             this.claimed = true
             this.result.claimMs ??= ms
-            const pose = offsetPose(own, motion(), this.offsets[this.index])
+            const pose = offsetPose(own, motion(), this.appliedMotion())
             link.sendClaim(this.index, { type: 'claim', pose })
         }
 
@@ -401,8 +433,10 @@ class Owner {
         }
         const impact = this.steps.resolve(a, b)
         if (!impact) return
+        this.rollback?.limitPredictionShift(impact)
         this.predictedEpisode ??= { startMs: ms, afterMs: this.releasedMs }
         this.predictions.push({ ...impact, episode: this.predictedEpisode })
+        this.rollback?.predict(impact)
         const delta = motion()
         this.updateOffsets(impact, 1)
         accumulate(delta, impact, this.index)
@@ -455,7 +489,7 @@ class Owner {
             measureCorrection(result.predicted, visible, this.expected.predicted)
         }
 
-        const baseline = predictPose(this.remote, ms + stepMs)!.pose
+        const baseline = this.opponent?.expected ?? predictPose(this.remote, ms + stepMs)!.pose
         this.expected = { baseline, predicted: this.project(baseline) }
     }
 
@@ -506,6 +540,7 @@ class Owner {
             if (ghost || throughMs < this.validFrom || ms - throughMs > expiryMs) result.status = 'Решение устарело'
             else result.status = result.events.length ? 'Последняя заявка отклонена' : 'Заявка отклонена'
         }
+        if (this.rollback) return
         const shift = applyMotion(this.entry.car, ms, delta, this.scope !== 'first')
         result.correctionM = Math.max(result.correctionM, shift)
         if (shift > 1e-8) result.correctionMs += stepMs
@@ -541,7 +576,8 @@ class Owner {
             const predicted = this.predictions.shift()!
             this.updateOffsets(predicted, -1)
             if (!valid || !canReplace || predicted.ms < this.validFrom || ms - predicted.ms > expiryMs) continue
-            accumulate(delta, predicted, this.index, -1)
+            if (this.rollback) this.rollback.revise(predicted, -1)
+            else accumulate(delta, predicted, this.index, -1)
             if (this.scope === 'first' || !first?.contact.started || matchesStart(predicted, first)) corrected = true
         }
 
@@ -557,7 +593,7 @@ class Owner {
 
             // Хост вернёт весь импульс к следующему снимку, даже если поздний толчок уже нельзя применять.
             if (hit.ms >= this.resetMs) this.updateOffsets(hit, 1)
-            if (!valid || hit.ms < this.validFrom || ms - hit.ms > expiryMs) {
+            if (!valid || hit.ms < this.validFrom || ms - hit.ms > expiryMs || this.rollback && hit.ms < stepMs) {
                 result.status = 'Решение устарело'
                 continue
             }
@@ -568,7 +604,8 @@ class Owner {
             }
             this.acceptedEpisode = id
             this.lastImpact = hit
-            accumulate(delta, hit, this.index)
+            if (this.rollback) this.rollback.revise(hit, 1)
+            else accumulate(delta, hit, this.index)
             event.status = corrected ? 'corrected' : 'applied'
             if (!corrected) contacts.push(hit.contact)
             result.status = corrected ? 'Прогноз уточнён' : 'По решению хоста'
@@ -669,6 +706,7 @@ function experiment(id: string, mode: GrMode, options: GrLinkOptions, scope: GrS
 
     function finish(link: Link): GrNetworkRun {
         const reference = recording(id, true)
+        for (const owner of owners) owner.rollback?.finish()
         const results = owners.map(owner => owner.result)
         const referenceMs = reference.find(frame => frame.contacts.length)?.ms ?? null
         results.forEach((result, i) => measure(result, i, reference, referenceMs === null))
@@ -682,6 +720,7 @@ function experiment(id: string, mode: GrMode, options: GrLinkOptions, scope: GrS
 }
 
 export function runGrNetwork(id: string, mode: GrMode, options: GrLinkOptions, scope: GrScope = 'first') {
+    if (scope === 'rollback' || scope === 'opponent') options = { ...options, measureTraffic: true }
     const run = experiment(id, mode, options, scope)
     const link = createVirtualLink(2, options, run.events)
     try {
@@ -697,6 +736,7 @@ export async function runGrRtc(id: string,
     options: GrLinkOptions,
     signal?: AbortSignal,
     scope: GrScope = 'first') {
+    if (scope === 'rollback' || scope === 'opponent') options = { ...options, measureTraffic: true }
     const run = experiment(id, mode, options, scope)
     const link = await openRtcLink(2, options, run.events, signal)
     try {

@@ -20,6 +20,22 @@
         </select>
         <label title="Повторить каждое решение при получении водителем"><input id="repeat" type="checkbox"> Дубли решений</label>
         <label id="rtcOptions" hidden><input id="rtcTrajectory" type="checkbox"> Ещё 3 проезда с коррекцией</label>
+    </div>
+    <div class="bar">
+        <label>Сравнение
+            <select id="experiment">
+                <option value="">Обычные проезды</option>
+                <option value="rollback">Откат владельца</option>
+                <option value="opponent">Физика соперника</option>
+            </select>
+        </label>
+        <label>Отклик
+            <select id="mode">
+                <option value="predict">Прогноз</option>
+                <option value="adaptive" selected>Гибрид</option>
+                <option value="wait">Ожидание хоста</option>
+            </select>
+        </label>
         <button class="primary" id="run">Сравнить</button>
     </div>
     <fieldset id="params">
@@ -36,11 +52,6 @@
             <section class="map">
                 <div class="bar">
                     <select id="driver" title="Водитель"></select>
-                    <select id="mode" title="Способ реакции">
-                        <option value="predict">Прогноз</option>
-                        <option value="adaptive" selected>Гибрид</option>
-                        <option value="wait">Ожидание хоста</option>
-                    </select>
                     <select id="contacts" title="Обработка контактов"></select>
                     <label><input id="reference" type="checkbox" checked> Эталон</label>
                 </div>
@@ -118,6 +129,16 @@
                 <div id="starts"></div>
             </section>
         </div>
+        <section id="costs" class="panel" hidden>
+            <h2 id="costTitle"></h2>
+            <p id="costScope"></p>
+            <table>
+                <thead><tr><th>За 3 секунды</th><th>Все эпизоды</th><th id="costExperiment"></th></tr></thead>
+                <tbody id="costRows"></tbody>
+            </table>
+            <p id="costNote"></p>
+            <p>Время и трафик указаны для одного водителя. Измерены только такты с дополнительным расчётом, без сериализации и ожидания сети. P95 — граница для 95% замеров. Байты JSON в UTF-8 учитываются при отправке, без заголовков, служебных пакетов и потерь до отправки. В WebRTC учтена метка времени в сообщениях событий.</p>
+        </section>
         <footer><p id="help"></p><button id="save">Скачать JSON</button></footer>
     </div>
     <details id="diagnostics">

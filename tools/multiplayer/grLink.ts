@@ -7,6 +7,7 @@ export type GrLinkOptions = {
     seed: number
     phaseMs: number
     repeatDecisions?: boolean
+    measureTraffic?: boolean
     cut?: { owner: number, fromMs: number, toMs: number, direction: 'up' | 'down' | 'both' }
 }
 
@@ -17,7 +18,20 @@ export type GrLinkEvents<P, D> = {
     decision(owner: number, decision: D): void
 }
 
+type Payload = {
+    snapshots: number
+    events: number
+    commands: number
+    upstream: number
+    downstream: number
+}
+
+function payload(): Payload {
+    return { snapshots: 0, events: 0, commands: 0, upstream: 0, downstream: 0 }
+}
+
 export type GrLinkStats = {
+    traffic?: Payload & { peers: Payload[] }
     sent: number
     received: number
     eventsSent: number
@@ -56,7 +70,8 @@ function createLink<P, D>(owners: number,
     options: GrLinkOptions,
     events: GrLinkEvents<P, D>,
     peers?: RtcLink[]) {
-    const stats = { sent: 0, received: 0, eventsSent: 0, eventsReceived: 0, dropped: 0, retries: 0 }
+    const stats: GrLinkStats = { sent: 0, received: 0, eventsSent: 0, eventsReceived: 0, dropped: 0, retries: 0 }
+    if (options.measureTraffic) stats.traffic = { ...payload(), peers: Array.from({ length: owners }, payload) }
     const channels = new Map<string, ReturnType<typeof createChannel>>()
     const queue: Delivery[] = []
     const encoder = new TextEncoder()
@@ -90,13 +105,33 @@ function createLink<P, D>(owners: number,
     }
 
     function transmit(from: number, to: number, packet: Packet<P, D>) {
+        const owner = from === host ? to : from
+        const traffic = stats.traffic
+        let bytes = 0
         if (peers) {
-            const peer = peers[from === host ? to : from]
+            const peer = peers[owner]
             if ('event' in packet) {
+                const before = peer.metrics.bytes
                 if (!peer.sendEvent(from, packet)) throw new Error('Канал решений WebRTC закрыт')
-            } else if (!peer.sendSnapshot(from, encoder.encode(JSON.stringify(packet)))) {
-                stats.dropped++
-                return
+                bytes = peer.metrics.bytes - before
+            } else {
+                const snapshot = encoder.encode(JSON.stringify(packet))
+                if (!peer.sendSnapshot(from, snapshot)) {
+                    stats.dropped++
+                    return
+                }
+                bytes = snapshot.byteLength
+            }
+        } else if (traffic) {
+            bytes = encoder.encode(JSON.stringify(packet)).byteLength
+        }
+
+        if (traffic) {
+            for (const counter of [traffic, traffic.peers[owner]]) {
+                if ('event' in packet) counter.events += bytes
+                else counter.snapshots += bytes
+                if (from === host) counter.downstream += bytes
+                else counter.upstream += bytes
             }
         }
         stats.sent++

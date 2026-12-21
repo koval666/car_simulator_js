@@ -22,7 +22,9 @@ tr.selected td, td.active { color:var(--lime) }
 #views td:not(:first-child) { width:26%; white-space:nowrap }
 .errors :is(th, td):not(:first-child) { width:22%; padding-left:6px }
 #errors td:not(:first-child) { white-space:nowrap }
-#analysis { margin-top:16px }
+#analysis, #costs { margin-top:16px }
+#costRows td:not(:first-child) { width:25%; padding-left:6px }
+#costs p { color:var(--muted) }
 #episodes { display:grid; gap:6px; max-height:220px; overflow:auto }
 #episodes button { text-align:left; padding:7px 10px; font-size:14px }
 #episodes button.current { border-color:var(--lime); color:var(--lime) }
@@ -39,7 +41,7 @@ summary { cursor:pointer; color:var(--blue) }
     .panel { padding:12px }
     .map .bar { flex-wrap:wrap }
     #time { margin-left:0 }
-    .errors, .map table { font-size:12px }
+    .errors, .map table, #costs table { font-size:12px }
     .map th { overflow-wrap:anywhere }
     #errors td:not(:first-child) { white-space:normal }
 }

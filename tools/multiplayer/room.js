@@ -1,7 +1,7 @@
 import { describe } from './rtcLink.js'
 import { createLiveLink } from './liveLink.js'
 import { findRoom, readSuccessor, refreshSeconds, signListing, transferRoom } from './directory.js'
-import { nowSeconds, openSignalPeer, readListings } from './nostr.js'
+import { nowSeconds, openSignalPeer, pairIceServers, readListings } from './nostr.js'
 
 const deadlineMs = 15000
 const unavailable = {
@@ -51,13 +51,14 @@ function waitForReply() {
         resolve = accept
         reject = fail
     })
-    return { promise, resolve, reject }
+    return { promise, resolve: () => resolve(), reject: error => reject(error) }
 }
 
-async function startLocalRoom({ relayUrl, log, hz }, listing) {
+async function startLocalRoom({ relayUrl, log, hz, stunUrl }, listing) {
+    const iceServers = pairIceServers(relayUrl, stunUrl)
     let role = listing ? 'guest' : 'host'
     let peer, connection, pendingEntry, pendingTransfer, interval
-    const attempts = new Set()
+    const attempts = new Map()
     let updated = 0
 
     peer = await openSignalPeer(relayUrl, receiveSignal)
@@ -80,8 +81,10 @@ async function startLocalRoom({ relayUrl, log, hz }, listing) {
         }
     }
 
-    function publish(occupancy) {
-        updated = Math.max(updated + 1, nowSeconds())
+    async function publish(occupancy) {
+        const now = nowSeconds()
+        if (updated >= now + 5) throw new Error('Слишком частое обновление комнаты')
+        updated = Math.max(updated + 1, now)
         return peer.publish(signListing(room, updated, [], occupancy))
     }
 
@@ -100,6 +103,7 @@ async function startLocalRoom({ relayUrl, log, hz }, listing) {
         }
 
         if (peer?.connected) return
+        peer?.close()
         const next = await openSignalPeer(relayUrl, receiveSignal, identity)
         if (role === 'closed') return next.close()
 
@@ -141,15 +145,23 @@ async function startLocalRoom({ relayUrl, log, hz }, listing) {
         pendingTransfer?.reject(new Error('Связь прервалась при передаче комнаты'))
         log(reason)
         if (role === 'guest') close()
-        else refresh()
+        else if (current.ready) refresh()
     }
 
     function connect(remote, attempt) {
         let metrics
         const link = createLiveLink({
-            role, hz, iceServers: [],
+            role, hz, iceServers,
             onMetrics: value => { metrics = value },
             onClose: reason => release(current, reason),
+            onEvent(data) {
+                if (current !== connection) return
+                try {
+                    receiveTransfer(current, JSON.parse(data))
+                } catch {
+                    release(current, 'Некорректное сообщение о передаче комнаты')
+                }
+            },
             onReady() {
                 if (connection !== current) return
                 clearTimeout(current.timer)
@@ -164,16 +176,6 @@ async function startLocalRoom({ relayUrl, log, hz }, listing) {
             else release(current, 'Гость не подтвердил вход')
         }, deadlineMs)
         const current = { remote, attempt, ready: false, timer, link, get metrics() { return metrics } }
-        link.events.addEventListener('message', event => {
-            if (current !== connection || !current.ready || typeof event.data !== 'string'
-                || !event.data.startsWith('{')) return
-
-            try {
-                receiveTransfer(current, JSON.parse(event.data))
-            } catch {
-                log('Некорректное сообщение о передаче комнаты')
-            }
-        })
         connection = current
         return current
     }
@@ -196,7 +198,12 @@ async function startLocalRoom({ relayUrl, log, hz }, listing) {
         if (role !== 'host' || connection || pendingTransfer || description?.type !== 'offer'
             || attempts.has(attempt)) return
 
-        attempts.add(attempt)
+        const now = nowSeconds()
+        for (const [id, expires] of attempts) {
+            if (expires <= now) attempts.delete(id)
+        }
+        if (attempts.size >= 8) return
+        attempts.set(attempt, now + 35)
         let current
         try {
             current = connect(sender, attempt)
@@ -258,7 +265,7 @@ async function startLocalRoom({ relayUrl, log, hz }, listing) {
     }
 
     function receiveTransfer(current, { type, token, proof }) {
-        if (typeof token !== 'string') return
+        if (typeof token !== 'string' || token.length !== 36) return
         if (role === 'guest') {
             if (type === 'prepare') {
                 current.token = peer?.connected ? token : null
@@ -293,7 +300,7 @@ async function startLocalRoom({ relayUrl, log, hz }, listing) {
             current.link.sendEvent(JSON.stringify({ type: 'published', token }))
             log('Комната принята и опубликована, вы стали хостом')
         } catch {
-            log('Публикация после передачи не подтверждена, повторим при обновлении каталога')
+            log('Публикация после передачи не подтверждена. Проверьте подключение к каталогу')
         } finally {
             setTimeout(() => current.link.close(), 1000)
         }

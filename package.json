@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "vite",
     "multiplayer": "node tools/multiplayer/dev.js",
+    "multiplayer:build": "node tools/multiplayer/standalone.js",
+    "multiplayer:preview": "node tools/multiplayer/standalone.js preview",
     "track": "node --max-old-space-size=8192 tools/track.mjs",
     "car": "node tools/gr86.mjs",
     "check": "tsc --noEmit && node tools/checkArchitecture.mjs",

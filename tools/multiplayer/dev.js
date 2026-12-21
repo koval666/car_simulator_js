@@ -24,7 +24,10 @@ try {
         publicDir: false,
         cacheDir: 'node_modules/.vite-multiplayer',
         optimizeDeps: { entries: ['tools/multiplayer/index.html'] },
-        define: { 'import.meta.env.VITE_MULTIPLAYER_RELAY': JSON.stringify(`ws://${host}:${relayPort}`) },
+        define: {
+            'import.meta.env.VITE_MULTIPLAYER_STATIC': 'false',
+            'import.meta.env.VITE_MULTIPLAYER_RELAY': JSON.stringify(`ws://${host}:${relayPort}`)
+        },
         server: { host, port, strictPort: true }
     })
     await vite.listen()

@@ -14,6 +14,7 @@ const compatibility = {
 }
 
 export const listingKind = 31376
+export const pairTag = 'yagonka-lab-pair'
 export const refreshSeconds = 15
 export const ttlSeconds = 45
 
@@ -34,7 +35,7 @@ export function signListing(room, now, reserves = [], occupancy = 1) {
     return finalizeEvent({
         kind: listingKind,
         created_at: now,
-        tags: [['d', room.id], ['expiration', String(now + ttlSeconds)], ['t', room.limit === 2 ? 'pair' : 'lab']],
+        tags: [['d', room.id], ['expiration', String(now + ttlSeconds)], ['t', room.limit === 2 ? pairTag : 'lab']],
         content: JSON.stringify({
             ...compatibility,
             game,
@@ -49,15 +50,19 @@ export function signListing(room, now, reserves = [], occupancy = 1) {
 }
 
 export function readSuccessor(proof, author, roomId, generation) {
-    if (generation > maximumTransfers || proof?.kind !== handoverKind
-        || proof.pubkey !== author || !verifyEvent(proof)) return
+    if (generation > maximumTransfers || proof?.kind !== handoverKind || proof.pubkey !== author
+        || Object.keys(proof).length !== 7 || !Number.isSafeInteger(proof.created_at)
+        || !Array.isArray(proof.tags) || proof.tags.length || typeof proof.content !== 'string'
+        || proof.content.length > 192 || !verifyEvent(proof)) return
 
     const [app, id, step, next] = JSON.parse(proof.content)
-    if (app === game && id === roomId && step === generation && keyPattern.test(next)) return next
+    if (app === game && id === roomId && step === generation && typeof next === 'string'
+        && keyPattern.test(next) && proof.content === JSON.stringify([app, id, step, next])) return next
 }
 
 function readListing(event, roomId, now) {
-    if (!keyPattern.test(roomId) || event.kind !== listingKind || !Number.isSafeInteger(event.created_at)
+    if (typeof roomId !== 'string' || !keyPattern.test(roomId)
+        || event.kind !== listingKind || !Number.isSafeInteger(event.created_at)
         || event.created_at > now + maximumClockLead || !verifyEvent(event)) return
 
     const expires = event.created_at + ttlSeconds
@@ -66,7 +71,9 @@ function readListing(event, roomId, now) {
 
     const data = JSON.parse(event.content)
     const { chain, generation, reserves, occupancy, limit } = data
-    if (data.game !== game || !Array.isArray(chain) || chain.length !== generation || generation > maximumTransfers
+    if (data.game !== game || data.name !== 'Track Day' || event.tags[2]?.[0] !== 't'
+        || event.tags[2][1] !== (limit === 2 ? pairTag : 'lab')
+        || !Array.isArray(chain) || chain.length !== generation || generation > maximumTransfers
         || !Array.isArray(reserves) || reserves.length > 2 || reserves.some(key => !keyPattern.test(key))
         || !Number.isInteger(occupancy) || occupancy < 0 || occupancy > limit || ![2, 16].includes(limit)) return
 

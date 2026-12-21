@@ -8,7 +8,7 @@
 </head>
 <body>
 <main>
-    <header><strong><i></i>yaGonka</strong><a href="./collisions.html">Столкновения →</a><small>LOCAL · WEBRTC</small></header>
+    <header><strong><i></i>yaGonka</strong><a class="localLab" href="./collisions.html">Столкновения →</a><small id="mode">LOCAL · WEBRTC</small></header>
     <section class="live">
         <div class="bar">
             <h1>Комната на двоих</h1>
@@ -19,7 +19,18 @@
                 <h2 id="roomTitle">Локальный каталог Nostr</h2>
                 <p id="roomStatus">Создайте комнату здесь, затем найдите её во второй вкладке или другом браузере на этом компьютере.</p>
                 <div id="lobby">
-                    <p>При прямом соединении участники могут видеть сетевые адреса друг друга. Внешние сервисы отключены.</p>
+                    <div id="preview" hidden>
+                        <label><input type="checkbox" id="localRelay" checked>Локальный ретранслятор для проверки</label>
+                    </div>
+                    <p id="localNotice">При прямом соединении участники могут видеть сетевые адреса друг друга. Внешние сервисы отключены.</p>
+                    <div id="external" hidden>
+                        <label for="relayAddress">Ретранслятор Nostr · WSS</label>
+                        <input type="url" id="relayAddress" placeholder="wss://…" autocomplete="off" autocapitalize="none" spellcheck="false">
+                        <label for="stunAddress">STUN · необязательно</label>
+                        <input type="text" id="stunAddress" placeholder="stun:сервер:порт" autocomplete="off" autocapitalize="none" spellcheck="false">
+                        <p>Используйте только разрешённые сервисы. Поиск один раз читает каталог без публикации. Ретранслятор видит ваш IP и метаданные запросов.</p>
+                        <p>Создание комнаты публикует объявление. Вход отправляет зашифрованное предложение связи. Участники и указанный STUN могут видеть ваш IP. При передаче комнаты гость продолжит публикацию.</p>
+                    </div>
                     <label for="hz">Моя частота отправки
                         <select id="hz"><option value="60">60 Гц</option><option value="30">30 Гц</option></select>
                     </label>
@@ -60,13 +71,13 @@
             </section>
         </div>
     </section>
-    <section class="bar">
+    <section class="bar localLab">
         <h2>Связи участников в одной вкладке</h2>
         <select id="size"><option value="5">5 узлов</option><option value="16">16 узлов</option></select>
         <button id="start" class="primary">Запустить</button>
         <button id="stop" disabled>Остановить</button>
     </section>
-    <div class="layout">
+    <div class="layout localLab">
         <section class="map">
             <div class="legend"><span>Хост</span><span>Резерв</span><span>Водитель</span></div>
             <svg viewBox="0 0 600 350" id="graph"></svg>
@@ -86,12 +97,12 @@
     </div>
     <section class="log">
         <div class="bar"><h2>Журнал опытов</h2>
-            <button id="directory">Проверить каталог</button>
-            <button id="compare">Запустить Trystero</button>
+            <button class="localLab" id="directory">Проверить каталог</button>
+            <button class="localLab" id="compare">Запустить Trystero</button>
         </div>
         <div id="events"></div>
     </section>
-    <p>Схема и телеметрия относятся к опыту на 5 или 16 узлах в одной вкладке. Потери имитируются на каждом переходе. Трафик указан без заголовков транспорта. Локальные измерения не отражают задержку в интернете.</p>
+    <p class="localLab">Схема и телеметрия относятся к опыту на 5 или 16 узлах в одной вкладке. Потери имитируются на каждом переходе. Трафик указан без заголовков транспорта. Локальные измерения не отражают задержку в интернете.</p>
 </main>
 <script type="module" src="./lab.js"></script>
 </body>

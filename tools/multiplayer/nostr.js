@@ -1,23 +1,93 @@
-import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import { decrypt, encrypt, getConversationKey } from 'nostr-tools/nip44'
-import { Relay } from 'nostr-tools/relay'
-import { findRoom, listingKind, refreshSeconds, signListing, transferRoom, ttlSeconds } from './directory.js'
+import { AbstractRelay } from 'nostr-tools/relay'
+import { findRoom, listingKind, pairTag, refreshSeconds, signListing, transferRoom, ttlSeconds } from './directory.js'
 
 const signalKind = 21375
 const timeoutMs = 3000
+const signalSeconds = 30
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+const key = /^[a-f0-9]{64}$/
+
+class ExternalRelay {
+    url
+
+    constructor(url) {
+        this.url = url
+        Object.freeze(this)
+    }
+}
+
+export function externalRelay(url) {
+    if (typeof url !== 'string' || url.length > 256 || !/^wss:\/\/[^\s@?#\\]+$/.test(url)
+        || !URL.canParse(url)) throw new Error('Укажите адрес wss:// без учётных данных, параметров и фрагмента')
+
+    return new ExternalRelay(new URL(url).href)
+}
+
+export function pairIceServers(relayUrl, stunUrl) {
+    if (!stunUrl) return []
+    const match = /^stun:([a-z0-9.-]+)(?::(\d{1,5}))?$/i.exec(stunUrl)
+    if (!(relayUrl instanceof ExternalRelay) || !match || stunUrl.length > 256
+        || match[2] && (+match[2] < 1 || +match[2] > 65535)
+        || !URL.canParse('https://' + match[1])) {
+        throw new Error('Для внешнего режима укажите STUN в формате stun:адрес:порт или оставьте поле пустым')
+    }
+
+    return [{ urls: stunUrl }]
+}
 
 function createIdentity() {
     const secretKey = generateSecretKey()
     return { secretKey, publicKey: getPublicKey(secretKey) }
 }
 
-function connect(url) {
+function localAddress(url) {
     const base = import.meta.env.VITE_MULTIPLAYER_RELAY
+    const standalone = import.meta.env.VITE_MULTIPLAYER_STATIC
     if (!/^ws:\/\/127\.0\.0\.1:\d+$/.test(base)
+        || standalone && (location.origin !== 'http://127.0.0.1:5180' || url !== base + '/a')
         || !['/a', '/b', '/reject', '/offline'].some(path => url === base + path)) {
-        throw new Error('Стенд допускает только локальное реле')
+        throw new Error('Локальное реле недоступно по этому адресу')
     }
-    return Relay.connect(url, { timeout: timeoutMs })
+    return url
+}
+
+async function connect(address) {
+    const external = address instanceof ExternalRelay
+    const url = external ? address.url : localAddress(address)
+    let windowStart = performance.now()
+    let events = 0
+    const relay = new AbstractRelay(url, {
+        verifyEvent(event) {
+            if (external) {
+                const now = performance.now()
+                if (now - windowStart >= 10000) {
+                    windowStart = now
+                    events = 0
+                }
+                if (++events > (event.kind === signalKind ? 16 : 40)) {
+                    relay.close()
+                    return false
+                }
+            }
+            if (typeof event.content !== 'string' || event.content.length > 32768
+                || !Number.isSafeInteger(event.created_at) || event.created_at > nowSeconds() + 5
+                || !Array.isArray(event.tags) || event.tags.length > 3
+                || event.tags.some(tag => !Array.isArray(tag) || tag.length !== 2
+                    || tag.some(value => typeof value !== 'string' || value.length > 64))) return false
+            return verifyEvent(event)
+        }
+    })
+    relay.publishTimeout = external ? 6000 : timeoutMs
+    relay.onnotice = () => {}
+    try {
+        await relay.connect({ timeout: relay.publishTimeout })
+        return relay
+    } catch {
+        relay.close()
+        throw new Error('Не удалось подключиться к реле Nostr')
+    }
 }
 
 async function subscribe(relay, filter, onevent) {
@@ -25,11 +95,11 @@ async function subscribe(relay, filter, onevent) {
     try {
         await new Promise((resolve, reject) => {
             // Библиотека вызывает oneose и при тайм-ауте, поэтому ограничиваем ожидание раньше.
-            timer = setTimeout(() => reject(new Error('Нет ответа на запрос Nostr')), timeoutMs)
+            timer = setTimeout(() => reject(new Error('Нет ответа на запрос Nostr')), relay.publishTimeout)
             relay.subscribe([filter], {
                 onevent,
                 oneose: resolve,
-                eoseTimeout: timeoutMs * 2,
+                eoseTimeout: relay.publishTimeout * 2,
                 onclose: () => reject(new Error('Поиск Nostr недоступен'))
             })
         })
@@ -43,17 +113,23 @@ export function nowSeconds() {
 }
 
 function signSignal(sender, recipient, message) {
+    const now = nowSeconds()
     const key = getConversationKey(sender.secretKey, recipient)
+    const content = encrypt(JSON.stringify(message), key)
+    if (content.length > 32768) throw new Error('Параметры WebRTC превышают ограничение стенда')
     return finalizeEvent({
         kind: signalKind,
-        created_at: nowSeconds(),
-        tags: [['p', recipient]],
-        content: encrypt(JSON.stringify(message), key)
+        created_at: now,
+        tags: [['p', recipient], ['expiration', String(now + signalSeconds)]],
+        content
     }, sender.secretKey)
 }
 
 function receiveSignal(peer, event, onMessage) {
-    if (event.content.length > 64000 || Math.abs(nowSeconds() - event.created_at) > 30) return
+    const expires = event.created_at + signalSeconds
+    if (expires <= nowSeconds() || event.tags.length !== 2
+        || event.tags[0][0] !== 'p' || event.tags[0][1] !== peer.publicKey
+        || event.tags[1][0] !== 'expiration' || event.tags[1][1] !== String(expires)) return
 
     let message
     try {
@@ -62,20 +138,35 @@ function receiveSignal(peer, event, onMessage) {
     } catch {
         return
     }
-    if (typeof message?.attempt !== 'string' || typeof message.roomId !== 'string') return
-    onMessage(event.pubkey, message)
+    if (typeof message?.attempt !== 'string' || !uuid.test(message.attempt)
+        || typeof message.roomId !== 'string' || !key.test(message.roomId) && !uuid.test(message.roomId)) return
+    const { type, sdp } = message.description ?? {}
+    if (!['offer', 'answer'].includes(type) || typeof sdp !== 'string' || !sdp.length || sdp.length > 16384) return
+    onMessage(event.pubkey, { roomId: message.roomId, attempt: message.attempt, description: { type, sdp } })
 }
 
 export async function openSignalPeer(relayUrl, onMessage, identity = createIdentity()) {
     const relay = await connect(relayUrl)
     try {
-        await subscribe(relay, { kinds: [signalKind], '#p': [identity.publicKey] },
+        await subscribe(relay, { kinds: [signalKind], '#p': [identity.publicKey], limit: 0 },
             event => receiveSignal(identity, event, onMessage))
+
+        async function publish(event) {
+            try {
+                return await relay.publish(event)
+            } catch {
+                relay.close()
+                throw new Error(event.kind === signalKind
+                    ? 'Реле не подтвердило отправку параметров WebRTC'
+                    : 'Реле не подтвердило запись объявления')
+            }
+        }
+
         return {
             identity,
-            get connected() { return relay.connected },
-            send: (recipient, message) => relay.publish(signSignal(identity, recipient, message)),
-            publish: listing => relay.publish(listing),
+            get connected() { return relay.connected && relay.openSubs.size > 0 },
+            send: (recipient, message) => publish(signSignal(identity, recipient, message)),
+            publish,
             close: () => relay.close()
         }
     } catch (error) {
@@ -147,11 +238,23 @@ export async function openSignalNetwork({ size, relayUrl }) {
 }
 
 export async function readListings(url, roomId) {
-    const filter = roomId ? { '#d': [roomId] } : { '#t': ['pair'] }
+    const now = nowSeconds()
+    const filter = roomId
+        ? { '#d': [roomId], since: now - 2 * ttlSeconds, limit: 34 }
+        : { '#t': [pairTag], since: now - ttlSeconds, limit: 32 }
     const events = []
+    let characters = 0
     const relay = await connect(url)
     try {
-        await subscribe(relay, { kinds: [listingKind], ...filter }, event => events.push(event))
+        await subscribe(relay, { kinds: [listingKind], ...filter }, event => {
+            characters += event.content.length
+            if (events.length >= filter.limit || characters > 65536) {
+                relay.close()
+                return
+            }
+            events.push(event)
+        })
+        if (roomId && events.length === filter.limit) throw new Error('Слишком много объявлений одной комнаты')
         return events
     } finally {
         relay.close()

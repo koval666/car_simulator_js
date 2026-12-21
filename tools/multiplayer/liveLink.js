@@ -17,7 +17,21 @@ function transportMetrics(stats) {
     }
 }
 
-function trackSnapshots(channel, hz, metrics) {
+function receiveLimit(perSecond) {
+    let start = performance.now()
+    let count = 0
+    return () => {
+        const now = performance.now()
+        if (now - start >= 1000) {
+            count = 0
+            start = now
+        }
+        return ++count <= perSecond
+    }
+}
+
+function trackSnapshots(channel, hz, metrics, disconnect) {
+    const allowed = receiveLimit(180)
     const packet = new DataView(new ArrayBuffer(snapshotBytes))
     const recent = new Uint32Array(256)
     let newest = 0
@@ -27,7 +41,9 @@ function trackSnapshots(channel, hz, metrics) {
     let timer
 
     channel.onmessage = ({ data }) => {
-        if (!(data instanceof ArrayBuffer) || data.byteLength !== snapshotBytes) return
+        if (!allowed() || !(data instanceof ArrayBuffer) || data.byteLength !== snapshotBytes) {
+            return disconnect('Нарушено ограничение потока снимков')
+        }
         const sequence = new DataView(data).getUint32(0)
         const index = sequence % recent.length
         if (!sequence || sequence <= newest - recent.length || sequence === recent[index]) return
@@ -87,7 +103,7 @@ function trackSnapshots(channel, hz, metrics) {
     }
 }
 
-export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, onClose }) {
+export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, onClose, onEvent }) {
     if (hz !== 30 && hz !== 60) throw new RangeError('Частота снимков должна быть 30 или 60 Гц')
     const { pc, events, snapshots } = createEndpoint(iceServers)
     const metrics = {
@@ -95,7 +111,8 @@ export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, 
         peakBufferedBytes: 0, maxGapMs: 0, sentBytes: 0, receivedBytes: 0,
         route: null, transportSentBytes: null, transportReceivedBytes: null
     }
-    const stream = trackSnapshots(snapshots, hz, metrics)
+    const stream = trackSnapshots(snapshots, hz, metrics, disconnect)
+    const allowed = receiveLimit(20)
     const encoder = new TextEncoder()
     let closed = false
     let pendingPing = false
@@ -187,7 +204,9 @@ export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, 
     }
 
     events.onmessage = ({ data }) => {
-        if (typeof data !== 'string') return
+        if (!allowed() || typeof data !== 'string' || data.length > 4096) {
+            return disconnect('Нарушено ограничение служебных сообщений')
+        }
         metrics.receivedBytes += encoder.encode(data).byteLength
         if (data === 'ping') {
             if (started === undefined) {
@@ -200,6 +219,8 @@ export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, 
             rttMs = performance.now() - pingAt
             pingAt = undefined
             if (started === undefined) start()
+        } else if (started !== undefined && data.startsWith('{')) {
+            onEvent(data)
         }
     }
 
@@ -212,5 +233,5 @@ export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, 
         if (pc.connectionState === 'failed') disconnect('Нет прямого соединения WebRTC')
     }
 
-    return { pc, events, sendEvent, close }
+    return { pc, sendEvent, close }
 }

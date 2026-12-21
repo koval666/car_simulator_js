@@ -1,8 +1,9 @@
 import { TransportLab } from './transport.js'
-import { openSignalNetwork, runDirectoryExperiment } from './nostr.js'
-import { runTrystero } from './trystero.js'
+import { externalRelay, openSignalNetwork, runDirectoryExperiment } from './nostr.js'
 
 const $ = id => document.getElementById(id)
+const standalone = import.meta.env.VITE_MULTIPLAYER_STATIC
+const preview = standalone && location.origin === 'http://127.0.0.1:5180'
 const relay = import.meta.env.VITE_MULTIPLAYER_RELAY
 const relayUrl = relay + '/a'
 const formatter = new Intl.NumberFormat('ru', { maximumFractionDigits: 2 })
@@ -107,6 +108,28 @@ function showMetrics(metrics) {
     $('duration').textContent = `За ${number(seconds)} с · средние частоты · цель отправки ${m.hz} Гц`
 }
 
+function usesExternalRelay() {
+    return standalone && !(preview && $('localRelay').checked)
+}
+
+function selectedRelay() {
+    if (!usesExternalRelay()) return relayUrl
+    if (!preview && location.protocol !== 'https:') throw new Error('Откройте стенд по HTTPS')
+    return externalRelay($('relayAddress').value.trim())
+}
+
+function showLobby() {
+    const external = usesExternalRelay()
+    $('mode').textContent = external ? 'NOSTR · WEBRTC' : 'LOCAL · WEBRTC'
+    $('roomTitle').textContent = external ? 'Внешний каталог Nostr' : 'Локальный каталог Nostr'
+    $('roomStatus').textContent = external ? 'На обоих устройствах укажите один и тот же адрес WSS.' : lobbyHint
+    $('preview').hidden = !preview
+    $('localNotice').hidden = external
+    $('external').hidden = !external
+    $('host').textContent = external ? 'Опубликовать комнату' : 'Создать комнату'
+    $('search').textContent = external ? 'Найти комнаты · чтение' : 'Найти комнаты'
+}
+
 function showRoom() {
     const state = room?.report()
     if (state?.role === 'closed' && !busy) {
@@ -123,8 +146,7 @@ function showRoom() {
     $('lobby').hidden = !!room
     $('session').hidden = !room
     if (!room) {
-        $('roomTitle').textContent = 'Локальный каталог Nostr'
-        $('roomStatus').textContent = lobbyHint
+        showLobby()
         return
     }
 
@@ -147,7 +169,8 @@ async function enterRoom(roomId = null) {
     const { hostLocalRoom, joinLocalRoom } = await import('./room.js')
     if (generation !== pageGeneration) return
 
-    const options = { relayUrl, log, hz: Number($('hz').value) }
+    const options = { relayUrl: selectedRelay(), log, hz: Number($('hz').value) }
+    if (usesExternalRelay()) options.stunUrl = $('stunAddress').value.trim() || undefined
     const opened = roomId ? await joinLocalRoom({ ...options, roomId }) : await hostLocalRoom(options)
     if (generation !== pageGeneration) return opened.close()
 
@@ -170,8 +193,12 @@ function roomButton(listing) {
 async function searchRooms() {
     const { listLocalRooms } = await import('./room.js')
     $('rooms').replaceChildren()
-    const listings = await listLocalRooms(relayUrl)
+    const listings = await listLocalRooms(selectedRelay())
     $('rooms').replaceChildren(...listings.map(roomButton))
+    if (usesExternalRelay()) {
+        return listings.length ? 'Выберите комнату для входа.' : 'Каталог ответил. Открытых комнат пока нет.'
+    }
+
     searchTimer = setTimeout(() => {
         if (!document.hidden) requestSearch()
     }, 15000)
@@ -180,11 +207,11 @@ async function searchRooms() {
 
 function controls() {
     const locked = !!busy || !!lab || !!room
-    for (const id of ['size','start','directory','compare','host','search','hz']) $(id).disabled = locked
+    for (const id of ['size','start','directory','compare','host','search','hz','localRelay','relayAddress','stunAddress']) $(id).disabled = locked
     for (const button of $('rooms').querySelectorAll('button')) button.disabled = locked
     for (const id of ['stop','swap','cut','burst']) $(id).disabled = busy || !lab
     $('status').textContent = busy || (lab ? 'Обмен идёт' : room ? 'Опыт в двух вкладках' : 'Ожидание запуска')
-    refresh()
+    if (!standalone) refresh()
     showRoom()
 }
 
@@ -228,23 +255,53 @@ function stop() {
     lab = network = null
 }
 
-action('start', 'Установка соединений', async () => {
-    const size = Number($('size').value)
-    network = await openSignalNetwork({ size, relayUrl })
-    lab = new TransportLab({ size, signal: network.signal, log })
-    lab.setLoss(Number($('loss').value))
-    await lab.start()
-})
-action('stop', 'Остановка обмена', stop)
-action('swap', 'Замена резерва', () => lab.swapReserve())
-action('cut', 'Смена маршрута', () => lab.report().disconnected ? lab.reconnect() : lab.disconnect())
-action('burst', 'Импульс нагрузки', () => lab.burst())
-action('directory', 'Проверка каталога', async () => {
-    const relayUrls = ['/a','/b','/reject','/offline'].map(path => relay + path)
-    await runDirectoryExperiment({ relayUrls, log })
-    log('Проверка каталога завершена')
-})
-action('compare', 'Сравнение с Trystero', () => runTrystero(log))
+function configureLocalExperiments() {
+    action('start', 'Установка соединений', async () => {
+        const size = Number($('size').value)
+        network = await openSignalNetwork({ size, relayUrl })
+        lab = new TransportLab({ size, signal: network.signal, log })
+        lab.setLoss(Number($('loss').value))
+        await lab.start()
+    })
+    action('stop', 'Остановка обмена', stop)
+    action('swap', 'Замена резерва', () => lab.swapReserve())
+    action('cut', 'Смена маршрута', () => lab.report().disconnected ? lab.reconnect() : lab.disconnect())
+    action('burst', 'Импульс нагрузки', () => lab.burst())
+    action('directory', 'Проверка каталога', async () => {
+        const relayUrls = ['/a','/b','/reject','/offline'].map(path => relay + path)
+        await runDirectoryExperiment({ relayUrls, log })
+        log('Проверка каталога завершена')
+    })
+    action('compare', 'Сравнение с Trystero', async () => {
+        const { runTrystero } = await import('./trystero.js')
+        await runTrystero(log)
+    })
+    $('loss').oninput = () => {
+        $('percent').textContent = $('loss').value + '%'
+        lab?.setLoss(Number($('loss').value))
+    }
+    $('size').onchange = refresh
+    setInterval(() => { if (lab && !document.hidden) refresh() }, 300)
+    log('Запустите WebRTC или выберите отдельный опыт с каталогом или Trystero.')
+}
+
+function clearSearch() {
+    clearTimeout(searchTimer)
+    searchTimer = null
+    $('rooms').replaceChildren()
+    showMessage('')
+}
+
+if (standalone) {
+    document.body.classList.add('standalone')
+    $('localRelay').onchange = () => {
+        clearSearch()
+        showLobby()
+    }
+    $('relayAddress').oninput = clearSearch
+    log('Выберите создание комнаты или поиск в каталоге.')
+} else configureLocalExperiments()
+
 roomAction('host', 'Публикация комнаты', () => enterRoom())
 $('search').onclick = requestSearch
 roomAction('catalog', 'Изменение подключения к каталогу', async () => {
@@ -260,11 +317,6 @@ roomAction('leave', 'Выход из комнаты', async () => {
     room = null
     return 'Вы вышли из комнаты.'
 })
-$('loss').oninput = () => {
-    $('percent').textContent = $('loss').value + '%'
-    lab?.setLoss(Number($('loss').value))
-}
-$('size').onchange = refresh
 document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
         clearTimeout(searchTimer)
@@ -281,6 +333,4 @@ window.addEventListener('pagehide', () => {
     room = null
 })
 window.addEventListener('pageshow', controls)
-setInterval(() => { if (lab && !document.hidden) refresh() }, 300)
-log('Запустите WebRTC или выберите отдельный опыт с каталогом или Trystero.')
 controls()

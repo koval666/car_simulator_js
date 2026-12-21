@@ -42,6 +42,11 @@ time { margin-right:16px; color:var(--blue) }
 p { color:var(--muted); font-size:13px }
 a { color:var(--blue) }
 .pair { display:grid; grid-template-columns:1fr 1fr; gap:16px }
+.standalone .localLab { display:none }
+#external { margin:16px 0 }
+#external input { background:#10171c; color:var(--text); border:1px solid #465765; padding:10px; font:inherit; font-size:16px; border-radius:6px; min-height:44px; margin:6px 0 12px }
+#preview label { justify-content:flex-start; min-height:44px; color:var(--blue); cursor:pointer }
+#localRelay { width:20px; height:20px; margin:0 }
 .pair p { line-height:1.45; font-size:14px; margin:12px 0 }
 .pair p:last-child { margin-bottom:0 }
 .pair button,.pair select { min-height:44px; font-size:16px }

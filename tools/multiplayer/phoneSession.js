@@ -15,7 +15,7 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
     const controller = new AbortController()
     const { signal } = controller
     let relayMs, publishMs, searchMs, signalingMs, directMs
-    let descriptionMs, confirmationMs, ice
+    let descriptionMs, confirmationMs, ice, preparation, stageStart
     let stage, timer, refresh, peer, link, host, attempt, pendingOffer
     let signalingStart, directStart, metrics, report, phoneReport
     const exchange = createReportExchange({
@@ -27,23 +27,28 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
     function changeStage(next, timeout = 0) {
         clearTimeout(timer)
         stage = next
-        if (timeout) timer = setTimeout(() => finish(next), timeout)
+        stageStart = performance.now()
+        if (timeout) timer = setTimeout(() => finish(next, { code: 'timeout' }), timeout)
         onStage(next)
     }
 
-    function makeReport(failure = null) {
+    function makeReport(failure = null, code = '') {
         const stages = { relayMs, publishMs, searchMs, descriptionMs, confirmationMs, signalingMs, directMs }
-        return createPhoneReport({ side, role, network, stun: !!stunUrl, stages, ice, metrics, failure })
+        const diagnostic = code && {
+            step: stage === 'prepare' ? preparation : stage,
+            code, elapsedMs: performance.now() - stageStart
+        }
+        return createPhoneReport({ side, role, network, stun: !!stunUrl, stages, ice, metrics, failure, diagnostic })
     }
 
-    function finish(failure, delivered = false) {
+    function finish(failure, { code = '', delivered = false } = {}) {
         if (signal.aborted) return
         clearTimeout(timer)
         clearInterval(refresh)
         controller.abort()
         exchange.close()
         link?.close()
-        onResult({ report: report ?? makeReport(failure), phoneReport, delivered })
+        onResult({ report: report ?? makeReport(failure, code), phoneReport, delivered })
     }
 
     async function completeMeasurement() {
@@ -53,7 +58,7 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
             report = makeReport()
             changeStage('delivery')
             const delivered = await exchange.deliver(report)
-            finish(null, delivered === true)
+            finish(null, { delivered: delivered === true })
         } catch {
             finish('interrupted')
         }
@@ -70,12 +75,16 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
     function openLink() {
         clearInterval(refresh)
         changeStage('prepare', negotiationMs)
-        signalingStart = performance.now()
+        signalingStart = stageStart
+        preparation = 'createEndpoint'
         link = createLiveLink({
             role, iceServers,
             onMetrics: value => { metrics = value },
             onReady: startMeasurement,
-            onClose: () => finish(stage === 'measuring' || stage === 'delivery' ? 'interrupted' : stage),
+            onClose(_reason, code) {
+                if (stage === 'measuring' || stage === 'delivery') return finish('interrupted')
+                finish(stage === 'direct' ? 'direct' : 'linkFailed', { code })
+            },
             onEvent(data) {
                 try {
                     exchange.receive(JSON.parse(data))
@@ -93,15 +102,29 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
     }
 
     async function prepareDescription() {
+        preparation = 'setLocalDescription'
+        const { pc } = link
+        ice = { complete: false, host: 0, srflx: 0 }
+        pc.addEventListener('icegatheringstatechange', () => {
+            if (descriptionMs !== undefined) return
+            preparation = 'gathering'
+            ice.complete = pc.iceGatheringState === 'complete'
+        })
+        pc.onicecandidate = ({ candidate }) => {
+            if (descriptionMs !== undefined || !candidate) return
+            if (candidate.type === 'host' || candidate.type === 'srflx') ice[candidate.type]++
+        }
+        pc.onicecandidateerror = ({ errorCode }) => {
+            ice.errorCode ??= errorCode
+        }
+
         const description = await link.describe(gatheringTimeoutMs)
         signal.throwIfAborted()
         descriptionMs = performance.now() - signalingStart
         const types = [...description.sdp.matchAll(/^a=candidate:.*? typ (\S+)/gm)].map(match => match[1])
-        ice = {
-            complete: link.pc.iceGatheringState === 'complete',
-            host: types.filter(type => type === 'host').length,
-            srflx: types.filter(type => type === 'srflx').length
-        }
+        ice.complete = pc.iceGatheringState === 'complete'
+        ice.host = types.filter(type => type === 'host').length
+        ice.srflx = types.filter(type => type === 'srflx').length
         if (!types.length) {
             finish('noCandidates')
             return
@@ -141,6 +164,7 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
                     return
                 }
                 openLink()
+                preparation = 'setRemoteDescription'
                 await link.pc.setRemoteDescription(description)
                 signal.throwIfAborted()
                 const answer = await prepareDescription()
@@ -153,8 +177,8 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
                 signal.throwIfAborted()
                 waitForDirectLink()
             }
-        } catch {
-            if (directMs === undefined) finish(stage === 'prepare' ? 'prepare' : 'signaling')
+        } catch (error) {
+            if (directMs === undefined) finish(stage === 'prepare' ? 'prepare' : 'signaling', { code: error?.name ?? 'unknown' })
         }
     }
 
@@ -204,10 +228,11 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
             signal.throwIfAborted()
             if (role === 'host') await publishAndWaitForGuest()
             else await findHost()
-        } catch {
+        } catch (error) {
             if (directMs !== undefined) return
             if (relayMs === undefined) finish('relay')
-            else if (stage === 'publish' || stage === 'search' || stage === 'prepare') finish(stage)
+            else if (stage === 'prepare') finish(stage, { code: error?.name ?? 'unknown' })
+            else if (stage === 'publish' || stage === 'search') finish(stage)
             else finish('subscription')
         }
     }

@@ -147,10 +147,10 @@ export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, 
         if (finished) onMetrics?.(finished)
     }
 
-    function disconnect(reason) {
+    function disconnect(reason, code = 'linkClosed') {
         if (closed) return
         close()
-        onClose(reason)
+        onClose(reason, code)
     }
 
     function sendEvent(data) {
@@ -272,11 +272,14 @@ export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, 
 
     for (const channel of [events, snapshots]) {
         channel.onopen = handshake
-        channel.onclose = () => disconnect('Канал WebRTC закрыт')
-        channel.onerror = () => disconnect('Ошибка канала WebRTC')
+        channel.onclose = () => disconnect('Канал WebRTC закрыт', 'channelClosed')
+        channel.onerror = () => disconnect('Ошибка канала WebRTC', 'channelError')
     }
     pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'failed') disconnect('Нет прямого соединения WebRTC')
+        if (pc.connectionState === 'failed') {
+            const code = pc.iceConnectionState === 'failed' ? 'iceFailed' : 'connectionFailed'
+            disconnect('Нет прямого соединения WebRTC', code)
+        }
     }
 
     return {

@@ -17,6 +17,7 @@ const failures = {
     host: 'Хост не ответил на предложение гостя',
     guest: 'За отведённое время гость не прислал предложение',
     prepare: 'Не удалось подготовить параметры WebRTC для отправки',
+    linkFailed: 'Соединение WebRTC закрылось во время обмена параметрами',
     noCandidates: 'К моменту отправки браузер не собрал ни одного кандидата ICE',
     sending: 'Не удалось отправить параметры WebRTC через реле',
     sendTimeout: 'Истекло время ожидания подтверждения отправки параметров WebRTC от реле',
@@ -26,6 +27,21 @@ const failures = {
     interrupted: 'Связь прервалась во время проверки',
     canceled: 'Проверка остановлена'
 }
+const steps = {
+    createEndpoint: 'Создание соединения и каналов',
+    setRemoteDescription: 'Применение предложения гостя',
+    setLocalDescription: 'Создание локальных параметров',
+    gathering: 'Сбор ICE',
+    sending: 'Отправка параметров',
+    host: 'Ожидание ответа хоста',
+    signaling: 'Применение ответа хоста',
+    direct: 'Открытие прямого канала'
+}
+const errorCodes = [
+    'timeout', 'linkClosed', 'channelClosed', 'channelError', 'iceFailed', 'connectionFailed',
+    'AbortError', 'InvalidAccessError', 'InvalidStateError', 'NotAllowedError', 'NotSupportedError',
+    'OperationError', 'RTCError', 'SecurityError', 'SyntaxError', 'TypeError'
+]
 const browsers = {
     'Samsung Internet': /SamsungBrowser\/(\d{1,3})/,
     Edge: /Edg(?:e|A|iOS)?\/(\d{1,3})/,
@@ -80,10 +96,19 @@ function readIce(ice) {
     if (!ice || typeof ice.complete !== 'boolean'
         || !Number.isSafeInteger(ice.host) || ice.host < 0
         || !Number.isSafeInteger(ice.srflx) || ice.srflx < 0) return null
-    return { complete: ice.complete, host: ice.host, srflx: ice.srflx }
+    const result = { complete: ice.complete, host: ice.host, srflx: ice.srflx }
+    if (Number.isInteger(ice.errorCode) && ice.errorCode >= 300 && ice.errorCode <= 701) result.errorCode = ice.errorCode
+    return result
 }
 
-export function createPhoneReport({ side, role, network, stun, stages, ice, metrics, failure = null }) {
+function readDiagnostic(diagnostic) {
+    if (!diagnostic || !Object.hasOwn(steps, diagnostic.step)) return null
+    const { step, code, elapsedMs } = diagnostic
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return null
+    return { step, code: errorCodes.includes(code) ? code : 'unknown', elapsedMs }
+}
+
+export function createPhoneReport({ side, role, network, stun, stages, ice, metrics, failure = null, diagnostic }) {
     const ua = navigator.userAgent
     const platform = Object.keys(platforms).find(name => platforms[name].test(ua)) ?? null
     const browser = Object.keys(browsers).find(name => browsers[name].test(ua)) ?? null
@@ -91,6 +116,7 @@ export function createPhoneReport({ side, role, network, stun, stages, ice, metr
     return {
         side, role, network, stun, platform, browser, version, failure,
         stages: readStages(stages),
+        diagnostic: readDiagnostic(diagnostic),
         ice: readIce(ice),
         metrics: metrics ? readMetrics(metrics) : null
     }
@@ -147,9 +173,15 @@ export function formatPhoneReport(report) {
     const completed = Object.keys(report.stages)
     if (failure) lines.push('Последний пройденный этап — ' + (stages[completed[completed.length - 1]] ?? 'нет'))
     for (const key of completed) lines.push(`${stages[key]} · ${number(report.stages[key])} мс`)
+    if (report.diagnostic) {
+        const { step, code, elapsedMs } = report.diagnostic
+        lines.push(`Сбой · ${steps[step]} · ${code} · с начала этапа ${number(elapsedMs)} мс`)
+    }
     if (ice) {
-        const status = ice.complete ? 'сбор завершён' : 'время сбора истекло'
+        const status = ice.complete ? 'сбор завершён'
+            : failure && !('descriptionMs' in report.stages) ? 'сбор прерван' : 'время сбора истекло'
         lines.push(`Локальные кандидаты ICE · host ${ice.host} · srflx ${ice.srflx} · ${status}`)
+        if (ice.errorCode !== undefined) lines.push(`Первая ошибка ICE · icecandidateerror ${ice.errorCode}`)
     }
     if (metrics) lines.push('', ...formatMetrics(metrics))
     return lines.join('\n')

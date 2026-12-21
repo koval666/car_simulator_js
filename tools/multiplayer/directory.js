@@ -123,10 +123,10 @@ function readListing(event, roomId, now) {
     }
 
     if (authors[generation] !== event.pubkey) return
-    return { data, authors, updated: event.created_at, expires, host: event.pubkey }
+    return { data, authors, updated: event.created_at, expires, host: event.pubkey, eventId: event.id }
 }
 
-export function findRoom(events, roomId, now) {
+export function findRoom(events, roomId, now, previous) {
     const seen = new Set()
     const candidates = []
     for (const event of events) {
@@ -143,10 +143,19 @@ export function findRoom(events, roomId, now) {
 
     if (!candidates.length) return { status: 'empty' }
 
-    candidates.sort((a, b) => b.authors.length - a.authors.length || b.updated - a.updated)
+    candidates.sort((a, b) => b.authors.length - a.authors.length || b.updated - a.updated
+        || a.eventId.localeCompare(b.eventId))
     const latest = candidates[0]
     if (candidates.some(({ authors }) => authors.some((author, i) => author !== latest.authors[i]))) {
         return { status: 'conflict' }
+    }
+
+    if (previous) {
+        if (latest.data.generation < previous.generation
+            || latest.data.generation === previous.generation && latest.updated < previous.updated) {
+            return { status: 'stale' }
+        }
+        if (previous.authors.some((author, i) => author !== latest.authors[i])) return { status: 'conflict' }
     }
 
     if (latest.expires <= now) return { status: 'expired' }

@@ -8,12 +8,13 @@ const unavailable = {
     full: 'Комната заполнена',
     conflict: 'Спорная смена хоста',
     expired: 'Объявление устарело',
+    stale: 'Реле вернули более старое объявление. Повторите поиск',
     incompatible: 'Несовместимая версия комнаты',
     empty: 'Объявление не найдено'
 }
 
-export async function listLocalRooms(relayUrl) {
-    const listings = await readListings(relayUrl)
+export async function listLocalRooms(relayUrl, onRelay) {
+    const listings = await readListings(relayUrl, undefined, onRelay)
     const groups = new Map()
     for (const listing of listings) {
         const id = listing.tags.find(([tag]) => tag === 'd')?.[1]
@@ -26,7 +27,8 @@ export async function listLocalRooms(relayUrl) {
         const { room } = findRoom(events, id, now)
         if (room?.data.limit !== 2) return []
         const { name, generation, occupancy, limit } = room.data
-        return [{ id, name, generation, occupancy, limit, updated: room.updated }]
+        const { authors, updated, expires } = room
+        return [{ id, name, generation, occupancy, limit, authors, updated, expires }]
     })
     return rooms.sort((a, b) => b.updated - a.updated || a.id.localeCompare(b.id))
 }
@@ -36,9 +38,10 @@ export function hostLocalRoom(options) {
 }
 
 export async function joinLocalRoom(options) {
-    const { relayUrl, roomId } = options
-    const events = await readListings(relayUrl, roomId)
-    const { room, status } = findRoom(events, roomId, nowSeconds())
+    const { relayUrl, onRelay, listing } = options
+    const roomId = listing.id
+    const events = await readListings(relayUrl, roomId, onRelay)
+    const { room, status } = findRoom(events, roomId, nowSeconds(), listing)
     if (!room) throw new Error(unavailable[status])
     if (room.data.limit !== 2) throw new Error('Нужна комната для двух игроков')
     return startLocalRoom(options, room)
@@ -53,14 +56,14 @@ function waitForReply() {
     return { promise, resolve: () => resolve(), reject: error => reject(error) }
 }
 
-async function startLocalRoom({ relayUrl, log, hz, stunUrl }, listing) {
+async function startLocalRoom({ relayUrl, log, hz, stunUrl, onRelay }, listing) {
     const iceServers = pairIceServers(relayUrl, stunUrl)
     let role = listing ? 'guest' : 'host'
     let peer, connection, pendingEntry, pendingTransfer, interval
     const attempts = new Map()
     let updated = 0
 
-    peer = await openSignalPeer(relayUrl, receiveSignal)
+    peer = await openSignalPeer(relayUrl, receiveSignal, { onRelay })
     const identity = peer.identity
     const room = {
         id: listing?.authors[0] ?? identity.publicKey,
@@ -84,7 +87,8 @@ async function startLocalRoom({ relayUrl, log, hz, stunUrl }, listing) {
         const now = nowSeconds()
         if (updated >= now + 5) throw new Error('Слишком частое обновление комнаты')
         updated = Math.max(updated + 1, now)
-        return peer.publish(signListing(room, updated, [], occupancy))
+        const event = signListing(room, updated, [], occupancy)
+        return occupancy === 0 ? peer.publishBeforeClose(event) : peer.publish(event)
     }
 
     function refresh() {
@@ -103,7 +107,7 @@ async function startLocalRoom({ relayUrl, log, hz, stunUrl }, listing) {
 
         if (peer?.connected) return
         peer?.close()
-        const next = await openSignalPeer(relayUrl, receiveSignal, { identity })
+        const next = await openSignalPeer(relayUrl, receiveSignal, { identity, onRelay })
         if (role === 'closed') return next.close()
 
         peer = next
@@ -210,7 +214,9 @@ async function startLocalRoom({ relayUrl, log, hz, stunUrl }, listing) {
             const answer = await current.link.describe()
             if (current === connection) await peer.send(sender, { roomId, attempt, description: answer })
         } catch {
-            if (current) release(current, 'Не удалось ответить гостю')
+            if (current && current !== connection) return
+            if (current?.ready) log('Реле не подтвердили ответ, обмен по WebRTC продолжается')
+            else if (current) release(current, 'Не удалось ответить гостю')
             else log('Не удалось открыть WebRTC')
         }
     }
@@ -234,7 +240,8 @@ async function startLocalRoom({ relayUrl, log, hz, stunUrl }, listing) {
         }
 
         try {
-            await Promise.all([negotiate(), entry.ready.promise])
+            negotiate().catch(entry.ready.reject)
+            await entry.ready.promise
         } finally {
             pendingEntry = null
         }

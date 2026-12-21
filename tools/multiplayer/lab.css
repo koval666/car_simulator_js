@@ -59,7 +59,14 @@ a { color:var(--blue) }
 #check pre { white-space:pre-wrap; user-select:all }
 #check #checkStatus.error { color:#ff948a }
 #external { margin:16px 0 }
-#external input { background:#10171c; color:var(--text); border:1px solid #465765; padding:10px; font:inherit; font-size:16px; border-radius:6px; min-height:44px; margin:6px 0 12px }
+#external input, #external textarea { background:#10171c; color:var(--text); border:1px solid #465765; padding:10px; font:inherit; font-size:16px; border-radius:6px; min-height:44px; margin:6px 0 12px }
+#external textarea { width:100%; resize:vertical }
+#localRelays { margin:12px 0; border:1px solid var(--line); border-radius:6px; color:var(--blue) }
+#localRelays label { display:inline-flex; margin-right:14px; min-height:36px; cursor:pointer; color:var(--text) }
+#localRelays input { width:18px; height:18px; margin:0 }
+#relayStatus { color:var(--lime); overflow-wrap:anywhere; font-size:14px }
+#relayStatus > div > div { padding-top:8px }
+#relayStatus .error { color:#ff948a }
 #preview label { justify-content:flex-start; min-height:44px; color:var(--blue); cursor:pointer }
 #localRelay { width:20px; height:20px; margin:0 }
 .pair p { line-height:1.45; font-size:14px; margin:12px 0 }

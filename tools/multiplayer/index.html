@@ -61,15 +61,22 @@
                 <p id="roomStatus">Создайте комнату здесь, затем найдите её во второй вкладке или другом браузере на этом компьютере.</p>
                 <div id="lobby">
                     <div id="preview" hidden>
-                        <label><input type="checkbox" id="localRelay" checked>Локальный ретранслятор для проверки</label>
+                        <label><input type="checkbox" id="localRelay" checked>Локальные реле для проверки</label>
                     </div>
+                    <fieldset id="localRelays" hidden>
+                        <legend>Локальные реле Nostr</legend>
+                        <label><input type="checkbox" value="/a" checked>/a</label>
+                        <label><input type="checkbox" value="/b" checked>/b</label>
+                        <label><input type="checkbox" value="/reject">/reject · отказ записи</label>
+                        <label><input type="checkbox" value="/offline">/offline · отказ чтения</label>
+                    </fieldset>
                     <p id="localNotice">При прямом соединении участники могут видеть сетевые адреса друг друга. Внешние сервисы отключены.</p>
                     <div id="external" hidden>
-                        <label for="relayAddress">Ретранслятор Nostr · WSS</label>
-                        <input type="url" id="relayAddress" placeholder="wss://…" autocomplete="off" autocapitalize="none" spellcheck="false">
+                        <label for="relayAddress">До 4 реле Nostr · по одному адресу WSS в строке</label>
+                        <textarea id="relayAddress" rows="3" placeholder="wss://…" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
                         <label for="stunAddress">STUN · необязательно</label>
                         <input type="text" id="stunAddress" placeholder="stun:сервер:порт" autocomplete="off" autocapitalize="none" spellcheck="false">
-                        <p>Используйте только разрешённые сервисы. Поиск один раз читает каталог без публикации. Ретранслятор видит ваш IP и метаданные запросов.</p>
+                        <p>Используйте только разрешённые сервисы. Поиск один раз читает каталог без публикации. Каждое реле видит ваш IP и метаданные запросов.</p>
                         <p>Создание комнаты публикует объявление. Вход отправляет зашифрованное предложение связи. Участники и указанный STUN могут видеть ваш IP. При передаче комнаты гость продолжит публикацию.</p>
                     </div>
                     <label for="hz">Моя частота отправки
@@ -81,6 +88,7 @@
                     </div>
                     <div id="rooms"></div>
                 </div>
+                <div id="relayStatus"></div>
                 <div id="session" hidden>
                     <p>При отключении каталога WebRTC продолжит работу. Для передачи комнаты оба участника должны подключить каталог.</p>
                     <div class="actions">

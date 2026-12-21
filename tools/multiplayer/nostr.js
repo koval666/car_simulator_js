@@ -1,6 +1,7 @@
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import { decrypt, encrypt, getConversationKey } from 'nostr-tools/nip44'
 import { AbstractRelay } from 'nostr-tools/relay'
+import { collectListings, openRelayPool } from './relayPool.js'
 import { findRoom, listingKind, pairTag, refreshSeconds, signalKind, signalSeconds, signListing, transferRoom, ttlSeconds } from './directory.js'
 
 export const candidateLimit = 12
@@ -24,10 +25,22 @@ export function externalRelay(url) {
     return new ExternalRelay(new URL(url).href)
 }
 
+function relayAddresses(relayUrl) {
+    const addresses = Array.isArray(relayUrl) ? relayUrl : [relayUrl]
+    if (!addresses.length || addresses.length > 4) throw new Error('Укажите от одного до четырёх реле')
+    const external = addresses[0] instanceof ExternalRelay
+    const unique = new Map()
+    for (const address of addresses) {
+        if ((address instanceof ExternalRelay) !== external) throw new Error('Нельзя смешивать локальные и внешние реле')
+        unique.set(external ? address.url : localAddress(address), address)
+    }
+    return [...unique.values()]
+}
+
 export function pairIceServers(relayUrl, stunUrl) {
     if (!stunUrl) return []
     const match = /^stun:([a-z0-9.-]+)(?::(\d{1,5}))?$/i.exec(stunUrl)
-    if (!(relayUrl instanceof ExternalRelay) || !match || stunUrl.length > 256
+    if (!(relayAddresses(relayUrl)[0] instanceof ExternalRelay) || !match || stunUrl.length > 256
         || match[2] && (+match[2] < 1 || +match[2] > 65535)
         || !URL.canParse('https://' + match[1])) {
         throw new Error('Для внешнего режима укажите STUN в формате stun:адрес:порт или оставьте поле пустым')
@@ -45,7 +58,7 @@ function localAddress(url) {
     const base = import.meta.env.VITE_MULTIPLAYER_RELAY
     const standalone = import.meta.env.VITE_MULTIPLAYER_STATIC
     if (!/^ws:\/\/127\.0\.0\.1:\d+$/.test(base)
-        || standalone && (location.origin !== 'http://127.0.0.1:5180' || url !== base + '/a')
+        || standalone && location.origin !== 'http://127.0.0.1:5180'
         || !['/a', '/b', '/reject', '/offline'].some(path => url === base + path)) {
         throw new Error('Локальное реле недоступно по этому адресу')
     }
@@ -151,11 +164,17 @@ function readIceCandidate(value) {
     return { candidate, sdpMid, sdpMLineIndex, usernameFragment }
 }
 
-function receiveSignal(peer, event, onMessage, onCandidate) {
+function receiveSignal(peer, event, seen, onMessage, onCandidate) {
+    const now = nowSeconds()
     const expires = event.created_at + signalSeconds
-    if (expires <= nowSeconds() || event.tags.length !== 2
+    if (expires <= now || seen.has(event.id) || event.tags.length !== 2
         || event.tags[0][0] !== 'p' || event.tags[0][1] !== peer.publicKey
         || event.tags[1][0] !== 'expiration' || event.tags[1][1] !== String(expires)) return
+
+    for (const [id, until] of seen) {
+        if (until <= now) seen.delete(id)
+    }
+    seen.set(event.id, expires)
 
     let message
     try {
@@ -203,52 +222,57 @@ function waitForHost(relay, invitation) {
 }
 
 export async function openSignalPeer(relayUrl, onMessage, options) {
-    const { identity = createIdentity(), signal, onConnected, onDisconnect, onCandidate, relayTimeoutMs } = options ?? {}
-    const relay = await connect(relayUrl, signal, relayTimeoutMs)
-    let listening = true
-    try {
-        signal?.throwIfAborted()
-        onConnected?.()
-        await subscribe(relay, { kinds: [signalKind], '#p': [identity.publicKey], limit: 0 },
-            event => receiveSignal(identity, event, onMessage, onCandidate), () => {
-                if (listening) onDisconnect?.(relay.connected)
-            })
-        signal?.throwIfAborted()
+    const settings = options ?? {}
+    const { identity = createIdentity(), onConnected, onCandidate, relayTimeoutMs } = settings
+    const seen = new Map()
+    const filter = { kinds: [signalKind], '#p': [identity.publicKey], limit: 0 }
 
-        function close() {
-            listening = false
+    async function start(address, signal, disconnected) {
+        const relay = await connect(address, signal, relayTimeoutMs)
+        try {
+            signal.throwIfAborted()
+            onConnected?.()
+            await subscribe(relay, filter,
+                event => receiveSignal(identity, event, seen, onMessage, onCandidate),
+                () => disconnected(relay))
+            return relay
+        } catch (error) {
             relay.close()
+            throw error
         }
+    }
 
-        async function publish(event, closeOnFailure = true) {
-            try {
-                return await relay.publish(event)
-            } catch (error) {
-                if (closeOnFailure) close()
-                if (event.kind !== signalKind) throw new Error('Реле не подтвердило запись объявления')
+    const pool = await openRelayPool(relayAddresses(relayUrl), start, settings)
 
-                let code = 'sending'
-                // nostr-tools передаёт тайм-аут и ответ OK=false как Error без отдельного кода.
-                if (error.message === 'publish timed out') code = 'sendTimeout'
-                else if (/^(invalid|blocked|rate-limited|restricted|duplicate|pow|error):/.test(error.message)) {
-                    code = 'rejected'
-                }
-                throw Object.assign(new Error('Реле не подтвердило отправку параметров WebRTC'), { code })
+    async function publish(event, waitForAll = false) {
+        return pool.publish(event, 'listing', waitForAll).catch(() => {
+            throw new Error('Реле не подтвердило запись объявления')
+        })
+    }
+
+    async function send(recipient, message) {
+        const event = signSignal(identity, recipient, message)
+        try {
+            return await pool.publish(event, 'signal')
+        } catch (error) {
+            let code = 'sending'
+            // nostr-tools передаёт тайм-аут и ответ OK=false как Error без отдельного кода.
+            if (error.message === 'publish timed out') code = 'sendTimeout'
+            else if (/^(invalid|blocked|rate-limited|restricted|duplicate|pow|error):/.test(error.message)) {
+                code = 'rejected'
             }
+            throw Object.assign(new Error('Реле не подтвердило отправку параметров WebRTC'), { code })
         }
+    }
 
-        return {
-            identity,
-            get connected() { return relay.connected && relay.openSubs.size > 0 },
-            send: (recipient, message) => publish(signSignal(identity, recipient, message), message.candidate === undefined),
-            publish,
-            waitForHost: invitation => waitForHost(relay, invitation),
-            close
-        }
-    } catch (error) {
-        listening = false
-        relay.close()
-        throw error
+    return {
+        identity,
+        get connected() { return pool.connected },
+        send,
+        publish,
+        publishBeforeClose: event => publish(event, true),
+        waitForHost: invitation => waitForHost(pool.first, invitation),
+        close: pool.close
     }
 }
 
@@ -314,11 +338,15 @@ export async function openSignalNetwork({ size, relayUrl }) {
     }
 }
 
-export async function readListings(url, roomId) {
+export async function readListings(relayUrl, roomId, onRelay = undefined) {
     const now = nowSeconds()
     const filter = roomId
         ? { '#d': [roomId], since: now - 2 * ttlSeconds, limit: 34 }
         : { '#t': [pairTag], since: now - ttlSeconds, limit: 32 }
+    return collectListings(relayAddresses(relayUrl), address => readRelayListings(address, filter), onRelay)
+}
+
+async function readRelayListings(url, filter) {
     const events = []
     let characters = 0
     const relay = await connect(url)
@@ -331,7 +359,7 @@ export async function readListings(url, roomId) {
             }
             events.push(event)
         })
-        if (roomId && events.length === filter.limit) throw new Error('Слишком много объявлений одной комнаты')
+        if (filter['#d'] && events.length === filter.limit) throw new Error('Слишком много объявлений одной комнаты')
         return events
     } finally {
         relay.close()

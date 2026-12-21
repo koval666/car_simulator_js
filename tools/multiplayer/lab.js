@@ -114,19 +114,45 @@ function usesExternalRelay() {
     return !localLab && !(preview && $('localRelay').checked)
 }
 
-function selectedRelay() {
-    if (!usesExternalRelay()) return relayUrl
+function selectedRelays() {
+    if (!usesExternalRelay()) {
+        const selected = $('localRelays').querySelectorAll('input:checked')
+        if (!selected.length) throw new Error('Выберите хотя бы одно реле')
+        return Array.from(selected, input => relay + input.value)
+    }
+
     if (!preview && location.protocol !== 'https:') throw new Error('Откройте стенд по HTTPS')
-    return externalRelay($('relayAddress').value.trim())
+    const addresses = $('relayAddress').value.split('\n').map(line => line.trim()).filter(Boolean)
+    if (!addresses.length) throw new Error('Укажите хотя бы один адрес WSS')
+    return addresses.map(externalRelay)
+}
+
+function createRelayReporter() {
+    const operations = { search: 'поиск', subscribe: 'подписка', listing: 'объявление', signal: 'сигнал' }
+    const rows = new Map()
+    const report = document.createElement('div')
+    $('relayStatus').replaceChildren(report)
+    return ({ url, operation, ok }) => {
+        if (!rows.has(url)) {
+            const row = document.createElement('div')
+            rows.set(url, row)
+            report.append(row)
+        }
+        const row = rows.get(url)
+        const result = operation === 'disconnect' ? 'связь потеряна' : `${operations[operation]} · ${ok ? 'успех' : 'ошибка'}`
+        row.classList.toggle('error', !ok)
+        row.textContent = `${url} · ${result}`
+    }
 }
 
 function showLobby() {
     const external = usesExternalRelay()
     $('mode').textContent = external ? 'NOSTR · WEBRTC' : 'LOCAL · WEBRTC'
     $('roomTitle').textContent = external ? 'Внешний каталог Nostr' : 'Локальный каталог Nostr'
-    $('roomStatus').textContent = external ? 'На обоих устройствах укажите один и тот же адрес WSS.' : lobbyHint
+    $('roomStatus').textContent = external ? 'На обоих устройствах укажите одинаковые адреса WSS.' : lobbyHint
     $('preview').hidden = !preview
     $('localNotice').hidden = external
+    $('localRelays').hidden = external
     $('external').hidden = !external
     $('host').textContent = external ? 'Опубликовать комнату' : 'Создать комнату'
     $('search').textContent = external ? 'Найти комнаты · чтение' : 'Найти комнаты'
@@ -166,14 +192,16 @@ function showRoom() {
     if (!document.hidden) roomTimer = setTimeout(showRoom, 1000)
 }
 
-async function enterRoom(roomId = null) {
+async function enterRoom(listing) {
     const generation = pageGeneration
     const { hostLocalRoom, joinLocalRoom } = await import('./room.js')
     if (generation !== pageGeneration) return
 
-    const options = { relayUrl: selectedRelay(), log, hz: Number($('hz').value) }
+    const options = { relayUrl: selectedRelays(), onRelay: createRelayReporter(), log, hz: Number($('hz').value) }
     if (usesExternalRelay()) options.stunUrl = $('stunAddress').value.trim() || undefined
-    const opened = roomId ? await joinLocalRoom({ ...options, roomId }) : await hostLocalRoom(options)
+    const opened = listing
+        ? await joinLocalRoom({ ...options, listing })
+        : await hostLocalRoom(options)
     if (generation !== pageGeneration) return opened.close()
 
     room = opened
@@ -188,14 +216,19 @@ function roomButton(listing) {
     button.textContent = `Войти · ${listing.name} · ${listing.id.slice(0, 8)}`
     description.textContent = `${listing.occupancy} из ${listing.limit} · поколение ${listing.generation} · ${time}`
     button.append(description)
-    button.onclick = () => runAction('Вход в комнату', () => enterRoom(listing.id), true)
+    button.onclick = () => runAction('Вход в комнату', () => enterRoom(listing), true)
+    setTimeout(() => {
+        if (!button.isConnected) return
+        button.remove()
+        if (!$('rooms').childElementCount && !busy) showMessage('Срок объявлений истёк. Повторите поиск.')
+    }, listing.expires * 1000 - Date.now())
     return button
 }
 
 async function searchRooms() {
     const { listLocalRooms } = await import('./room.js')
     $('rooms').replaceChildren()
-    const listings = await listLocalRooms(selectedRelay())
+    const listings = await listLocalRooms(selectedRelays(), createRelayReporter())
     $('rooms').replaceChildren(...listings.map(roomButton))
     if (usesExternalRelay()) {
         return listings.length ? 'Выберите комнату для входа.' : 'Каталог ответил. Открытых комнат пока нет.'
@@ -209,7 +242,7 @@ async function searchRooms() {
 
 function controls() {
     const locked = !!busy || !!lab || !!room
-    for (const id of ['size','start','directory','compare','host','search','hz','localRelay','relayAddress','stunAddress']) $(id).disabled = locked
+    for (const id of ['size','start','directory','compare','host','search','hz','localRelay','localRelays','relayAddress','stunAddress']) $(id).disabled = locked
     for (const button of $('rooms').querySelectorAll('button')) button.disabled = locked
     for (const id of ['stop','swap','cut','burst']) $(id).disabled = busy || !lab
     $('status').textContent = busy || (lab ? 'Обмен идёт' : room ? 'Опыт в двух вкладках' : 'Ожидание запуска')
@@ -291,10 +324,12 @@ function clearSearch() {
     clearTimeout(searchTimer)
     searchTimer = null
     $('rooms').replaceChildren()
+    $('relayStatus').replaceChildren()
     showMessage('')
 }
 
 function configureManualLab() {
+    $('localRelays').onchange = clearSearch
     if (!localLab) {
         document.body.classList.add('standalone')
         $('localRelay').onchange = () => {

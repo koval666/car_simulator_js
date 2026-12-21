@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Проверка STUN · yaGonka</title>
+    <link rel="stylesheet" href="./lab.css">
+    <style>
+        #services dd { text-align:right; color:var(--blue) }
+        #services span { display:block; color:var(--muted); font-size:13px }
+        #services dt { color:var(--text) }
+        summary { cursor:pointer; padding:12px 0; color:var(--blue) }
+        @media(max-width:480px) {
+            #services div { flex-wrap:wrap; gap:4px }
+            #services dd { text-align:left; width:100% }
+        }
+    </style>
+</head>
+<body>
+<main id="check">
+    <header><strong><i></i>yaGonka</strong><a href="./">Сетевой стенд</a></header>
+    <div class="bar"><h1>Проверка STUN</h1></div>
+    <section class="panel">
+        <h2>На этом устройстве</h2>
+        <p>Проверьте, получит ли браузер внешний адрес через WebRTC. ПК и второй участник не нужны.</p>
+        <p>После запуска браузер обратится к этим службам STUN. Каждая увидит IP-адрес, порт и время запроса.</p>
+        <dl id="services"></dl>
+        <details>
+            <summary>Метки для отчёта · необязательно</summary>
+            <label>Сеть<select id="network">
+                <option>Не указана</option><option>Wi-Fi</option><option>Мобильная</option><option>Кабель</option>
+            </select></label>
+            <label>VPN<select id="vpn">
+                <option>Не указан</option><option>Включён</option><option>Выключен</option>
+            </select></label>
+        </details>
+        <p id="checkStatus">Оставьте вкладку открытой до конца проверки.</p>
+        <button id="start" class="primary" disabled>Начать проверку</button>
+        <button id="stop" hidden>Остановить</button>
+        <div id="result" hidden>
+            <p>Если браузер не показал внешний адрес (srflx), служба всё равно может быть доступна. Получение адреса не гарантирует связь с другим игроком.</p>
+            <p>Отчёт без ваших IP-адресов остаётся на устройстве.</p>
+            <button id="copy">Скопировать отчёт</button>
+            <p id="copyStatus" hidden></p>
+            <pre id="report"></pre>
+        </div>
+    </section>
+</main>
+<script type="module" src="./stun.js"></script>
+</body>
+</html>

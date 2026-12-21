@@ -113,11 +113,16 @@ function readDiagnostic(diagnostic) {
     return { step, code: errorCodes.includes(code) ? code : 'unknown', elapsedMs }
 }
 
-export function createPhoneReport({ side, role, network, stun, stages, ice, metrics, failure = null, diagnostic }) {
+export function getBrowserInfo() {
     const ua = navigator.userAgent
     const platform = Object.keys(platforms).find(name => platforms[name].test(ua)) ?? null
     const browser = Object.keys(browsers).find(name => browsers[name].test(ua)) ?? null
     const version = browser ? Number(browsers[browser].exec(ua)[1]) : null
+    return { platform, browser, version }
+}
+
+export function createPhoneReport({ side, role, network, stun, stages, ice, metrics, failure = null, diagnostic }) {
+    const { platform, browser, version } = getBrowserInfo()
     return {
         side, role, network, stun, platform, browser, version, failure,
         stages: readStages(stages),

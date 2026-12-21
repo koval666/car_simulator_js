@@ -339,6 +339,10 @@ function configureManualLab() {
     controls()
 }
 
+if (!standalone) {
+    for (const link of document.querySelectorAll('.stunCheck')) link.hidden = false
+}
+
 const checkSide = new URLSearchParams(location.search).get('check')
 if (checkSide !== null) {
     $('check').hidden = false

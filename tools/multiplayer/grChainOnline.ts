@@ -1,4 +1,5 @@
 import { runGrChain, type GrChainRun } from './grChain'
+import { measureChainView, smoothGrChain, type GrChainViewMetrics } from './grChainSmoothing'
 import { grBox, grSeparation } from './grContact'
 import type { GrLinkOptions } from './grLink'
 import type { GrMode } from './grNetwork'
@@ -17,6 +18,11 @@ const source = select('source')
 const pair = select('pair')
 const startsOnly = get<HTMLInputElement>('startsOnly')
 const view = select('view')
+const smooth = get<HTMLInputElement>('smooth')
+const raw = get<HTMLInputElement>('raw')
+const smoothing = get<HTMLInputElement>('smoothing')
+const jump = get<HTMLButtonElement>('jump')
+const shake = get<HTMLButtonElement>('shake')
 const reference = get<HTMLInputElement>('reference')
 const position = get<HTMLInputElement>('position')
 const play = get<HTMLButtonElement>('play')
@@ -56,6 +62,9 @@ function readSettings(): GrLinkOptions {
     seed.value = query.get('seed') ?? '1'
     if (!seed.validity.valid) seed.value = '1'
     repeat.checked = query.get('repeat') === 'on'
+    smoothing.value = query.get('smoothing') ?? (select('variant').value === 'original' ? 'off' : 'on')
+    smooth.checked = smoothing.value !== 'off'
+    raw.checked = !smooth.checked
     const direction = select('cut').value
     return {
         delayMs: Number(select('rtt').value) / 2,
@@ -146,7 +155,24 @@ function measureDepths(record: RecordView, pairIndex: number, stepMs: number) {
         return percent + ' · ' + centimeters(depth) + mark
     }
 
-    return { record, visible, peak, duration, separated, describe }
+    function exportDepths() {
+        function sample(step: number) {
+            const depthM = depths[step]
+            const projectionsM = sizes[step]?.map(size => size.meters)
+            return {
+                ms: record.frames[step].ms, depthM, projectionsM,
+                percentages: projectionsM?.map(size => 100 * depthM / size),
+                ghost: record.flags?.[step][pairIndex] ?? false,
+            }
+        }
+        return {
+            source: record.label, peak: visible[peak] ? sample(peak) : null, durationMs: duration,
+            at3s: sample(third), at10s: sample(visible.length - 1),
+            separatedMs: separated === undefined ? null : separated * stepMs, visibleM: visible,
+        }
+    }
+
+    return { record, visible, peak, duration, separated, describe, exportDepths }
 }
 
 type DepthReport = ReturnType<typeof measureDepths>
@@ -258,16 +284,138 @@ function showImpact(run: GrChainRun, stepMs: number, seek: (ms: number) => void)
     get('effects').replaceChildren(...rows)
 }
 
+type ViewPeak = GrChainViewMetrics['jump']
+type Filter = 'raw' | 'smooth'
+
+function prepareDriverViews(run: GrChainRun) {
+    return run.owners.map((owner, index) => {
+        const filtered = smoothGrChain(owner, index)
+        const metrics = {
+            raw: measureChainView(owner, index, owner.frames, run.frames),
+            smooth: measureChainView(owner, index, filtered.frames, run.frames),
+        }
+        return { filtered, metrics, resets: new Set(filtered.resetSteps) }
+    })
+}
+
+type DriverViews = ReturnType<typeof prepareDriverViews>
+
+function showMotion(metrics: DriverViews[number]['metrics'],
+    filter: Filter,
+    open: (filter: Filter, peak: ViewPeak) => void) {
+
+    const body = get<HTMLTableSectionElement>('motion')
+    body.replaceChildren()
+    get('motionTitle').textContent = 'Соперники на экране ' + driver.value
+    function row(label: string, key: keyof GrChainViewMetrics) {
+        const line = body.insertRow()
+        line.insertCell().textContent = label
+        for (const mode of ['raw', 'smooth'] as const) {
+            const cell = line.insertCell()
+            cell.classList.toggle('active', mode === filter)
+            const point = metrics[mode][key]
+            if (typeof point === 'number') {
+                cell.textContent = String(point)
+            } else if (point.m === 0) {
+                cell.textContent = '0 см'
+            } else {
+                const caption = document.createElement('span')
+                caption.textContent = 'ABC'[point.car] + ' · ' + time(point.ms)
+                cell.append(frameButton(centimeters(point.m), () => open(mode, point)), caption)
+            }
+        }
+    }
+    row('Скачок, пик', 'jump')
+    row('Скачков > 10 см', 'jumpsOver10Cm')
+    row('Рывок, пик', 'shake')
+    row('Сдвиг, пик', 'offset')
+    row('Ошибка, пик', 'ownerError')
+    jump.disabled = !metrics[filter].jump.m
+    jump.onclick = () => open(filter, metrics[filter].jump)
+    shake.disabled = !metrics[filter].shake.m
+    shake.onclick = () => open(filter, metrics[filter].shake)
+}
+
+function exportPresentation(views: DriverViews,
+    reports: DepthReport[],
+    filter: Filter,
+    ms: number) {
+
+    const observers = views.map(({ filtered, metrics }, index) => {
+        const { frames, ...smoothing } = filtered
+        const rivals = frames[0].cars.flatMap((_, car) => {
+            if (car === index) return []
+            return [{
+                car,
+                poses: frames.map(frame => {
+                    const { x, z, yaw } = frame.cars[car]
+                    return { x, z, yaw }
+                }),
+            }]
+        })
+        return { index, metrics, smoothing, rivals }
+    })
+    return {
+        filter, ms, view: view.value, driver: driver.value, observers,
+        pair: tracePair.value, includeGhosts: includeGhosts.checked,
+        depths: reports.map(report => report.exportDepths()),
+    }
+}
+
+function exportChain(run: GrChainRun, presentation: ReturnType<typeof exportPresentation>) {
+    function framesBlob(frames: GrChainRun['frames']) {
+        const parts: BlobPart[] = ['[']
+        const batch = 256
+        for (let i = 0; i < frames.length; i += batch) {
+            if (i) parts.push(',')
+            const json = JSON.stringify(frames.slice(i, i + batch))
+            parts.push(new Blob([json.slice(1, -1)]))
+        }
+        parts.push(']')
+        return new Blob(parts)
+    }
+
+    function objectBlob(fields: Record<string, unknown>) {
+        const parts: BlobPart[] = ['{']
+        for (const [key, value] of Object.entries(fields)) {
+            if (value === undefined) continue
+            if (parts.length > 1) parts.push(',')
+            parts.push(JSON.stringify(key), ':', value instanceof Blob ? value : JSON.stringify(value))
+        }
+        parts.push('}')
+        return new Blob(parts, { type: 'application/json' })
+    }
+
+    const owners: BlobPart[] = ['[']
+    for (const owner of run.owners) {
+        if (owners.length > 1) owners.push(',')
+        owners.push(objectBlob({ ...owner, frames: framesBlob(owner.frames) }))
+    }
+    owners.push(']')
+    return objectBlob({
+        ...run, owners: new Blob(owners), reference: framesBlob(run.reference),
+        frames: framesBlob(run.frames), presentation,
+    })
+}
+
 function startPlayback(run: GrChainRun) {
     const last = run.frames.length - 1
     const stepMs = run.frames[1].ms - run.frames[0].ms
     const eventButtons = new Map<number, HTMLButtonElement[]>()
     const actual: RecordView = { label: 'Владельцы', frames: run.frames, flags: run.pairGhostFlags }
     const local: RecordView = { label: 'Эталон', frames: run.reference }
-    const drivers: RecordView[] = run.owners.map((owner, driver) => ({
-        label: 'Вид ' + 'ABC'[driver], frames: owner.frames, flags: owner.pairGhostFlags, driver,
-    }))
-    const records = [actual, ...drivers, local]
+    const views = prepareDriverViews(run)
+    let filter: Filter = smooth.checked ? 'smooth' : 'raw'
+    function driverRecords(mode: Filter): RecordView[] {
+        return run.owners.map((owner, driver) => ({
+            label: 'Вид ' + 'ABC'[driver],
+            frames: mode === 'smooth' ? views[driver].filtered.frames : owner.frames,
+            flags: owner.pairGhostFlags, driver,
+        }))
+    }
+    const drivers = { raw: driverRecords('raw'), smooth: driverRecords('smooth') }
+    const cache = new Map<RecordView, DepthReport>()
+    let records = [actual, ...drivers[filter], local]
     const details = get<HTMLTableSectionElement>('detail')
     for (const label of ['Положение X', 'Положение Z', 'Курс', 'Момент']) {
         const row = details.insertRow()
@@ -309,7 +457,8 @@ function startPlayback(run: GrChainRun) {
         const from = trailStart(step)
         if (scene.from !== from) scene = sceneWindow(from)
         const overlay = reference.checked && !reference.disabled ? scene.records.at(-1) : undefined
-        const frame = drawScene(track, scene.records[records.indexOf(chart.record)], index - scene.from,
+        const hold = view.value === 'driver' && views[i].resets.has(step + 1)
+        const frame = drawScene(track, scene.records[records.indexOf(chart.record)], (hold ? step : index) - scene.from,
             overlay, ghosts, scene.records[0])
         marker.style.left = Math.min(100, 100 * index / last) + '%'
         eventButtons.get(Math.floor(cursor))?.forEach(button => button.classList.remove('current'))
@@ -409,6 +558,7 @@ function startPlayback(run: GrChainRun) {
             driver.selectedIndex = record.driver
             showMetrics(run)
             showEvents()
+            showMotion(views[driver.selectedIndex].metrics, filter, switchImage)
         }
         if (tracePair.selectedIndex !== depthPair.selectedIndex) measurePair()
         else changeView()
@@ -418,14 +568,53 @@ function startPlayback(run: GrChainRun) {
     function changeDriver() {
         showMetrics(run)
         showEvents()
+        showMotion(views[driver.selectedIndex].metrics, filter, switchImage)
+        changeView()
+    }
+
+    function switchImage(mode: Filter, point?: ViewPeak) {
+        pause()
+        view.value = 'driver'
+        if (point) {
+            cursor = point.ms / stepMs
+            const observer = driver.selectedIndex
+            tracePair.selectedIndex = pairs.findIndex(([a, b]) =>
+                a === observer && b === point.car || a === point.car && b === observer)
+        }
+        if (mode !== filter) {
+            filter = mode
+            smooth.checked = filter === 'smooth'
+            raw.checked = !smooth.checked
+            smoothing.value = smooth.checked ? 'on' : 'off'
+            const url = new URL(location.href)
+            url.searchParams.set('smoothing', smoothing.value)
+            history.replaceState(history.state, '', url)
+            records = [actual, ...drivers[filter], local]
+            scene = sceneWindow(trailStart(cursor))
+            showMotion(views[driver.selectedIndex].metrics, filter, switchImage)
+        }
+        if (tracePair.selectedIndex !== depthPair.selectedIndex) measurePair()
+        else showPair()
+        if (point) track.scrollIntoView({ block: 'center' })
+    }
+
+    function showPair() {
+        depthPair.selectedIndex = tracePair.selectedIndex
+        reports = records.map(record => {
+            const stored = cache.get(record)
+            if (stored) return stored
+            const report = measureDepths(record, tracePair.selectedIndex, stepMs)
+            cache.set(record, report)
+            return report
+        })
+        get('depthMode').textContent = smooth.checked ? 'Виды со сглаживанием' : 'Виды без сглаживания'
+        showDepths(reports, stepMs, openFrame)
         changeView()
     }
 
     function measurePair() {
-        depthPair.selectedIndex = tracePair.selectedIndex
-        reports = records.map(record => measureDepths(record, tracePair.selectedIndex, stepMs))
-        showDepths(reports, stepMs, openFrame)
-        changeView()
+        cache.clear()
+        showPair()
     }
 
     const starts = run.reference.flatMap(frame => frame.contacts.filter(contact => contact.started).map(contact => {
@@ -450,6 +639,8 @@ function startPlayback(run: GrChainRun) {
     position.oninput = () => seek(position.valueAsNumber * stepMs)
     trace.onclick = event => seek(event.offsetX / trace.clientWidth * last * stepMs)
     driver.onchange = changeDriver
+    smooth.onclick = () => switchImage('smooth')
+    raw.onclick = () => switchImage('raw')
     tracePair.onchange = includeGhosts.onchange = measurePair
     depthPair.onchange = () => {
         tracePair.selectedIndex = depthPair.selectedIndex
@@ -466,9 +657,11 @@ function startPlayback(run: GrChainRun) {
         animation = requestAnimationFrame(advance)
     }
     get('save').onclick = () => {
+        pause()
         const link = document.createElement('a')
-        link.href = URL.createObjectURL(new Blob([JSON.stringify(run)], { type: 'application/json' }))
-        link.download = 'gr86-chain-' + run.variant + '-' + run.mode + '-' + run.options.seed + '.json'
+        const presentation = exportPresentation(views, reports, filter, cursor * stepMs)
+        link.href = URL.createObjectURL(exportChain(run, presentation))
+        link.download = 'gr86-chain-' + run.variant + '-' + run.mode + '-' + filter + '-' + run.options.seed + '.json'
         link.click()
         setTimeout(() => URL.revokeObjectURL(link.href), 1000)
     }
@@ -484,11 +677,12 @@ function startPlayback(run: GrChainRun) {
         notice.textContent = 'Настройки изменены. Нажмите «Запустить» для нового расчёта.'
     }
     result.hidden = false
-    notice.textContent = 'Модель сети · A догоняет B, после удара B догоняет C. Запись длится 10 с и открывается на 3 с.'
-    showRecovery([actual, ...drivers], stepMs, openFrame)
+    notice.textContent = 'Модель сети · 10 с. Запись открывается на 3 с. Переключение сглаживания ставит запись на паузу и меняет только изображение соперников.'
+    showRecovery([actual, ...drivers.raw], stepMs, openFrame)
     showImpact(run, impactStep.valueAsNumber, seek)
     showEvents()
     showMetrics(run)
+    showMotion(views[driver.selectedIndex].metrics, filter, switchImage)
     measurePair()
 }
 

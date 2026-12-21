@@ -35,11 +35,22 @@
         .actions[hidden] { display:none }
         #eventPages { margin-top:6px }
         .map { justify-content:flex-start }
+        #display { margin-top:0 }
+        #jump { margin-left:auto }
+        #comparison { margin:4px 0 16px; border-block:1px solid var(--line); padding:12px 0 }
+        #comparison td:not(:first-child), #comparison th:not(:first-child) { width:27% }
+        #comparison button { font-size:inherit; padding:4px 7px; color:var(--blue) }
+        #comparison .active, #comparison .active button { color:var(--lime) }
+        #comparison span { display:block; font-size:12px; color:var(--muted) }
+        #depthMode { color:var(--muted); font-size:14px }
         @media(max-width:850px) {
             .report td:first-child, .report th:first-child { position:sticky; left:0; background:#171e25 }
         }
         @media(max-width:540px) {
             #episodes button, .eventHead { font-size:12px; padding:6px 4px; gap:4px }
+            #jump { margin-left:0 }
+            #comparison button { padding:4px; min-width:0 }
+            #comparison td:not(:first-child), #comparison th:not(:first-child) { width:31% }
             table { font-size:12px }
         }
     </style>
@@ -53,6 +64,7 @@
         <small>TRACK DAY · ОТДЕЛЬНЫЙ ХОСТ</small>
     </header>
     <form id="settings">
+        <input type="hidden" id="smoothing" name="smoothing">
         <div class="bar">
             <h1>Цепочка трёх GR86</h1>
             <label>Проезд
@@ -87,7 +99,7 @@
             </label>
         </fieldset>
     </form>
-    <p>Готовые опыты · <a href="./grChain.html">Доработанный</a> · <a href="?variant=original">Исходный</a> · <a href="?variant=original&amp;loss=0">Исходный без потерь</a> · <a href="?loss=0">Доработанный без потерь</a></p>
+    <p>Готовые опыты · <a href="./grChain.html">Со сглаживанием</a> · <a href="?smoothing=off">Без сглаживания</a> · <a href="?variant=original">Исходный проезд</a> · <a href="?variant=original&amp;loss=0">Исходный без потерь</a> · <a href="?loss=0">Доработанный без потерь</a></p>
     <p>Обрыв связи B · <a href="?cut=up">К хосту</a> · <a href="?cut=down">От хоста</a> · <a href="?cut=both">Оба пути</a> · <a href="?cut=down&amp;repeat=on">От хоста и дубли</a></p>
     <p id="notice">Модель сети · расчёт проезда…</p>
     <div id="result" hidden>
@@ -103,6 +115,12 @@
                         <option value="local">Локальный проезд</option>
                     </select>
                     <label><input id="reference" type="checkbox" checked> Эталон пунктиром</label>
+                </div>
+                <div class="bar" id="display">
+                    <label><input name="image" id="smooth" type="radio" checked> Со сглаживанием</label>
+                    <label><input name="image" id="raw" type="radio"> Без сглаживания</label>
+                    <button id="jump">К скачку</button>
+                    <button id="shake">К рывку</button>
                 </div>
                 <canvas id="track"></canvas>
                 <div class="bar">
@@ -121,6 +139,15 @@
                 <input id="position" type="range" min="0" value="0" title="Шаг физики">
                 <footer id="status"></footer>
                 <p id="physical"></p>
+                <div id="comparison">
+                    <h2 id="motionTitle"></h2>
+                    <table>
+                        <thead><tr><th>За 10 секунд</th><th>Без сглаживания</th><th>Со сглаживанием</th></tr></thead>
+                        <tbody id="motion"></tbody>
+                    </table>
+                    <p>Скачок — поправка положения за вычетом движения по предыдущей скорости. Рывок — изменение смещения соперника относительно водителя между двумя соседними интервалами. Оба показателя измеряются при 60 кадрах/с, включая призраков.</p>
+                    <p>Сдвиг измеряется относительно изображения без сглаживания, ошибка — относительно позы владельца. Обе величины проверяются каждые 2 мс. Нажмите значение для перехода к пику.</p>
+                </div>
                 <h2>Контакты в локальном проезде</h2>
                 <div id="starts"></div>
             </section>
@@ -146,6 +173,7 @@
         <section class="panel report">
             <div class="bar">
                 <h2>Проникновение кузовов</h2>
+                <span id="depthMode"></span>
                 <select id="depthPair" title="Пара в таблице"><option>A–B</option><option>A–C</option><option>B–C</option></select>
                 <label><input type="checkbox" id="includeGhosts" checked> Включать пересечения призраков</label>
             </div>
@@ -202,7 +230,7 @@
                 <p id="network"></p>
             </section>
         </div>
-        <footer><p>Адрес страницы сохраняет параметры проезда. В JSON входят все кадры и события трёх водителей.</p><button id="save">Скачать JSON</button></footer>
+        <footer><p>В JSON входят исходные кадры и события трёх водителей, сглаженные позы соперников, метрики обоих видов и пересечения выбранной пары.</p><button id="save">Скачать JSON</button></footer>
     </div>
 </main>
 <script type="module" src="./grChainOnline.ts"></script>

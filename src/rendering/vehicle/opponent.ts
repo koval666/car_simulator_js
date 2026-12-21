@@ -77,11 +77,17 @@ export function createOpponent(body: T.Object3D,
     }
 
     function prepare(renderer: T.WebGLRenderer, camera: T.Camera, scene: T.Scene) {
+        const programs = renderer.info.programs
+        const firstNew = programs?.length ?? 0
         setOpacity(.5)
         renderer.compile(car, camera, scene)
         setOpacity(1)
         renderer.compile(car, camera, scene)
         car.visible = false
+
+        // Three.js откладывает проверку шейдеров до первого кадра, что может остановить опрос управления.
+        if (!programs) return
+        for (let i = firstNew; i < programs.length; i++) programs[i].getUniforms()
     }
 
     return { car, update, prepare, setPaint: createBodyPaint(shell), get opacity() { return car.visible ? opacity : 0 } }

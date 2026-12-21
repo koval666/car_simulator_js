@@ -5,7 +5,7 @@ import { addDelta, correct, freshMs, motion, state } from './grDriveContact'
 import type { DriveSample } from './grPrediction'
 import { PairContact } from './grSpatial'
 import { ContactBatch, GroupContacts, nearby, pairs } from './groupContacts'
-import { GroupPeer } from './groupPeer'
+import { GroupPeer, recoveryMs } from './groupPeer'
 import {
     involving, pairBit, slots, type GroupDecision, type GroupDisplay, type GroupEvent,
     type GroupMessage, type GroupSlot, type GroupSnapshot,
@@ -13,6 +13,9 @@ import {
 
 const moving = 8
 const idleMs = 60_000
+const publishHz = 60
+const publishMs = 1000 / publishHz
+const stepMs = 1000 / stepsPerSecond
 
 export class LiveGroup {
     private readonly sampler = new DriveSampler()
@@ -23,6 +26,9 @@ export class LiveGroup {
     private solver?: GroupContacts
     private batch?: ContactBatch
     private stopped = false
+    private nextService = 0
+    private drivingSince = -Infinity
+    private groupStep = 0
     private time = 0
     private movedAt = -Infinity
     private sequence = 0
@@ -47,10 +53,11 @@ export class LiveGroup {
         if (!connected) this.revoke(slot)
         if (host !== this.host) {
             this.host = host
+            if (this.stopped && this.slot === host) this.generation++
             this.decision = 0
             this.clear()
         }
-        if (joined && this.stopped) this.sendStop()
+        if (joined && this.stopped && this.slot !== this.host) this.sendStop()
     }
 
     private sendStop() {
@@ -60,14 +67,24 @@ export class LiveGroup {
     stop() {
         if (this.stopped) return
         this.stopped = true
-        this.clear()
-        this.sendStop()
+        if (this.slot !== this.host) {
+            this.clear()
+            this.sendStop()
+            return
+        }
+
+        if (this.batch) this.flush(this.batch)
+        this.nextService = 0
+        this.movedAt = -Infinity
+        this.flags = 0
+        this.revokePairs(involving(this.slot))
     }
 
     resume() {
         if (!this.stopped) return
         this.stopped = false
-        this.reset(this.car)
+        if (this.slot === this.host) this.drivingSince = Infinity
+        else this.reset(this.car)
     }
 
     reset(car: Dynamics) {
@@ -88,7 +105,10 @@ export class LiveGroup {
     }
 
     private revoke(slot: GroupSlot) {
-        const mask = slot === this.host ? 7 : involving(slot)
+        this.revokePairs(slot === this.host ? 7 : involving(slot))
+    }
+
+    private revokePairs(mask: number) {
         this.flags &= ~mask
         for (const i of slots) {
             if (mask & (1 << i)) this.grants[i] = 0
@@ -100,7 +120,8 @@ export class LiveGroup {
     }
 
     receive(snapshot: GroupSnapshot) {
-        if (snapshot.slot === this.slot || snapshot.host !== this.host || this.stopped) return
+        if (snapshot.slot === this.slot || snapshot.host !== this.host) return
+        if (this.stopped && this.slot !== this.host) return
         const peer = this.members[snapshot.slot]
         if (peer.receive(snapshot) !== 'restart') return
         this.revoke(peer.slot)
@@ -109,7 +130,7 @@ export class LiveGroup {
 
     receiveEvent(event: GroupEvent) {
         const peer = this.members[event.slot]
-        if (this.stopped || !peer.connected) return
+        if (!peer.connected || (this.stopped && this.slot !== this.host)) return
         if (event.type === 'stop') {
             peer.stop(event.generation)
             if (!peer.latest) this.revoke(peer.slot)
@@ -164,7 +185,8 @@ export class LiveGroup {
     }
 
     private updateAdmission(poses: DriveSample[]) {
-        this.flags = this.time - this.movedAt < idleMs ? moving : 0
+        this.flags = !this.stopped && this.time - this.drivingSince >= recoveryMs
+            && this.time - this.movedAt < idleMs ? moving : 0
         if (this.flags) {
             for (const peer of this.peers) {
                 if (!peer.fresh || !peer.latest || !(peer.latest.flags & moving)) continue
@@ -217,28 +239,57 @@ export class LiveGroup {
 
     step(step: number, dueMs: number, brake: number) {
         if (this.stopped || !this.peers.some(peer => peer.connected)) return
-        this.time = dueMs
+        this.groupStep = Math.max(step, this.groupStep + 1)
+        this.drivingSince = Math.min(dueMs, this.drivingSince)
         const own = this.sampler.capture(this.car, dueMs, brake)
         if (own.speed > .25) this.movedAt = dueMs
+        this.updateGroup(own)
+        if (step * publishHz % stepsPerSecond < publishHz) {
+            this.sendSnapshot(this.sampler.capture(this.car, dueMs, brake))
+        }
+    }
+
+    serveGuests(now: number) {
+        if (!this.stopped || this.slot !== this.host || now < this.nextService) return
+        if (!this.peers.some(peer => peer.connected)) return
+
+        if (now - this.nextService >= publishMs) this.nextService = now
+        this.nextService += publishMs
+        const own = this.sampler.capture(this.car, now, 0)
+        own.vx = own.vz = own.yawRate = own.elevation.vy = own.speed = 0
+        if (this.active) {
+            const start = Math.max(this.time, now - 2 * publishMs)
+            for (let ms = start + stepMs; ms < now; ms += stepMs) {
+                this.updateGroup({ ...own, ms })
+            }
+        }
+        this.updateGroup(own)
+        this.groupStep++
+        this.sendSnapshot(own)
+    }
+
+    private updateGroup(own: DriveSample) {
+        this.time = own.ms
         const poses = [own, own, own]
         for (const peer of this.peers) {
             if (!peer.connected) continue
-            const pose = peer.predict(dueMs, this.batch)
+            const pose = peer.predict(own.ms, this.batch)
             if (!pose) continue
             poses[peer.slot] = pose
-            peer.show(own, pose)
+            if (!this.stopped) peer.show(own, pose)
         }
         this.updateAdmission(poses)
         if (this.host === this.slot) this.resolve(poses)
-        if (step * 60 % stepsPerSecond >= 60) return
+    }
 
+    private sendSnapshot(own: DriveSample) {
         const generations = slots.map(slot => this.generationAt(slot))
         if (this.batch) this.flush(this.batch)
         const snapshot: GroupSnapshot = {
-            ...state(this.sampler.capture(this.car, dueMs, brake)), sequence: ++this.sequence,
+            ...state(own), sequence: ++this.sequence,
             slot: this.slot, host: this.host, generation: this.generation, generations,
-            step, flags: this.flags, grants: this.grants.slice(), decision: this.decision,
-            steer: own.steering, brake: brake > 0,
+            step: this.groupStep, flags: this.flags, grants: this.grants.slice(), decision: this.decision,
+            steer: own.steering, brake: own.brake > 0, paused: this.stopped,
         }
         this.emit({ type: 'groupSnapshot', snapshot })
     }

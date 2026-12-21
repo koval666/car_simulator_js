@@ -89,6 +89,7 @@ function pause(run: Simulation, interruption?: Interruption) {
     resetWakePolicy()
     run.clock.paused = true
     run.multiplayer?.stop()
+    run.group?.serveGuests(nowMs())
     run.controls.clear()
     torque.stop(interruption?.reason ?? 'Пауза')
     publish(run)
@@ -254,10 +255,12 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
     if (!run || message.generation !== generation) return
     switch (message.type) {
         case 'groupLink':
+            if (run.clock.paused) run.group?.stop()
             run.group?.link(message.peer, message.connected, message.offsetMs, message.host)
             break
         case 'groupSnapshot':
             run.group?.receive(message.snapshot)
+            if (run.clock.paused) run.group?.serveGuests(nowMs())
             break
         case 'groupEvent':
             run.group?.receiveEvent(message.event)

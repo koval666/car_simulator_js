@@ -6,7 +6,7 @@ import type { ContactBatch } from './groupContacts'
 import type { GroupDecision, GroupSlot, GroupSnapshot } from './groupTypes'
 import type { OpponentPose } from './types'
 
-const recoveryMs = 100
+export const recoveryMs = 100
 
 export class GroupPeer {
     private readonly history: DriveSample[] = []
@@ -58,6 +58,10 @@ export class GroupPeer {
 
         const restart = !latest || snapshot.generation !== latest.generation || time - latest.time > freshMs
         if (restart) this.clear()
+        if (snapshot.paused !== latest?.paused) {
+            this.remote = undefined
+            this.view.reset()
+        }
         this.latest = { ...snapshot, time }
         while (this.pending.length && this.pending[0].decision <= snapshot.decision) this.pending.shift()
         this.history.push(sample(this.latest))
@@ -86,7 +90,7 @@ export class GroupPeer {
     }
 
     show(own: DriveSample, pose: DriveSample) {
-        this.remote = this.view.visible(own, pose, this.fresh)
+        if (!this.latest?.paused) this.remote = this.view.visible(own, pose, this.fresh)
     }
 
     display(own: DriveSample, ghost: boolean) {

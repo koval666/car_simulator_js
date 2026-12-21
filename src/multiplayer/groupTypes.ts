@@ -33,6 +33,7 @@ export type GroupChannel = {
 export type GroupSnapshot = Omit<DriveSnapshot, 'peerGeneration'> & {
     slot: GroupSlot
     host: GroupSlot
+    paused: boolean
     generations: number[]
     grants: number[]
 }

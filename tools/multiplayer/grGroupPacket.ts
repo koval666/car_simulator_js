@@ -24,6 +24,7 @@ function triple<T>(values: T[], valid: (item: T) => boolean) {
 
 function valid(snapshot: GroupSnapshot) {
     return snapshot.host <= 1 && snapshot.flags <= 15 && triple(snapshot.grants, identifier)
+        && (!snapshot.paused || (snapshot.slot === snapshot.host && !snapshot.flags))
         && snapshot.generation === snapshot.generations[snapshot.slot] && triple(snapshot.generations, identifier)
 }
 
@@ -33,7 +34,7 @@ export function startGroupChannel(options: GroupCallbacks): GroupChannel {
     const route = track + ':' + Math.min(slot, peer) + Math.max(slot, peer) + ':' + room
 
     return startChannel<GroupSnapshot, GroupSignal>({ ...options, role, room: route }, {
-        invitation: 'gr86-group-v1:',
+        invitation: 'gr86-group-v2:',
         peerClock: true,
         snapshotBytes,
         writeSnapshot(packet, snapshot) {
@@ -42,15 +43,16 @@ export function startGroupChannel(options: GroupCallbacks): GroupChannel {
             if (!trackProtocol.writeSnapshot(packet, { ...snapshot, peerGeneration })) return false
             packet.setUint32(84, snapshot.generations[(slot + 2) % 3])
             packet.setUint8(88, snapshot.host)
+            packet.setUint8(89, Number(snapshot.paused))
             for (let i = 0; i < 3; i++) packet.setUint32(92 + 4 * i, snapshot.grants[i])
             packet.setUint8(90, slot)
-            packet.setUint8(91, 1)
+            packet.setUint8(91, 2)
             return true
         },
         readSnapshot(data) {
             if (!(data instanceof ArrayBuffer) || data.byteLength !== snapshotBytes) return null
             const packet = new DataView(data)
-            if (packet.getUint8(90) !== peer || packet.getUint8(91) !== 1) return null
+            if (packet.getUint8(89) > 1 || packet.getUint8(90) !== peer || packet.getUint8(91) !== 2) return null
             const base = readTrackPacket(packet)
             if (!base) return null
             const generations = [0, 0, 0]
@@ -60,7 +62,8 @@ export function startGroupChannel(options: GroupCallbacks): GroupChannel {
             const host = packet.getUint8(88)
             if (host !== 0 && host !== 1) return null
             const grants = [packet.getUint32(92), packet.getUint32(96), packet.getUint32(100)]
-            const snapshot: GroupSnapshot = { ...base, slot: peer, host, grants, generations }
+            const paused = !!packet.getUint8(89)
+            const snapshot: GroupSnapshot = { ...base, slot: peer, host, paused, grants, generations }
             return valid(snapshot) ? snapshot : null
         },
         isDriveEvent(value): value is GroupSignal {

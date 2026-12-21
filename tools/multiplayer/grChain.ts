@@ -1,6 +1,6 @@
 import { dt } from '../../src/simulation/clock'
 import { chainIndices, GrChainSteps, packChainSteps, unpackChainSteps, type ChainStep } from './grChainSteps'
-import { GrContacts, grGap, releaseGap, sameNormal, type GrContact } from './grContact'
+import { GrContacts, grGap, releaseGap, sameNormal, type GrContact } from '../../src/multiplayer/grContact'
 import { confidentContact, expiryMs, predictPose, snapshotMs, sweepPair, type GrSample } from './grDetect'
 import { accumulate, applyMotion, motion, offsetPose, type Motion } from './grEpisodes'
 import { addMotion } from './grInterval'

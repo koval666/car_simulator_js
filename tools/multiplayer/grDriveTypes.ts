@@ -1,4 +1,4 @@
-import type { Response } from './grSteps'
+import type { Response } from '../../src/multiplayer/grSteps'
 
 type Pose = { x: number, z: number, yaw: number }
 type State = Pose & { vx: number, vz: number, spin: number }

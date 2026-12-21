@@ -161,6 +161,33 @@
 }
 #home-card :is(#start,#continue):hover { --fill: #96fff9 }
 #home-card :is(#start,#continue):active { --fill: #2cc5be }
+#home-card #pair-open {
+    margin: 0 max(3vw,env(safe-area-inset-right)) 8px auto;
+    background: var(--graphite); color: var(--text); border: 1px solid var(--accent);
+    border-radius: 4px; min-height: 44px; padding: 8px 16px;
+    font: italic 800 clamp(16px,1.5vw,24px) var(--display);
+}
+#pair-open:not([hidden]) { display: flex; align-items: center; gap: 10px }
+#home-card #pair-open:hover { background: #163639 }
+#home-card #pair-open svg { color: var(--accent); width: 24px; margin: 0 }
+#pair-menu { width: min(450px,94vw); padding: clamp(16px,4vw,30px) }
+#pair-menu small { color: var(--accent); font-weight: 800; letter-spacing: .1em }
+#pair-menu h2 { margin: 6px 0; font-size: clamp(26px,5vw,36px) }
+#pair-menu p { line-height: 1.4; margin: 12px 0 }
+#pair-track { width: 100%; max-width: none; min-height: 44px; padding: 6px 10px; font-weight: 700 }
+#pair-details { color: var(--secondary) }
+#pair-menu form { display: flex; gap: 8px }
+#pair-menu button, #pair-link { min-width: 0; width: 100%; min-height: 44px; padding: 8px }
+#pair-menu .primary { flex: 1 0 60% }
+#pair-link { background: #11161c; color: var(--text); border: 1px solid var(--line); margin-bottom: 6px }
+@media (max-height: 480px) and (min-width: 600px) {
+    #pair-menu { width: min(680px,95vw); padding: 12px 18px; font-size: 14px }
+    #pair-menu small { display: none }
+    #pair-menu h2 { font-size: 22px; margin: 0 0 6px }
+    #pair-menu p { margin: 6px 0 }
+    #pair-link { width: 48%; margin: 0 }
+    #pair-menu #pair-copy { width: 50% }
+}
 #home-card #model-loading {
     align-self: center; min-width: 0; background: var(--surface); border-radius: 3px; overflow-wrap: anywhere;
 }

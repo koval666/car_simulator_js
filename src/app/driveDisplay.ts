@@ -106,8 +106,8 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
         starter.disabled = !drive.canStartEngine
         displayPauseMenu()
         element('pause').textContent = session.finished ? 'Ещё раз' : session.paused ? 'Продолжить' : 'Пауза'
-        element('status').textContent = (replay ? 'ПОВТОР' : 'ЗАПИСЬ') + (session.paused ? ' · ПАУЗА' : ` · ${stepsPerSecond} ГЦ`)
-        replayButton.disabled = !frame.recordedSteps
+        element('status').textContent = (session.pair ? 'ВДВОЁМ' : replay ? 'ПОВТОР' : 'ЗАПИСЬ') + (session.paused ? ' · ПАУЗА' : ` · ${stepsPerSecond} ГЦ`)
+        replayButton.disabled = !!session.pair || !frame.recordedSteps
         element('reset').textContent = replay ? 'За руль' : 'Начать заново'
         const showKeys = hudPreferences.keys ?? (!state.touchEnabled && !state.wheelEnabled)
         element('key-hint').hidden = session.paused || replay || !showKeys
@@ -132,7 +132,9 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
         const title = free ? locationName(session.area.position) : message.title
         const names = { trial: 'Испытание', maneuver: 'Манёвр', replay: 'Повтор' }
         rideName = session.mode.kind === 'drive' ? title : names[session.mode.kind] + ' · ' + title
-        laps.start(rideName, !!track, session.mode.kind === 'replay')
+        if (session.pair) rideName = 'Вдвоём · ' + rideName
+        replayButton.hidden = !!session.pair
+        laps.start(rideName, !!track && !session.pair, session.mode.kind === 'replay')
         element('site').textContent = track?.entry.title.toUpperCase() ?? (parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М')
         element('size').textContent = session.mode.kind === 'trial' ? message.title
             : (track ? track.entry.title + ' ' : parking ? 'Парковка ' : 'Сетка 1 м ') + dimensions

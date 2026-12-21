@@ -3,11 +3,13 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { coupe, hubs, massCenter, mountHeight, steeringLock } from '../vehicle/coupe'
 import type { Run } from '../simulation/recording'
 import type { Pose } from './poses'
+import type { PairPose } from '../simulation/simulationProtocol'
 
 import { createShowroom } from './vehicle/showroom'
 import { buildBody } from './vehicle/body'
 import { buildCabin } from './vehicle/cabin'
 import { loadGR86, type ModelProgress } from './vehicle/gr86'
+import { createOpponent } from './vehicle/opponent'
 import { createChase } from './chase'
 import { createTireSmoke } from './tireSmoke'
 import { buildAsphalt } from './world/asphalt'
@@ -16,6 +18,7 @@ import { heightAt as parkingHeight, storeBox } from '../world/parking/parking'
 import type { TrackScene } from './world/trackScene'
 
 type Exterior = Awaited<ReturnType<typeof loadGR86>>
+export type DriveScene = Pick<TrackScene, 'mesh' | 'heightAt' | 'limitCamera' | 'walls' | 'quality' | 'updateContactShadow' | 'dispose'>
 type HeightAt = (x: number, z: number) => number
 const flatHeight = () => 0
 
@@ -183,7 +186,15 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
         sizeArrow(tangent, Math.hypot(state.fx, state.fy))
         if (tangent.visible) tangent.setDirection(direction.set(-state.fy,0,-state.fx).normalize())
     }
-    return { assembly, contact, update, replaceWheel, setDiagnostics }
+    function copyWheel() {
+        const copy = carrier.clone()
+        const rolling = copy.children[carrier.children.indexOf(wheel)]
+        copy.remove(copy.children[carrier.children.indexOf(hub)])
+        rolling.remove(rolling.children[wheel.children.indexOf(stripe)])
+        return { carrier: copy, wheel: rolling }
+    }
+
+    return { assembly, contact, update, replaceWheel, setDiagnostics, copyWheel }
 }
 
 export function createStand(canvas: HTMLCanvasElement) {
@@ -211,7 +222,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     }))
     slick.rotation.x = -Math.PI / 2
     scene.add(slick)
-    let track: TrackScene | undefined
+    let track: DriveScene | undefined
     let heightAt: HeightAt = flatHeight
     const gl = renderer.getContext()
     let firstFrame = false
@@ -230,7 +241,7 @@ export function createStand(canvas: HTMLCanvasElement) {
         return false
     }
 
-    function setArea(area: 'parking' | 'grid' | TrackScene, surface?: Run['surface']) {
+    function setArea(area: 'parking' | 'grid' | DriveScene, surface?: Run['surface']) {
         releaseFence()
         firstFrame = typeof area === 'object' && area !== track
         if (track) scene.remove(track.mesh)
@@ -321,6 +332,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     let mirrored = false
 
     let exterior: Exterior | undefined
+    let opponent: ReturnType<typeof createOpponent> | undefined
     let interior: Awaited<ReturnType<Exterior['loadInterior']>> | undefined
 
     function needsInterior() {
@@ -506,9 +518,9 @@ export function createStand(canvas: HTMLCanvasElement) {
         }
     }
 
-    function updateContactShadow() {
+    function updateContactShadow(opacity: number) {
         if (track) {
-            track.updateContactShadow(car.position, car.quaternion)
+            track.updateContactShadow(car, opponent?.car, opacity)
             return
         }
 
@@ -524,10 +536,21 @@ export function createStand(canvas: HTMLCanvasElement) {
         points.needsUpdate = true
     }
 
+    function prepareOpponent() {
+        if (!opponent) {
+            opponent = createOpponent(exterior?.body ?? body, exterior?.low.cabin, wheels.map(wheel => wheel.copyWheel()))
+            scene.add(opponent.car)
+        }
+        opponent.prepare(renderer, chase, scene)
+    }
+
     function draw(pose: Pose,
         stepsAgo: number,
-        reference?: Pick<Pose, 'position' | 'orientation'>) {
+        reference?: Pick<Pose, 'position' | 'orientation'>,
+        remote?: PairPose,
+        time = 0) {
 
+        opponent?.update(remote, time)
         car.position.copy(pose.position)
         car.quaternion.copy(pose.orientation)
         grid.position.set(Math.round(car.position.x / 10) * 10, 0, Math.round(car.position.z / 10) * 10)
@@ -538,7 +561,7 @@ export function createStand(canvas: HTMLCanvasElement) {
         }
         center.position.y = massCenter[1] + totalTravel * coupe.wheelMass / coupe.mass
         forward.set(0,0,-1).applyQuaternion(pose.orientation).setY(0).normalize()
-        updateContactShadow()
+        updateContactShadow(remote?.alpha ?? 0)
         target.copy(car.position)
         const inside = view === 'driver'
         const steering = pose.steering * T.MathUtils.degToRad(steeringLock)
@@ -587,7 +610,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     }
     return {
         renderer, showroom, showFallback, resize, loadExterior, loadInterior, needsInterior, setView, toggleFixedCamera,
-        resetCamera, draw, setDiagnostics, setArea, waitingForFirstFrame, stepChase: follow.step,
+        resetCamera, draw, setDiagnostics, setArea, prepareOpponent, waitingForFirstFrame, stepChase: follow.step,
         updateSmoke: smoke.update, resetSmoke: smoke.reset
     }
 }

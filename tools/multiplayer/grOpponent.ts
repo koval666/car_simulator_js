@@ -1,5 +1,5 @@
 import { dt } from '../../src/simulation/clock'
-import { boxOffset } from './grContact'
+import { boxOffset } from '../../src/multiplayer/grContact'
 import { expiryMs, type GrSample, type predictPose } from './grDetect'
 import { applyMotion, motion, offsetPose } from './grEpisodes'
 import { sampleGrDriver, startGrDriver } from './grRun'

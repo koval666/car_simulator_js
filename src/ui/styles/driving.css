@@ -9,6 +9,16 @@ main.clean { display: block; min-height: 0; height: 100dvh; padding: 0 }
 .clean :is(header, footer, aside, .legend) { display: none }
 .clean section { height: 100% }
 .clean canvas { border-radius: 0 }
+#pair-status {
+    position: absolute; top: var(--top); left: 50%; transform: translateX(-50%);
+    max-width: calc(100% - 320px); pointer-events: none;
+    background: #0d1118de; padding: 7px 12px; border-left: 3px solid var(--accent);
+    font: 600 14px/1.3 system-ui; color: white; font-variant-numeric: tabular-nums;
+}
+@container (max-width: 600px) {
+    #pair-status { top: calc(var(--top) + 50px); max-width: 96%; width: max-content; font-size: 12px }
+}
+.film #pair-status { display: none }
 .drive-actions {
     position: absolute;
     top: var(--top);

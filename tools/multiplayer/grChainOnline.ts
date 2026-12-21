@@ -1,6 +1,6 @@
 import { runGrChain, type GrChainRun } from './grChain'
 import { measureChainView, smoothGrChain, type GrChainViewMetrics } from './grChainSmoothing'
-import { grBox, grSeparation } from './grContact'
+import { grBox, grSeparation } from '../../src/multiplayer/grContact'
 import type { GrLinkOptions } from './grLink'
 import type { GrMode } from './grNetwork'
 import { colors, drawScene, drawTrace } from './grView'

@@ -1,7 +1,7 @@
 import { Vector3 } from 'three'
-import { Dynamics } from '../../src/physics/dynamics'
+import { Dynamics } from '../physics/dynamics'
 import { boxOffset, GrContacts, grPose, type GrContact } from './grContact'
-import type { GrSample } from './grDetect'
+import type { GrSample } from './grPrediction'
 
 export type Response = { x: number, z: number, vx: number, vz: number, spin: number }
 export type Impact = { ms: number, contact: GrContact, responses: Response[] }
@@ -56,4 +56,42 @@ export function shiftedPose(pose: GrSample, index: number, impact: Impact, inclu
         x: x + boxOffset * (Math.sin(yaw) - Math.sin(pose.yaw)),
         z: z + boxOffset * (Math.cos(yaw) - Math.cos(pose.yaw)),
     }
+}
+
+export type Motion = Response & { yaw: number }
+
+export function motion(): Motion {
+    return { x: 0, z: 0, yaw: 0, vx: 0, vz: 0, spin: 0 }
+}
+
+export function offsetPose(pose: GrSample, add: Motion, subtract = motion()): GrSample {
+    const seconds = pose.ms / 1000
+    const spin = add.spin - subtract.spin
+    const yaw = pose.yaw + add.yaw - subtract.yaw + spin * seconds
+    const vx = pose.vx + add.vx - subtract.vx
+    const vz = pose.vz + add.vz - subtract.vz
+    return {
+        ...pose, yaw, yawRate: pose.yawRate + spin, vx, vz, speed: Math.hypot(vx, vz),
+        x: pose.x + add.x - subtract.x + seconds * (add.vx - subtract.vx)
+            + boxOffset * (Math.sin(yaw) - Math.sin(pose.yaw)),
+        z: pose.z + add.z - subtract.z + seconds * (add.vz - subtract.vz)
+            + boxOffset * (Math.cos(yaw) - Math.cos(pose.yaw)),
+    }
+}
+
+export function applyMotion(car: Dynamics, ms: number, delta: Motion, rotate: boolean) {
+    const seconds = ms / 1000
+    const dx = delta.x + seconds * delta.vx
+    const dz = delta.z + seconds * delta.vz
+    car.center.x += dx
+    car.center.z += dz
+    car.linear.x += delta.vx
+    car.linear.z += delta.vz
+    car.angular.add(new Vector3(0, delta.spin, 0).applyQuaternion(car.orientation.clone().invert()))
+    if (rotate) {
+        const axis = new Vector3(0, 1, 0)
+        const yaw = delta.yaw + seconds * delta.spin
+        car.orientation.premultiply(car.orientation.clone().setFromAxisAngle(axis, yaw))
+    }
+    return Math.hypot(dx, dz)
 }

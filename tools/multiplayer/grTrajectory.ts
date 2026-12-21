@@ -2,7 +2,7 @@ import { Vector3 } from 'three'
 import { Dynamics, type Command } from '../../src/physics/dynamics'
 import { dt } from '../../src/simulation/clock'
 import { coupe } from '../../src/vehicle/coupe'
-import { grPose, releaseGap } from './grContact'
+import { grPose, releaseGap } from '../../src/multiplayer/grContact'
 import { expiryMs, snapshotMs } from './grDetect'
 import { accumulate, applyMotion, motion, type GrHit } from './grEpisodes'
 

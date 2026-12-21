@@ -1,84 +1,13 @@
 import { dt } from '../../src/simulation/clock'
-import { boxOffset, grGap, releaseGap } from './grContact'
+import { grGap, releaseGap } from '../../src/multiplayer/grContact'
+import { accelerationMs, advance, maxAcceleration, predictPose, type GrSample } from '../../src/multiplayer/grPrediction'
 import type { Frame } from './grRun'
 
-export { grGap }
-export type GrSample = Frame['cars'][number] & { ms: number }
-
-const stepMs = dt * 1000
+export { grGap, predictPose, type GrSample }
+export { expiryMs } from '../../src/multiplayer/grPrediction'
 export const snapshotMs = 20
-const maxAcceleration = 12
-const accelerationMs = 250
-export const expiryMs = 300
+const stepMs = dt * 1000
 const confirmationMs = 50
-
-function advance(car: GrSample, elapsedMs: number, previous?: GrSample): GrSample {
-    const seconds = elapsedMs / 1000
-    const yaw = car.yaw + seconds * car.yawRate
-    let ax = 0
-    let az = 0
-    if (previous && previous.ms < car.ms && car.ms - previous.ms <= 100) {
-        const scale = 1000 / (car.ms - previous.ms)
-        const dx = (car.vx - previous.vx) * scale
-        const dz = (car.vz - previous.vz) * scale
-        if (Math.hypot(dx, dz) <= maxAcceleration) {
-            ax = dx
-            az = dz
-        }
-    }
-
-    const duration = Math.min(elapsedMs, accelerationMs) / 1000
-    const displacement = duration * (seconds - duration / 2)
-    const vx = car.vx + ax * duration
-    const vz = car.vz + az * duration
-    return {
-        ...car, ms: car.ms + elapsedMs, yaw, vx, vz, speed: Math.hypot(vx, vz),
-        x: car.x + car.vx * seconds + ax * displacement + boxOffset * (Math.sin(yaw) - Math.sin(car.yaw)),
-        z: car.z + car.vz * seconds + az * displacement + boxOffset * (Math.cos(yaw) - Math.cos(car.yaw)),
-    }
-}
-
-function interpolate(a: GrSample, b: GrSample, ms: number): GrSample {
-    const t = (ms - a.ms) / (b.ms - a.ms)
-    const seconds = (b.ms - a.ms) / 1000
-    const mix = (v: number, w: number) => v + (w - v) * t
-    const hermite = (d: number, v: number, w: number) =>
-        d * t * t * (3 - 2 * t) + seconds * t * (1 - t) * ((1 - t) * v - t * w)
-    const angle = b.yaw - a.yaw
-    const yaw = a.yaw + hermite(Math.atan2(Math.sin(angle), Math.cos(angle)), a.yawRate, b.yawRate)
-    const vx = mix(a.vx, b.vx)
-    const vz = mix(a.vz, b.vz)
-    return {
-        ms, yaw, vx, vz, speed: Math.hypot(vx, vz),
-        yawRate: mix(a.yawRate, b.yawRate), torqueNm: mix(a.torqueNm, b.torqueNm),
-        steering: mix(a.steering, b.steering), brake: mix(a.brake, b.brake),
-        x: a.x + hermite(b.x - a.x, a.vx + boxOffset * a.yawRate * Math.cos(a.yaw),
-            b.vx + boxOffset * b.yawRate * Math.cos(b.yaw)),
-        z: a.z + hermite(b.z - a.z, a.vz - boxOffset * a.yawRate * Math.sin(a.yaw),
-            b.vz - boxOffset * b.yawRate * Math.sin(b.yaw)),
-    }
-}
-
-export function predictPose(history: readonly GrSample[], ms: number) {
-    let lo = 0
-    let hi = history.length
-    while (lo < hi) {
-        const mid = (lo + hi) >>> 1
-        if (history[mid].ms <= ms) lo = mid + 1
-        else hi = mid
-    }
-    if (!lo) return undefined
-
-    const latest = history[lo - 1]
-    const next = history[lo]
-    const ageMs = ms - latest.ms
-    if (!ageMs) return { pose: latest, ageMs, reliable: true, ghost: false }
-    if (next && next.ms - latest.ms <= expiryMs) {
-        return { pose: interpolate(latest, next, ms), ageMs: 0, reliable: true, ghost: false }
-    }
-    const pose = advance(latest, Math.min(ageMs, expiryMs), history[lo - 2])
-    return { pose, ageMs, reliable: ageMs <= accelerationMs, ghost: ageMs > expiryMs }
-}
 
 export function confidentContact(a: GrSample, b: GrSample, ageMs: number) {
     if (!ageMs) return true

@@ -3,7 +3,7 @@ import { dt } from '../../src/simulation/clock'
 import { expiryMs, snapshotMs } from './grDetect'
 import { accumulate, applyMotion, motion, type Motion } from './grEpisodes'
 import { captureGrState, grStateBytes, restoreGrState, type GrState } from './grSnapshot'
-import type { Impact } from './grSteps'
+import type { Impact } from '../../src/multiplayer/grSteps'
 
 const stepMs = dt * 1000
 const budget = 4

@@ -33,6 +33,7 @@ function pairRoute() {
 
 export async function connectGrPair(pc: RTCPeerConnection,
     { role, room, onStatus }: InvitationOptions,
+    invitationPrefix: string,
     signal: AbortSignal,
     fail: (reason: string) => void) {
 
@@ -40,7 +41,7 @@ export async function connectGrPair(pc: RTCPeerConnection,
     if (!room || room.length > 128) throw new Error('Неверный код заезда')
     if (route.iceServers.length) pc.setConfiguration({ iceServers: route.iceServers })
 
-    const invitation = createCheckInvitation('gr86-pair-v1:' + room)
+    const invitation = createCheckInvitation(invitationPrefix + room)
     let roomId: string
     let partner: string
     let attempt: string

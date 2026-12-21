@@ -1,18 +1,22 @@
 import { nowMs } from '../../src/simulation/clock'
 import { createEndpoint } from './rtcLink.js'
-import { readSnapshot, snapshotBytes, writeSnapshot } from './grChannelPacket'
+import { flatProtocol, trackProtocol } from './grChannelPacket'
 import { connectGrPair } from './grChannelSignal'
-import { type DriveEvent, type DriveSnapshot, isDriveEvent } from './grDriveTypes'
+import type { DriveEvent, DriveSnapshot } from './grDriveTypes'
+import type { PairCallbacks, PairChannel } from '../../src/multiplayer/types'
 
-type ChannelOptions = {
-    role: 'host' | 'guest'
-    room: string
-    onStatus(message: string): void
-    onReady(offsetMs: number): void
-    onClock(offsetMs: number): void
-    onSnapshot(snapshot: DriveSnapshot): void
-    onEvent(event: DriveEvent): void
-    onClose(reason: string): void
+type Protocol<S, E> = {
+    invitation: string
+    snapshotBytes: number
+    readSnapshot(data: unknown): S | null
+    writeSnapshot(packet: DataView, snapshot: S): boolean
+    isDriveEvent(value: unknown): value is E
+}
+
+type SnapshotHeader = Pick<DriveSnapshot, 'generation' | 'sequence' | 'step'>
+type ChannelOptions<S, E> = Omit<PairCallbacks, 'track' | 'onSnapshot' | 'onEvent'> & {
+    onSnapshot(snapshot: S): void
+    onEvent(event: E): void
 }
 
 function receiveLimit(perSecond: number) {
@@ -28,7 +32,19 @@ function receiveLimit(perSecond: number) {
     }
 }
 
-export function startGrChannel(options: ChannelOptions) {
+export function startGrChannel(options: ChannelOptions<DriveSnapshot, DriveEvent>) {
+    return startChannel(options, flatProtocol)
+}
+
+export function startTrackChannel(options: PairCallbacks): PairChannel {
+    if (options.track !== 'kazan' && options.track !== 'bridge') throw new Error('Трасса для заезда недоступна')
+    return startChannel({ ...options, room: options.track + ':' + options.room }, trackProtocol)
+}
+
+function startChannel<S extends SnapshotHeader, E extends object>(options: ChannelOptions<S, E>,
+    protocol: Protocol<S, E>) {
+
+    const { snapshotBytes, writeSnapshot, readSnapshot, isDriveEvent } = protocol
     const { pc, events, snapshots } = createEndpoint()
     const signaling = new AbortController()
     const packet = new DataView(new ArrayBuffer(snapshotBytes))
@@ -38,7 +54,7 @@ export function startGrChannel(options: ChannelOptions) {
     const encoder = new TextEncoder()
     let closed = false
     let connected = false
-    let previous: DriveSnapshot | null = null
+    let previous: S | null = null
     let rttMs: number | null = null
     let pingAt: number | null = null
     let pendingPing: number | null = null
@@ -91,7 +107,7 @@ export function startGrChannel(options: ChannelOptions) {
         queueBytes = Math.max(queueBytes, snapshots.bufferedAmount + events.bufferedAmount)
     }
 
-    function sendSnapshot(snapshot: DriveSnapshot) {
+    function sendSnapshot(snapshot: S) {
         if (!connected) return
         if (!writeSnapshot(packet, snapshot)) return fail('Состояние машины вне диапазона снимка')
         if (snapshots.bufferedAmount >= snapshotBytes * 4) {
@@ -135,7 +151,7 @@ export function startGrChannel(options: ChannelOptions) {
         }
     }
 
-    function sendEvent(event: DriveEvent) {
+    function sendEvent(event: E) {
         if (connected) send(event)
     }
 
@@ -204,7 +220,7 @@ export function startGrChannel(options: ChannelOptions) {
     pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'failed') fail('Нет прямого соединения WebRTC')
     }
-    connectGrPair(pc, options, signaling.signal, fail).catch(error => {
+    connectGrPair(pc, options, protocol.invitation, signaling.signal, fail).catch(error => {
         if (!signaling.signal.aborted) fail(error.message)
     })
     return { close, sendSnapshot, sendEvent, stats }

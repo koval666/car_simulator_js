@@ -1,7 +1,8 @@
-import type { DriveSnapshot } from './grDriveTypes'
+import { isDriveEvent, type DriveSnapshot } from './grDriveTypes'
+import type { DriveEvent as TrackEvent, DriveSnapshot as TrackSnapshot } from '../../src/multiplayer/types'
 
-export const snapshotBytes = 64
-const version = 1
+const flatBytes = 64
+const trackBytes = 84
 
 function uint32(value: number) {
     return Number.isInteger(value) && value >= 0 && value <= 0xffffffff
@@ -15,7 +16,7 @@ function valid(snapshot: DriveSnapshot) {
         && Math.abs(yaw) <= Math.fround(Math.PI) && Math.abs(vx) <= 200 && Math.abs(vz) <= 200 && Math.abs(spin) <= 200
 }
 
-export function writeSnapshot(packet: DataView, snapshot: DriveSnapshot) {
+function writeBase(packet: DataView, snapshot: DriveSnapshot, version: number) {
     if (!valid(snapshot)) return false
     packet.setUint16(0, version)
     packet.setUint8(2, snapshot.flags)
@@ -34,10 +35,7 @@ export function writeSnapshot(packet: DataView, snapshot: DriveSnapshot) {
     return true
 }
 
-export function readSnapshot(data: unknown): DriveSnapshot | null {
-    if (!(data instanceof ArrayBuffer) || data.byteLength !== snapshotBytes) return null
-    const packet = new DataView(data)
-    if (packet.getUint16(0) !== version || packet.getUint8(3)) return null
+function readBase(packet: DataView): DriveSnapshot | null {
     const snapshot = {
         generation: packet.getUint32(4),
         sequence: packet.getUint32(8),
@@ -54,4 +52,74 @@ export function readSnapshot(data: unknown): DriveSnapshot | null {
         vz: packet.getFloat32(60),
     }
     return valid(snapshot) ? snapshot : null
+}
+
+export const flatProtocol = {
+    invitation: 'gr86-pair-v1:',
+    snapshotBytes: flatBytes,
+    isDriveEvent,
+    writeSnapshot(packet: DataView, snapshot: DriveSnapshot) {
+        return writeBase(packet, snapshot, 1)
+    },
+    readSnapshot(data: unknown) {
+        if (!(data instanceof ArrayBuffer) || data.byteLength !== flatBytes) return null
+        const packet = new DataView(data)
+        if (packet.getUint16(0) !== 1 || packet.getUint8(3)) return null
+        return readBase(packet)
+    }
+}
+
+function bounded(value: number, limit: number) {
+    return Number.isFinite(value) && Math.abs(value) <= limit
+}
+
+function spatial(state: Pick<TrackSnapshot, 'y' | 'vy' | 'pitch' | 'roll'>) {
+    return bounded(state.y, 1e6) && bounded(state.vy, 200)
+        && bounded(state.pitch, Math.fround(Math.PI)) && bounded(state.roll, Math.fround(Math.PI))
+}
+
+function validTrack(snapshot: TrackSnapshot) {
+    return spatial(snapshot) && bounded(snapshot.steer, Math.fround(Math.PI))
+        && typeof snapshot.brake === 'boolean'
+}
+
+function isTrackEvent(value: unknown): value is TrackEvent {
+    if (!isDriveEvent(value)) return false
+    const event = value as TrackEvent
+    if (event.type === 'claim') return spatial(event)
+    if (event.type === 'decision') return bounded(event.change.y, 3) && bounded(event.change.vy, 200)
+    return true
+}
+
+export const trackProtocol = {
+    invitation: 'gr86-v2:',
+    snapshotBytes: trackBytes,
+    isDriveEvent: isTrackEvent,
+    writeSnapshot(packet: DataView, snapshot: TrackSnapshot) {
+        if (!validTrack(snapshot) || !writeBase(packet, snapshot, 2)) return false
+        packet.setUint8(3, Number(snapshot.brake))
+        packet.setFloat32(64, snapshot.y)
+        packet.setFloat32(68, snapshot.vy)
+        packet.setFloat32(72, snapshot.pitch)
+        packet.setFloat32(76, snapshot.roll)
+        packet.setFloat32(80, snapshot.steer)
+        return true
+    },
+    readSnapshot(data: unknown): TrackSnapshot | null {
+        if (!(data instanceof ArrayBuffer) || data.byteLength !== trackBytes) return null
+        const packet = new DataView(data)
+        if (packet.getUint16(0) !== 2 || packet.getUint8(3) > 1) return null
+        const base = readBase(packet)
+        if (!base) return null
+
+        const snapshot = {
+            ...base, brake: !!packet.getUint8(3),
+            y: packet.getFloat32(64),
+            vy: packet.getFloat32(68),
+            pitch: packet.getFloat32(72),
+            roll: packet.getFloat32(76),
+            steer: packet.getFloat32(80)
+        }
+        return validTrack(snapshot) ? snapshot : null
+    }
 }

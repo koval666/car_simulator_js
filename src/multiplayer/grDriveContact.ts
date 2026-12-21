@@ -1,28 +1,38 @@
-import type { Dynamics } from '../../src/physics/dynamics'
-import { grGap, releaseGap } from './grContact'
-import { predictPose, type GrSample } from './grDetect'
-import { applyMotion, motion, offsetPose, type Motion } from './grEpisodes'
-import { GrSteps, type Impact, type Response } from './grSteps'
-import type { DriveClaim, DriveDecision, DriveEvent, DriveSnapshot } from './grDriveTypes'
+import type { Dynamics } from '../physics/dynamics'
+import { releaseGap } from './grContact'
+import { predictPose, type DriveSample } from './grPrediction'
+import { applyMotion, GrSteps, motion as planarMotion, offsetPose } from './grSteps'
+import { PairContact } from './grSpatial'
+import type { DriveClaim, DriveDecision, DriveEvent, DriveSnapshot, Response } from './types'
+
+type Impact = NonNullable<ReturnType<PairContact['resolve']>>
+type Motion = Response & { yaw: number }
+
+function motion(): Motion {
+    return { ...planarMotion(), y: 0, vy: 0 }
+}
 
 export const freshMs = 250
 
-export function sample(state: DriveSnapshot | DriveClaim): GrSample {
+export function sample(state: DriveSnapshot | DriveClaim): DriveSample {
     const { x, z, yaw, vx, vz, spin, time } = state
     return {
         ms: time, x, z, yaw, vx, vz, yawRate: spin, speed: Math.hypot(vx, vz),
-        torqueNm: 0, steering: 0, brake: 0,
+        elevation: { y: state.y, vy: state.vy, pitch: state.pitch, roll: state.roll },
+        steering: 'steer' in state ? state.steer : 0, brake: Number('brake' in state && state.brake), torqueNm: 0,
     }
 }
 
-export function state(pose: GrSample) {
+export function state(pose: DriveSample) {
     const { x, z, yaw, vx, vz, yawRate, ms } = pose
-    return { x, z, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)), vx, vz, spin: yawRate, time: ms }
+    return { ...pose.elevation, x, z, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)), vx, vz, spin: yawRate, time: ms }
 }
 
 function addDelta(total: Motion, delta: Response, elapsedMs: number, sign = 1) {
     const seconds = elapsedMs / 1000
     total.x += sign * (delta.x + seconds * delta.vx)
+    total.y += sign * (delta.y + seconds * delta.vy)
+    total.vy += sign * delta.vy
     total.z += sign * (delta.z + seconds * delta.vz)
     total.yaw += sign * seconds * delta.spin
     total.vx += sign * delta.vx
@@ -31,22 +41,24 @@ function addDelta(total: Motion, delta: Response, elapsedMs: number, sign = 1) {
 }
 
 function correct(car: Dynamics, delta: Motion) {
-    const factor = Math.min(1, .08 / Math.hypot(delta.x, delta.z))
+    const factor = Math.min(1, .08 / Math.hypot(delta.x, delta.y, delta.z))
     delta.x *= factor
+    car.center.y += delta.y * factor
+    car.linear.y += delta.vy
     delta.z *= factor
     delta.yaw = Math.max(-.04, Math.min(.04, delta.yaw))
     applyMotion(car, 0, delta, true)
 }
 
-function shifted(pose: GrSample, delta: Motion) {
+function shifted(pose: DriveSample, delta: Motion) {
     const result = offsetPose({ ...pose, ms: 0 }, delta)
-    result.ms = pose.ms
-    return result
+    const { y, vy } = pose.elevation
+    return { ...result, ms: pose.ms, elevation: { ...pose.elevation, y: y + delta.y, vy: vy + delta.vy } }
 }
 
 export class DriveContacts {
     private readonly solver = new GrSteps()
-    private readonly history: GrSample[] = []
+    private readonly history: DriveSample[] = []
     private readonly sent: DriveDecision[] = []
     private pending?: DriveDecision
     private prediction?: Impact
@@ -80,7 +92,7 @@ export class DriveContacts {
         return this.sent.length > 0 && ms - this.sent[0].time > 2 * freshMs
     }
 
-    project(pose: GrSample) {
+    project(pose: DriveSample) {
         if (!this.prediction && !this.sent.length && !this.pending) return pose
 
         const delta = motion()
@@ -92,7 +104,7 @@ export class DriveContacts {
         return shifted(pose, delta)
     }
 
-    snapshot(pose: GrSample) {
+    snapshot(pose: DriveSample) {
         if (!this.prediction) return pose
 
         const delta = motion()
@@ -100,8 +112,8 @@ export class DriveContacts {
         return shifted(pose, delta)
     }
 
-    step(own: GrSample,
-        other: GrSample,
+    step(own: DriveSample,
+        other: DriveSample,
         car: Dynamics,
         generation: number,
         latest: DriveSnapshot) {
@@ -113,7 +125,8 @@ export class DriveContacts {
             return
         }
 
-        const gap = grGap(own, other)
+        const pair = this.host ? new PairContact(own, other) : new PairContact(other, own)
+        const gap = pair.gap
         if (gap > releaseGap && (gap > .03 || own.ms - this.lastTouch > 120)) {
             if (this.lastTouch !== -Infinity) this.solver.reset()
             this.lastTouch = -Infinity
@@ -121,7 +134,7 @@ export class DriveContacts {
         }
         if (gap > 0) return
 
-        const hit = this.host ? this.solver.resolve(own, other) : this.solver.resolve(other, own)
+        const hit = pair.resolve(this.solver)
         if (!hit) return
         this.lastTouch = own.ms
         if (this.host) {
@@ -137,7 +150,7 @@ export class DriveContacts {
         }
     }
 
-    receiveClaim(claim: DriveClaim, car: Dynamics, ms: number, remote: GrSample[]) {
+    receiveClaim(claim: DriveClaim, car: Dynamics, ms: number, remote: DriveSample[]) {
         if (!this.host) return
         this.flush()
         if (claim.decision !== this.decision) return
@@ -146,10 +159,9 @@ export class DriveContacts {
         const expected = predictPose(remote, time)?.pose
         const guest = sample(claim)
         if (own && expected && claim.time >= this.activeSince && Math.abs(ms - claim.time) <= freshMs
-            && Math.hypot(guest.x - expected.x, guest.z - expected.z) < .5
-            && Math.hypot(guest.vx - expected.vx, guest.vz - expected.vz) < 4
-            && grGap(own, guest) <= 0) {
-            const hit = this.solver.resolve(own, guest)
+            && Math.hypot(guest.x - expected.x, guest.elevation.y - expected.elevation.y, guest.z - expected.z) < .5
+            && Math.hypot(guest.vx - expected.vx, guest.elevation.vy - expected.elevation.vy, guest.vz - expected.vz) < 4) {
+            const hit = new PairContact(own, guest).resolve(this.solver)
             if (hit) {
                 this.lastTouch = ms
                 this.confirm(hit, car, claim.hostGeneration, claim.guestGeneration, ms)

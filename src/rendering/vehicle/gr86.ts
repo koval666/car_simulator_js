@@ -176,6 +176,10 @@ function configureMaterials(root: T.Object3D, reflections: T.Texture) {
     return brakeLights
 }
 
+export function setBrakeLights(lights: Set<T.MeshStandardMaterial>, braking: boolean) {
+    for (const light of lights) light.emissiveIntensity = braking ? 3 : .03
+}
+
 export async function loadGR86(renderer: T.WebGLRenderer,
     road: T.Plane,
     report: ModelProgress,
@@ -203,7 +207,7 @@ export async function loadGR86(renderer: T.WebGLRenderer,
     }
 
     function setBraking(braking: boolean) {
-        for (const light of brakeLights) light.emissiveIntensity = braking ? 3 : .03
+        setBrakeLights(brakeLights, braking)
     }
 
     return { body, low, wheels, setBraking, loadInterior }

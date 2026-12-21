@@ -88,6 +88,7 @@ function pause(run: Simulation, interruption?: Interruption) {
     cancelWake()
     resetWakePolicy()
     run.clock.paused = true
+    run.pair?.stop()
     run.controls.clear()
     torque.stop(interruption?.reason ?? 'Пауза')
     publish(run)
@@ -200,11 +201,13 @@ function prepare(message: Extract<ToSimulation, { type: 'prepare' }>) {
         const { id, physicsVersion: version } = selection.track
         if (track?.id === id && track.version === version) circuit = track
         else if (geometry) {
-            const surface = new TrackSurface(geometry.surface, geometry.materials, geometry.walls, geometry.kerbs)
+            const surface = new TrackSurface(geometry.surface, geometry.materials, geometry.walls, geometry.kerbs, geometry.multiLevel)
             circuit = { id, version, surface, course: geometry.course }
         } else return send({ type: 'error', reason: 'Нет данных трассы.' }, target)
     }
-    const run = new Simulation(selection, simulation?.recording, circuit)
+    const run = new Simulation(selection, simulation?.recording, circuit, {
+        generation: (simulation?.pair?.generation ?? 0) + 1, send,
+    })
     prepared = { generation: target, run, circuit }
     send({ type: 'prepared' }, target)
 }
@@ -250,6 +253,15 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
     const run = simulation
     if (!run || message.generation !== generation) return
     switch (message.type) {
+        case 'pairLink':
+            run.pair?.link(message.connected, message.offsetMs)
+            break
+        case 'pairSnapshot':
+            run.pair?.receive(message.snapshot)
+            break
+        case 'pairEvent':
+            run.pair?.receiveEvent(message.event)
+            break
         case 'playbackRate':
             if (run.replay?.run !== run.recording || !(message.rate >= .1 && message.rate <= 16)) return
             run.clock.setPlaybackRate(message.rate, nowMs())
@@ -283,6 +295,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             break
         case 'resume':
             if (run.finished || !run.clock.paused) return
+            run.pair?.resume()
             if (!run.replay) run.controls.queue.push(message)
             lastInputMs = message.timeMs
             run.clock.resume(nowMs())
@@ -290,7 +303,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             tick()
             break
         case 'singleStep':
-            if (run.finished) return
+            if (run.finished || run.pair) return
             cancelWake()
             resetWakePolicy()
             run.clock.paused = true

@@ -1,5 +1,5 @@
 import { coupe } from '../../src/vehicle/coupe'
-import { grSeparation, releaseGap } from './grContact'
+import { grSeparation, releaseGap } from '../../src/multiplayer/grContact'
 import { maxVisibleAgeMs, type GrChainOwner } from './grChain'
 import type { Frame } from './grRun'
 import { sampleGrFrame } from './grView'

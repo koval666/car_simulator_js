@@ -113,7 +113,7 @@ export function createDriveController(session: Session,
         })
     }
 
-    async function launch(next: Mode, title: string) {
+    async function launch(next: Mode, title: string, position = choice.position) {
         if (next.kind === 'drive' ? !mainMenu.open : !actions.diagnostics) return
         if (!session.canLaunch) return
         if (!session.paused) pause()
@@ -123,7 +123,7 @@ export function createDriveController(session: Session,
         try {
             sound.enable()
             if (session.generation && !await confirmReplacement(title, next.kind === 'drive')) return
-            location = next.kind === 'drive' ? await prepareArea(choice, stand.renderer, session.area.track) : session.area
+            location = next.kind === 'drive' ? await prepareArea({ position, quality: choice.quality }, stand.renderer, session.area.track) : session.area
         } finally {
             session.endSelection(selection)
         }
@@ -149,6 +149,10 @@ export function createDriveController(session: Session,
                 return
             }
             if (selection.interrupted) continueDriving = false
+        }
+        if (session.pair && !roll && !lift) {
+            restart(session.mode, session.area, continueDriving)
+            return
         }
         const nextArea = roll || lift || session.mode.kind === 'trial' ? { position: 'parking' as const, track: undefined, quality: session.area.quality } : session.area
         restart({ kind: 'drive', roll, lift }, nextArea, continueDriving)
@@ -177,7 +181,7 @@ export function createDriveController(session: Session,
         stand.showroom.endInspection()
         if (garage.dialog.returnValue !== 'apply') return
         if (mainMenu.open) nextSetup = garage.read()
-        else restart(freeDrive(session.mode) ? { kind: 'drive' } : session.mode, session.area, true, garage.read())
+        else restart(session.mode.kind === 'replay' ? { kind: 'drive' } : session.mode, session.area, true, garage.read())
     }
     element('pause').onclick = togglePause
     element('open-pause').onclick = () => session.mode.kind === 'replay' ? openPauseMenu() : togglePause()

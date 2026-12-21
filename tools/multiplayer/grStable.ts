@@ -1,10 +1,10 @@
 import { dt } from '../../src/simulation/clock'
 import { coupe } from '../../src/vehicle/coupe'
-import { boxOffset, releaseGap } from './grContact'
+import { boxOffset, releaseGap } from '../../src/multiplayer/grContact'
 import { expiryMs, predictPose, snapshotMs, type GrSample } from './grDetect'
 import { accumulate, motion, offsetPose } from './grEpisodes'
 import { addMotion, type GrInterval } from './grInterval'
-import type { Impact } from './grSteps'
+import type { Impact } from '../../src/multiplayer/grSteps'
 
 const trackingSeconds = .04
 const gain = dt / (trackingSeconds + dt)

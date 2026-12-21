@@ -97,8 +97,15 @@ async function connect(address, signal, relayTimeoutMs) {
     const pending = new AbortController()
     const timer = setTimeout(() => pending.abort(), relay.publishTimeout)
     function cancel() {
-        pending.abort()
-        relay.close()
+        if (!relay.connected) {
+            pending.abort()
+            relay.close()
+            return
+        }
+
+        // nostr-tools отправляет CLOSE подписки в микрозадаче, когда сокет ещё должен быть открыт.
+        for (const subscription of relay.openSubs.values()) subscription.close()
+        queueMicrotask(() => relay.close())
     }
     signal?.addEventListener('abort', cancel, { once: true })
     try {

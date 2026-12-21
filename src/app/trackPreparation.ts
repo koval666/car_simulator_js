@@ -1,6 +1,6 @@
 import type { WebGLRenderer } from 'three'
 import type { Quality } from '../world/tracks/trackPackage'
-import type { Configuration } from '../world/tracks/trackChoice'
+import { bridge, type Configuration } from '../world/tracks/trackChoice'
 
 type Progress = {
     report(received: number, total: number): void | Promise<void>
@@ -9,11 +9,23 @@ type Progress = {
 
 export type Prepared = Awaited<ReturnType<typeof prepareTrack>>
 
+async function prepareBridge(quality: Quality, signal: AbortSignal) {
+    const [{ createBridgeTrack }, { TrackSurface }, { createBridgeScene }] = await Promise.all([
+        import('../world/tracks/bridge'), import('../world/tracks/trackSurface'), import('../rendering/world/bridgeScene')
+    ])
+    signal.throwIfAborted()
+    const { geometry, sections, start } = createBridgeTrack()
+    const surface = new TrackSurface(geometry.surface, geometry.materials, geometry.walls, undefined, geometry.multiLevel)
+    const view = createBridgeScene(sections, surface, quality)
+    return { entry: bridge, start, geometry, view }
+}
+
 export async function prepareTrack(entry: Configuration,
     quality: Quality,
     renderer: WebGLRenderer,
     { report, showStage }: Progress,
     signal: AbortSignal) {
+    if (entry === bridge) return prepareBridge(quality, signal)
     const url = new URL('tracks/' + entry.slug + '/manifest.json', document.baseURI)
     const [{ readTrack }, { TrackSurface }, { createTrackScene }] = await Promise.all([
         import('../world/tracks/trackPackage'), import('../world/tracks/trackSurface'), import('../rendering/world/trackScene')
@@ -32,9 +44,9 @@ export async function prepareTrack(entry: Configuration,
         view.dispose()
         throw error
     }
-    const { id, physicsVersion, start } = data.manifest
+    const { id, physicsVersion, start, gridStart } = data.manifest
     const geometry = { surface: data.surface, walls: data.walls, materials, course, kerbs }
-    return { entry, url, start: { id, physicsVersion, start }, geometry, view, manifest: data.manifest }
+    return { entry, url, start: { id, physicsVersion, start, gridStart }, geometry, view, manifest: data.manifest }
 }
 
 export async function replaceScenery(current: Prepared,
@@ -42,6 +54,10 @@ export async function replaceScenery(current: Prepared,
     renderer: WebGLRenderer,
     { report, showStage }: Progress,
     signal: AbortSignal) {
+    if (!('manifest' in current)) {
+        current.view.quality = level
+        return true
+    }
     const [{ readScenery }, { decodeScenery }] = await Promise.all([import('../world/tracks/trackPackage'), import('../rendering/world/trackScene')])
     const bytes = await readScenery(current.url, current.manifest, level, report, signal)
     await showStage('scene', signal)

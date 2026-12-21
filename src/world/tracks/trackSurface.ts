@@ -8,6 +8,7 @@ type TrackMaterial = { key: string, friction: number }
 
 const cellSize = 1
 const edgeTolerance = 1e-8
+const penetrationAllowance = .5
 
 function cell(value: number) {
     return Math.floor(value / cellSize)
@@ -60,7 +61,8 @@ export class TrackSurface implements Surface {
     constructor(data: Float32Array,
         materials: TrackMaterial[],
         walls?: Float32Array,
-        kerbs?: KerbProfile[]) {
+        kerbs?: KerbProfile[],
+        readonly multiLevel = false) {
 
         if (kerbs?.length) this.kerbs = new TrackKerbs(kerbs)
         if (walls) this.walls = new TrackWalls(walls)
@@ -131,7 +133,7 @@ export class TrackSurface implements Surface {
         }
     }
 
-    private faceAt(x: number, z: number) {
+    private faceAt(x: number, z: number, referenceY = Infinity) {
         const column = cell(x) - this.minX
         if (column < 0 || column >= this.width) return
         const index = (cell(z) - this.minZ) * this.width + column
@@ -146,6 +148,7 @@ export class TrackSurface implements Surface {
             if (u < -edgeTolerance) continue
             const v = dx * face.vx + dz * face.vz
             if (v < -edgeTolerance || u + v > 1 + edgeTolerance) continue
+            if (this.multiLevel && height(face, x, z) > referenceY + penetrationAllowance) continue
             if (!top || height(face, x, z) > height(top, x, z)) top = face
         }
         return top
@@ -162,20 +165,20 @@ export class TrackSurface implements Surface {
         return relief
     }
 
-    heightAt(x: number, z: number) {
-        const face = this.faceAt(x, z)
+    heightAt(x: number, z: number, referenceY?: number) {
+        const face = this.faceAt(x, z, referenceY)
         return face ? height(face, x, z) + this.reliefAt(face, x, z) : -Infinity
     }
 
-    contactAt(x: number, z: number, normal: Vector3) {
-        const face = this.faceAt(x, z)
+    contactAt(x: number, z: number, normal: Vector3, referenceY?: number) {
+        const face = this.faceAt(x, z, referenceY)
         if (!face) return
         this.reliefAt(face, x, z, normal)
         return face.contact
     }
 
-    sample(x: number, z: number) {
-        const face = this.faceAt(x, z)
+    sample(x: number, z: number, referenceY?: number) {
+        const face = this.faceAt(x, z, referenceY)
         if (!face) return
         const normal = new Vector3()
         const relief = this.reliefAt(face, x, z, normal)

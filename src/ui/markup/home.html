@@ -24,6 +24,10 @@
         </div>
         <div id="showroom"></div>
         <div id="home-card">
+            <button id="pair-open" hidden>
+                <svg viewBox="0 0 24 24"><path d="M2 9h12l-2-5H4L2 9v6h4M4 12h2m4 2h12l-2-5h-8l-2 5v6h12v-6m-9 3h2m2 0h2"/></svg>
+                Заезд вдвоём
+            </button>
             <button id="continue" hidden><span><span id="continue-action"></span><span id="continue-ride"></span></span></button>
             <div class="home-actions">
                 <button id="tracks">
@@ -44,6 +48,23 @@
                 <button id="start" hidden>Ехать</button>
             </div>
         </div>
+    </dialog>
+    <dialog id="pair-menu" class="game-menu">
+        <small>TRACK DAY · GR86</small>
+        <h2>Заезд вдвоём</h2>
+        <select id="pair-track">
+            <option value="kazan">KazanRing Canyon</option>
+            <option value="bridge">Восьмёрка · Мост</option>
+        </select>
+        <p id="pair-details"></p>
+        <p id="pair-notice"></p>
+        <input id="pair-link" readonly>
+        <button id="pair-copy">Скопировать ссылку</button>
+        <p>Без записи кругов и повтора. При подключении ваш IP могут видеть второй водитель, реле и сервер STUN Cloudflare.</p>
+        <form method="dialog">
+            <button>Назад</button>
+            <button class="primary" type="button" id="pair-enter">На трассу</button>
+        </form>
     </dialog>
     <dialog id="install-guide" class="game-menu">
         <h2>yaGonka на экране «Домой»</h2>

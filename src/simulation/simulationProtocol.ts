@@ -7,12 +7,16 @@ import type { TrackPackage } from '../world/tracks/trackPackage'
 import type { TrialReport } from '../scenarios/trials'
 import type { TorqueRequest, TorqueResponse } from '../ffb/torqueWorker'
 import type { PoseData, Instruments, captureForceContact } from './telemetry'
+import type { DriveEvent, DriveSnapshot, OpponentPose } from '../multiplayer/types'
 
-export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials' | 'course' | 'kerbs'>
-export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start'>
+export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials' | 'course' | 'kerbs'> & { multiLevel?: boolean }
+export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start'> & {
+    gridStart?: TrackPackage['manifest']['gridStart']
+}
+export type PairPose = OpponentPose
 
 export type Mode =
-    | { kind: 'drive', roll?: number, lift?: number }
+    | { kind: 'drive', roll?: number, lift?: number, pair?: 'host' | 'guest' }
     | { kind: 'replay' }
     | { kind: 'maneuver', index: number }
     | { kind: 'trial', lane: number, speed: number }
@@ -38,6 +42,7 @@ export type Button = { code: string, pressed: boolean }
 export type Snapshot = { pose: PoseData, step: number, dueMs: number }
 export type ChaseStep = { orientation: number[], height: number, velocity: number[], acceleration: number }
 export type Display = {
+    pair?: { remote: PairPose | null, ghost: boolean, contacts: number, gap: number | null, ageMs: number | null }
     playbackRate: number
     completedLap?: LapSample[]
     distance: number
@@ -72,7 +77,13 @@ export type Display = {
     chase: ChaseStep[]
 }
 
+export type PairMessage =
+    | { type: 'pairSnapshot', snapshot: DriveSnapshot }
+    | { type: 'pairEvent', event: DriveEvent }
+
 export type Request =
+    | PairMessage
+    | { type: 'pairLink', connected: boolean, offsetMs: number }
     | { type: 'playbackRate', rate: number }
     | { type: 'prepare', selection: Selection, geometry?: TrackGeometry }
     | { type: 'commit' | 'cancel' | 'pause' | 'stop' | 'received' }
@@ -91,6 +102,7 @@ export type Interruption = {
 }
 
 export type Response =
+    | PairMessage
     | { type: 'maneuvers', names: string[] }
     | { type: 'prepared' }
     | { type: 'ready', title: string, setup: VehicleSetup, surface?: 'split' | 'slippery', data: Display }

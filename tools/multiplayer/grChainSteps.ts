@@ -1,8 +1,8 @@
 import { Vector3 } from 'three'
 import { Dynamics } from '../../src/physics/dynamics'
-import { boxOffset, GrContacts, grPose, type GrContact } from './grContact'
+import { boxOffset, GrContacts, grPose, type GrContact } from '../../src/multiplayer/grContact'
 import type { GrSample } from './grDetect'
-import type { Response } from './grSteps'
+import type { Response } from '../../src/multiplayer/grSteps'
 
 const up = new Vector3(0, 1, 0)
 export const chainIndices = [0, 1, 2] as const

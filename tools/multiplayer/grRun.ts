@@ -1,7 +1,7 @@
 import { Dynamics, type Command } from '../../src/physics/dynamics'
 import { dt, stepsPerSecond } from '../../src/simulation/clock'
 import { coupe } from '../../src/vehicle/coupe'
-import { GrContacts, grPose, type GrContact } from './grContact'
+import { GrContacts, grPose, type GrContact } from '../../src/multiplayer/grContact'
 
 type Driver = {
     x: number

@@ -1,6 +1,6 @@
 import { Vector3 } from 'three'
-import type { Dynamics } from '../../src/physics/dynamics'
-import { coupe, hubs, massCenter, sprungCenter, sprungInertia, sprungMass } from '../../src/vehicle/coupe'
+import type { Dynamics } from '../physics/dynamics'
+import { coupe, hubs, massCenter, sprungCenter, sprungInertia, sprungMass } from '../vehicle/coupe'
 
 const halfLength = coupe.length / 2
 const halfWidth = coupe.width / 2

@@ -1,6 +1,7 @@
 import { dt } from '../../src/simulation/clock'
 import { coupe } from '../../src/vehicle/coupe'
-import { grSeparation, releaseGap } from './grContact'
+import { trackVisiblePose } from '../../src/multiplayer/grPrediction'
+import { releaseGap } from '../../src/multiplayer/grContact'
 import { grGap, predictPose, snapshotMs, type GrSample } from './grDetect'
 import type { Frame } from './grRun'
 
@@ -74,21 +75,6 @@ function smooth(own: Pose, raw: Pose, change: Pose, contact?: Pose) {
     return limitOverlap(own, raw, scale(change, factor), contact)
 }
 
-const trackingGain = 1 - Math.exp(-dt / .03)
-const maxCorrectionStep = 4 * dt
-const maxTurnStep = dt
-const maxSeparation = .4
-
-function trackVisiblePose(own: Pose, raw: Pose, change: Pose) {
-    const { depth, normal } = grSeparation(own, raw)
-    const separation = Math.min(maxSeparation, Math.max(0, depth))
-    const dx = normal.x * separation - change.x
-    const dz = normal.z * separation - change.z
-    const gain = Math.min(trackingGain, maxCorrectionStep / Math.hypot(dx, dz))
-    const turn = Math.max(-maxTurnStep, Math.min(maxTurnStep, change.yaw * trackingGain))
-    return { x: change.x + dx * gain, z: change.z + dz * gain, yaw: change.yaw - turn }
-}
-
 export class GrSmoothing {
     readonly view: SmoothedView = {
         frames: [], resetSteps: [], maxCorrectionM: 0, maxCorrectionMs: null,
@@ -102,7 +88,8 @@ export class GrSmoothing {
     track(frame: Frame, index: number, ghost: boolean) {
         const expected = this.previousRaw && predictPose([this.previousRaw], frame.ms)!.pose
         this.previousRaw = ghost ? undefined : { ...frame.cars[1 - index], ms: frame.ms }
-        return this.record(frame, index, expected, !ghost, undefined, trackVisiblePose)
+        return this.record(frame, index, expected, !ghost, undefined, (own, raw, change) =>
+            trackVisiblePose(own, raw, change))
     }
 
     record(frame: Frame,

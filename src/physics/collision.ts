@@ -325,7 +325,7 @@ export class GroundContacts {
 
     private gap(arm: Vector3, center: Vector3, orientation: Quaternion) {
         const point = this.ray.point.copy(arm).applyQuaternion(orientation).add(center)
-        return point.y - (this.surface ? this.surface.heightAt(point.x, point.z) : 0)
+        return point.y - (this.surface ? this.surface.heightAt(point.x, point.z, point.y) : 0)
     }
 
     prepare(center: Vector3,
@@ -339,7 +339,7 @@ export class GroundContacts {
             if (gap > margin) continue
 
             const { normal, point } = this.ray
-            if (this.surface && !this.surface.contactAt(point.x, point.z, normal)) continue
+            if (this.surface && !this.surface.contactAt(point.x, point.z, normal, point.y)) continue
             const contact = this.contacts[this.count] ??= new GroundContact()
             this.count++
             contact.minimumSpeed = -Math.max(0, gap) * normal.y / dt

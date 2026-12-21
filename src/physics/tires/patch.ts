@@ -18,7 +18,7 @@ export class AsphaltRay {
         if (surface && up.y > 0.01) {
             this.distance = Math.min(extent, this.distance)
             for (let i = 0; i < 5; i++) {
-                const h = surface.heightAt(origin.x - up.x * this.distance, origin.z - up.z * this.distance)
+                const h = surface.heightAt(origin.x - up.x * this.distance, origin.z - up.z * this.distance, origin.y)
                 if (!Number.isFinite(h)) {
                     this.distance = Infinity
                     break
@@ -40,7 +40,7 @@ export class AsphaltRay {
     }
 
     measureContact(surface: Surface) {
-        const contact = surface.contactAt(this.point.x, this.point.z, this.normal)
+        const contact = surface.contactAt(this.point.x, this.point.z, this.normal, this.point.y)
         if (!contact) return false
         this.material = contact.material
         this.friction = contact.friction
@@ -56,7 +56,7 @@ class TreadArc {
     private height = 0
 
     private probe(center: Vector3, axis: Vector3, offset: number, surface: Surface) {
-        const height = surface.heightAt(center.x + axis.x * offset, center.z + axis.z * offset)
+        const height = surface.heightAt(center.x + axis.x * offset, center.z + axis.z * offset, center.y)
         if (height <= this.minimumHeight) return
 
         const vertical = center.y - height
@@ -74,7 +74,7 @@ class TreadArc {
         depth: number,
         ray: AsphaltRay,
         surface: Surface) {
-        const height = surface.heightAt(center.x, center.z)
+        const height = surface.heightAt(center.x, center.z, center.y)
         const clearance = center.y - height
         const inside = clearance < 0
         const maxDeflection = inside ? radius - clearance : radius

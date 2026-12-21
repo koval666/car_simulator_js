@@ -131,7 +131,19 @@ function createTransferProbe(count) {
         streams.lastMs = delay
         if (arrivals[index] >= 0) {
             const gap = nowMs - arrivals[index]
-            streams.gapMs = Math.max(streams.gapMs ?? 0, gap)
+            const target = owner === 15 && to === 10
+            const worst = streams.gapMs === null || gap > streams.gapMs
+            if (target || worst) {
+                const direction = {
+                    from: owner, to, beforeMs: arrivals[index], afterMs: nowMs,
+                    intervalMs: intervals[index], gapMs: gap
+                }
+                if (target) streams.target = direction
+                if (worst) {
+                    streams.gapMs = gap
+                    streams.worst = direction
+                }
+            }
             streams.excessMs = Math.max(streams.excessMs ?? 0, gap - intervals[index])
         }
         arrivals[index] = Infinity
@@ -147,7 +159,7 @@ function createTransferProbe(count) {
     return { switched, accepted, transfer, streams }
 }
 
-export function createLoadMetrics({ count, scenario }, cars) {
+export function createLoadMetrics({ count, scenario, migrate = true }, cars, probe) {
     const roles = [createRole('host', 1), createRole('reserve', nodeCount - 1),
         createRole('client', count - nodeCount)]
     const direct = Array.from({ length: nodeCount }, () => new Uint32Array(count))
@@ -172,7 +184,9 @@ export function createLoadMetrics({ count, scenario }, cars) {
 
         return {
             ticks: workTimes.length, workP95Ms, outMbps, nodes, reasons,
-            ...freshness.report(), transfer: handover.transfer, streams: handover.streams,
+            ...freshness.report(),
+            transfer: migrate ? handover.transfer : null,
+            streams: migrate ? handover.streams : null,
             roles: roles.map(role => ({
                 ...role,
                 outMbps: role.sentBytes * mbpsPerByte / role.members,
@@ -186,7 +200,14 @@ export function createLoadMetrics({ count, scenario }, cars) {
     return {
         report,
         switched: handover.switched,
-        tick: freshness.tick,
+        retry: probe?.retry,
+        loss: probe?.loss,
+        ack: probe?.ack,
+        ackLoss: probe?.ackLoss,
+        tick(nowMs, step, host) {
+            freshness.tick(nowMs)
+            probe?.tick?.(nowMs, step, host, cars)
+        },
         work(cpuMs) {
             workTimes.push(cpuMs)
         },
@@ -216,8 +237,9 @@ export function createLoadMetrics({ count, scenario }, cars) {
             roleOf(to, host).rejected++
             reasons[reason] = (reasons[reason] ?? 0) + 1
         },
-        accepted(to, owner, sourceMs, intervalMs, host, nowMs) {
+        accepted(to, owner, sourceMs, intervalMs, host, nowMs, state) {
             roleOf(to, host).accepted++
+            probe?.accepted(to, owner, sourceMs, intervalMs, host, nowMs, state)
             if (to < nodeCount) {
                 direct[to][owner]++
                 return

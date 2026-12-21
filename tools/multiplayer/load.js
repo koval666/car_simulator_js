@@ -1,7 +1,7 @@
 import { runDistribution } from './distribution.js'
 import { createLoadMetrics } from './loadMetrics.js'
 
-function sampleApproach(car, id, seconds) {
+export function sampleApproach(car, id, seconds) {
     if (id === 3 || id === 4) {
         const direction = id === 3 ? 1 : -1
         car.vx = direction * 50
@@ -36,10 +36,9 @@ function sampleDenseGroup(car, id, seconds) {
     car.z = id % 4 * 3 + 3 * Math.sin(seconds)
 }
 
-export async function compareLoad({ count, scenario, fault, durationMs, signal, onProgress }) {
-    const settings = { count, scenario, fault, durationMs }
-    const sampleCar = scenario === 'dense' ? sampleDenseGroup : sampleApproach
-    const cars = Array.from({ length: count }, () => ({ x: 0, z: 0, vx: 0, vz: 0 }))
+export async function measureLoad(settings, sampleCar, signal, onProgress, probe) {
+    signal?.throwIfAborted()
+    const cars = Array.from({ length: settings.count }, () => ({ x: 0, z: 0, vx: 0, vz: 0, appearance: 1 }))
 
     function sample(id, step) {
         const car = cars[id]
@@ -47,14 +46,17 @@ export async function compareLoad({ count, scenario, fault, durationMs, signal, 
         return car
     }
 
-    async function measure(mode) {
-        signal?.throwIfAborted()
-        const metrics = createLoadMetrics(settings, cars)
-        const result = await runDistribution({
-            count, mode, fault, durationMs, sample, metrics, signal,
-            onProgress: fraction => onProgress?.(mode, fraction)
-        })
-        return { ...settings, mode, ...result, ...metrics.report(result.elapsedMs) }
+    const metrics = createLoadMetrics(settings, cars, probe)
+    const result = await runDistribution({ ...settings, sample, metrics, signal, onProgress })
+    return { ...settings, ...result, ...metrics.report(result.elapsedMs) }
+}
+
+export async function compareLoad({ count, scenario, fault, durationMs, signal, onProgress }) {
+    const sampleCar = scenario === 'dense' ? sampleDenseGroup : sampleApproach
+
+    function measure(mode) {
+        return measureLoad({ count, scenario, fault, durationMs, mode }, sampleCar,
+            signal, fraction => onProgress?.(mode, fraction), null)
     }
 
     return [await measure('uniform'), await measure('adaptive')]

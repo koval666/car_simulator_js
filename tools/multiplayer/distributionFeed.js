@@ -1,9 +1,12 @@
 export const nodeCount = 3
 export const stateBytes = 64
 const words = stateBytes / Float64Array.BYTES_PER_ELEMENT
+export const receiptIndex = 1 + words
 const batchHeader = 4
 const maxAgeMs = 250
-const periods = [1, 2, 4, 12, 30]
+const distantPeriod = 30
+const retryDelay = 15
+const periods = [1, 2, 4, 12, distantPeriod]
 const enter = [30 ** 2, 100 ** 2, 300 ** 2, 1000 ** 2]
 const leave = [40 ** 2, 120 ** 2, 350 ** 2, 1100 ** 2]
 
@@ -33,6 +36,39 @@ function priority(a, b) {
     return a.band - b.band || a.sentTick - b.sentTick
 }
 
+export function includesOwner(packet, owner) {
+    for (let i = batchHeader; i < packet.length; i += words) {
+        if (packet[i] === owner) return true
+    }
+    return false
+}
+
+class Receipts {
+    #pending = new Array()
+    #repeated = new Array()
+
+    record(tick) {
+        this.#pending.push(tick)
+    }
+
+    takeMask(tick) {
+        if (!this.#pending.length && !this.#repeated.length) return 0
+
+        let mask = 0
+        for (const batch of [this.#pending, this.#repeated]) {
+            for (const received of batch) {
+                const age = tick - received
+                if (age >= 0 && age < 32) mask |= 1 << age
+            }
+        }
+        const spare = this.#repeated
+        this.#repeated = this.#pending
+        this.#pending = spare
+        this.#pending.length = 0
+        return mask
+    }
+}
+
 class Recipient {
     #routes
     #id
@@ -41,15 +77,24 @@ class Recipient {
     #rates
     #freeMs = 0
     #bytesPerMs
+    #recovery
 
-    constructor(id, count, congested) {
+    constructor(id, count, congested, recovery) {
+        this.#recovery = recovery
         this.#id = id
         this.#routes = Array.from({ length: count }, (_, owner) => ({
-            owner, band: 0, sentTick: -1, sequence: 0, dueTick: 0
+            owner, band: 0, sentTick: -1, sequence: 0, dueTick: 0, retryTick: Infinity
         }))
         this.#packet = new Float64Array(batchHeader + words * (count - 1))
         this.#rates = new Uint8Array(this.#packet.buffer, 16, count)
         this.#bytesPerMs = congested ? this.#packet.byteLength * 60 * 0.55 / 1000 : 0
+    }
+
+    acknowledge(tick, mask) {
+        for (const route of this.#routes) {
+            const age = tick - route.sentTick
+            if (age >= 0 && age < 32 && (mask & (1 << age))) route.retryTick = Infinity
+        }
     }
 
     adjust(owner, distance) {
@@ -65,7 +110,7 @@ class Recipient {
         const due = this.#due
         due.length = 0
         for (const route of this.#routes) {
-            if (route.owner === this.#id || tick < route.dueTick) continue
+            if (route.owner === this.#id || (tick < route.dueTick && tick < route.retryTick)) continue
             const state = states[route.owner]
             if (fresh(state, nowMs) && state[2] > route.sequence) due.push(route)
         }
@@ -103,8 +148,15 @@ class Recipient {
         for (let i = 0; i < count; i++) {
             const route = due[i]
             route.sentTick = tick
-            route.dueTick = tick + periods[route.band]
             route.sequence = states[route.owner][2]
+            if (tick < route.dueTick) {
+                route.retryTick = Infinity
+                metrics.retry?.(host, this.#id, route.owner, tick)
+            } else {
+                const period = periods[route.band]
+                route.dueTick = tick + period
+                route.retryTick = this.#recovery && period === distantPeriod ? tick + retryDelay : Infinity
+            }
         }
     }
 }
@@ -114,11 +166,16 @@ export class DistributionFeed {
     #states
     #recipients
     #adaptive
+    #recovery
+    #receipts
+    #withReceipt = new Float64Array(2 + words)
+    #changed = new Set()
     #nextUpdate = 0
     #metrics
     host = 0
 
-    constructor(count, mode, fault, metrics) {
+    constructor(count, mode, fault, metrics, recovery = false) {
+        this.#recovery = recovery
         this.#metrics = metrics
         this.#adaptive = mode === 'adaptive'
         this.#owners = Array.from({ length: count }, () => new Float64Array(1 + words))
@@ -126,27 +183,29 @@ export class DistributionFeed {
             Array.from({ length: count }, (_, owner) =>
                 id === owner ? this.#owners[id].subarray(1) : new Float64Array(words)))
         this.#recipients = this.#createRecipients(fault)
+        this.#receipts = this.#recovery ? this.#owners.map(() => new Receipts()) : []
     }
 
     #createRecipients(fault) {
         return this.#owners.map((_, id) => id < nodeCount
-            ? null : new Recipient(id, this.#owners.length, fault === 'congested'))
+            ? null : new Recipient(id, this.#owners.length, fault === 'congested', this.#recovery))
     }
 
     switchHost(nowMs, fault) {
         this.host = 1
         this.#recipients = this.#createRecipients(fault)
+        this.#receipts = this.#recovery ? this.#owners.map(() => new Receipts()) : []
         this.#nextUpdate = 0
         this.#metrics.switched(nowMs, this.host)
     }
 
     sample(tick, step, sample) {
         for (let id = 0; id < this.#owners.length; id++) {
-            const { x, z, vx, vz } = sample(id, step)
+            const { x, z, vx, vz, appearance = 1 } = sample(id, step)
             const packet = this.#owners[id]
             packet[0] = tick * 2 + this.host
             packet[1] = id
-            packet[2] = 1
+            packet[2] = appearance
             packet[3] = tick + 1
             packet[4] = step
             packet[5] = x
@@ -156,9 +215,10 @@ export class DistributionFeed {
         }
     }
 
-    #updateRates(states, nowMs) {
+    #updateRates(states, nowMs, regular) {
         for (let id = nodeCount; id < states.length; id++) {
             for (let other = 0; other < id; other++) {
+                if (!regular && !this.#changed.has(id) && !this.#changed.has(other)) continue
                 const a = states[id]
                 const b = states[other]
                 const distance = fresh(a, nowMs) && fresh(b, nowMs) ? distanceSquared(a, b) : 0
@@ -170,15 +230,27 @@ export class DistributionFeed {
 
     publish(tick, nowMs, send) {
         for (let from = 0; from < this.#owners.length; from++) {
+            const packet = this.#owners[from]
+            const mask = this.#receipts[from]?.takeMask(tick)
             for (let to = 0; to < nodeCount; to++) {
-                if (from !== to) send(from, to, this.#owners[from], 1)
+                if (from === to) continue
+
+                if (to === this.host && mask) {
+                    this.#withReceipt.set(packet)
+                    this.#withReceipt[receiptIndex] = mask
+                    if (send(from, to, this.#withReceipt, 1)) this.#metrics.ack?.(Float64Array.BYTES_PER_ELEMENT)
+                } else {
+                    send(from, to, packet, 1)
+                }
             }
         }
 
         const states = this.#states[this.host]
-        if (this.#adaptive && tick >= this.#nextUpdate) {
-            this.#updateRates(states, nowMs)
-            this.#nextUpdate = tick + 6
+        if (this.#adaptive && (tick >= this.#nextUpdate || this.#changed.size)) {
+            const regular = tick >= this.#nextUpdate
+            this.#updateRates(states, nowMs, regular)
+            if (regular) this.#nextUpdate = tick + 6
+            this.#changed.clear()
         }
         for (let id = nodeCount; id < states.length; id++) {
             this.#recipients[id].forward(states, tick, nowMs, this.host, send, this.#metrics)
@@ -192,22 +264,38 @@ export class DistributionFeed {
             return
         }
 
+        const tick = Math.floor(packet[0] / 2)
+        if (to === this.host && packet.length === 2 + words) {
+            this.#recipients[from].acknowledge(tick, packet[receiptIndex])
+        }
+
         const rates = batch ? new Uint8Array(packet.buffer, 16, this.#owners.length) : null
-        for (let i = batch ? batchHeader : 1; i < packet.length; i += words) {
+        const end = batch ? packet.length : 1 + words
+        let distant = false
+        for (let i = batch ? batchHeader : 1; i < end; i += words) {
             const owner = packet[i]
-            if (owner === to || (!batch && owner !== from) || packet[i + 1] !== 1) continue
+            if (owner === to || (!batch && owner !== from)) continue
 
             const latest = this.#states[to][owner]
+            const appearance = packet[i + 1]
             const sequence = packet[i + 2]
             const sourceMs = packet[i + 3] * 2
-            if (sequence === latest[2]) {
+            if (appearance < latest[1]) {
+                this.#metrics.rejected(to, 'appearance', this.host)
+            } else if (appearance === latest[1] && sequence === latest[2]) {
                 this.#metrics.rejected(to, 'duplicate', this.host)
             } else if (sequence < latest[2] || nowMs - sourceMs > maxAgeMs) {
                 this.#metrics.rejected(to, 'late', this.host)
             } else {
+                if (this.#recovery && to === this.host && latest[1] && latest[1] !== appearance) {
+                    this.#changed.add(owner)
+                }
                 for (let j = 0; j < words; j++) latest[j] = packet[i + j]
-                this.#metrics.accepted(to, owner, sourceMs, 1000 / (rates?.[owner] ?? 60), this.host, nowMs)
+                const rate = rates?.[owner] ?? 60
+                if (rate === 60 / distantPeriod) distant = true
+                this.#metrics.accepted(to, owner, sourceMs, 1000 / rate, this.host, nowMs, latest)
             }
         }
+        if (distant) this.#receipts[to]?.record(tick)
     }
 }

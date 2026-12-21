@@ -1,4 +1,4 @@
-import { DistributionFeed, nodeCount } from './distributionFeed.js'
+import { DistributionFeed, includesOwner, nodeCount, receiptIndex } from './distributionFeed.js'
 import { RtcLink } from './rtcLink.js'
 
 export { nodeCount, stateBytes } from './distributionFeed.js'
@@ -25,8 +25,13 @@ class DistributionLinks {
     #failure
     #start
     #receiveMs = 0
+    #midpoint
+    #target
+    #targetTick
 
-    constructor(count, feed, fault, metrics) {
+    constructor(count, feed, fault, metrics, durationMs, target) {
+        this.#target = target
+        this.#midpoint = durationMs * 30 / 1000
         this.#routes = Array.from({ length: count }, () => [])
         this.#feed = feed
         this.#fault = fault
@@ -78,15 +83,15 @@ class DistributionLinks {
             this.#metrics.received(from, to, data.byteLength, host)
 
             let releaseMs = to >= nodeCount ? packet[1] : 0
-            if (this.#fault === 'loss') {
-                const fault = faultSample(from, to, Math.floor(packet[0] / 2))
-                if (fault < 5) {
-                    const count = to >= nodeCount ? (packet.length - 4) / 8 : 1
-                    this.#metrics.dropped(from, to, 'loss', count, host)
-                    return
-                }
-                if (fault < 15) releaseMs = nowMs + 50
+            const tick = Math.floor(packet[0] / 2)
+            const fault = this.#fault === 'loss' ? faultSample(from, to, tick) : 100
+            const targeted = this.#target && this.#fault !== 'clean'
+            if (fault < 5 || (targeted && this.#applyFault(from, to, packet, tick))) {
+                const count = to >= nodeCount ? (packet.length - 4) / 8 : 1
+                this.#metrics.dropped(from, to, 'loss', count, host)
+                return
             }
+            if (fault < 15) releaseMs = nowMs + 50
 
             if (releaseMs > nowMs) this.#pending.push({ from, to, packet, releaseMs })
             else this.#feed.receive(from, to, packet, nowMs)
@@ -95,6 +100,31 @@ class DistributionLinks {
         } finally {
             this.#receiveMs += performance.now() - start
         }
+    }
+
+    #applyFault(from, to, packet, tick) {
+        const target = this.#target
+        const elapsed = tick - this.#midpoint
+        if (this.#fault === 'return' && from === target.from && elapsed > 0 && elapsed < target.blackoutMs * 60 / 1000) {
+            return true
+        }
+
+        if (this.#targetTick === undefined && elapsed >= 0 && to === target.to && includesOwner(packet, target.from)) {
+            this.#targetTick = tick
+            if (this.#fault !== 'ackLoss') {
+                this.#metrics.loss?.(from, to, tick)
+                return true
+            }
+        }
+
+        if (this.#fault === 'ackLoss' && from === target.to && to === this.#feed.host) {
+            const age = tick - this.#targetTick
+            if (age >= 0 && age < 32 && (packet[receiptIndex] & (1 << age))) {
+                packet[receiptIndex] &= ~(1 << age)
+                this.#metrics.ackLoss?.()
+            }
+        }
+        return false
     }
 
     deliver(nowMs) {
@@ -121,10 +151,11 @@ class DistributionLinks {
     }
 }
 
-export async function runDistribution({ count, mode, fault, durationMs, sample, metrics, signal, onProgress }) {
+export async function runDistribution({ count, mode, fault, durationMs, sample, metrics, signal, onProgress,
+    recovery = false, migrate = true, target }) {
     if (!Number.isInteger(count) || count < 5 || count > 16) throw new RangeError('Нужно от 5 до 16 машин')
-    const feed = new DistributionFeed(count, mode, fault, metrics)
-    const links = new DistributionLinks(count, feed, fault, metrics)
+    const feed = new DistributionFeed(count, mode, fault, metrics, recovery)
+    const links = new DistributionLinks(count, feed, fault, metrics, durationMs, target)
     const totalTicks = Math.ceil(durationMs * 60 / 1000)
     let nextTick = 0
     let skipped = 0
@@ -147,7 +178,7 @@ export async function runDistribution({ count, mode, fault, durationMs, sample, 
             nextTick = tick + 1
 
             const receiveMs = links.deliver(nowMs)
-            if (feed.host === 0 && nowMs >= durationMs / 2) feed.switchHost(nowMs, fault)
+            if (migrate && feed.host === 0 && nowMs >= durationMs / 2) feed.switchHost(nowMs, fault)
             const step = Math.floor(tick * 500 / 60)
             feed.sample(tick, step, sample)
             metrics.tick(nowMs, step, feed.host)

@@ -8,6 +8,13 @@ fieldset select, input[type=number] { width:100%; min-width:0; margin:0; border-
 #display input { width:auto; margin:0 }
 #display label:has(:checked) { color:var(--lime) }
 #traceCaption { color:var(--muted); font-size:14px }
+#stability { border-block:1px solid var(--line); padding:12px 0 }
+#stability .bar { justify-content:space-between; gap:6px; margin:10px 0 5px }
+#stability canvas { height:44px; background:#0f1519; cursor:crosshair }
+#stability output { color:inherit; margin-left:auto; font-size:14px }
+#stability button { padding:5px 9px; font-size:14px }
+#stability p { color:var(--muted); font-size:14px }
+#stability .current { color:var(--lime) }
 #smoothing td:not(:first-child) { width:27%; white-space:nowrap }
 #timeline dd { white-space:nowrap }
 .map .bar { flex-wrap:wrap }

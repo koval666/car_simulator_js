@@ -15,13 +15,17 @@ function surface(canvas: HTMLCanvasElement) {
     return { ctx, width, height }
 }
 
-export function drawTrace(canvas: HTMLCanvasElement, impulses: number[], index: number) {
+export function drawTrace(canvas: HTMLCanvasElement,
+    values: number[],
+    index: number,
+    peak = Math.max(1, ...values),
+    color = '#ffac75') {
+
     const { ctx, width, height } = surface(canvas)
-    const peak = Math.max(1, ...impulses)
-    const dx = (width - 1) / (impulses.length - 1)
-    ctx.fillStyle = '#ffac75'
-    impulses.forEach((impulse, step) => {
-        if (impulse > 0) ctx.fillRect(step * dx, height, Math.max(1, dx), -Math.max(2, impulse / peak * height))
+    const dx = (width - 1) / (values.length - 1)
+    ctx.fillStyle = color
+    values.forEach((value, step) => {
+        if (value > 0) ctx.fillRect(step * dx, height, Math.max(1, dx), -Math.max(2, value / peak * height))
     })
     ctx.fillStyle = 'white'
     ctx.fillRect(index * dx, 0, 1, height)
@@ -68,6 +72,30 @@ export function sampleGrFrame(frames: Frames, cursor: number, rival?: RivalPlayb
         cars[car] = { ...cars[car], ...pose }
     }
     return { ms: mix(frame.ms, next.ms), cars, contacts: frame.contacts }
+}
+
+export function sampleGrShake(frames: Frames, rival: RivalPlayback, ghostFlags: boolean[][]) {
+    const stepsPerSecond = 1000 / (frames[1].ms - frames[0].ms)
+    const last = Math.floor((frames.length - 1) * 60 / stepsPerSecond)
+    const shake = new Array<number>(last + 1).fill(0)
+    let previous: { x: number, z: number } | undefined
+    let older: typeof previous
+    for (let i = 0; i <= last; i++) {
+        const cursor = i * stepsPerSecond / 60
+        if (ghostFlags[Math.floor(cursor)].some(Boolean)) {
+            previous = older = undefined
+            continue
+        }
+
+        const [a, b] = sampleGrFrame(frames, cursor, rival).cars
+        const point = { x: b.x - a.x, z: b.z - a.z }
+        if (older && previous) {
+            shake[i - 1] = Math.hypot(point.x - 2 * previous.x + older.x, point.z - 2 * previous.z + older.z)
+        }
+        older = previous
+        previous = point
+    }
+    return shake
 }
 
 function cameraTargets(frames: Frames, cursor: number) {

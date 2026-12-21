@@ -28,6 +28,7 @@
                 <option value="rollback">Откат владельца</option>
                 <option value="opponent">Физика соперника</option>
                 <option value="interval">Продолжительный контакт</option>
+                <option value="stable">Стабилизация контакта</option>
             </select>
         </label>
         <label>Отклик
@@ -81,6 +82,24 @@
                 <input id="position" type="range" min="0" value="0" title="Шаг физики">
                 <footer id="status"></footer>
                 <p id="physical"></p>
+                <div id="stability" hidden>
+                    <div class="bar">
+                        <h2>Движение пары</h2>
+                        <select id="signal" title="Показатель устойчивости">
+                            <option value="depth">Глубина при проверке контакта</option>
+                            <option value="poses">Глубина по позам владельцев</option>
+                            <option value="shake">Тряска при 60 кадрах/с</option>
+                            <option value="shift">Сдвиг своей машины</option>
+                            <option value="torque">Скачок момента на руле</option>
+                        </select>
+                    </div>
+                    <div class="bar"><span>Продолжительный контакт</span><output id="intervalValue"></output><button id="intervalPeak"></button></div>
+                    <canvas id="intervalTrace"></canvas>
+                    <div class="bar"><span>Стабилизация контакта</span><output id="stableValue"></output><button id="stablePeak"></button></div>
+                    <canvas id="stableTrace"></canvas>
+                    <p id="signalNote"></p>
+                    <p>На общей шкале показан ближайший замер к выбранному моменту. Нажмите на график или на значение пика, чтобы открыть соответствующий кадр.</p>
+                </div>
                 <div class="bar">
                     <h2 id="smoothingTitle"></h2>
                     <button id="offset">К расхождению</button>
@@ -134,14 +153,14 @@
             <h2 id="costTitle"></h2>
             <p id="costScope"></p>
             <table>
-                <thead><tr><th>За 3 секунды</th><th>Все эпизоды</th><th id="costExperiment"></th></tr></thead>
+                <thead><tr><th>За 3 секунды</th><th id="costControl"></th><th id="costExperiment"></th></tr></thead>
                 <tbody id="costRows"></tbody>
             </table>
             <p id="costNote"></p>
             <p>Замер такта владельца включает физику, обработку контактов и оба вида сглаживания. Отправка снимка и ожидание сети в него не входят. P95 — граница для 95% замеров.</p>
             <h2 id="trafficTitle"></h2>
             <table>
-                <thead><tr><th>Пакеты и байты за 3 с</th><th>Все эпизоды</th><th id="trafficExperiment"></th></tr></thead>
+                <thead><tr><th>Пакеты и байты за 3 с</th><th id="trafficControl"></th><th id="trafficExperiment"></th></tr></thead>
                 <tbody id="trafficRows"></tbody>
             </table>
             <p>Учтены успешные отправки в обе стороны для одного водителя. JSON в UTF-8 без заголовков, служебных пакетов и потерь до отправки. В WebRTC учтена метка времени в сообщениях событий. Повторные попытки модели и отброшенные дубли не добавляют байтов.</p>

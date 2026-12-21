@@ -1,4 +1,6 @@
 import { Vector3 } from 'three'
+import type { KerbProfile } from './trackPackage'
+import { TrackKerbs } from './trackKerbs'
 import { TrackWalls } from './trackWalls'
 import type { Surface, SurfaceMaterial } from '../surface'
 
@@ -47,6 +49,7 @@ function height(face: Triangle, x: number, z: number) {
 export class TrackSurface implements Surface {
     readonly walls?: TrackWalls
     readonly minimumHeight = Infinity
+    private readonly kerbs?: TrackKerbs
     private readonly faces: Triangle[] = []
     private readonly minX = Infinity
     private readonly minZ = Infinity
@@ -54,7 +57,12 @@ export class TrackSurface implements Surface {
     private readonly offsets: Uint32Array
     private readonly indices: Uint32Array
 
-    constructor(data: Float32Array, materials: TrackMaterial[], walls?: Float32Array) {
+    constructor(data: Float32Array,
+        materials: TrackMaterial[],
+        walls?: Float32Array,
+        kerbs?: KerbProfile[]) {
+
+        if (kerbs?.length) this.kerbs = new TrackKerbs(kerbs)
         if (walls) this.walls = new TrackWalls(walls)
         if (data.length % 10 || !data.every(Number.isFinite)) throw new Error('Повреждена сетка покрытия')
 
@@ -129,21 +137,30 @@ export class TrackSurface implements Surface {
         return this.faceAt(x, z)?.material.key
     }
 
+    private reliefAt(face: Triangle, x: number, z: number, normal?: Vector3) {
+        if (normal) normal.set(-face.slopeX, 1, -face.slopeZ)
+        const relief = this.kerbs && face.contact.material === 'curb' ? this.kerbs.reliefAt(x, z, normal) : 0
+        if (normal) normal.normalize()
+        return relief
+    }
+
     heightAt(x: number, z: number) {
         const face = this.faceAt(x, z)
-        return face ? height(face, x, z) : -Infinity
+        return face ? height(face, x, z) + this.reliefAt(face, x, z) : -Infinity
     }
 
     contactAt(x: number, z: number, normal: Vector3) {
         const face = this.faceAt(x, z)
         if (!face) return
-        normal.set(-face.slopeX, 1, -face.slopeZ).normalize()
+        this.reliefAt(face, x, z, normal)
         return face.contact
     }
 
     sample(x: number, z: number) {
         const face = this.faceAt(x, z)
         if (!face) return
-        return { height: height(face, x, z), normal: new Vector3(-face.slopeX, 1, -face.slopeZ).normalize(), material: face.material }
+        const normal = new Vector3()
+        const relief = this.reliefAt(face, x, z, normal)
+        return { height: height(face, x, z) + relief, normal, material: face.material }
     }
 }

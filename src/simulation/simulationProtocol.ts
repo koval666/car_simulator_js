@@ -8,7 +8,7 @@ import type { TrialReport } from '../scenarios/trials'
 import type { TorqueRequest, TorqueResponse } from '../ffb/torqueWorker'
 import type { PoseData, Instruments, captureForceContact } from './telemetry'
 
-export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials' | 'course'>
+export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials' | 'course' | 'kerbs'>
 export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start'>
 
 export type Mode =

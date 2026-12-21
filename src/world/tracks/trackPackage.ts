@@ -15,9 +15,17 @@ type Progress = (received: number, total: number) => void | Promise<void>
 
 type StartPose = { x: number, y: number, z: number, yaw: number }
 
+export interface KerbProfile {
+    sections: [number, number, number, number][]
+    pitch: number
+    height: number
+    phase: number
+}
+
 interface Manifest {
     id: string
-    formatVersion: 8
+    formatVersion: 8 | 9
+    kerbs?: KerbProfile[]
     blendedVertices: number
     foliageStart: number
     course: Course
@@ -41,8 +49,35 @@ function validPose(start: StartPose) {
     return start && [start.x, start.y, start.z, start.yaw].every(Number.isFinite)
 }
 
+function validKerb(profile: KerbProfile) {
+    if (!Array.isArray(profile?.sections) || profile.sections.length < 2 || profile.sections.length > 4096 ||
+        ![profile.pitch, profile.height, profile.phase].every(Number.isFinite) ||
+        profile.pitch < .6 || profile.pitch > 3 || profile.height <= 0 || profile.height > .03 ||
+        profile.phase < 0 || profile.phase >= profile.pitch) return false
+
+    let orientation = 0
+    for (const [i, section] of profile.sections.entries()) {
+        if (!Array.isArray(section) || section.length !== 4 ||
+            !section.every(value => Number.isFinite(value) && Math.abs(value) <= 1e6)) return false
+        const [ax, az, bx, bz] = section
+        const width = Math.hypot(bx - ax, bz - az)
+        if (width < .1 || width > 5) return false
+        if (!i) continue
+
+        const [cx, cz, dx, dz] = profile.sections[i - 1]
+        for (const [x, z] of [[ax - cx, az - cz], [bx - dx, bz - dz]]) {
+            if (Math.hypot(x, z) > 5) return false
+            for (const cross of [x * (bz - az) - z * (bx - ax), x * (dz - cz) - z * (dx - cx)]) {
+                if (!orientation) orientation = Math.sign(cross)
+                if (orientation * cross < 1e-5) return false
+            }
+        }
+    }
+    return true
+}
+
 function validate(manifest: Manifest, expectedId: string) {
-    if (manifest?.id !== expectedId || manifest.formatVersion !== 8 ||
+    if (manifest?.id !== expectedId || ![8, 9].includes(manifest.formatVersion) ||
         !Number.isSafeInteger(manifest.blendedVertices) || manifest.blendedVertices < 0 || manifest.blendedVertices % 3 ||
         !Number.isInteger(manifest.foliageStart) || manifest.foliageStart < 0 || manifest.foliageStart > 256 ||
         ![manifest.course?.left, manifest.course?.right].every(side =>
@@ -57,6 +92,11 @@ function validate(manifest: Manifest, expectedId: string) {
         !manifest.materials.every(m => typeof m?.key === 'string' && Number.isFinite(m.friction))) {
         throw new Error('Несовместимая версия или идентификатор трассы. Обновите страницу.')
     }
+    if (manifest.formatVersion === 9) {
+        if (!Array.isArray(manifest.kerbs) || !manifest.kerbs.length || !manifest.kerbs.every(validKerb)) {
+            throw new Error('Некорректное рифление поребриков')
+        }
+    } else if (manifest.kerbs !== undefined) throw new Error('Рифление требует пакета трассы v9')
     const valid = manifest.course.validSurfaces
     if (valid !== undefined && (!Array.isArray(valid) || !valid.length ||
         !valid.every(key => key !== 'PITS' && manifest.materials.some(m => m.key === key)))) {

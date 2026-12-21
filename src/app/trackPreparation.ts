@@ -22,7 +22,8 @@ export async function prepareTrack(entry: Configuration,
     const data = await readTrack(url, entry.id, report, signal, quality)
     signal.throwIfAborted()
     await showStage('surface', signal)
-    const surface = new TrackSurface(data.surface, data.manifest.materials, data.walls)
+    const { materials, course, kerbs } = data.manifest
+    const surface = new TrackSurface(data.surface, materials, data.walls, kerbs)
     await showStage('scene', signal)
     const view = await createTrackScene(data, surface, renderer, quality, signal)
     try {
@@ -32,7 +33,7 @@ export async function prepareTrack(entry: Configuration,
         throw error
     }
     const { id, physicsVersion, start } = data.manifest
-    const geometry = { surface: data.surface, walls: data.walls, materials: data.manifest.materials, course: data.manifest.course }
+    const geometry = { surface: data.surface, walls: data.walls, materials, course, kerbs }
     return { entry, url, start: { id, physicsVersion, start }, geometry, view, manifest: data.manifest }
 }
 

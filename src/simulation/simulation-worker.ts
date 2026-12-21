@@ -200,7 +200,7 @@ function prepare(message: Extract<ToSimulation, { type: 'prepare' }>) {
         const { id, physicsVersion: version } = selection.track
         if (track?.id === id && track.version === version) circuit = track
         else if (geometry) {
-            const surface = new TrackSurface(geometry.surface, geometry.materials, geometry.walls)
+            const surface = new TrackSurface(geometry.surface, geometry.materials, geometry.walls, geometry.kerbs)
             circuit = { id, version, surface, course: geometry.course }
         } else return send({ type: 'error', reason: 'Нет данных трассы.' }, target)
     }

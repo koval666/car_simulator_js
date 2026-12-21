@@ -25,6 +25,7 @@
 </style>
 <header><h1>Поребрики</h1><select></select><span id="total"></span></header>
 <main hidden>
+    <p id="profiles" hidden></p>
     <section>
         <canvas id="map" width="800" height="520"></canvas>
         <div>
@@ -60,7 +61,7 @@ choice.onchange = () => {
     location.assign(url)
 }
 
-function drawMap(corridor, sections) {
+function drawMap(corridor, sections, profiles) {
     const ctx = get('map').getContext('2d')
     const xs = [], zs = []
     for (let i = 0; i < corridor.length; i += 4) {
@@ -86,6 +87,13 @@ function drawMap(corridor, sections) {
         ctx.fill()
     }
     for (const p of all) dot(p, 4, '#75decb')
+    for (const {sections} of profiles) {
+        ctx.beginPath()
+        for (const [x, z, u, v] of sections) ctx.lineTo((x + u) / 2, (z + v) / 2)
+        ctx.strokeStyle = '#ff37c4'
+        ctx.lineWidth = 9 / k
+        ctx.stroke()
+    }
     const base = ctx.getImageData(0, 0, 800, 520)
     return section => {
         ctx.putImageData(base, 0, 0)
@@ -136,7 +144,21 @@ async function show() {
     get('total').textContent = 'Сеток ' + meshes + ' · граней ' + faces + ' · участков ' + sections.length
     if (!sections.length) return
     document.querySelector('main').hidden = false
-    const selectSite = drawMap(manifest.course.corridor, sections)
+    const profiles = manifest.kerbs ?? []
+    if (profiles.length) {
+        const info = get('profiles')
+        info.hidden = false
+        info.append('В таблице показана исходная опора. Розовым отмечено добавленное рифление. ')
+        for (const [index, profile] of profiles.entries()) {
+            const link = document.createElement('a')
+            link.href = './track-inspect.html?track=' + choice.value + '&kerb=' + (index + 1) + '&guides=1'
+            link.target = '_blank'
+            link.textContent = 'Участок ' + (index + 1) + ' · шаг ' + Math.round(profile.pitch * 1000) +
+                ' мм · высота ' + Math.round(profile.height * 1000) + ' мм'
+            info.append(link, ' ')
+        }
+    }
+    const selectSite = drawMap(manifest.course.corridor, sections, profiles)
     const table = document.querySelector('tbody')
     for (const s of sections) {
         const row = table.insertRow()

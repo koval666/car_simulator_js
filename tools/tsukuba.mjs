@@ -6,6 +6,7 @@ import { Box3, Vector3 } from 'three'
 import { readKn5 } from './kn5.mjs'
 import { measureHairpin } from './hairpin.mjs'
 import { KerbReport } from './kerbReport.mjs'
+import { tsukubaKerbs } from './tsukubaKerbs.mjs'
 import { SceneryFaces } from './sceneryFaces.mjs'
 import { TrackTextures } from './trackTextures.mjs'
 import { prepareLap } from './lap.mjs'
@@ -185,6 +186,7 @@ function collectMesh(mesh, materials, output, file) {
     const draw = visible && renderable && (color !== undefined || key === 'KERB')
     if (active && (key || draw || mapped)) {
         output.kerbs.collect(file, mesh, key, draw || mapped, output.surface.length)
+        if (name === '4KERB_kerrb' && mapped) output.kerbStrips = tsukubaKerbs(mesh)
         for (let i = 0; i < indices.length; i += 3) {
             const a = indices[i], b = indices[i + 1], c = indices[i + 2]
             const xyz = []
@@ -316,7 +318,8 @@ function convert() {
     pitStart.world[12] = (sign32X + sign31X) / 2
     const {start, gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pitStart, pit, left, right, paintGrid)
     removeDuplicateFaces(output.scene, output.textures)
-    const files = writePackage(target, entry.id, output, materials, {start, gridStart, course})
+    if (!output.kerbStrips) throw new Error('Нет видимой сетки поребриков Tsukuba')
+    const files = writePackage(target, entry.id, output, materials, {start, gridStart, course, kerbs: output.kerbStrips})
     const hairpin = measureHairpin(target, output.surface, materials, line.points, title)
     writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, layers: output.textures.layers.size,
         kerbs: output.kerbs.measure(target, materials, course, files.surface.sha256), clippedSceneryFaces: output.faces.clipped, summary})

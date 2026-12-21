@@ -79,7 +79,8 @@ async function inspect() {
     }, new AbortController().signal, quality)
     const { materials, course } = data.manifest
     if (course.validSurfaces) get('guides').nextSibling.textContent = 'Ориентиры и отсечки · зачёт по ' + course.validSurfaces.join(', ')
-    const surface = new TrackSurface(data.surface, materials, data.walls)
+    const surface = new TrackSurface(data.surface, materials, data.walls, data.manifest.kerbs)
+    if (data.manifest.kerbs) get('guides').nextSibling.textContent += ' и гребни'
     const renderer = new T.WebGLRenderer({canvas, antialias: true})
     const track = await createTrackScene(data, surface, renderer, quality, new AbortController().signal)
     const camera = new T.PerspectiveCamera(62, 1, .1, 550)
@@ -113,12 +114,50 @@ async function inspect() {
         const a = new T.Vector3(x, mid.y, z), b = new T.Vector3(u, mid.y, v)
         guide([a, a.clone().setY(mid.y + 4), b.clone().setY(mid.y + 4), b], 0xff6a00)
     }
+    const crests = []
+    for (const {sections, pitch, phase} of data.manifest.kerbs ?? []) {
+        let distance = 0
+        let next = phase
+        for (let i = 1; i < sections.length; i++) {
+            const [x, z, u, v] = sections[i - 1]
+            const [a, b, c, d] = sections[i]
+            const length = Math.hypot(a - x + c - u, b - z + d - v) / 2
+            while (next < distance + length) {
+                const t = (next - distance) / length
+                const near = point(x + t * (a - x), z + t * (b - z))
+                const far = point(u + t * (c - u), v + t * (d - v))
+                crests.push(near, far)
+                next += pitch
+            }
+            distance += length
+        }
+    }
+    if (crests.length) {
+        const lines = new T.LineSegments(new T.BufferGeometry().setFromPoints(crests), new T.LineBasicMaterial({color: 0xff37c4}))
+        lines.position.y = .03
+        guides.add(lines)
+    }
 
     const path = inspectionRoute(course.corridor, point)
     const length = path.getLength()
     slider.max = length
-    const requested = Number(new URLSearchParams(location.search).get('distance'))
+    const params = new URLSearchParams(location.search)
+    const requested = Number(params.get('distance'))
     let distance = requested >= 0 && requested < length ? requested : 0
+    const selected = data.manifest.kerbs?.[Number(params.get('kerb')) - 1]
+    if (selected) {
+        const [x, z] = selected.sections[Math.floor(selected.sections.length / 2)]
+        let nearest = Infinity
+        for (let i = 0; i < length; i++) {
+            const p = path.getPointAt(i / length)
+            const offset = Math.hypot(p.x - x, p.z - z)
+            if (offset < nearest) {
+                nearest = offset
+                distance = (i - 10 + length) % length
+            }
+        }
+    }
+    if (params.get('guides') === '1') get('guides').checked = true
     let last
     let frame
     function render() {

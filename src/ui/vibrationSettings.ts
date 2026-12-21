@@ -11,10 +11,10 @@ export function setupVibrationSettings() {
     const key = 'vibration.v1'
     const saved = readObject(key)
     const settings: VibrationSettings = {
-        enabled: saved.enabled === true,
+        enabled: saved.enabled !== false,
         intensity: typeof saved.intensity === 'number' && saved.intensity >= 25 && saved.intensity <= 100
             ? saved.intensity : 75,
-        wall: true, suspension: saved.stop !== false, shift: true, abs: true, spin: false
+        wall: true, suspension: true, shift: true, abs: true, spin: false
     }
     const menu = document.querySelector<HTMLButtonElement>('#vibration-menu')!
     const panel = document.getElementById('vibration-settings')!

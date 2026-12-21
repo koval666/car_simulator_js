@@ -16,12 +16,15 @@ export function createEndpoint(iceServers = []) {
     }
 }
 
-export async function describe(pc, signal) {
+export async function describe(pc, signal, gatheringTimeoutMs) {
     await pc.setLocalDescription()
     signal?.throwIfAborted()
     if (pc.iceGatheringState !== 'complete') {
         await new Promise((resolve, reject) => {
+            const timer = gatheringTimeoutMs ? setTimeout(finish, gatheringTimeoutMs) : undefined
+
             function finish() {
+                clearTimeout(timer)
                 pc.onicegatheringstatechange = null
                 signal?.removeEventListener('abort', finish)
                 if (signal?.aborted) reject(signal.reason)

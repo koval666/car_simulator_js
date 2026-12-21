@@ -112,7 +112,7 @@ function acceptsPhoneEvent(event, subscriptions) {
 }
 
 function connectPhoneClient(socket, relay) {
-    const timeout = setTimeout(() => socket.terminate(), 300_000)
+    const timeout = setTimeout(() => socket.terminate(), 360_000)
     socket.on('close', () => clearTimeout(timeout))
 
     let messages = 0

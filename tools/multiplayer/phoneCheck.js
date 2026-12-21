@@ -9,7 +9,9 @@ const stages = {
     publish: 'Ожидание подтверждения публикации…',
     host: 'Ожидание хоста…',
     guest: 'Ожидание гостя…',
-    signaling: 'Обмен параметрами связи…',
+    prepare: 'Подготовка параметров WebRTC и сбор ICE…',
+    sending: 'Ожидание подтверждения отправки от реле…',
+    signaling: 'Применение ответа хоста…',
     direct: 'Открытие прямого канала…',
     measuring: 'Идёт замер · 30 секунд…',
     delivery: 'Передача отчёта на ПК…'
@@ -129,7 +131,7 @@ export function configurePhoneCheck(side, localRelay) {
             side, role, checkId, relayUrl, stunUrl,
             network: $(side + 'Network').value,
             onStage: stage => showStatus(stage === 'search'
-                ? pc ? 'Поиск телефона · до 3 минут…' : 'Поиск ПК · до 20 секунд…'
+                ? pc ? 'Поиск телефона · до 3 минут…' : 'Поиск ПК · до 1 минуты…'
                 : stages[stage]),
             onResult: finish
         })

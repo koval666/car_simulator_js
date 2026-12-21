@@ -3,16 +3,24 @@ const stages = {
     relayMs: 'Соединение с реле',
     publishMs: 'Подтверждение публикации',
     searchMs: 'Поиск комнаты',
+    descriptionMs: 'Подготовка параметров WebRTC',
+    confirmationMs: 'Подтверждение отправки реле',
     signalingMs: 'Сигнализация',
     directMs: 'Открытие прямого канала'
 }
 const failures = {
     relay: 'Не удалось открыть соединение WebSocket с реле',
     disconnected: 'Соединение с реле прервалось до завершения обмена параметрами',
+    subscription: 'Подписка на параметры соединения недоступна',
     publish: 'Реле не подтвердило запись объявления',
     search: 'Не удалось найти объявление этой проверки',
     host: 'Хост не ответил на предложение гостя',
     guest: 'За отведённое время гость не прислал предложение',
+    prepare: 'Не удалось подготовить параметры WebRTC для отправки',
+    noCandidates: 'К моменту отправки браузер не собрал ни одного кандидата ICE',
+    sending: 'Не удалось отправить параметры WebRTC через реле',
+    sendTimeout: 'Истекло время ожидания подтверждения отправки параметров WebRTC от реле',
+    rejected: 'Реле отклонило параметры WebRTC',
     signaling: 'Не удалось обменяться параметрами соединения',
     direct: 'Не удалось установить прямое соединение WebRTC',
     interrupted: 'Связь прервалась во время проверки',
@@ -68,7 +76,14 @@ function readStages(source) {
     return result
 }
 
-export function createPhoneReport({ side, role, network, stun, stages, metrics, failure = null }) {
+function readIce(ice) {
+    if (!ice || typeof ice.complete !== 'boolean'
+        || !Number.isSafeInteger(ice.host) || ice.host < 0
+        || !Number.isSafeInteger(ice.srflx) || ice.srflx < 0) return null
+    return { complete: ice.complete, host: ice.host, srflx: ice.srflx }
+}
+
+export function createPhoneReport({ side, role, network, stun, stages, ice, metrics, failure = null }) {
     const ua = navigator.userAgent
     const platform = Object.keys(platforms).find(name => platforms[name].test(ua)) ?? null
     const browser = Object.keys(browsers).find(name => browsers[name].test(ua)) ?? null
@@ -76,6 +91,7 @@ export function createPhoneReport({ side, role, network, stun, stages, metrics, 
     return {
         side, role, network, stun, platform, browser, version, failure,
         stages: readStages(stages),
+        ice: readIce(ice),
         metrics: metrics ? readMetrics(metrics) : null
     }
 }
@@ -95,7 +111,10 @@ function readPhoneReport(data, local) {
     const directoryStage = role === 'host' ? 'publishMs' : 'searchMs'
     if (!metrics || !('relayMs' in completed) || !(directoryStage in completed)
         || !('signalingMs' in completed) || !('directMs' in completed)) return null
-    return { side: 'phone', role, network, stun, platform, browser, version, failure: null, stages: completed, metrics }
+    return {
+        side: 'phone', role, network, stun, platform, browser, version, failure: null,
+        stages: completed, ice: readIce(data.ice), metrics
+    }
 }
 
 function formatMetrics(m) {
@@ -117,7 +136,7 @@ function formatMetrics(m) {
 }
 
 export function formatPhoneReport(report) {
-    const { side, role, platform, browser, version, network, stun, failure, metrics } = report
+    const { side, role, platform, browser, version, network, stun, failure, ice, metrics } = report
     const device = side === 'pc' ? 'ПК' : 'Телефон'
     const agent = browser ? `${browser} ${version}` : 'браузер не определён'
     const lines = [
@@ -128,6 +147,10 @@ export function formatPhoneReport(report) {
     const completed = Object.keys(report.stages)
     if (failure) lines.push('Последний пройденный этап — ' + (stages[completed[completed.length - 1]] ?? 'нет'))
     for (const key of completed) lines.push(`${stages[key]} · ${number(report.stages[key])} мс`)
+    if (ice) {
+        const status = ice.complete ? 'сбор завершён' : 'время сбора истекло'
+        lines.push(`Локальные кандидаты ICE · host ${ice.host} · srflx ${ice.srflx} · ${status}`)
+    }
     if (metrics) lines.push('', ...formatMetrics(metrics))
     return lines.join('\n')
 }

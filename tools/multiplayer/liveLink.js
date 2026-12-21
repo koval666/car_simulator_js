@@ -279,5 +279,8 @@ export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, 
         if (pc.connectionState === 'failed') disconnect('Нет прямого соединения WebRTC')
     }
 
-    return { pc, describe: () => describe(pc, controller.signal), sendEvent, finishMetrics, close }
+    return {
+        pc, sendEvent, finishMetrics, close,
+        describe: gatheringTimeoutMs => describe(pc, controller.signal, gatheringTimeoutMs)
+    }
 }

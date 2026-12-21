@@ -3,16 +3,19 @@ import { createLiveLink } from './liveLink.js'
 import { nowSeconds, openSignalPeer, pairIceServers } from './nostr.js'
 import { createPhoneReport, createReportExchange } from './phoneReport.js'
 
-const negotiationMs = 15000
+const relayTimeoutMs = 15000
+const negotiationMs = 45000
+const gatheringTimeoutMs = 30000
+const hostResponseMs = 90000
 const measurementMs = 30000
 
 export function startPhoneSession({ side, role, network, relayUrl, stunUrl, checkId, onStage, onResult }) {
     const invitation = createCheckInvitation(checkId)
     const iceServers = pairIceServers(relayUrl, stunUrl)
-    const waitMs = side === 'pc' ? 180000 : 20000
     const controller = new AbortController()
     const { signal } = controller
     let relayMs, publishMs, searchMs, signalingMs, directMs
+    let descriptionMs, confirmationMs, ice
     let stage, timer, refresh, peer, link, host, attempt, pendingOffer
     let signalingStart, directStart, metrics, report, phoneReport
     const exchange = createReportExchange({
@@ -29,8 +32,8 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
     }
 
     function makeReport(failure = null) {
-        const stages = { relayMs, publishMs, searchMs, signalingMs, directMs }
-        return createPhoneReport({ side, role, network, stun: !!stunUrl, stages, metrics, failure })
+        const stages = { relayMs, publishMs, searchMs, descriptionMs, confirmationMs, signalingMs, directMs }
+        return createPhoneReport({ side, role, network, stun: !!stunUrl, stages, ice, metrics, failure })
     }
 
     function finish(failure, delivered = false) {
@@ -57,6 +60,7 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
     }
 
     function startMeasurement() {
+        if (stage === 'sending') waitForDirectLink()
         directMs = performance.now() - directStart
         changeStage('measuring')
         peer.close()
@@ -65,7 +69,7 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
 
     function openLink() {
         clearInterval(refresh)
-        changeStage('signaling', negotiationMs)
+        changeStage('prepare', negotiationMs)
         signalingStart = performance.now()
         link = createLiveLink({
             role, iceServers,
@@ -83,9 +87,46 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
     }
 
     function waitForDirectLink() {
-        directStart = performance.now()
+        directStart ??= performance.now()
         signalingMs = directStart - signalingStart
         changeStage('direct', negotiationMs)
+    }
+
+    async function prepareDescription() {
+        const description = await link.describe(gatheringTimeoutMs)
+        signal.throwIfAborted()
+        descriptionMs = performance.now() - signalingStart
+        const types = [...description.sdp.matchAll(/^a=candidate:.*? typ (\S+)/gm)].map(match => match[1])
+        ice = {
+            complete: link.pc.iceGatheringState === 'complete',
+            host: types.filter(type => type === 'host').length,
+            srflx: types.filter(type => type === 'srflx').length
+        }
+        if (!types.length) {
+            finish('noCandidates')
+            return
+        }
+        return description
+    }
+
+    async function sendDescription(recipient, message) {
+        changeStage('sending')
+        const start = performance.now()
+        if (role === 'host') directStart = start
+
+        try {
+            await peer.send(recipient, message)
+        } catch (error) {
+            if (stage !== 'sending') return
+            const failure = ['sendTimeout', 'rejected', 'sending'].includes(error.code) ? error.code : 'prepare'
+            return finish(failure)
+        }
+
+        if (signal.aborted) return
+        confirmationMs = performance.now() - start
+        if (stage !== 'sending') return
+        if (role === 'host') waitForDirectLink()
+        else changeStage('host', hostResponseMs)
     }
 
     async function receiveSignal(sender, message) {
@@ -101,19 +142,19 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
                 }
                 openLink()
                 await link.pc.setRemoteDescription(description)
-                const answer = await link.describe()
                 signal.throwIfAborted()
-                waitForDirectLink()
-                await peer.send(sender, { roomId: host, attempt: message.attempt, description: answer })
+                const answer = await prepareDescription()
+                if (answer) await sendDescription(sender, { roomId: host, attempt: message.attempt, description: answer })
             } else {
-                if (stage !== 'host' || sender !== host || message.attempt !== attempt || description.type !== 'answer') return
+                if (stage !== 'host' && stage !== 'sending' || sender !== host
+                    || message.attempt !== attempt || description.type !== 'answer') return
                 changeStage('signaling', negotiationMs)
                 await link.pc.setRemoteDescription(description)
                 signal.throwIfAborted()
                 waitForDirectLink()
             }
         } catch {
-            if (directMs === undefined) finish('signaling')
+            if (directMs === undefined) finish(stage === 'prepare' ? 'prepare' : 'signaling')
         }
     }
 
@@ -124,7 +165,7 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
         await peer.publish(invitation.sign(peer.identity, nowSeconds()))
         signal.throwIfAborted()
         publishMs = performance.now() - start
-        changeStage('guest', waitMs)
+        changeStage('guest', side === 'pc' ? 180000 : 90000)
         if (pendingOffer) return receiveSignal(pendingOffer.sender, pendingOffer.message)
 
         refresh = setInterval(() => {
@@ -135,18 +176,17 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
     }
 
     async function findHost() {
-        changeStage('search', waitMs)
+        changeStage('search', side === 'pc' ? 180000 : 60000)
         const start = performance.now()
         host = await peer.waitForHost(invitation)
         signal.throwIfAborted()
         searchMs = performance.now() - start
         openLink()
-        const description = await link.describe()
-        signal.throwIfAborted()
+        const description = await prepareDescription()
+        if (!description) return
         attempt = crypto.randomUUID()
         const proof = invitation.guestProof(host, peer.identity.publicKey, attempt)
-        changeStage('host', negotiationMs)
-        await peer.send(host, { roomId: host, attempt, description, proof })
+        await sendDescription(host, { roomId: host, attempt, description, proof })
     }
 
     async function start() {
@@ -154,10 +194,11 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
         const start = performance.now()
         try {
             peer = await openSignalPeer(relayUrl, receiveSignal, {
-                signal,
+                signal, relayTimeoutMs,
                 onConnected: () => { relayMs = performance.now() - start },
                 onDisconnect: relayConnected => {
-                    if (signalingMs === undefined) finish(relayConnected ? 'signaling' : 'disconnected')
+                    if (stage === 'signaling' || signalingMs !== undefined) return
+                    finish(relayConnected ? 'subscription' : 'disconnected')
                 }
             })
             signal.throwIfAborted()
@@ -166,8 +207,8 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
         } catch {
             if (directMs !== undefined) return
             if (relayMs === undefined) finish('relay')
-            else if (stage === 'publish' || stage === 'search') finish(stage)
-            else finish('signaling')
+            else if (stage === 'publish' || stage === 'search' || stage === 'prepare') finish(stage)
+            else finish('subscription')
         }
     }
 

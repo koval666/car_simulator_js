@@ -51,7 +51,7 @@ function localAddress(url) {
     return url
 }
 
-async function connect(address, signal) {
+async function connect(address, signal, relayTimeoutMs) {
     signal?.throwIfAborted()
     const external = address instanceof ExternalRelay
     const url = external ? address.url : localAddress(address)
@@ -78,7 +78,7 @@ async function connect(address, signal) {
             return verifyEvent(event)
         }
     })
-    relay.publishTimeout = external ? 6000 : timeoutMs
+    relay.publishTimeout = relayTimeoutMs ?? (external ? 6000 : timeoutMs)
     relay.onnotice = () => {}
     const pending = new AbortController()
     const timer = setTimeout(() => pending.abort(), relay.publishTimeout)
@@ -182,7 +182,7 @@ function waitForHost(relay, invitation) {
 
 export async function openSignalPeer(relayUrl, onMessage, options = {}) {
     const { identity = createIdentity(), signal, onConnected, onDisconnect } = options
-    const relay = await connect(relayUrl, signal)
+    const relay = await connect(relayUrl, signal, options.relayTimeoutMs)
     let listening = true
     try {
         signal?.throwIfAborted()
@@ -201,11 +201,17 @@ export async function openSignalPeer(relayUrl, onMessage, options = {}) {
         async function publish(event) {
             try {
                 return await relay.publish(event)
-            } catch {
+            } catch (error) {
                 close()
-                throw new Error(event.kind === signalKind
-                    ? 'Реле не подтвердило отправку параметров WebRTC'
-                    : 'Реле не подтвердило запись объявления')
+                if (event.kind !== signalKind) throw new Error('Реле не подтвердило запись объявления')
+
+                const failure = new Error('Реле не подтвердило отправку параметров WebRTC')
+                // nostr-tools передаёт тайм-аут и ответ OK=false как Error без отдельного кода.
+                if (error.message === 'publish timed out') failure.code = 'sendTimeout'
+                else if (/^(invalid|blocked|rate-limited|restricted|duplicate|pow|error):/.test(error.message)) {
+                    failure.code = 'rejected'
+                } else failure.code = 'sending'
+                throw failure
             }
         }
 

@@ -43,7 +43,15 @@
                     </select>
                     <select id="contacts" title="Обработка контактов"></select>
                     <label><input id="reference" type="checkbox" checked> Эталон</label>
-                    <label><input id="actual" type="checkbox"> Позы владельцев</label>
+                </div>
+                <div class="bar" id="display">
+                    <select id="forecast" title="Прогноз соперника">
+                        <option value="predicted">С импульсом</option>
+                        <option value="baseline">По снимкам</option>
+                    </select>
+                    <label><input name="view" id="raw" type="radio"> Без сглаживания</label>
+                    <label><input name="view" id="smooth" type="radio" checked> Со сглаживанием</label>
+                    <label><input name="view" id="actual" type="radio"> Позы владельцев</label>
                 </div>
                 <canvas id="track"></canvas>
                 <div class="bar">
@@ -51,27 +59,34 @@
                     <button id="contact">К касанию</button>
                     <button id="reaction">К отклику</button>
                     <button id="trajectory" hidden>К коррекции</button>
-                    <button id="peak">К пику</button>
+                    <button id="peak" title="Пик перекрытия на графике">К пику</button>
+                    <button id="jump" title="Самая большая поправка позиции соперника">К скачку</button>
                     <select id="rate" title="Скорость воспроизведения"><option value=".1">×0,1</option><option value=".25" selected>×0,25</option><option value="1">×1</option></select>
                     <output id="time"></output>
                 </div>
+                <p id="traceCaption"></p>
                 <canvas id="trace" title="Перекрытие кузовов без призраков"></canvas>
                 <input id="position" type="range" min="0" value="0" title="Шаг физики">
                 <footer id="status"></footer>
                 <p id="physical"></p>
                 <div class="bar">
-                    <h2>Прогноз соперника</h2>
-                    <select id="forecast" title="Прогноз соперника">
-                        <option value="predicted">С импульсом</option>
-                        <option value="baseline">По снимкам</option>
-                    </select>
+                    <h2 id="smoothingTitle"></h2>
+                    <button id="offset">К расхождению</button>
+                </div>
+                <table>
+                    <thead><tr><th>За 3 секунды</th><th>Без сглаживания</th><th>Со сглаживанием</th></tr></thead>
+                    <tbody id="smoothing"></tbody>
+                </table>
+                <p>Скачок — поправка позиции соперника за вычетом его движения. Контактная поза — положение соперника при проверке столкновения. Сглаживание меняет только изображение.</p>
+                <div class="bar">
+                    <h2 id="forecastTitle"></h2>
                     <button id="baselinePeak">К пику по снимкам</button>
                 </div>
                 <table>
                     <thead><tr><th>За 3 секунды</th><th>По снимкам</th><th>С импульсом</th></tr></thead>
                     <tbody id="views"></tbody>
                 </table>
-                <p>Переключайте прогноз на одном кадре. График показывает перекрытие для выбранного прогноза без призраков. Скачок учитывает поправку позиции соперника за вычетом его движения.</p>
+                <p>Переключайте виды на одном кадре. График и кнопка «К пику» относятся к изображению над ними. Перекрытия с призраками не учитываются.</p>
             </section>
             <section class="panel">
                 <h2 id="title"></h2>

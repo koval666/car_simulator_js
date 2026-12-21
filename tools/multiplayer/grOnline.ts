@@ -1,6 +1,7 @@
 import { grScenarios, runGrScenario } from './grRun'
 import { grDetectionReport, grGap } from './grDetect'
-import { drawScene, drawTrace } from './grView'
+import { drawScene, drawTrace, sampleGrFrame, type RivalPlayback } from './grView'
+import { limitVisiblePose, type SmoothedView } from './grSmoothing'
 import { runGrNetwork, runGrRtc, type GrMode, type GrNetworkRun, type GrScope } from './grNetwork'
 import type { GrLinkOptions } from './grLink'
 
@@ -24,8 +25,12 @@ const contact = get<HTMLButtonElement>('contact')
 const reaction = get<HTMLButtonElement>('reaction')
 const trajectory = get<HTMLButtonElement>('trajectory')
 const peak = get<HTMLButtonElement>('peak')
+const jump = get<HTMLButtonElement>('jump')
+const offset = get<HTMLButtonElement>('offset')
 const baselinePeak = get<HTMLButtonElement>('baselinePeak')
 const forecast = select('forecast')
+const raw = get<HTMLInputElement>('raw')
+const smooth = get<HTMLInputElement>('smooth')
 const actual = get<HTMLInputElement>('actual')
 const reference = get<HTMLInputElement>('reference')
 const track = get<HTMLCanvasElement>('track')
@@ -54,6 +59,7 @@ let animation = 0
 let previous = 0
 let cursor = 0
 let overlap: number[] = []
+let rival: RivalPlayback | undefined
 
 function pause() {
     cancelAnimationFrame(animation)
@@ -67,12 +73,33 @@ function current() {
 
 type View = GrNetworkRun['owners'][number]
 
-function visibleFrames(owner: View) {
-    return forecast.value === 'baseline' ? owner.baselineFrames : owner.frames
+function forecastKey() {
+    return forecast.value === 'baseline' ? 'baseline' : 'predicted'
 }
 
-function metrics(owner: View) {
-    return forecast.value === 'baseline' ? owner.baseline : owner.predicted
+function sourceFrames(owner: View) {
+    return forecastKey() === 'baseline' ? owner.baselineFrames : owner.frames
+}
+
+function visibleFrames(run: GrNetworkRun) {
+    if (actual.checked) return run.frames
+    const owner = run.owners[driver.selectedIndex]
+    return smooth.checked ? owner.smoothing[forecastKey()].frames : sourceFrames(owner)
+}
+
+function metrics(owner: View, key: keyof View['smoothing'] = forecastKey()) {
+    return smooth.checked ? owner.smoothing[key] : owner[key]
+}
+
+function overlapTrace(run: GrNetworkRun) {
+    const flags = run.owners[driver.selectedIndex].ghostFlags
+    return visibleFrames(run).map(({ cars }, step) =>
+        flags[step].some(Boolean) ? 0 : Math.max(0, -1000 * grGap(cars[0], cars[1])))
+}
+
+function viewLabel() {
+    if (actual.checked) return 'Позы владельцев'
+    return forecast.selectedOptions[0].text + (smooth.checked ? ' · со сглаживанием' : ' · без сглаживания')
 }
 
 function showRows(id: string, rows: string[][], column: number) {
@@ -101,17 +128,38 @@ function compareErrors(index: number) {
 }
 
 function compareViews(owner: View, hasContact: boolean) {
-    const { baseline, predicted } = owner
+    const key = forecastKey()
+    const source = owner[key]
+    const filtered = owner.smoothing[key]
+    const selected = metrics(owner)
+    const baseline = metrics(owner, 'baseline')
+    const predicted = metrics(owner, 'predicted')
+
+    get('smoothingTitle').textContent = 'Прогноз «' + forecast.selectedOptions[0].text + '»'
+    showRows('smoothing', [
+        ['Макс. скачок', distance(source.maxCorrectionM), distance(filtered.maxCorrectionM)],
+        ['Момент скачка', time(source.maxCorrectionMs), time(filtered.maxCorrectionMs)],
+        ['Макс. расхождение с контактной позой', distance(source.maxContactOffsetM), distance(filtered.maxContactOffsetM)],
+        ['Момент расхождения', time(source.maxContactOffsetMs), time(filtered.maxContactOffsetMs)],
+        ['Макс. сдвиг от сглаживания', '—', distance(filtered.maxOffsetM)],
+        ['Макс. поворот от сглаживания', '—', format(filtered.maxYawOffsetRad * 180 / Math.PI, 2) + '°'],
+        ['Пик перекрытия', distance(source.maxOverlapM), distance(filtered.maxOverlapM)],
+        ['Всего в перекрытии', time(source.overlapMs), time(filtered.overlapMs)],
+    ], actual.checked ? -1 : smooth.checked ? 2 : 1)
+
+    get('forecastTitle').textContent = smooth.checked ? 'Прогнозы со сглаживанием' : 'Прогнозы без сглаживания'
     const rows = [
         ['Пик перекрытия', distance(baseline.maxOverlapM), distance(predicted.maxOverlapM)],
         ['Момент пика', time(baseline.peakMs), time(predicted.peakMs)],
         ['Всего в перекрытии', time(baseline.overlapMs), time(predicted.overlapMs)],
         ['Макс. скачок', distance(baseline.maxCorrectionM), distance(predicted.maxCorrectionM)],
     ]
-    if (!hasContact) rows.push(['Ложный сдвиг от импульса', distance(baseline.falseShiftM), distance(predicted.falseShiftM)])
-    showRows('views', rows, forecast.value === 'baseline' ? 1 : 2)
-    baselinePeak.disabled = baseline.peakMs === null
-    peak.disabled = metrics(owner).peakMs === null
+    if (!hasContact) rows.push(['Ложный сдвиг до сглаживания', distance(owner.baseline.falseShiftM), distance(owner.predicted.falseShiftM)])
+    showRows('views', rows, actual.checked ? -1 : key === 'baseline' ? 1 : 2)
+    baselinePeak.disabled = actual.checked || baseline.peakMs === null
+    jump.disabled = actual.checked || selected.maxCorrectionMs === null
+    offset.disabled = actual.checked || selected.maxContactOffsetMs === null
+    peak.disabled = !overlap.some(value => value > 0)
 }
 
 function showEpisodes(run: GrNetworkRun, owner: View) {
@@ -144,15 +192,16 @@ function showEpisodes(run: GrNetworkRun, owner: View) {
     }))
 }
 
-function show(step: number) {
+function show(index: number) {
+    cursor = index
     const run = current()
     const owner = run.owners[driver.selectedIndex]
+    const step = Math.floor(cursor)
     const flags = owner.ghostFlags[step]
     position.valueAsNumber = step
-    const frames = actual.checked ? run.frames : visibleFrames(owner)
-    drawScene(track, frames, step, reference.checked ? run.reference : undefined, flags)
-    drawTrace(trace, overlap, step)
-    const frame = frames[step]
+    const frame = drawScene(track, visibleFrames(run), cursor, reference.checked ? run.reference : undefined,
+        flags, run.frames, rival)
+    drawTrace(trace, overlap, cursor)
     run.episodes.forEach((episode, i) => {
         episodeList.children[i].classList.toggle('current', frame.ms >= episode.startMs && frame.ms <= episode.endMs)
     })
@@ -162,11 +211,12 @@ function show(step: number) {
     const correction = owner.trajectory
     const adjusting = correction && frame.ms >= correction.startMs && frame.ms <= correction.endMs
     get('status').textContent = speeds.join('  /  ') + (adjusting ? ' · Коррекция траектории ' + driver.value : '')
-    const [a, b] = run.frames[step].cars
-    const [first, second] = visibleFrames(owner)[step].cars
-    const visible = flags.some(Boolean) ? 'контакт отключён' : describeGap(grGap(first, second))
-    get('physical').textContent = 'Прогноз для ' + driver.value + ' · ' + visible +
-        '. По позам владельцев · ' + describeGap(grGap(a, b)) + '.'
+    const [first, second] = frame.cars
+    const gap = describeGap(grGap(first, second))
+    const disabled = flags.some(Boolean) ? ' · контакт отключён' : ''
+    const [a, b] = sampleGrFrame(run.frames, cursor).cars
+    get('physical').textContent = actual.checked ? 'Позы владельцев · ' + gap + disabled
+        : 'На экране у ' + driver.value + ' · ' + gap + disabled + '. По позам владельцев · ' + describeGap(grGap(a, b)) + '.'
 }
 
 function seek(ms: number | null) {
@@ -179,8 +229,16 @@ function describe() {
     const run = current()
     const i = driver.selectedIndex
     const owner = run.owners[i]
-    overlap = visibleFrames(owner).map(({ cars }, step) =>
-        owner.ghostFlags[step].some(Boolean) ? 0 : Math.max(0, -1000 * grGap(cars[0], cars[1])))
+    rival = actual.checked ? undefined : {
+        car: 1 - i,
+        steps: new Set(owner.smoothing[forecastKey()].resetSteps),
+        smoothing: smooth.checked ? {
+            source: sourceFrames(owner),
+            limit: limitVisiblePose,
+        } : undefined,
+    }
+    overlap = overlapTrace(run)
+    get('traceCaption').textContent = 'Перекрытие без призраков · ' + viewLabel()
     const scene = grScenarios.find(item => item.id === run.id)!
     get('title').textContent = scene.title + ' · ' + 'AB'[i]
     get('description').textContent = scene.description
@@ -190,11 +248,13 @@ function describe() {
             ? (view.reactionMs === null ? '—' : 'Ложный')
             : time(view.reactionMs - item.referenceMs)
         const selected = item === run ? 'selected' : ''
+        const peakM = actual.checked ? Math.max(...(item === run ? overlap : overlapTrace(item))) / 1000
+            : metrics(view).maxOverlapM
         return '<tr class="' + selected + '"><td>' + names[item.mode] + '</td><td>' +
-            delay + '</td><td>' + distance(metrics(view).maxOverlapM) + '</td></tr>'
+            delay + '</td><td>' + distance(peakM) + '</td></tr>'
     }).join('')
     get('caption').textContent = 'Отклик учитывает только первый толчок относительно касания в эталоне. ' +
-        'Пик перекрытия для прогноза «' + forecast.selectedOptions[0].text + '».'
+        'Пик перекрытия · ' + viewLabel() + '.'
     const timeline = [
         ['Первое касание эталона', time(run.referenceMs)],
         ['Первая заявка водителя', time(owner.claimMs)],
@@ -230,14 +290,14 @@ function describe() {
     contact.disabled = run.referenceMs === null
     reaction.disabled = owner.reactionMs === null
     compareViews(owner, run.referenceMs !== null)
-    show(position.valueAsNumber)
+    show(cursor)
 }
 
 function advance(now: number) {
     const frames = current().reference
-    cursor += (now - previous) * Number(select('rate').value) / (frames[1].ms - frames[0].ms)
+    const elapsed = Math.max(0, now - previous) * Number(select('rate').value)
     previous = now
-    show(Math.min(frames.length - 1, Math.floor(cursor)))
+    show(Math.min(frames.length - 1, cursor + elapsed / (frames[1].ms - frames[0].ms)))
     if (cursor >= frames.length - 1) pause()
     else animation = requestAnimationFrame(advance)
 }
@@ -309,7 +369,7 @@ async function startComparison() {
             : 'Модель сети · три режима контактов и три способа реакции. Снимки отправляются раз в 20 мс.'
         result.hidden = false
         position.max = String(current().reference.length - 1)
-        position.valueAsNumber = 0
+        cursor = 0
         describe()
         seek(current().referenceMs ?? 1200)
     } catch (error) {
@@ -351,12 +411,18 @@ compare.onclick = startComparison
 contact.onclick = () => seek(current().referenceMs)
 reaction.onclick = () => seek(current().owners[driver.selectedIndex].reactionMs)
 trajectory.onclick = () => seek(current().owners[driver.selectedIndex].trajectory?.startMs ?? null)
-peak.onclick = () => seek(metrics(current().owners[driver.selectedIndex]).peakMs)
-baselinePeak.onclick = () => seek(current().owners[driver.selectedIndex].baseline.peakMs)
+peak.onclick = () => {
+    pause()
+    show(overlap.indexOf(Math.max(...overlap)))
+}
+jump.onclick = () => seek(metrics(current().owners[driver.selectedIndex]).maxCorrectionMs)
+offset.onclick = () => seek(metrics(current().owners[driver.selectedIndex]).maxContactOffsetMs)
+baselinePeak.onclick = () => seek(metrics(current().owners[driver.selectedIndex], 'baseline').peakMs)
 forecast.onchange = () => {
-    actual.checked = false
+    if (actual.checked) raw.checked = true
     describe()
 }
+raw.onchange = smooth.onchange = actual.onchange = describe
 position.oninput = () => {
     pause()
     show(position.valueAsNumber)
@@ -365,16 +431,33 @@ trace.onclick = event => {
     pause()
     show(Math.round(event.offsetX / trace.clientWidth * Number(position.max)))
 }
-scopeSelect.onchange = mode.onchange = driver.onchange = reference.onchange = actual.onchange = describe
+scopeSelect.onchange = mode.onchange = driver.onchange = reference.onchange = describe
 play.onclick = () => {
     if (animation) return pause()
-    cursor = position.value === position.max ? 0 : position.valueAsNumber
+    if (cursor >= Number(position.max)) cursor = 0
     previous = performance.now()
     play.textContent = 'Пауза'
     animation = requestAnimationFrame(advance)
 }
+function exportRun(run: GrNetworkRun) {
+    const owners = run.owners.map((owner, i) => {
+        function exportView({ frames, ...metrics }: SmoothedView) {
+            const poses = frames.map(({ ms, cars }) => {
+                const { x, z, yaw } = cars[1 - i]
+                return { ms, x, z, yaw }
+            })
+            return { ...metrics, poses }
+        }
+
+        const { baseline, predicted } = owner.smoothing
+        return { ...owner, smoothing: { baseline: exportView(baseline), predicted: exportView(predicted) } }
+    })
+    return { ...run, owners }
+}
+
 get('save').onclick = () => {
-    const blob = new Blob([JSON.stringify({ transport: transport.value, runs: scopes.flatMap(scope => runs[scope]) })], { type: 'application/json' })
+    const records = scopes.flatMap(scope => runs[scope].map(exportRun))
+    const blob = new Blob([JSON.stringify({ transport: transport.value, runs: records })], { type: 'application/json' })
     const link = document.createElement('a')
     link.download = 'gr86-' + scenario.value + '-' + transport.value + '.json'
     link.href = URL.createObjectURL(blob)
@@ -387,7 +470,7 @@ diagnostics.ontoggle = () => {
 }
 sample.onchange = showPhases
 window.onresize = () => {
-    if (!result.hidden) show(position.valueAsNumber)
+    if (!result.hidden) show(cursor)
 }
 document.onvisibilitychange = () => {
     if (document.hidden) {

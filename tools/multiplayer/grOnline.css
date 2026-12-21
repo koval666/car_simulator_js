@@ -4,6 +4,12 @@ fieldset select, input[type=number] { width:100%; min-width:0; margin:0; border-
 #rtcOptions[hidden] { display:none }
 .map .bar:first-child { margin-top:0 }
 .map label { margin-left:auto }
+#display label { margin:0; gap:5px; cursor:pointer }
+#display input { width:auto; margin:0 }
+#display label:has(:checked) { color:var(--lime) }
+#traceCaption { color:var(--muted); font-size:14px }
+#smoothing td:not(:first-child) { width:27%; white-space:nowrap }
+#timeline dd { white-space:nowrap }
 .map .bar { flex-wrap:wrap }
 #track { height:clamp(250px,36vh,430px) }
 #notice { margin:12px 0 }
@@ -33,6 +39,7 @@ summary { cursor:pointer; color:var(--blue) }
     .panel { padding:12px }
     .map .bar { flex-wrap:wrap }
     #time { margin-left:0 }
-    .errors { font-size:12px }
+    .errors, .map table { font-size:12px }
+    .map th { overflow-wrap:anywhere }
     #errors td:not(:first-child) { white-space:normal }
 }

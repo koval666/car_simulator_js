@@ -1,4 +1,5 @@
 import { dt } from '../../src/simulation/clock'
+import { GrSmoothing, type SmoothedView } from './grSmoothing'
 import { GrTrajectory, type TrajectoryMetrics } from './grTrajectory'
 import { releaseGap, type GrContact } from './grContact'
 import { accumulate, applyMotion, motion, offsetPose, recordHit, type GrEpisode, type GrEvent, type GrHit, type Motion } from './grEpisodes'
@@ -39,10 +40,14 @@ type ViewMetrics = {
     peakMs: number | null
     overlapMs: number
     maxCorrectionM: number
+    maxCorrectionMs: number | null
+    maxContactOffsetM: number
+    maxContactOffsetMs: number | null
     falseShiftM: number
 }
 
 type OwnerResult = {
+    smoothing: { baseline: SmoothedView, predicted: SmoothedView }
     trajectory?: TrajectoryMetrics
     events: GrEvent[]
     duplicates: number
@@ -210,16 +215,35 @@ function passed(impact: Impact, a: GrSample, b: GrSample) {
 }
 
 function viewMetrics(): ViewMetrics {
-    return { maxOverlapM: 0, peakMs: null, overlapMs: 0, maxCorrectionM: 0, falseShiftM: 0 }
+    return {
+        maxOverlapM: 0, peakMs: null, overlapMs: 0, maxCorrectionM: 0, maxCorrectionMs: null,
+        maxContactOffsetM: 0, maxContactOffsetMs: null, falseShiftM: 0,
+    }
+}
+
+function measureContactOffset(view: ViewMetrics | SmoothedView,
+    visible: Frame['cars'][number],
+    contact: GrSample) {
+    const shift = Math.hypot(visible.x - contact.x, visible.z - contact.z)
+    if (shift > view.maxContactOffsetM) {
+        view.maxContactOffsetM = shift
+        view.maxContactOffsetMs = contact.ms
+    }
 }
 
 function measureCorrection(view: ViewMetrics, current: GrSample, expected: GrSample) {
     const shift = Math.hypot(current.x - expected.x, current.z - expected.z)
-    view.maxCorrectionM = Math.max(view.maxCorrectionM, shift)
+    if (shift > view.maxCorrectionM) {
+        view.maxCorrectionM = shift
+        view.maxCorrectionMs = current.ms
+    }
 }
 
 class Owner {
+    private readonly baselineSmoothing = new GrSmoothing()
+    private readonly predictedSmoothing = new GrSmoothing()
     readonly result: OwnerResult = {
+        smoothing: { baseline: this.baselineSmoothing.view, predicted: this.predictedSmoothing.view },
         frames: [], baselineFrames: [], baseline: viewMetrics(), predicted: viewMetrics(),
         events: [], duplicates: 0, ghostFlags: [], claimMs: null, reactionMs: null, decisionMs: null,
         gapM: null, maxOverlapM: 0, ghostMs: 0, correctionM: 0, correctionMs: 0,
@@ -312,10 +336,12 @@ class Owner {
         }
         this.pending.length = 0
 
+        let contactPose: GrSample | undefined
         if (ghost) {
             this.releaseContact(ms)
         } else if (!this.closed && prediction && (this.scope !== 'first' || !this.predictions.length)) {
-            const contact = this.predictContact(ms, prediction, link)
+            contactPose = this.scope === 'first' ? prediction.pose : this.project(prediction.pose)
+            const contact = this.predictContact(ms, prediction, link, contactPose)
             if (contact) contacts.push(contact)
         }
 
@@ -332,7 +358,7 @@ class Owner {
         }
 
         const pose = { ms, ...sampleGrDriver(this.entry) }
-        this.recordViews(pose, other, ghost, contacts)
+        this.recordViews(pose, other, ghost, contacts, contactPose, !!prediction?.reliable)
         return {
             pose, stale: prediction?.ghost ?? ms > expiryMs,
             free: offsetPose(pose, motion(), this.offsets[this.index]),
@@ -350,9 +376,11 @@ class Owner {
         this.claimed = false
     }
 
-    private predictContact(ms: number, prediction: NonNullable<ReturnType<typeof predictPose>>, link: Link) {
+    private predictContact(ms: number,
+        prediction: NonNullable<ReturnType<typeof predictPose>>,
+        link: Link,
+        other: GrSample) {
         const own = { ms, ...sampleGrDriver(this.entry) }
-        const other = this.scope !== 'first' ? this.project(prediction.pose) : prediction.pose
         const [a, b] = this.index === 0 ? [own, other] : [other, own]
         const gap = grGap(a, b)
         if (gap > releaseGap && this.scope !== 'first' && this.claimed) {
@@ -394,18 +422,34 @@ class Owner {
         return offsetPose(pose, this.offsets[1 - this.index], latest.motion)
     }
 
-    private recordViews(own: GrSample, other: GrSample, ghost: boolean, contacts: GrContact[]) {
+    private recordViews(own: GrSample,
+        other: GrSample,
+        ghost: boolean,
+        contacts: GrContact[],
+        contactPose: GrSample | undefined,
+        reliable: boolean) {
         const { ms } = own
         const result = this.result
         const visible = ghost ? other : this.project(other)
         const cars = this.index === 0 ? [own, other] : [other, own]
-        result.baselineFrames.push({ ms, cars, contacts })
-        result.frames.push({ ms, cars: this.index === 0 ? [own, visible] : [visible, own], contacts })
+        const snapshotFrame = { ms, cars, contacts }
+        const predictedFrame = { ms, cars: this.index === 0 ? [own, visible] : [visible, own], contacts }
+        result.baselineFrames.push(snapshotFrame)
+        result.frames.push(predictedFrame)
 
-        if (ghost) {
-            this.expected = undefined
-            return
+        if (ghost) this.expected = undefined
+        const smoothSnapshots = this.baselineSmoothing.record(snapshotFrame, this.index,
+            this.expected?.baseline, !ghost && reliable, contactPose)
+        const smoothPrediction = this.predictedSmoothing.record(predictedFrame, this.index,
+            this.expected?.predicted, !ghost && reliable, contactPose)
+        if (contactPose) {
+            measureContactOffset(result.baseline, other, contactPose)
+            measureContactOffset(result.predicted, visible, contactPose)
+            measureContactOffset(result.smoothing.baseline, smoothSnapshots, contactPose)
+            measureContactOffset(result.smoothing.predicted, smoothPrediction, contactPose)
         }
+
+        if (ghost) return
         if (this.expected) {
             measureCorrection(result.baseline, other, this.expected.baseline)
             measureCorrection(result.predicted, visible, this.expected.predicted)
@@ -532,7 +576,7 @@ class Owner {
     }
 }
 
-function measureOverlap(view: ViewMetrics, frame: Frame) {
+function measureOverlap(view: ViewMetrics | SmoothedView, frame: Frame) {
     const overlap = -grGap(frame.cars[0], frame.cars[1])
     if (overlap <= 0) return
     view.overlapMs += stepMs
@@ -551,6 +595,8 @@ function measure(owner: OwnerResult, index: number, reference: Frame[], noContac
             const baseline = owner.baselineFrames[i]
             measureOverlap(owner.baseline, baseline)
             measureOverlap(owner.predicted, owner.frames[i])
+            measureOverlap(owner.smoothing.baseline, owner.smoothing.baseline.frames[i])
+            measureOverlap(owner.smoothing.predicted, owner.smoothing.predicted.frames[i])
             if (noContact) {
                 const other = baseline.cars[1 - index]
                 const visible = cars[1 - index]

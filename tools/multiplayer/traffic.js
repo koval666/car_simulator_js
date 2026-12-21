@@ -1,9 +1,11 @@
 import { compareLoad } from './load.js'
 import { compareRecovery } from './loadRecovery.js'
 import { compareProfiles } from './loadProfiles.js'
+import { measureAgreementCost } from './agreementCost.js'
 
 const settings = document.querySelector('#settings')
 const recovery = document.querySelector('#recovery')
+const measureCost = document.querySelector('#measureCost')
 const profileActions = document.querySelector('.profileActions')
 const count = document.querySelector('#count')
 const duration = document.querySelector('#duration')
@@ -27,6 +29,7 @@ for (let size = 16; size >= 5; size--) count.add(new Option(String(size)))
 document.querySelector('#start').onclick = () => run(signal => runLoad([[scenario.value, fault.value]], signal))
 document.querySelector('#batch').onclick = () => run(signal => runLoad(series, signal))
 recovery.onclick = () => run(runRecovery)
+measureCost.onclick = () => run(runAgreementCost)
 document.querySelector('#profiles').onclick = () => run(runProfiles)
 document.querySelector('#congested').onclick = () => run(signal => runProfiles(signal, { congestedOnly: true }))
 document.querySelector('#partial').onclick = () => run(signal => runProfiles(signal, { partialOnly: true }))
@@ -53,6 +56,7 @@ async function run(experiment) {
     const controller = new AbortController()
     settings.disabled = true
     recovery.disabled = true
+    measureCost.disabled = true
     profileActions.disabled = true
     stop.hidden = false
     stop.onclick = () => controller.abort()
@@ -72,6 +76,7 @@ async function run(experiment) {
     } finally {
         settings.disabled = false
         recovery.disabled = false
+        measureCost.disabled = false
         profileActions.disabled = false
         stop.hidden = true
         progress.hidden = true
@@ -107,6 +112,52 @@ async function runLoad(cases, signal) {
 function showProgress(label, fraction) {
     progress.value = fraction
     status.textContent = `${label} · ${Math.round(fraction * 100)}%`
+}
+
+async function runAgreementCost(signal) {
+    const reports = await measureAgreementCost({
+        signal,
+        onProgress(fraction, warmup) {
+            showProgress(warmup ? 'Прогрев' : 'Согласование контакта', fraction)
+        }
+    })
+    signal.throwIfAborted()
+    setDownload(reports)
+    results.append(createCostSummary(reports))
+    document.querySelector('#agreementCost').scrollIntoView()
+    return reports.length / 2
+}
+
+function createCostSummary(reports) {
+    const box = document.createElement('article')
+    box.className = 'panel'
+    const heading = document.createElement('h2')
+    heading.textContent = 'Согласование · мкс за такт'
+    const table = document.createElement('table')
+    const header = table.insertRow()
+    for (const title of ['Роль · пар', 'P50', 'P95', '↑ Б/с']) {
+        const cell = document.createElement('th')
+        cell.textContent = title
+        header.append(cell)
+    }
+    for (const report of reports) {
+        const row = table.insertRow()
+        const name = document.createElement('th')
+        name.textContent = `${report.role === 'host' ? 'Хост' : 'Клиент'} · ${report.pairs}`
+        row.append(name)
+        row.insertCell().textContent = report.medianUs.toFixed(2)
+        row.insertCell().textContent = report.p95Us.toFixed(2)
+        row.insertCell().textContent = String(report.bytesPerSecond)
+    }
+    const note = document.createElement('p')
+    const { blocks, blockTicks, warmupBlocks, hz } = reports[0]
+    note.textContent = `P50 и P95 средних за блок. Измерено ${blocks} × ${blockTicks} такта после ${warmupBlocks} блоков прогрева. Исходящие статусы при ${hz} Гц.`
+    const save = document.createElement('a')
+    save.href = download.href
+    save.download = 'agreement-cost.json'
+    save.textContent = 'Скачать JSON замера'
+    box.append(heading, table, note, save)
+    return box
 }
 
 async function runRecovery(signal) {

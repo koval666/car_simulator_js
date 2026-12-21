@@ -126,8 +126,16 @@ export class DistributionAgreement {
     }
 
     update(tick, nowMs, host, a, b) {
-        this.first.update(a, this.from, this.to, tick, nowMs)
-        this.second.update(b, this.from, this.to, tick, nowMs)
+        this.updateEndpoint(this.first, a, tick, nowMs)
+        this.updateEndpoint(this.second, b, tick, nowMs)
+        this.updateHost(host, tick, nowMs)
+    }
+
+    updateEndpoint(endpoint, states, tick, nowMs) {
+        endpoint.update(states, this.from, this.to, tick, nowMs)
+    }
+
+    updateHost(host, tick, nowMs) {
         this.#window.update(host[this.from], host[this.to], tick, nowMs)
 
         if (!this.#enabled) {

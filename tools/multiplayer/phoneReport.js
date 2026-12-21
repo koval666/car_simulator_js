@@ -18,7 +18,7 @@ const failures = {
     guest: 'За отведённое время гость не прислал предложение',
     prepare: 'Не удалось подготовить параметры WebRTC для отправки',
     linkFailed: 'Соединение WebRTC закрылось во время обмена параметрами',
-    noCandidates: 'К моменту отправки браузер не собрал ни одного кандидата ICE',
+    noCandidates: 'Браузер завершил сбор ICE без кандидатов',
     sending: 'Не удалось отправить параметры WebRTC через реле',
     sendTimeout: 'Истекло время ожидания подтверждения отправки параметров WebRTC от реле',
     rejected: 'Реле отклонило параметры WebRTC',
@@ -31,7 +31,6 @@ const steps = {
     createEndpoint: 'Создание соединения и каналов',
     setRemoteDescription: 'Применение предложения гостя',
     setLocalDescription: 'Создание локальных параметров',
-    gathering: 'Сбор ICE',
     sending: 'Отправка параметров',
     host: 'Ожидание ответа хоста',
     signaling: 'Применение ответа хоста',
@@ -97,6 +96,12 @@ function readIce(ice) {
         || !Number.isSafeInteger(ice.host) || ice.host < 0
         || !Number.isSafeInteger(ice.srflx) || ice.srflx < 0) return null
     const result = { complete: ice.complete, host: ice.host, srflx: ice.srflx }
+    if (Number.isFinite(ice.gatheringMs) && ice.gatheringMs >= 0 && ice.gatheringMs <= Number.MAX_SAFE_INTEGER) {
+        result.gatheringMs = ice.gatheringMs
+    }
+    for (const key of ['confirmed', 'sendErrors', 'applied', 'applyErrors']) {
+        if (Number.isSafeInteger(ice[key]) && ice[key] >= 0) result[key] = ice[key]
+    }
     if (Number.isInteger(ice.errorCode) && ice.errorCode >= 300 && ice.errorCode <= 701) result.errorCode = ice.errorCode
     return result
 }
@@ -178,9 +183,15 @@ export function formatPhoneReport(report) {
         lines.push(`Сбой · ${steps[step]} · ${code} · с начала этапа ${number(elapsedMs)} мс`)
     }
     if (ice) {
-        const status = ice.complete ? 'сбор завершён'
-            : failure && !('descriptionMs' in report.stages) ? 'сбор прерван' : 'время сбора истекло'
-        lines.push(`Локальные кандидаты ICE · host ${ice.host} · srflx ${ice.srflx} · ${status}`)
+        const status = ice.complete ? 'сбор завершён' : failure ? 'сбор прерван' : 'сбор не завершён'
+        const duration = ice.gatheringMs === undefined ? '' : ` · ${number(ice.gatheringMs)} мс`
+        lines.push(`Локальные кандидаты ICE · host ${ice.host} · srflx ${ice.srflx} · ${status}${duration}`)
+        if (ice.confirmed !== undefined && ice.applied !== undefined) {
+            lines.push(`Trickle ICE · реле подтвердило ${ice.confirmed} · применено от участника ${ice.applied}`)
+            if (ice.sendErrors || ice.applyErrors) {
+                lines.push(`Ошибки ICE · при отправке ${ice.sendErrors ?? 0} · при применении ${ice.applyErrors ?? 0}`)
+            }
+        }
         if (ice.errorCode !== undefined) lines.push(`Первая ошибка ICE · icecandidateerror ${ice.errorCode}`)
     }
     if (metrics) lines.push('', ...formatMetrics(metrics))

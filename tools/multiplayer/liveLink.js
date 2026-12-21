@@ -284,6 +284,6 @@ export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, 
 
     return {
         pc, sendEvent, finishMetrics, close,
-        describe: gatheringTimeoutMs => describe(pc, controller.signal, gatheringTimeoutMs)
+        describe: () => describe(pc, controller.signal)
     }
 }

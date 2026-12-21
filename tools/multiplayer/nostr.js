@@ -3,6 +3,7 @@ import { decrypt, encrypt, getConversationKey } from 'nostr-tools/nip44'
 import { AbstractRelay } from 'nostr-tools/relay'
 import { findRoom, listingKind, pairTag, refreshSeconds, signalKind, signalSeconds, signListing, transferRoom, ttlSeconds } from './directory.js'
 
+export const candidateLimit = 12
 const timeoutMs = 3000
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 const key = /^[a-f0-9]{64}$/
@@ -138,7 +139,19 @@ function signSignal(sender, recipient, message) {
     }, sender.secretKey)
 }
 
-function receiveSignal(peer, event, onMessage) {
+function readIceCandidate(value) {
+    if (!value || typeof value !== 'object') return
+    const { candidate, sdpMid, sdpMLineIndex, usernameFragment } = value
+    if (typeof candidate !== 'string' || candidate.length > 2048 || !/^candidate:[ -~]+$/.test(candidate)
+        || sdpMid == null && sdpMLineIndex == null
+        || sdpMLineIndex != null && (!Number.isInteger(sdpMLineIndex) || sdpMLineIndex < 0 || sdpMLineIndex > 65535)) return
+    for (const token of [sdpMid, usernameFragment]) {
+        if (token != null && (typeof token !== 'string' || !/^[!-~]{1,256}$/.test(token))) return
+    }
+    return { candidate, sdpMid, sdpMLineIndex, usernameFragment }
+}
+
+function receiveSignal(peer, event, onMessage, onCandidate) {
     const expires = event.created_at + signalSeconds
     if (expires <= nowSeconds() || event.tags.length !== 2
         || event.tags[0][0] !== 'p' || event.tags[0][1] !== peer.publicKey
@@ -153,10 +166,19 @@ function receiveSignal(peer, event, onMessage) {
     }
     if (typeof message?.attempt !== 'string' || !uuid.test(message.attempt)
         || typeof message.roomId !== 'string' || !key.test(message.roomId) && !uuid.test(message.roomId)) return
+
+    const proof = typeof message.proof === 'string' && key.test(message.proof) ? message.proof : undefined
+    const envelope = { roomId: message.roomId, attempt: message.attempt, proof }
+    if (message.candidate !== undefined) {
+        if (!onCandidate || message.description !== undefined) return
+        const candidate = readIceCandidate(message.candidate)
+        if (candidate) onCandidate(event.pubkey, { ...envelope, candidate })
+        return
+    }
+
     const { type, sdp } = message.description ?? {}
     if (!['offer', 'answer'].includes(type) || typeof sdp !== 'string' || !sdp.length || sdp.length > 16384) return
-    const proof = typeof message.proof === 'string' && key.test(message.proof) ? message.proof : undefined
-    onMessage(event.pubkey, { roomId: message.roomId, attempt: message.attempt, proof, description: { type, sdp } })
+    onMessage(event.pubkey, { ...envelope, description: { type, sdp } })
 }
 
 function waitForHost(relay, invitation) {
@@ -180,15 +202,15 @@ function waitForHost(relay, invitation) {
     })
 }
 
-export async function openSignalPeer(relayUrl, onMessage, options = {}) {
-    const { identity = createIdentity(), signal, onConnected, onDisconnect } = options
-    const relay = await connect(relayUrl, signal, options.relayTimeoutMs)
+export async function openSignalPeer(relayUrl, onMessage, options) {
+    const { identity = createIdentity(), signal, onConnected, onDisconnect, onCandidate, relayTimeoutMs } = options ?? {}
+    const relay = await connect(relayUrl, signal, relayTimeoutMs)
     let listening = true
     try {
         signal?.throwIfAborted()
         onConnected?.()
         await subscribe(relay, { kinds: [signalKind], '#p': [identity.publicKey], limit: 0 },
-            event => receiveSignal(identity, event, onMessage), () => {
+            event => receiveSignal(identity, event, onMessage, onCandidate), () => {
                 if (listening) onDisconnect?.(relay.connected)
             })
         signal?.throwIfAborted()
@@ -198,27 +220,27 @@ export async function openSignalPeer(relayUrl, onMessage, options = {}) {
             relay.close()
         }
 
-        async function publish(event) {
+        async function publish(event, closeOnFailure = true) {
             try {
                 return await relay.publish(event)
             } catch (error) {
-                close()
+                if (closeOnFailure) close()
                 if (event.kind !== signalKind) throw new Error('Реле не подтвердило запись объявления')
 
-                const failure = new Error('Реле не подтвердило отправку параметров WebRTC')
+                let code = 'sending'
                 // nostr-tools передаёт тайм-аут и ответ OK=false как Error без отдельного кода.
-                if (error.message === 'publish timed out') failure.code = 'sendTimeout'
+                if (error.message === 'publish timed out') code = 'sendTimeout'
                 else if (/^(invalid|blocked|rate-limited|restricted|duplicate|pow|error):/.test(error.message)) {
-                    failure.code = 'rejected'
-                } else failure.code = 'sending'
-                throw failure
+                    code = 'rejected'
+                }
+                throw Object.assign(new Error('Реле не подтвердило отправку параметров WebRTC'), { code })
             }
         }
 
         return {
             identity,
             get connected() { return relay.connected && relay.openSubs.size > 0 },
-            send: (recipient, message) => publish(signSignal(identity, recipient, message)),
+            send: (recipient, message) => publish(signSignal(identity, recipient, message), message.candidate === undefined),
             publish,
             waitForHost: invitation => waitForHost(relay, invitation),
             close

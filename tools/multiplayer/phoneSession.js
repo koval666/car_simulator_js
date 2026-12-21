@@ -1,11 +1,10 @@
 import { createCheckInvitation, refreshSeconds } from './directory.js'
 import { createLiveLink } from './liveLink.js'
-import { nowSeconds, openSignalPeer, pairIceServers } from './nostr.js'
+import { candidateLimit, nowSeconds, openSignalPeer, pairIceServers } from './nostr.js'
 import { createPhoneReport, createReportExchange } from './phoneReport.js'
 
 const relayTimeoutMs = 15000
 const negotiationMs = 45000
-const gatheringTimeoutMs = 30000
 const hostResponseMs = 90000
 const measurementMs = 30000
 
@@ -16,8 +15,13 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
     const { signal } = controller
     let relayMs, publishMs, searchMs, signalingMs, directMs
     let descriptionMs, confirmationMs, ice, preparation, stageStart
-    let stage, timer, refresh, peer, link, host, attempt, pendingOffer
+    let stage, timer, refresh, peer, link, host, pendingOffer
+    let partner, attempt, proof, gatheringStart
+    let remoteReady = false
+    let localReady = false
     let signalingStart, directStart, metrics, report, phoneReport
+    const incoming = new Map()
+    const outgoing = new Map()
     const exchange = createReportExchange({
         side,
         sendEvent: data => link.sendEvent(data),
@@ -33,6 +37,7 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
     }
 
     function makeReport(failure = null, code = '') {
+        if (ice && gatheringStart !== undefined) ice.gatheringMs ??= performance.now() - gatheringStart
         const stages = { relayMs, publishMs, searchMs, descriptionMs, confirmationMs, signalingMs, directMs }
         const diagnostic = code && {
             step: stage === 'prepare' ? preparation : stage,
@@ -72,7 +77,13 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
         timer = setTimeout(completeMeasurement, measurementMs)
     }
 
-    function openLink() {
+    function openLink(sender, id) {
+        partner = sender
+        attempt = id
+        for (const [key, item] of incoming) {
+            if (item.sender !== partner || item.attempt !== attempt) incoming.delete(key)
+        }
+        ice = { complete: false, host: 0, srflx: 0, confirmed: 0, sendErrors: 0, applied: 0, applyErrors: 0 }
         clearInterval(refresh)
         changeStage('prepare', negotiationMs)
         signalingStart = stageStart
@@ -101,44 +112,86 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
         changeStage('direct', negotiationMs)
     }
 
+    async function sendCandidate(candidate) {
+        try {
+            await peer.send(partner, { roomId: host, attempt, proof, candidate })
+            ice.confirmed++
+        } catch {
+            if (!signal.aborted && directMs === undefined) ice.sendErrors++
+        }
+    }
+
+    async function applyCandidate(candidate) {
+        try {
+            await link.pc.addIceCandidate(candidate)
+            ice.applied++
+        } catch {
+            if (!signal.aborted) ice.applyErrors++
+        }
+    }
+
+    function receiveCandidate(sender, message) {
+        if (signal.aborted || directMs !== undefined || message.roomId !== host) return
+        if (partner) {
+            if (sender !== partner || message.attempt !== attempt) return
+        } else if (stage !== 'publish' && stage !== 'guest') return
+        if (role === 'host' && message.proof !== invitation.guestProof(host, sender, message.attempt)) return
+
+        const { candidate } = message
+        const key = `${sender}/${message.attempt}/${candidate.candidate}`
+        if (incoming.size >= candidateLimit || incoming.has(key)) return
+        incoming.set(key, { sender, attempt: message.attempt, candidate })
+        if (remoteReady) applyCandidate(candidate)
+    }
+
+    async function applyDescription(description) {
+        await link.pc.setRemoteDescription(description)
+        signal.throwIfAborted()
+        remoteReady = true
+        for (const item of incoming.values()) applyCandidate(item.candidate)
+    }
+
     async function prepareDescription() {
         preparation = 'setLocalDescription'
         const { pc } = link
-        ice = { complete: false, host: 0, srflx: 0 }
-        pc.addEventListener('icegatheringstatechange', () => {
-            if (descriptionMs !== undefined) return
-            preparation = 'gathering'
-            ice.complete = pc.iceGatheringState === 'complete'
-        })
-        pc.onicecandidate = ({ candidate }) => {
-            if (descriptionMs !== undefined || !candidate) return
-            if (candidate.type === 'host' || candidate.type === 'srflx') ice[candidate.type]++
-        }
-        pc.onicecandidateerror = ({ errorCode }) => {
-            ice.errorCode ??= errorCode
-        }
+        const description = role === 'guest' ? await pc.createOffer() : await pc.createAnswer()
+        signal.throwIfAborted()
 
-        const description = await link.describe(gatheringTimeoutMs)
+        gatheringStart = performance.now()
+        pc.addEventListener('icegatheringstatechange', () => {
+            if (pc.iceGatheringState !== 'complete') return
+            ice.complete = true
+            ice.gatheringMs = performance.now() - gatheringStart
+            if (!outgoing.size && directMs === undefined) finish('noCandidates')
+        }, { signal })
+        pc.addEventListener('icecandidateerror', ({ errorCode }) => {
+            ice.errorCode ??= errorCode
+        }, { signal })
+        pc.addEventListener('icecandidate', ({ candidate }) => {
+            if (!candidate?.candidate || outgoing.has(candidate.candidate)) return
+            if (candidate.type === 'host' || candidate.type === 'srflx') ice[candidate.type]++
+            if (directMs !== undefined || outgoing.size >= candidateLimit) return
+            const value = candidate.toJSON()
+            outgoing.set(candidate.candidate, value)
+            if (localReady) sendCandidate(value)
+        }, { signal })
+
+        await pc.setLocalDescription(description)
         signal.throwIfAborted()
         descriptionMs = performance.now() - signalingStart
-        const types = [...description.sdp.matchAll(/^a=candidate:.*? typ (\S+)/gm)].map(match => match[1])
-        ice.complete = pc.iceGatheringState === 'complete'
-        ice.host = types.filter(type => type === 'host').length
-        ice.srflx = types.filter(type => type === 'srflx').length
-        if (!types.length) {
-            finish('noCandidates')
-            return
-        }
         return description
     }
 
-    async function sendDescription(recipient, message) {
+    async function sendDescription(description) {
         changeStage('sending')
         const start = performance.now()
         if (role === 'host') directStart = start
 
         try {
-            await peer.send(recipient, message)
+            const confirmation = peer.send(partner, { roomId: host, attempt, proof, description })
+            localReady = true
+            for (const candidate of outgoing.values()) sendCandidate(candidate)
+            await confirmation
         } catch (error) {
             if (stage !== 'sending') return
             const failure = ['sendTimeout', 'rejected', 'sending'].includes(error.code) ? error.code : 'prepare'
@@ -163,18 +216,16 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
                     pendingOffer ??= { sender, message }
                     return
                 }
-                openLink()
+                openLink(sender, message.attempt)
                 preparation = 'setRemoteDescription'
-                await link.pc.setRemoteDescription(description)
-                signal.throwIfAborted()
+                await applyDescription(description)
                 const answer = await prepareDescription()
-                if (answer) await sendDescription(sender, { roomId: host, attempt: message.attempt, description: answer })
+                await sendDescription(answer)
             } else {
                 if (stage !== 'host' && stage !== 'sending' || sender !== host
                     || message.attempt !== attempt || description.type !== 'answer') return
                 changeStage('signaling', negotiationMs)
-                await link.pc.setRemoteDescription(description)
-                signal.throwIfAborted()
+                await applyDescription(description)
                 waitForDirectLink()
             }
         } catch (error) {
@@ -205,12 +256,10 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
         host = await peer.waitForHost(invitation)
         signal.throwIfAborted()
         searchMs = performance.now() - start
-        openLink()
-        const description = await prepareDescription()
-        if (!description) return
-        attempt = crypto.randomUUID()
-        const proof = invitation.guestProof(host, peer.identity.publicKey, attempt)
-        await sendDescription(host, { roomId: host, attempt, description, proof })
+        openLink(host, crypto.randomUUID())
+        proof = invitation.guestProof(host, peer.identity.publicKey, attempt)
+        const offer = await prepareDescription()
+        await sendDescription(offer)
     }
 
     async function start() {
@@ -218,7 +267,7 @@ export function startPhoneSession({ side, role, network, relayUrl, stunUrl, chec
         const start = performance.now()
         try {
             peer = await openSignalPeer(relayUrl, receiveSignal, {
-                signal, relayTimeoutMs,
+                signal, relayTimeoutMs, onCandidate: receiveCandidate,
                 onConnected: () => { relayMs = performance.now() - start },
                 onDisconnect: relayConnected => {
                     if (stage === 'signaling' || signalingMs !== undefined) return

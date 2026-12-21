@@ -7,6 +7,7 @@
                 <button id="hud-menu" data-page="hud-settings">Интерфейс<small></small></button>
                 <button id="graphics-menu" data-page="graphics">Графика<small></small></button>
                 <button id="audio" data-page="mixer">Звук<small></small></button>
+                <button id="vibration-menu" data-page="vibration-settings" hidden>Виброотклик<small></small></button>
                 <button id="engineering-tab" data-page="engineering-settings">Инженерный режим<small></small></button>
             </nav>
             <div id="input-settings" class="settings-page" hidden>
@@ -27,6 +28,14 @@
                 </div>
                 <p id="tilt-help">Поворачивайте телефон как руль. Слева тормоз и повышение, справа газ и понижение. Кнопка «Центр» открывает калибровку.</p>
                 <p id="touch-help">Ведите пальцем слева для поворота. Чем выше касание педали, тем сильнее нажатие. Для обзора ведите по свободной части сцены.</p>
+            </div>
+            <div id="vibration-settings" class="settings-page" hidden>
+                <h3>Виброотклик</h3>
+                <label><input id="vibration-enabled" type="checkbox"> Включить в свободном заезде</label>
+                <fieldset>
+                    <label>Интенсивность <input type="range" min="25" max="100" step="5"><output></output></label>
+                    <button>Проверить вибрацию</button>
+                </fieldset>
             </div>
             <div id="assist-panel" class="settings-page" hidden>
                 <h3>Помощники</h3>

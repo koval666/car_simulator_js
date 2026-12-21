@@ -35,6 +35,19 @@
 #settings .keys span { white-space: normal; color: var(--secondary) }
 #settings .keys b { color: var(--accent); margin-right: 4px }
 #settings input { accent-color: var(--accent) }
+#vibration-settings fieldset {
+    border: 0; padding: 0; margin: 8px 0 0; min-width: 0; display: grid; gap: 6px;
+    grid-template-columns: repeat(auto-fit,minmax(min(100%,190px),1fr));
+}
+#vibration-settings fieldset:disabled { opacity: .55 }
+#vibration-settings label {
+    display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 10px;
+    background: var(--surface); border-radius: 3px;
+}
+#vibration-settings input[type=checkbox] { width: 20px; height: 20px; margin: 0 }
+#vibration-settings input[type=range] { min-width: 0; flex: 1 }
+#vibration-settings output { min-width: 4ch; text-align: right }
+#vibration-settings fieldset label:first-child, #vibration-settings button { grid-column: 1 / -1 }
 #settings select { min-height: 44px; padding-inline: 10px }
 #settings :is(.ghost-option,.track-quality,#mixer > label) {
     display: flex; align-items: center; gap: 10px; padding: 10px 0; min-height: 52px;

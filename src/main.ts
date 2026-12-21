@@ -1,4 +1,6 @@
 import { createEngineering } from './app/engineering'
+import { createVibration } from './app/vibration'
+import { setupVibrationSettings } from './ui/vibrationSettings'
 import { simulationEvents } from './app/simulationEvents'
 import { createDriveDisplay } from './app/driveDisplay'
 import { createDriveController } from './app/driveController'
@@ -32,6 +34,9 @@ const parkingArea = { position: 'parking' as const, track: undefined, quality: c
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
 const sound = new Sound()
+const vibrationSettings = setupVibrationSettings()
+const vibration = vibrationSettings && createVibration(vibrationSettings)
+if (vibration) window.addEventListener('blur', vibration.stop)
 const stand = createStand(canvas)
 declare const __GAME_VERSION__: string
 const frameHistory = new FrameHistory()
@@ -131,6 +136,9 @@ function acceptDisplay(data: Display) {
     engineering.accept(data)
     const current = renderLoop.accept(data)
     sound.append(data.first, data.signals, data.instruments, current.orientation, session.reflector)
+    if (!session.paused && !session.pending && session.mode.kind === 'drive') {
+        vibration?.play(data.signals, data.instruments.absActive)
+    }
 }
 
 function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
@@ -152,6 +160,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     if (session.mode.kind === 'drive') savePosition(session.area.position)
     display.start(message)
     sound.reset()
+    vibration?.stop()
     sound.pause(true)
     engineering.reset()
     stand.resetSmoke()
@@ -249,6 +258,7 @@ document.addEventListener('visibilitychange', () => {
 
 function render(time: number) {
     requestAnimationFrame(render)
+    if (session.paused || session.pending) vibration?.stop()
     if (session.failed) return
     if (mainMenu.open) {
         if (input.polling) sampleInput()

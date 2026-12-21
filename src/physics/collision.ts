@@ -91,7 +91,12 @@ export abstract class BarrierContacts {
         return gap
     }
 
-    protected checkCorner(x: number, z: number, neighbors?: WallDirection[]) {
+    protected checkCorner(x: number,
+        z: number,
+        neighbors?: WallDirection[],
+        tx = 0,
+        tz = 0) {
+
         const dx = x - this.offset.x
         const dz = z - this.offset.z
         let gap = -Infinity
@@ -114,6 +119,7 @@ export abstract class BarrierContacts {
         }
 
         if (neighbors) {
+            if (nx * tx + nz * tz > 1e-8) return
             for (const direction of neighbors) {
                 if (nx * direction.x + nz * direction.z > 1e-8) return
             }
@@ -246,8 +252,8 @@ export class WallContacts extends BarrierContacts {
         }
 
         if (bodyGap >= gap - 1e-10) {
-            this.checkCorner(x, z, wall.atStart)
-            this.checkCorner(wall.endX - center.x, wall.endZ - center.z, wall.atEnd)
+            this.checkCorner(x, z, wall.atStart, tx, tz)
+            this.checkCorner(wall.endX - center.x, wall.endZ - center.z, wall.atEnd, -tx, -tz)
             if (bodyGap > gap + 1e-10) return
         }
 

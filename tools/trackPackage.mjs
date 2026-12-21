@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { inspectWalls } from './inspectWalls.mjs'
 
 export function sections(readSource, path) {
     const lines = readSource(path).toString('utf8').split(/\r?\n/)
@@ -16,7 +17,7 @@ export function sections(readSource, path) {
 }
 
 function writeBinary(target, path, numbers) {
-    const data = Buffer.isBuffer(numbers) ? numbers : new Float32Array(numbers)
+    const data = Buffer.isBuffer(numbers) || numbers instanceof Float32Array ? numbers : new Float32Array(numbers)
     writeFileSync(join(target, path), data)
     return {path, bytes: data.byteLength, sha256: createHash('sha256').update(data).digest('hex')}
 }
@@ -25,6 +26,8 @@ export function writePackage(target, id, output, materials, {start, gridStart, c
     if ((output.textures.vertices.length + output.blended.length) / 6 > 3000000) {
         throw new Error('Упростите окружение до миллиона текстурированных треугольников')
     }
+    const walls = new Float32Array(output.walls)
+    inspectWalls(id, walls)
     mkdirSync(target, {recursive: true})
     const blendedVertices = output.blended.length / 6
     for (const value of output.blended) output.textures.vertices.push(value)
@@ -35,7 +38,7 @@ export function writePackage(target, id, output, materials, {start, gridStart, c
     if (!grass || !gravel || foliageStart < 0) throw new Error('Нет текстур обочин или деревьев')
     const files = {
         surface: writeBinary(target, 'surface.bin', output.surface),
-        walls: writeBinary(target, 'walls.bin', output.walls),
+        walls: writeBinary(target, 'walls.bin', walls),
         scene: writeBinary(target, 'scene.bin', output.textures.pack(output.scene)),
         wear: writeBinary(target, 'wear.jpg', wear),
         grain: writeBinary(target, 'grain.jpg', grain),

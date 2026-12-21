@@ -170,7 +170,8 @@ export class Simulation {
             : mode.kind === 'maneuver' ? maneuvers[mode.index]
             : mode.kind === 'trial' ? new Trial(mode.lane, mode.speed) : undefined
         const multiplayer = mode.kind === 'drive' ? mode.multiplayer : undefined
-        this.title = multiplayer ? ('slot' in multiplayer ? 'Заезд втроём' : 'Заезд вдвоём')
+        this.title = multiplayer && 'limit' in multiplayer ? 'Заезд в комнате'
+            : multiplayer ? ('slot' in multiplayer ? 'Заезд втроём' : 'Заезд вдвоём')
             : mode.kind === 'maneuver' ? maneuvers[mode.index].name
             : run instanceof Trial ? run.title : run ? 'Повтор' : 'Свободный заезд'
         if (run) this.replay = new Replay(run)
@@ -190,7 +191,7 @@ export class Simulation {
         if (start) this.car.startRolling(start.x, start.z, start.yaw, 0)
         if (multiplayer && network) {
             if ('slot' in multiplayer) {
-                this.group = new LiveGroup(multiplayer.slot, this.car, network.generation, network.send)
+                this.group = new LiveGroup(multiplayer.slot, this.car, network.generation, network.send, multiplayer.limit)
             } else {
                 this.pair = new LivePair(multiplayer.role === 'host', this.car, network.generation, network.send)
             }

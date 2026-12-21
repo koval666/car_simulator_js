@@ -27,6 +27,8 @@ export class GroupPeer {
     link(connected: boolean, offset: number) {
         if (this.connected !== connected) {
             this.connected = connected
+            this.stoppedGeneration = 0
+            this.contacts = 0
             this.offset = offset
             this.clear()
         }

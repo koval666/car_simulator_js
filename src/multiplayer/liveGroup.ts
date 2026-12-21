@@ -40,9 +40,10 @@ export class LiveGroup {
     constructor(private readonly slot: GroupSlot,
         private car: Dynamics,
         public generation: number,
-        private readonly emit: (output: GroupMessage) => void) {
+        private readonly emit: (output: GroupMessage) => void,
+        limit: 2 | 3 = 3) {
 
-        this.peers = this.members.filter(peer => peer.slot !== slot)
+        this.peers = this.members.filter(peer => peer.slot !== slot && peer.slot < limit)
     }
 
     link(slot: GroupSlot, connected: boolean, offsetMs: number, host: GroupSlot) {

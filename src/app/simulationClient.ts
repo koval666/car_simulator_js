@@ -5,6 +5,7 @@ import { PairSession } from '../multiplayer/session'
 import { GroupSession } from '../multiplayer/groupSession'
 import type { GroupOptions } from '../multiplayer/groupTypes'
 import type { PairOptions } from '../multiplayer/types'
+import type { RoomSession } from '../multiplayer/roomSession'
 
 export class SimulationClient {
     private worker?: Worker
@@ -12,7 +13,7 @@ export class SimulationClient {
     private received = 0
     private stateRequest = 0
     private generation = 0
-    private network?: PairSession | GroupSession
+    private network?: PairSession | GroupSession | RoomSession
     private preparation?: Promise<void>
 
     start(receive: (message: FromSimulation) => void, fail: () => void) {
@@ -28,12 +29,15 @@ export class SimulationClient {
                 return
             }
             if (data.type === 'groupSnapshot' || data.type === 'groupEvent') {
-                if (data.generation === this.generation && this.network instanceof GroupSession) this.network.send(data)
+                if (data.generation === this.generation && this.network && !(this.network instanceof PairSession)) {
+                    this.network.send(data)
+                }
                 return
             }
+            const previous = this.network
             if (data.type === 'ready') this.generation = data.generation
             receive(data)
-            if (data.type === 'ready') this.network?.attach()
+            if (data.type === 'ready' && this.network === previous) previous?.attach()
         }
     }
 
@@ -51,7 +55,7 @@ export class SimulationClient {
     }
 
     startNetwork(options: PairOptions | GroupOptions, onStatus: (text: string) => void) {
-        this.stopNetwork()
+        void this.stopNetwork()
         const receive = (message: Request) => this.send(message, this.generation)
         const network = 'slot' in options ? new GroupSession(options, receive) : new PairSession(options, receive)
         this.network = network
@@ -60,18 +64,33 @@ export class SimulationClient {
         })
     }
 
+    bindRoom(room: RoomSession, onStatus: (text: string) => void) {
+        void this.stopNetwork()
+        this.network = room
+        room.bind(message => {
+            if (this.network === room) this.send(message, this.generation)
+        }, message => {
+            if (this.network === room) onStatus(message)
+        })
+    }
+
+    get room() {
+        return this.network && 'room' in this.network ? this.network.room : undefined
+    }
+
     networkStats() {
         return this.network?.stats()
     }
 
     stopNetwork() {
-        this.network?.close()
+        const network = this.network
         this.network = undefined
         this.preparation = undefined
+        return network?.close()
     }
 
     stop() {
-        this.stopNetwork()
+        void this.stopNetwork()
         this.worker?.terminate()
         this.worker = undefined
     }

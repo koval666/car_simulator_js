@@ -546,7 +546,9 @@ export function createStand(canvas: HTMLCanvasElement) {
         if (!multiplayer) return
 
         const colors = [0x2169d5, 0xde3029, 0xe8edf4]
-        const peers = 'slot' in multiplayer ? slots.filter(slot => slot !== multiplayer.slot) : undefined
+        const peers = 'slot' in multiplayer
+            ? slots.filter(slot => slot !== multiplayer.slot && slot < (multiplayer.limit ?? slots.length))
+            : undefined
         const count = peers?.length ?? 1
         for (let i = 0; i < count; i++) {
             if (!opponents[i]) {

@@ -1,5 +1,6 @@
 import { canStartPair, createGroupInvitation, createPairInvitation, invitedGroup, invitedPair } from '../multiplayer/availability'
 import type { PairTrack } from '../multiplayer/types'
+import type { RoomSession } from '../multiplayer/roomSession'
 import type { Display, Multiplayer } from '../simulation/simulationProtocol'
 import type { SimulationClient } from './simulationClient'
 import type { Session } from './session'
@@ -47,6 +48,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
     const hud = document.getElementById('pair-status')!
     const enter = document.querySelector<HTMLButtonElement>('#pair-enter')!
     const leave = document.querySelector<HTMLButtonElement>('#pair-leave')!
+    const leaving = document.querySelector<HTMLDialogElement>('#room-leaving')!
     const route = document.querySelector<HTMLSelectElement>('#pair-track')!
     const details = document.getElementById('pair-details')!
     const second = invitationRow('pair')
@@ -56,6 +58,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
     let driver: Multiplayer
     let room = ''
     let nextUpdate = 0
+    let roomWarning = ''
 
     function selectTrack() {
         const groupGuest = group ? invitedGroup() : undefined
@@ -106,8 +109,10 @@ export function setupMultiplayerMenu(client: SimulationClient,
         menu.close()
         launch(driver, track)
     }
-    leave.onclick = () => {
-        client.stopNetwork()
+    leaving.oncancel = event => event.preventDefault()
+    leave.onclick = async () => {
+        if (client.room) leaving.showModal()
+        await client.stopNetwork()
         location.replace(location.pathname + location.search)
     }
 
@@ -118,15 +123,25 @@ export function setupMultiplayerMenu(client: SimulationClient,
         else if (invitedPair()) open(false)
     }
 
-    function ready(fromMenu: boolean) {
+    function ready(fromMenu: boolean, admitted?: RoomSession) {
         const multiplayer = session.multiplayer
         hud.hidden = leave.hidden = !multiplayer
         if (!multiplayer) {
-            client.stopNetwork()
+            void client.stopNetwork()
             return
         }
         if (!fromMenu) return
         if (invitedPair() || invitedGroup()) history.replaceState(null, '', location.pathname + location.search)
+        roomWarning = ''
+        nextUpdate = 0
+        if (admitted) {
+            leave.textContent = 'Выйти из комнаты'
+            client.bindRoom(admitted, message => {
+                roomWarning = message
+                nextUpdate = 0
+            })
+            return
+        }
         leave.textContent = 'slot' in multiplayer ? 'Выйти из группы' : 'Выйти из пары'
         hud.textContent = 'Подключение…'
         client.startNetwork({ ...multiplayer, room, track }, message => {
@@ -139,14 +154,21 @@ export function setupMultiplayerMenu(client: SimulationClient,
         if (hud.hidden || time < nextUpdate) return
         nextUpdate = time + 250
         const stats = client.networkStats()
-        if (!stats?.connected) return
+        const room = client.room
+        if (!stats || !room && !stats.connected) return
         const ping = stats.rttMs === null ? '' : ' · ' + Math.round(stats.rttMs) + ' мс'
         if (frame.pair) {
             hud.textContent = opponentStatus(frame.pair) + ping
         } else if (frame.group && session.multiplayer && 'slot' in session.multiplayer) {
-            const local = 'Вы №' + (session.multiplayer.slot + 1) + ' · Хост №' + (frame.group.host + 1)
-            const peers = frame.group.opponents.map(item => '№' + (item.slot + 1) + ' · ' + opponentStatus(item))
-            hud.textContent = [local + ping, ...peers].join('\n')
+            const local = 'Вы №' + (session.multiplayer.slot + 1) + ' · Хост №' + ((room?.host ?? frame.group.host) + 1)
+            const lines = [local + ping]
+            if (room) lines.unshift(room.name + ' · ' + room.slots.length + '/' + room.limit)
+            if (roomWarning) lines.push(roomWarning)
+            for (const item of frame.group.opponents) {
+                if (room && !room.slots.includes(item.slot)) continue
+                lines.push('№' + (item.slot + 1) + ' · ' + opponentStatus(item))
+            }
+            hud.textContent = lines.join('\n')
         }
     }
 

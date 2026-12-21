@@ -4,6 +4,7 @@ import type { Mode, Input } from '../simulation/simulationProtocol'
 import type { createStand } from '../rendering/scene'
 import type { createGarage } from '../ui/garage'
 import type { Sound } from '../audio/sound'
+import type { RoomSession } from '../multiplayer/roomSession'
 import { defaultSetup, type VehicleSetup } from '../vehicle/setup'
 
 const element = (id: string) => document.getElementById(id)!
@@ -79,11 +80,12 @@ export function createDriveController(session: Session,
     function restart(next: Mode,
         location: Area,
         continueDriving: boolean,
-        vehicle = activeSetup) {
+        vehicle = activeSetup,
+        room?: RoomSession) {
 
         if (!session.canLaunch) return
         if (session.generation) pause()
-        session.prepare(next, location, vehicle, continueDriving, mainMenu.open)
+        session.prepare(next, location, vehicle, continueDriving, mainMenu.open, room)
         cancelPreparation.hidden = false
         preparation.showModal()
     }
@@ -113,26 +115,35 @@ export function createDriveController(session: Session,
         })
     }
 
-    async function launch(next: Mode, title: string, position = choice.position) {
+    async function launch(next: Mode,
+        title: string,
+        position = choice.position,
+        enterRoom?: () => Promise<RoomSession>) {
+
         if (next.kind === 'drive' ? !mainMenu.open : !actions.diagnostics) return
         if (!session.canLaunch) return
         if (!session.paused) pause()
         const selection = session.beginSelection()
         if (!selection) return
         let location: Area | undefined
+        let room: RoomSession | undefined
         try {
             sound.enable()
             if (session.generation && !await confirmReplacement(title, next.kind === 'drive')) return
             location = next.kind === 'drive' ? await prepareArea({ position, quality: choice.quality }, stand.renderer, session.area.track) : session.area
+            if (!location || session.failed) return
+            if (enterRoom) {
+                room = await enterRoom()
+                next = { kind: 'drive', multiplayer: { slot: room.options.slot, limit: room.room.limit } }
+            }
         } finally {
             session.endSelection(selection)
+            if (session.failed || enterRoom && !room) {
+                if (location?.track && location.track !== session.area.track) location.track.view.dispose()
+                await room?.close()
+            }
         }
-        if (!location) return
-        if (session.failed) {
-            if (location.track && location.track !== session.area.track) location.track.view.dispose()
-            return
-        }
-        restart(next, location, !selection.interrupted, mainMenu.open ? nextSetup : activeSetup)
+        if (!session.failed) restart(next, location, !selection.interrupted, mainMenu.open ? nextSetup : activeSetup, room)
     }
 
     async function reset(roll = 0, lift = 0, continueDriving = !session.paused || session.mode.kind !== 'drive') {

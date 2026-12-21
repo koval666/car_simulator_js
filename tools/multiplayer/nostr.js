@@ -65,6 +65,12 @@ function localAddress(url) {
     return url
 }
 
+function closeAfterSubscriptions(relay) {
+    // nostr-tools отправляет CLOSE подписки в микрозадаче, когда сокет ещё должен быть открыт.
+    for (const subscription of relay.openSubs.values()) subscription.close()
+    queueMicrotask(() => relay.close())
+}
+
 async function connect(address, signal, relayTimeoutMs) {
     signal?.throwIfAborted()
     const external = address instanceof ExternalRelay
@@ -103,9 +109,7 @@ async function connect(address, signal, relayTimeoutMs) {
             return
         }
 
-        // nostr-tools отправляет CLOSE подписки в микрозадаче, когда сокет ещё должен быть открыт.
-        for (const subscription of relay.openSubs.values()) subscription.close()
-        queueMicrotask(() => relay.close())
+        closeAfterSubscriptions(relay)
     }
     signal?.addEventListener('abort', cancel, { once: true })
     try {
@@ -171,7 +175,7 @@ function readIceCandidate(value) {
     return { candidate, sdpMid, sdpMLineIndex, usernameFragment }
 }
 
-function receiveSignal(peer, event, seen, onMessage, onCandidate) {
+function receiveSignal(peer, event, seen, onMessage, onCandidate, onRoom) {
     const now = nowSeconds()
     const expires = event.created_at + signalSeconds
     if (expires <= now || seen.has(event.id) || event.tags.length !== 2
@@ -195,6 +199,10 @@ function receiveSignal(peer, event, seen, onMessage, onCandidate) {
 
     const proof = typeof message.proof === 'string' && key.test(message.proof) ? message.proof : undefined
     const envelope = { roomId: message.roomId, attempt: message.attempt, proof }
+    if (message.room !== undefined) {
+        onRoom?.(event.pubkey, envelope, message.room)
+        return
+    }
     if (message.candidate !== undefined) {
         if (!onCandidate || message.description !== undefined) return
         const candidate = readIceCandidate(message.candidate)
@@ -240,7 +248,7 @@ export async function openSignalPeer(relayUrl, onMessage, options) {
             signal.throwIfAborted()
             onConnected?.()
             await subscribe(relay, filter,
-                event => receiveSignal(identity, event, seen, onMessage, onCandidate),
+                event => receiveSignal(identity, event, seen, onMessage, onCandidate, settings.onRoom),
                 () => disconnected(relay))
             return relay
         } catch (error) {
@@ -345,11 +353,11 @@ export async function openSignalNetwork({ size, relayUrl }) {
     }
 }
 
-export async function readListings(relayUrl, roomId, onRelay = undefined) {
+export async function readListings(relayUrl, roomId, onRelay = undefined, tag = pairTag) {
     const now = nowSeconds()
     const filter = roomId
         ? { '#d': [roomId], since: now - 2 * ttlSeconds, limit: 34 }
-        : { '#t': [pairTag], since: now - ttlSeconds, limit: 32 }
+        : { '#t': [tag], since: now - ttlSeconds, limit: 32 }
     return collectListings(relayAddresses(relayUrl), address => readRelayListings(address, filter), onRelay)
 }
 
@@ -361,7 +369,7 @@ async function readRelayListings(url, filter) {
         await subscribe(relay, { kinds: [listingKind], ...filter }, event => {
             characters += event.content.length
             if (events.length >= filter.limit || characters > 65536) {
-                relay.close()
+                closeAfterSubscriptions(relay)
                 return
             }
             events.push(event)
@@ -369,7 +377,7 @@ async function readRelayListings(url, filter) {
         if (filter['#d'] && events.length === filter.limit) throw new Error('Слишком много объявлений одной комнаты')
         return events
     } finally {
-        relay.close()
+        closeAfterSubscriptions(relay)
     }
 }
 

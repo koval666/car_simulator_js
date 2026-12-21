@@ -1,6 +1,6 @@
 import type { GroupCallbacks, GroupChannel, GroupSignal, GroupSnapshot } from '../../src/multiplayer/groupTypes'
 import type { Response } from '../../src/multiplayer/types'
-import { startChannel } from './grChannel'
+import { startChannel, type Endpoint } from './grChannel'
 import { readTrackPacket, trackProtocol } from './grChannelPacket'
 
 const snapshotBytes = 104
@@ -23,12 +23,15 @@ function triple<T>(values: T[], valid: (item: T) => boolean) {
 }
 
 function valid(snapshot: GroupSnapshot) {
-    return snapshot.host <= 1 && snapshot.flags <= 15 && triple(snapshot.grants, identifier)
+    return snapshot.host <= 2 && snapshot.flags <= 15 && triple(snapshot.grants, identifier)
         && (!snapshot.paused || (snapshot.slot === snapshot.host && !snapshot.flags))
         && snapshot.generation === snapshot.generations[snapshot.slot] && triple(snapshot.generations, identifier)
 }
 
-export function startGroupChannel(options: GroupCallbacks): GroupChannel {
+type RoomLink = { endpoint?: Endpoint, onRoom?(message: unknown): void }
+type Channel = GroupChannel & { sendRoom(payload: unknown): void }
+
+export function startGroupChannel(options: GroupCallbacks & RoomLink): Channel {
     const { slot, peer, room, track } = options
     const role = slot < peer ? 'host' : 'guest'
     const route = track + ':' + Math.min(slot, peer) + Math.max(slot, peer) + ':' + room
@@ -60,7 +63,7 @@ export function startGroupChannel(options: GroupCallbacks): GroupChannel {
             generations[(peer + 1) % 3] = base.peerGeneration
             generations[(peer + 2) % 3] = packet.getUint32(84)
             const host = packet.getUint8(88)
-            if (host !== 0 && host !== 1) return null
+            if (host !== 0 && host !== 1 && host !== 2) return null
             const grants = [packet.getUint32(92), packet.getUint32(96), packet.getUint32(100)]
             const paused = !!packet.getUint8(89)
             const snapshot: GroupSnapshot = { ...base, slot: peer, host, paused, grants, generations }

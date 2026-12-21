@@ -6,6 +6,23 @@ import {
 
 type Transport = { startGroupChannel(options: GroupCallbacks): GroupChannel }
 
+export function groupStats(host: GroupSlot, peers: number, channels: Iterable<GroupChannel>) {
+    const result: GroupStats = {
+        host, peers, connected: peers > 0, rttMs: null,
+        txHz: 0, rxHz: 0, dropped: 0, queueBytes: 0, bytes: 0,
+    }
+    for (const channel of channels) {
+        const stats = channel.stats()
+        if (stats.rttMs !== null) result.rttMs = Math.max(result.rttMs ?? 0, stats.rttMs)
+        result.txHz += stats.txHz
+        result.rxHz += stats.rxHz
+        result.dropped += stats.dropped
+        result.queueBytes += stats.queueBytes
+        result.bytes = stats.bytes
+    }
+    return result
+}
+
 export class GroupSession {
     private readonly channels = new Map<GroupSlot, GroupChannel>()
     private readonly offsets = new Map<GroupSlot, number>()
@@ -98,22 +115,8 @@ export class GroupSession {
         }
     }
 
-    stats(): GroupStats {
-        const peers = this.offsets.size
-        const result: GroupStats = {
-            host: this.host, peers, connected: peers > 0, rttMs: null,
-            txHz: 0, rxHz: 0, dropped: 0, queueBytes: 0, bytes: 0,
-        }
-        for (const channel of this.channels.values()) {
-            const stats = channel.stats()
-            if (stats.rttMs !== null) result.rttMs = Math.max(result.rttMs ?? 0, stats.rttMs)
-            result.txHz += stats.txHz
-            result.rxHz += stats.rxHz
-            result.dropped += stats.dropped
-            result.queueBytes += stats.queueBytes
-            result.bytes = stats.bytes
-        }
-        return result
+    stats() {
+        return groupStats(this.host, this.offsets.size, this.channels.values())
     }
 
     close() {

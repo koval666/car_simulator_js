@@ -3,6 +3,7 @@ import type { Input, Mode, Request } from '../simulation/simulationProtocol'
 import type { VehicleSetup } from '../vehicle/setup'
 import type { prepareArea } from './trackLoader'
 import type { SimulationClient } from './simulationClient'
+import type { RoomSession } from '../multiplayer/roomSession'
 
 export type Area = NonNullable<Awaited<ReturnType<typeof prepareArea>>>
 type Phase = 'idle' | 'starting' | 'running' | 'paused' | 'finished' | 'failed'
@@ -14,6 +15,7 @@ type Pending = {
     mode: Mode
     resume: boolean
     fromMenu: boolean
+    room?: RoomSession
 }
 
 export function freeDrive(value: Mode) {
@@ -125,12 +127,13 @@ export class Session {
         location: Area,
         vehicle: VehicleSetup,
         continueDriving: boolean,
-        fromMenu: boolean) {
+        fromMenu: boolean,
+        room?: RoomSession) {
 
         this.transition = {
             stage: 'preparing',
             generation: ++this.nextGeneration, area: location, mode: next,
-            resume: continueDriving, fromMenu
+            resume: continueDriving, fromMenu, room
         }
         const track = freeDrive(next) ? location.track : undefined
         this.client.send({
@@ -158,7 +161,7 @@ export class Session {
         this.area = next.area
         this.transition = undefined
         if (freeDrive(this.mode) && this.area.track) this.cachedTrack = this.area.track.start
-        return { oldView, fromMenu: next.fromMenu }
+        return { oldView, fromMenu: next.fromMenu, room: next.room }
     }
 
     cancel() {
@@ -169,7 +172,9 @@ export class Session {
     }
 
     private releasePending() {
-        const view = this.pending?.area.track?.view
+        const pending = this.pending
+        void pending?.room?.close()
+        const view = pending?.area.track?.view
         if (view && view !== this.area.track?.view) view.dispose()
         this.transition = undefined
     }

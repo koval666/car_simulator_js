@@ -20,6 +20,7 @@ export const signalKind = 21375
 export const signalSeconds = 30
 export const listingKind = 31376
 export const pairTag = 'yagonka-lab-pair'
+export const roomTag = 'yagonka-gr86-room-v1'
 export const refreshSeconds = 15
 export const ttlSeconds = 45
 
@@ -70,14 +71,14 @@ export function transferRoom(room, successor, now) {
 }
 
 export function signListing(room, now, reserves = [], occupancy = 1) {
+    const tag = room.drive ? roomTag : room.limit === 2 ? pairTag : 'lab'
     return finalizeEvent({
         kind: listingKind,
         created_at: now,
-        tags: [['d', room.id], ['expiration', String(now + ttlSeconds)], ['t', room.limit === 2 ? pairTag : 'lab']],
+        tags: [['d', room.id], ['expiration', String(now + ttlSeconds)], ['t', tag]],
         content: JSON.stringify({
-            ...compatibility,
+            ...(room.drive ?? { ...compatibility, name: 'Track Day' }),
             game,
-            name: 'Track Day',
             generation: room.chain.length,
             chain: room.chain,
             occupancy,
@@ -98,7 +99,24 @@ export function readSuccessor(proof, author, roomId, generation) {
         && keyPattern.test(next) && proof.content === JSON.stringify([app, id, step, next])) return next
 }
 
-function readListing(event, roomId, now) {
+export function validRoomName(name) {
+    return typeof name === 'string' && name.length > 0 && name.length <= 40
+        && name === name.trim() && !/[\x00-\x1f\x7f-\x9f]/.test(name)
+}
+
+function validDrive(data) {
+    const { name, track, slots, occupancy, limit, host, configuration, trackVersion, physics, protocol, car } = data
+    return validRoomName(name) && [2, 3].includes(limit)
+        && Number.isInteger(host) && host >= 0 && host < limit
+        && Array.isArray(slots) && slots.length === occupancy && new Set(slots).size === occupancy
+        && slots.every(slot => Number.isInteger(slot) && slot >= 0 && slot < limit)
+        && (!occupancy || slots.includes(host))
+        && protocol === 2 && car === 'GR86' && typeof physics === 'string' && physics.length <= 48
+        && (track === 'kazan' && configuration === 'kazan-race' && keyPattern.test(trackVersion)
+            || track === 'bridge' && configuration === 'bridge' && trackVersion === 'bridge-1')
+}
+
+function readListing(event, roomId, now, drive) {
     if (typeof roomId !== 'string' || !keyPattern.test(roomId)
         || event.kind !== listingKind || !Number.isSafeInteger(event.created_at)
         || event.created_at > now + maximumClockLead || !verifyEvent(event)) return
@@ -109,11 +127,12 @@ function readListing(event, roomId, now) {
 
     const data = JSON.parse(event.content)
     const { chain, generation, reserves, occupancy, limit } = data
-    if (data.game !== game || data.name !== 'Track Day' || event.tags[2]?.[0] !== 't'
-        || event.tags[2][1] !== (limit === 2 ? pairTag : 'lab')
+    const tag = drive ? roomTag : limit === 2 ? pairTag : 'lab'
+    if (drive ? !validDrive(data) : data.name !== 'Track Day' || ![2, 16].includes(limit)) return
+    if (data.game !== game || event.tags[2]?.[0] !== 't' || event.tags[2][1] !== tag
         || !Array.isArray(chain) || chain.length !== generation || generation > maximumTransfers
         || !Array.isArray(reserves) || reserves.length > 2 || reserves.some(key => !keyPattern.test(key))
-        || !Number.isInteger(occupancy) || occupancy < 0 || occupancy > limit || ![2, 16].includes(limit)) return
+        || !Number.isInteger(occupancy) || occupancy < 0 || occupancy > limit) return
 
     const authors = [roomId]
     for (const [index, proof] of chain.entries()) {
@@ -126,13 +145,19 @@ function readListing(event, roomId, now) {
     return { data, authors, updated: event.created_at, expires, host: event.pubkey, eventId: event.id }
 }
 
-export function findRoom(events, roomId, now, previous) {
+export function acceptsRoomListing(event, now) {
+    if (event.content.length > 24576 || event.tags.length !== 3) return false
+    const listing = readListing(event, event.tags[0]?.[1], now, true)
+    return !!listing && listing.expires > now
+}
+
+export function findRoom(events, roomId, now, previous, drive = false) {
     const seen = new Set()
     const candidates = []
     for (const event of events) {
         if (!event || seen.has(event.id)) continue
         try {
-            const candidate = readListing(event, roomId, now)
+            const candidate = readListing(event, roomId, now, drive)
             if (!candidate) continue
             seen.add(event.id)
             candidates.push(candidate)
@@ -160,6 +185,7 @@ export function findRoom(events, roomId, now, previous) {
 
     if (latest.expires <= now) return { status: 'expired' }
     if (!latest.data.occupancy) return { status: 'closed' }
+    if (drive) return { status: latest.data.occupancy === latest.data.limit ? 'full' : 'open', room: latest }
     if (Object.entries(compatibility).some(([field, value]) => latest.data[field] !== value)) {
         return { status: 'incompatible' }
     }

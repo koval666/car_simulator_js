@@ -174,7 +174,10 @@
 .multiplayer-actions button:not([hidden]) { display: flex; align-items: center; justify-content: center; gap: 10px }
 #home-card .multiplayer-actions button:hover { background: #163639 }
 #home-card .multiplayer-actions svg { color: var(--accent); width: 24px; margin: 0 }
-@media (max-width: 480px) {
+#home-card #rooms-open { background: var(--accent); color: var(--ink) }
+#home-card #rooms-open svg { color: inherit }
+#home-card #rooms-open:hover { background: #96fff9 }
+@media (max-width: 610px) {
     #home-card .multiplayer-actions button { flex: 1; padding-inline: 4px }
     #home-card .multiplayer-actions svg { display: none }
 }

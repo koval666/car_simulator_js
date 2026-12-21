@@ -1,0 +1,39 @@
+import { canStartRooms } from './availability'
+import type { GroupInput, GroupMessage, GroupOptions, GroupSlot, GroupStats } from './groupTypes'
+import type { PairTrack } from './types'
+
+export type RoomSettings = { name: string, track: PairTrack, limit: 2 | 3 }
+export type RoomListing = RoomSettings & { id: string, slots: GroupSlot[], host: GroupSlot, expires: number }
+
+export type RoomSession = {
+    readonly options: GroupOptions
+    readonly room: RoomListing
+    bind(receive: (input: GroupInput) => void, status: (text: string) => void): void
+    attach(): void
+    send(message: GroupMessage): void
+    stats(): GroupStats
+    close(): Promise<void>
+}
+
+type Transport = {
+    listRooms(): Promise<RoomListing[]>
+    openRoom(settings: RoomSettings, signal: AbortSignal, listing?: RoomListing): Promise<RoomSession>
+}
+
+async function transport() {
+    if (!import.meta.env.DEV || !canStartRooms()) throw new Error('Каталог недоступен на этом стенде')
+    const modules = import.meta.glob<Transport>('/tools/multiplayer/grRoom.js')
+    return modules['/tools/multiplayer/grRoom.js']()
+}
+
+export async function listRooms() {
+    return (await transport()).listRooms()
+}
+
+export async function createRoom(settings: RoomSettings, signal: AbortSignal) {
+    return (await transport()).openRoom(settings, signal)
+}
+
+export async function joinRoom(room: RoomListing, signal: AbortSignal) {
+    return (await transport()).openRoom(room, signal, room)
+}

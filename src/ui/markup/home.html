@@ -25,6 +25,10 @@
         <div id="showroom"></div>
         <div id="home-card">
             <div class="multiplayer-actions">
+                <button id="rooms-open" hidden>
+                    <svg viewBox="0 0 24 24"><path d="M3 20V4h18v16M2 20h20M6 20v-9h12v9M6 15h12M6 7h12"/></svg>
+                    Комнаты
+                </button>
                 <button id="pair-open" hidden>
                     <svg viewBox="0 0 24 24"><path d="M2 9h12l-2-5H4L2 9v6h4M4 12h2m4 2h12l-2-5h-8l-2 5v6h12v-6m-9 3h2m2 0h2"/></svg>
                     Заезд вдвоём
@@ -54,6 +58,42 @@
                 <button id="start" hidden>Ехать</button>
             </div>
         </div>
+    </dialog>
+    <dialog id="rooms-menu" class="game-menu">
+        <div class="rooms-heading">
+            <h2>Открытые комнаты</h2>
+            <button id="rooms-back">Назад</button>
+        </div>
+        <p class="rooms-notice">При поиске реле Nostr видит ваш IP. Ему также доступны объявление, временный публичный ключ и метаданные. При входе IP видят другие водители и сервер STUN. Параметры соединения зашифрованы.</p>
+        <p id="rooms-status"></p>
+        <fieldset>
+            <div class="rooms-catalog">
+                <div class="rooms-tools">
+                    <select id="rooms-filter" title="Фильтр по трассе">
+                        <option value="all">Все трассы</option>
+                        <option value="kazan">KazanRing Canyon</option>
+                        <option value="bridge">Восьмёрка · Мост</option>
+                    </select>
+                    <button id="rooms-refresh">Найти комнаты</button>
+                </div>
+                <label class="rooms-check"><input type="checkbox" id="rooms-available"> Скрыть заполненные</label>
+                <ul id="room-list"></ul>
+            </div>
+            <form id="room-form">
+                <h3>Новая комната</h3>
+                <label>Название<input id="room-name" required maxlength="40" placeholder="Название комнаты" autocomplete="off"></label>
+                <label>Трасса<select id="room-track">
+                    <option value="kazan">KazanRing Canyon</option>
+                    <option value="bridge">Восьмёрка · Мост</option>
+                </select></label>
+                <label>Места<select id="room-limit">
+                    <option value="3">3 водителя</option>
+                    <option value="2">2 водителя</option>
+                </select></label>
+                <button class="primary" id="room-create">Создать и выехать</button>
+            </form>
+        </fieldset>
+        <p class="rooms-notice">Без записи кругов и повтора. Выйти из комнаты можно в меню паузы.</p>
     </dialog>
     <dialog id="pair-menu" class="game-menu">
         <small>TRACK DAY · GR86</small>

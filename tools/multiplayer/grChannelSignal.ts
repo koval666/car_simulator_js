@@ -13,10 +13,11 @@ type PairSignal = {
 type InvitationOptions = {
     role: 'host' | 'guest'
     room: string
+    onRoom?(message: unknown): void
     onStatus(message: string): void
 }
 
-function pairRoute() {
+export function pairRoute() {
     const base = import.meta.env.VITE_MULTIPLAYER_RELAY
     if (base && location.hostname === '127.0.0.1') {
         return { relay: [base + '/a', base + '/b'], iceServers: [], refreshMs: 2000, timeoutMs: 3000 }
@@ -32,7 +33,7 @@ function pairRoute() {
 }
 
 export async function connectGrPair(pc: RTCPeerConnection,
-    { role, room, onStatus }: InvitationOptions,
+    { role, room, onRoom, onStatus }: InvitationOptions,
     invitationPrefix: string,
     signal: AbortSignal,
     fail: (reason: string) => void) {
@@ -107,7 +108,7 @@ export async function connectGrPair(pc: RTCPeerConnection,
             publish().catch(() => {
                 if (!signal.aborted && !negotiating) fail('Не удалось обновить приглашение')
             })
-        }, route.refreshMs)
+        }, onRoom ? 1000 : route.refreshMs)
     } else {
         onStatus('Ищем заезд')
         roomId = await peer.waitForHost(invitation)

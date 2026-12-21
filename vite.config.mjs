@@ -119,6 +119,8 @@ export default defineConfig(({ mode, command, isPreview }) => {
         define: {
             __GR86_PATH__: JSON.stringify(model.directory),
             'import.meta.env.VITE_GAME_VERSION': JSON.stringify(version),
+            'import.meta.env.VITE_KAZAN_VERSION': JSON.stringify(existsSync('public/tracks/kazan/manifest.json')
+                ? JSON.parse(readFileSync('public/tracks/kazan/manifest.json', 'utf8')).physicsVersion : ''),
             'import.meta.env.VITE_PHONE_RELAY': JSON.stringify(phoneRelay ? `wss://${host}${phoneRelayPath}` : ''),
             'import.meta.env.VITE_PHONE_STUN': JSON.stringify(phoneRelay ? 'stun:stun.l.google.com:19302' : ''),
             __GAME_VERSION__: JSON.stringify(version + ' (' + revision + ')')

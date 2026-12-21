@@ -29,6 +29,7 @@ import { createStand } from './rendering/scene'
 import { initialChoice, savePosition } from './ui/tracks/trackMenu'
 import { bridge, findConfiguration } from './world/tracks/trackChoice'
 import { setupMultiplayerMenu } from './app/pairMenu'
+import { setupRoomMenu } from './app/roomMenu'
 
 const choice = initialChoice()
 const parkingArea = { position: 'parking' as const, track: undefined, quality: choice.quality }
@@ -127,7 +128,7 @@ const { cameras, laps, displayTrip, displayClock, displayPauseMenu, requestEngin
     toggleInterface, restoreInterface, closePauseMenu, openPauseMenu } = display
 const cameraControls = createCameraControls(stand, canvas, cameras, restoreInterface, () => {
     navigation.allowStart()
-    if (!mainMenu.inert) multiplayerMenu.enable()
+    if (!mainMenu.inert) enableMultiplayer()
 }, () => start.click())
 const { cancelInteriorView } = cameraControls
 function acceptDisplay(data: Display) {
@@ -162,7 +163,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     timeAttack.start(session.multiplayer ? undefined : track)
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
     stand.prepareOpponents(session.multiplayer)
-    multiplayerMenu.ready(fromMenu)
+    multiplayerMenu.ready(fromMenu, transition.room)
     if (oldView && oldView !== session.area.track?.view) oldView.dispose()
     if (session.mode.kind === 'drive' && !session.multiplayer) savePosition(session.area.position)
     display.start(message)
@@ -241,10 +242,23 @@ const navigation = createNavigation(session, stand, choice, {
     startDrive: title => void launch({ kind: 'drive' }, title)
 })
 const { leaveMenu, describeSettings, showHome } = navigation
+function multiplayerTrack(slug: 'bridge' | 'kazan') {
+    return slug === 'bridge' ? bridge : findConfiguration(slug)!
+}
+
 const multiplayerMenu = setupMultiplayerMenu(client, session, (multiplayer, slug) => {
-    const track = slug === 'bridge' ? bridge : findConfiguration(slug)!
+    const track = multiplayerTrack(slug)
     void launch({ kind: 'drive', multiplayer }, track.title, track)
 })
+const roomMenu = setupRoomMenu(client, session, (slug, enter) => {
+    const track = multiplayerTrack(slug)
+    return launch({ kind: 'drive' }, track.title, track, enter)
+})
+
+function enableMultiplayer() {
+    multiplayerMenu.enable()
+    roomMenu.enable()
+}
 
 setupKeyboardShortcuts(session, {
     toggleDiagnostics, toggleInterface, restoreInterface, closeReplayMenu: closePauseMenu,
@@ -301,7 +315,7 @@ try {
     showHome()
     void revealHome(mainMenu, canvas, cameraControls.loadExterior(), stand.showroom.draw)
         .then(() => {
-            if (!start.hidden) multiplayerMenu.enable()
+            if (!start.hidden) enableMultiplayer()
             requestAnimationFrame(render)
         })
         .catch(failWorker)

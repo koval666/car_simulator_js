@@ -14,10 +14,14 @@ type Protocol<S, E> = {
     isDriveEvent(value: unknown): value is E
 }
 
+export type Endpoint = ReturnType<typeof createEndpoint>
+
 type SnapshotHeader = Pick<DriveSnapshot, 'generation' | 'sequence' | 'step'>
 type ChannelOptions<S, E> = Omit<PairCallbacks, 'track' | 'onSnapshot' | 'onEvent'> & {
     onSnapshot(snapshot: S): void
     onEvent(event: E): void
+    onRoom?(message: unknown): void
+    endpoint?: Endpoint
 }
 
 function receiveLimit(perSecond: number) {
@@ -46,7 +50,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     protocol: Protocol<S, E>) {
 
     const { snapshotBytes, writeSnapshot, readSnapshot, isDriveEvent } = protocol
-    const { pc, events, snapshots } = createEndpoint()
+    const { pc, events, snapshots } = options.endpoint ?? createEndpoint()
     const signaling = new AbortController()
     const packet = new DataView(new ArrayBuffer(snapshotBytes))
     const samples: { rtt: number, offset: number }[] = []
@@ -206,6 +210,8 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             else send({ type: 'pong', time: message.time, remote: arrival })
         } else if (message?.type === 'pong') {
             acceptPong(message.time, message.remote, arrival)
+        } else if (connected && message?.type === 'room' && options.onRoom) {
+            options.onRoom(message.payload)
         } else if (connected && isDriveEvent(message)) {
             options.onEvent(message)
         } else {
@@ -224,5 +230,9 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     connectGrPair(pc, options, protocol.invitation, signaling.signal, fail).catch(error => {
         if (!signaling.signal.aborted) fail(error.message)
     })
-    return { close, sendSnapshot, sendEvent, stats }
+    function sendRoom(payload: unknown) {
+        if (connected && options.onRoom) send({ type: 'room', payload })
+    }
+
+    return { close, sendSnapshot, sendEvent, sendRoom, stats }
 }

@@ -1,7 +1,7 @@
 import { matchFilters } from 'nostr-tools/filter'
 import { verifyEvent } from 'nostr-tools/pure'
 import { WebSocketServer } from 'ws'
-import { listingKind, signalKind, signalSeconds, ttlSeconds } from './directory.js'
+import { acceptsRoomListing, listingKind, roomTag, signalKind, signalSeconds, ttlSeconds } from './directory.js'
 
 const relayPaths = ['/a', '/b', '/reject', '/offline', '/trystero']
 
@@ -54,7 +54,9 @@ function connectClient(socket, path, relay, acceptsMessage) {
                     return
                 }
 
-                if (relay.records) rememberAnnouncement(relay.records, value)
+                if (relay.records && (path !== phoneRelayPath || value.tags[2]?.[1] === roomTag)) {
+                    rememberAnnouncement(relay.records, value)
+                }
                 socket.send(JSON.stringify(['OK', value.id, true, '']))
                 for (const [client, active] of relay.clients) {
                     for (const [id, subscription] of active) {
@@ -88,7 +90,15 @@ function isKey(value) {
 }
 
 function acceptsPhoneFilter(filter) {
-    const { kinds, limit } = filter
+    const { kinds, limit, since } = filter
+    if (Array.isArray(kinds) && kinds.length === 1 && kinds[0] === listingKind
+        && Object.keys(filter).length === 4 && Number.isSafeInteger(since)
+        && since >= Math.floor(Date.now() / 1000) - 2 * ttlSeconds - 10) {
+        const tags = filter['#t']
+        const ids = filter['#d']
+        return limit === 32 && Array.isArray(tags) && tags.length === 1 && tags[0] === roomTag
+            || limit === 34 && Array.isArray(ids) && ids.length === 1 && isKey(ids[0])
+    }
     if (!Array.isArray(kinds) || kinds.length !== 1 || limit !== 0 || Object.keys(filter).length !== 3) return false
 
     const targets = kinds[0] === listingKind ? filter['#d'] : kinds[0] === signalKind ? filter['#p'] : undefined
@@ -100,11 +110,13 @@ function acceptsPhoneEvent(event, subscriptions) {
     const listing = kind === listingKind
     if (!listing && kind !== signalKind || Object.keys(event).length !== 7 || !isKey(event.id)
         || !isKey(pubkey) || ![...subscriptions.values()].some(([filter]) => filter['#p']?.[0] === pubkey)
-        || typeof content !== 'string' || !Array.isArray(tags) || tags.length !== 2
+        || typeof content !== 'string' || !Array.isArray(tags)
         || tags.some(tag => !Array.isArray(tag) || tag.length !== 2)
         || tags[0][0] !== (listing ? 'd' : 'p') || !isKey(tags[0][1])) return false
 
     const now = Math.floor(Date.now() / 1000)
+    if (listing && tags[2]?.[1] === roomTag) return acceptsRoomListing(event, now)
+    if (tags.length !== 2) return false
     const expires = created_at + (listing ? ttlSeconds : signalSeconds)
     return Number.isSafeInteger(created_at) && created_at <= now + 5 && expires > now
         && tags[1][0] === 'expiration' && tags[1][1] === String(expires)
@@ -119,7 +131,7 @@ function connectPhoneClient(socket, relay) {
     let bytes = 0
     connectClient(socket, phoneRelayPath, relay, (message, subscriptions, size, binary) => {
         bytes += size
-        if (binary || ++messages > 32 || bytes > 128 * 1024 || !Array.isArray(message)) return false
+        if (binary || ++messages > 64 || bytes > 512 * 1024 || !Array.isArray(message)) return false
 
         const [type, value, filter] = message
         if (type === 'EVENT') return message.length === 2 && acceptsPhoneEvent(value, subscriptions)
@@ -130,7 +142,14 @@ function connectPhoneClient(socket, relay) {
 }
 
 export function attachPhoneRelay(httpServer, host) {
-    const relay = { clients: new Map() }
+    const relay = { clients: new Map(), records: new Map() }
+    const cleanup = setInterval(() => {
+        const now = Math.floor(Date.now() / 1000)
+        for (const [key, event] of relay.records) {
+            if (event.created_at + ttlSeconds <= now) relay.records.delete(key)
+        }
+    }, 1000)
+    httpServer.on('close', () => clearInterval(cleanup))
     const server = new WebSocketServer({ noServer: true, maxPayload: 40 * 1024, maxFragments: 128 })
     const attempts = new Array()
 
@@ -143,7 +162,7 @@ export function attachPhoneRelay(httpServer, host) {
 
         const now = Date.now()
         while (attempts.length && attempts[0] <= now - 60_000) attempts.shift()
-        if (relay.clients.size >= 4 || attempts.length >= 16) {
+        if (relay.clients.size >= 12 || attempts.length >= 64) {
             socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n')
             return
         }

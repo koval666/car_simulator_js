@@ -106,7 +106,8 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
         starter.disabled = !drive.canStartEngine
         displayPauseMenu()
         element('pause').textContent = session.finished ? 'Ещё раз' : session.paused ? 'Продолжить' : 'Пауза'
-        const mode = frame.group ? 'ВТРОЁМ' : frame.pair ? 'ВДВОЁМ' : replay ? 'ПОВТОР' : 'ЗАПИСЬ'
+        const mode = session.multiplayer && 'limit' in session.multiplayer ? 'КОМНАТА'
+            : frame.group ? 'ВТРОЁМ' : frame.pair ? 'ВДВОЁМ' : replay ? 'ПОВТОР' : 'ЗАПИСЬ'
         element('status').textContent = mode + (session.paused ? ' · ПАУЗА' : ` · ${stepsPerSecond} ГЦ`)
         replayButton.disabled = !!session.multiplayer || !frame.recordedSteps
         element('reset').textContent = replay ? 'За руль' : 'Начать заново'
@@ -133,7 +134,10 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
         const title = free ? locationName(session.area.position) : message.title
         const names = { trial: 'Испытание', maneuver: 'Манёвр', replay: 'Повтор' }
         rideName = session.mode.kind === 'drive' ? title : names[session.mode.kind] + ' · ' + title
-        if (session.multiplayer) rideName = (message.data.group ? 'Втроём · ' : 'Вдвоём · ') + rideName
+        if (session.multiplayer) {
+            const mode = 'limit' in session.multiplayer ? 'Комната' : message.data.group ? 'Втроём' : 'Вдвоём'
+            rideName = mode + ' · ' + rideName
+        }
         replayButton.hidden = !!session.multiplayer
         laps.start(rideName, !!track && !session.multiplayer, session.mode.kind === 'replay')
         element('site').textContent = track?.entry.title.toUpperCase() ?? (parking ? 'ПАРКОВКА · 120 × 120 М' : 'СЕТКА · 1 М')

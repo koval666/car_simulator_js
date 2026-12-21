@@ -43,7 +43,7 @@ const names = { predict: 'Прогноз', adaptive: 'Гибрид', wait: 'Хо
 const modes: GrMode[] = ['predict', 'adaptive', 'wait']
 const scopeNames = {
     first: 'Первый удар', episodes: 'Все эпизоды', trajectory: 'Все эпизоды + коррекция',
-    rollback: 'Откат владельца', opponent: 'Физика соперника',
+    rollback: 'Откат владельца', opponent: 'Физика соперника', interval: 'Продолжительный контакт',
 }
 let scopes: GrScope[] = []
 const format = (n: number, digits = 1) => n.toFixed(digits).replace('.', ',')
@@ -57,7 +57,9 @@ function describeGap(gap: number) {
     return (gap >= 0 ? 'зазор ' : 'перекрытие ') + distance(Math.abs(gap))
 }
 
-const runs: Record<GrScope, GrNetworkRun[]> = { first: [], episodes: [], trajectory: [], rollback: [], opponent: [] }
+const runs: Record<GrScope, GrNetworkRun[]> = {
+    first: [], episodes: [], trajectory: [], rollback: [], opponent: [], interval: [],
+}
 let controller: AbortController | undefined
 let animation = 0
 let previous = 0
@@ -69,6 +71,10 @@ function pause() {
     cancelAnimationFrame(animation)
     animation = 0
     play.textContent = 'Старт'
+}
+
+function selectedExperiment() {
+    return experiment.value as 'rollback' | 'opponent' | 'interval' | ''
 }
 
 function selectedRun(scope: GrScope) {
@@ -159,47 +165,120 @@ function peakTorqueJump(run: GrNetworkRun, index: number) {
     return format(peak, 3) + ' Н·м'
 }
 
+function contactSteps(owner: View) {
+    const counts = owner.interval ?? {
+        applied: owner.events.filter(event => event.status === 'applied').length,
+        corrected: owner.events.filter(event => event.status === 'corrected').length,
+        skipped: owner.events.filter(event => event.status === 'skipped').length,
+        starts: owner.events.filter(event => event.step === 1).length,
+    }
+    return { ...counts, total: counts.applied + counts.corrected + counts.skipped }
+}
+
+function compareContactSteps(control: View, trial: View) {
+    const a = contactSteps(control)
+    const b = contactSteps(trial)
+    return [
+        ['Получено начал ударов', String(a.starts), String(b.starts)],
+        ['Получено интервалов с контактом', '—', String(trial.interval!.intervals)],
+        ['Получено шагов с контактом', String(a.total), String(b.total)],
+        ['Шагов применено', String(a.applied), String(b.applied)],
+        ['Шагов уточнено', String(a.corrected), String(b.corrected)],
+        ['Шагов пропущено', String(a.skipped), String(b.skipped)],
+        ['Дублей отброшено', String(control.duplicates), String(trial.duplicates)],
+    ]
+}
+
+function compareOwnerCosts(control: View, trial: View) {
+    const a = control.timing!
+    const b = trial.timing!
+    const ms = (value: number) => format(value, 3) + ' мс'
+    const rows = [
+        ['Тактов владельца', String(a.ticks), String(b.ticks)],
+        ['Расчёт владельца за 3 с', ms(a.elapsedMs), ms(b.elapsedMs)],
+        ['Такт владельца, P95', ms(a.p95CostMs), ms(b.p95CostMs)],
+        ['Такт владельца, пик', ms(a.maxCostMs), ms(b.maxCostMs)],
+    ]
+    const work = trial.opponent ?? trial.rollback
+    if (work) {
+        rows.push(
+            ['Доп. шаги физики', '0', String(work.steps)],
+            ['Доп. шаги за такт, пик', '0', String(work.maxSteps)],
+            ['Доп. расчёт за 3 с', '—', ms(work.elapsedMs)],
+            ['Доп. расчёт за активный такт, P95', '—', ms(work.p95CostMs)],
+            ['Доп. расчёт за активный такт, пик', '—', ms(work.maxCostMs)],
+        )
+    }
+    return rows
+}
+
+function size(value: number) {
+    return value.toLocaleString('ru') + ' Б'
+}
+
+function compareTraffic(control: GrNetworkRun, trial: GrNetworkRun, index: number) {
+    const a = control.stats.traffic!.peers[index]
+    const b = trial.stats.traffic!.peers[index]
+    const rate = (value: number) => format(value * 8 / 3000) + ' кбит/с'
+    const sent = (peer: typeof a, type: keyof typeof a.packets) =>
+        peer.packets[type] + ' · ' + size(peer.bytes[type])
+    const packetRow = (label: string, type: keyof typeof a.packets) => [label, sent(a, type), sent(b, type)]
+
+    get('trafficTitle').textContent = 'Трафик водителя ' + driver.value
+    get('trafficExperiment').textContent = scopeNames[trial.scope]
+    const rows = [
+        packetRow('Снимки', 'snapshot'),
+        packetRow('Заявки', 'claim'),
+        packetRow('Решения по шагам', 'decision'),
+    ]
+    if (trial.scope === 'interval') rows.push(packetRow('Решения по интервалам', 'interval'))
+    rows.push(
+        packetRow('Статусы участия', 'ghost'),
+        ['Все события без снимков', size(a.events), size(b.events)],
+        ['Всего со снимками', size(a.snapshots + a.events), size(b.snapshots + b.events)],
+        ['Доп. байты команд', size(a.commands), size(b.commands)],
+        ['Повторных попыток модели', String(a.retries), String(b.retries)],
+        ['В среднем к хосту', rate(a.upstream), rate(b.upstream)],
+        ['В среднем от хоста', rate(a.downstream), rate(b.downstream)],
+    )
+    showRows('trafficRows', rows, scopeSelect.selectedIndex + 1)
+}
+
 function compareExperiment(index: number) {
-    const extra = experiment.value as 'rollback' | 'opponent' | ''
+    const extra = selectedExperiment()
     get('costs').hidden = !extra
     if (!extra) return
 
     const control = selectedRun('episodes')
     const trial = selectedRun(extra)
-    const owner = trial.owners[index]
-    const work = owner.opponent ?? owner.rollback!
-    const bytes = (run: GrNetworkRun) => run.stats.traffic!.peers[index]
-    const a = bytes(control)
-    const b = bytes(trial)
+    const a = control.owners[index]
+    const b = trial.owners[index]
     const before = rivalErrors(control, index)
     const after = rivalErrors(trial, index)
-    const ms = (value: number) => format(value, 3) + ' мс'
-    const size = (value: number) => value.toLocaleString('ru') + ' Б'
-    const rate = (value: number) => format(value * 8 / 3000) + ' кбит/с'
     const rows = [
         ['Ошибка прогноза соперника, P95', before.p95, after.p95],
         ['Ошибка прогноза соперника, пик', before.peak, after.peak],
-        ['Сдвиг владельца, пик', distance(control.owners[index].correctionM), distance(owner.correctionM)],
+        ['Скачок соперника после сглаживания, пик', distance(a.smoothing.predicted.maxCorrectionM), distance(b.smoothing.predicted.maxCorrectionM)],
+        ['Сдвиг владельца, пик', distance(a.correctionM), distance(b.correctionM)],
         ['Скачок сырого момента за 2 мс, пик', peakTorqueJump(control, index), peakTorqueJump(trial, index)],
-        ['Скачок момента при подстановке, пик', '—', owner.rollback ? format(owner.rollback.maxTorqueJumpNm, 3) + ' Н·м' : '—'],
-        ['Доп. шаги физики', '0', String(work.steps)],
-        ['Доп. шаги за такт, пик', '0', String(work.maxSteps)],
-        ['Доп. расчёт за 3 с', '—', ms(work.elapsedMs)],
-        ['Доп. расчёт за такт, P95', '—', ms(work.p95CostMs)],
-        ['Доп. расчёт за такт, пик', '—', ms(work.maxCostMs)],
-        ['Снимки за 3 с в обе стороны', size(a.snapshots), size(b.snapshots)],
-        ['Заявки, решения и статусы за 3 с', size(a.events), size(b.events)],
-        ['Доп. байты команд за 3 с', size(a.commands), size(b.commands)],
-        ['В среднем к хосту', rate(a.upstream), rate(b.upstream)],
-        ['В среднем от хоста', rate(a.downstream), rate(b.downstream)],
     ]
+    if (b.rollback) rows.push(['Скачок момента при подстановке, пик', '—', format(b.rollback.maxTorqueJumpNm, 3) + ' Н·м'])
+    if (b.interval) rows.push(...compareContactSteps(a, b))
+    rows.push(...compareOwnerCosts(a, b))
+
     get('costTitle').textContent = 'Прогноз и затраты водителя ' + driver.value
     get('costExperiment').textContent = scopeNames[extra]
-    get('costScope').textContent = 'Сравнение с позой владельца соперника на том же шаге. Прогноз с импульсом до сглаживания, без призраков.'
+    get('costScope').textContent = 'Ошибка прогноза с импульсом до сглаживания относительно позы владельца соперника на том же шаге, без призраков.'
     showRows('costRows', rows, scopeSelect.selectedIndex + 1)
-    get('costNote').textContent = owner.rollback
-        ? 'Откатов ' + work.runs + ', пропусков ' + work.skips + '. Один локальный снимок занимает ' + size(owner.rollback.stateBytes) + '.'
-        : 'Физика одной машины в радиусе 20 м. Используем руль и тормоз из последнего снимка. За такт считаем до одного шага.'
+    const note = get('costNote')
+    if (b.interval) {
+        note.textContent = 'Шаги считаются по решениям, принятым к обработке. Начала ударов передаются отдельно и входят в число интервалов. Один пакет может закрыть несколько интервалов или не содержать контактов.'
+    } else if (b.rollback) {
+        note.textContent = 'Откатов ' + b.rollback.runs + ', пропусков ' + b.rollback.skips + '. Один локальный снимок занимает ' + size(b.rollback.stateBytes) + '.'
+    } else {
+        note.textContent = 'Физика одной машины в радиусе 20 м. Используем руль и тормоз из последнего снимка. За такт считаем до одного шага.'
+    }
+    compareTraffic(control, trial, index)
 }
 
 function compareViews(owner: View, hasContact: boolean) {
@@ -238,12 +317,14 @@ function compareViews(owner: View, hasContact: boolean) {
 }
 
 function showEpisodes(run: GrNetworkRun, owner: View) {
-    const skipped = owner.events.filter(event => event.status === 'skipped').length
-    const corrected = owner.events.filter(event => event.status === 'corrected').length
+    const received = contactSteps(owner)
+    const intervals = owner.interval
+        ? ' Пакетов решений получено ' + owner.interval.packets + ', интервалов с контактом ' + owner.interval.intervals + '.'
+        : ''
     const steps = run.episodes.reduce((sum, episode) => sum + episode.steps, 0)
     get('summary').textContent = 'Эпизодов ' + run.episodes.length + ', шагов с контактом ' + steps +
-        '. У ' + driver.value + ' получено шагов ' + owner.events.length + ', уточнено ' + corrected +
-        ', пропущено ' + skipped + '. Дублей отброшено ' + owner.duplicates + '.'
+        '.' + intervals + ' У ' + driver.value + ' получено шагов ' + received.total + ', уточнено ' + received.corrected +
+        ', пропущено ' + received.skipped + '. Дублей отброшено ' + owner.duplicates + '.'
     const buttons = run.episodes.map(episode => {
         const button = document.createElement('button')
         const duration = episode.startMs === episode.endMs ? time(episode.startMs)
@@ -395,7 +476,7 @@ function settings(): GrLinkOptions {
 
 function prepareScopes(includeTrajectory: boolean) {
     const previousScope = scopeSelect.value as GrScope
-    const extra = experiment.value as 'rollback' | 'opponent' | ''
+    const extra = selectedExperiment()
     scopes = extra ? ['episodes', extra] : ['first', 'episodes']
     if (!extra && includeTrajectory) scopes.push('trajectory')
 

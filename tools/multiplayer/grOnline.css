@@ -23,8 +23,9 @@ tr.selected td, td.active { color:var(--lime) }
 .errors :is(th, td):not(:first-child) { width:22%; padding-left:6px }
 #errors td:not(:first-child) { white-space:nowrap }
 #analysis, #costs { margin-top:16px }
-#costRows td:not(:first-child) { width:25%; padding-left:6px }
+#costs td:not(:first-child) { width:25%; padding-left:6px }
 #costs p { color:var(--muted) }
+#trafficTitle { margin-top:20px }
 #episodes { display:grid; gap:6px; max-height:220px; overflow:auto }
 #episodes button { text-align:left; padding:7px 10px; font-size:14px }
 #episodes button.current { border-color:var(--lime); color:var(--lime) }
@@ -42,6 +43,6 @@ summary { cursor:pointer; color:var(--blue) }
     .map .bar { flex-wrap:wrap }
     #time { margin-left:0 }
     .errors, .map table, #costs table { font-size:12px }
-    .map th { overflow-wrap:anywhere }
+    .map th, #costs th { overflow-wrap:anywhere }
     #errors td:not(:first-child) { white-space:normal }
 }

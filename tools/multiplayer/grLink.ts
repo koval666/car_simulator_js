@@ -18,7 +18,17 @@ export type GrLinkEvents<P, D> = {
     decision(owner: number, decision: D): void
 }
 
+type EventType = 'claim' | 'decision' | 'interval' | 'ghost'
+type ByType = Record<'snapshot' | EventType, number>
+
+function counters(): ByType {
+    return { snapshot: 0, claim: 0, decision: 0, interval: 0, ghost: 0 }
+}
+
 type Payload = {
+    packets: ByType
+    bytes: ByType
+    retries: number
     snapshots: number
     events: number
     commands: number
@@ -27,7 +37,10 @@ type Payload = {
 }
 
 function payload(): Payload {
-    return { snapshots: 0, events: 0, commands: 0, upstream: 0, downstream: 0 }
+    return {
+        packets: counters(), bytes: counters(), retries: 0,
+        snapshots: 0, events: 0, commands: 0, upstream: 0, downstream: 0,
+    }
 }
 
 export type GrLinkStats = {
@@ -66,7 +79,7 @@ function createChannel(seed: number, route: string) {
     }
 }
 
-function createLink<P, D>(owners: number,
+function createLink<P, D extends { type: EventType }>(owners: number,
     options: GrLinkOptions,
     events: GrLinkEvents<P, D>,
     peers?: RtcLink[]) {
@@ -127,7 +140,10 @@ function createLink<P, D>(owners: number,
         }
 
         if (traffic) {
+            const type = 'event' in packet ? packet.event.type : 'snapshot'
             for (const counter of [traffic, traffic.peers[owner]]) {
+                counter.packets[type]++
+                counter.bytes[type] += bytes
                 if ('event' in packet) counter.events += bytes
                 else counter.snapshots += bytes
                 if (from === host) counter.downstream += bytes
@@ -162,6 +178,10 @@ function createLink<P, D>(owners: number,
                 }
                 schedule(blocked ? cut.toMs : now + Math.max(2, 2 * delayMs), () => {
                     stats.retries++
+                    if (stats.traffic) {
+                        stats.traffic.retries++
+                        stats.traffic.peers[owner].retries++
+                    }
                     attempt()
                 })
                 return
@@ -206,13 +226,13 @@ function createLink<P, D>(owners: number,
     return { link, enqueue }
 }
 
-export function createVirtualLink<P, D>(owners: number,
+export function createVirtualLink<P, D extends { type: EventType }>(owners: number,
     options: GrLinkOptions,
     events: GrLinkEvents<P, D>): GrLink<P, D> {
     return createLink(owners, options, events).link
 }
 
-export async function openRtcLink<P, D>(owners: number,
+export async function openRtcLink<P, D extends { type: EventType }>(owners: number,
     options: GrLinkOptions,
     events: GrLinkEvents<P, D>,
     signal?: AbortSignal): Promise<GrLink<P, D>> {

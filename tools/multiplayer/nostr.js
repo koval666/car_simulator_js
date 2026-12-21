@@ -53,7 +53,8 @@ function localAddress(url) {
     return url
 }
 
-async function connect(address) {
+async function connect(address, signal) {
+    signal?.throwIfAborted()
     const external = address instanceof ExternalRelay
     const url = external ? address.url : localAddress(address)
     let windowStart = performance.now()
@@ -81,26 +82,40 @@ async function connect(address) {
     })
     relay.publishTimeout = external ? 6000 : timeoutMs
     relay.onnotice = () => {}
+    const pending = new AbortController()
+    const timer = setTimeout(() => pending.abort(), relay.publishTimeout)
+    function cancel() {
+        pending.abort()
+        relay.close()
+    }
+    signal?.addEventListener('abort', cancel, { once: true })
     try {
-        await relay.connect({ timeout: relay.publishTimeout })
+        await relay.connect({ abort: pending.signal })
+        signal?.throwIfAborted()
         return relay
     } catch {
         relay.close()
         throw new Error('Не удалось подключиться к реле Nostr')
+    } finally {
+        clearTimeout(timer)
     }
 }
 
-async function subscribe(relay, filter, onevent) {
+async function subscribe(relay, filter, onevent, onDisconnect) {
     let timer
     try {
         await new Promise((resolve, reject) => {
             // Библиотека вызывает oneose и при тайм-ауте, поэтому ограничиваем ожидание раньше.
             timer = setTimeout(() => reject(new Error('Нет ответа на запрос Nostr')), relay.publishTimeout)
-            relay.subscribe([filter], {
+            const subscription = relay.subscribe([filter], {
                 onevent,
                 oneose: resolve,
                 eoseTimeout: relay.publishTimeout * 2,
-                onclose: () => reject(new Error('Поиск Nostr недоступен'))
+                onclose() {
+                    reject(new Error('Поиск Nostr недоступен'))
+                    subscription.receivedEose()
+                    onDisconnect?.()
+                }
             })
         })
     } finally {
@@ -142,20 +157,54 @@ function receiveSignal(peer, event, onMessage) {
         || typeof message.roomId !== 'string' || !key.test(message.roomId) && !uuid.test(message.roomId)) return
     const { type, sdp } = message.description ?? {}
     if (!['offer', 'answer'].includes(type) || typeof sdp !== 'string' || !sdp.length || sdp.length > 16384) return
-    onMessage(event.pubkey, { roomId: message.roomId, attempt: message.attempt, description: { type, sdp } })
+    const proof = typeof message.proof === 'string' && key.test(message.proof) ? message.proof : undefined
+    onMessage(event.pubkey, { roomId: message.roomId, attempt: message.attempt, proof, description: { type, sdp } })
 }
 
-export async function openSignalPeer(relayUrl, onMessage, identity = createIdentity()) {
-    const relay = await connect(relayUrl)
+function waitForHost(relay, invitation) {
+    return new Promise((resolve, reject) => {
+        const filter = { kinds: [listingKind], '#d': [invitation.tag], limit: 0 }
+        const timer = setTimeout(() => subscription.close(), relay.publishTimeout)
+        const subscription = relay.subscribe([filter], {
+            eoseTimeout: relay.publishTimeout * 2,
+            oneose: () => clearTimeout(timer),
+            onevent(event) {
+                // Локальная лента возвращает историю даже при limit: 0. Повтор ждёт свежего объявления.
+                if (!subscription.eosed || !invitation.accepts(event, nowSeconds())) return
+                resolve(event.pubkey)
+                subscription.close()
+            },
+            onclose() {
+                subscription.receivedEose()
+                reject(new Error('Поиск проверки остановлен'))
+            }
+        })
+    })
+}
+
+export async function openSignalPeer(relayUrl, onMessage, options = {}) {
+    const { identity = createIdentity(), signal, onConnected, onDisconnect } = options
+    const relay = await connect(relayUrl, signal)
+    let listening = true
     try {
+        signal?.throwIfAborted()
+        onConnected?.()
         await subscribe(relay, { kinds: [signalKind], '#p': [identity.publicKey], limit: 0 },
-            event => receiveSignal(identity, event, onMessage))
+            event => receiveSignal(identity, event, onMessage), () => {
+                if (listening) onDisconnect?.(relay.connected)
+            })
+        signal?.throwIfAborted()
+
+        function close() {
+            listening = false
+            relay.close()
+        }
 
         async function publish(event) {
             try {
                 return await relay.publish(event)
             } catch {
-                relay.close()
+                close()
                 throw new Error(event.kind === signalKind
                     ? 'Реле не подтвердило отправку параметров WebRTC'
                     : 'Реле не подтвердило запись объявления')
@@ -167,9 +216,11 @@ export async function openSignalPeer(relayUrl, onMessage, identity = createIdent
             get connected() { return relay.connected && relay.openSubs.size > 0 },
             send: (recipient, message) => publish(signSignal(identity, recipient, message)),
             publish,
-            close: () => relay.close()
+            waitForHost: invitation => waitForHost(relay, invitation),
+            close
         }
     } catch (error) {
+        listening = false
         relay.close()
         throw error
     }

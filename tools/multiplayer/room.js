@@ -1,4 +1,3 @@
-import { describe } from './rtcLink.js'
 import { createLiveLink } from './liveLink.js'
 import { findRoom, readSuccessor, refreshSeconds, signListing, transferRoom } from './directory.js'
 import { nowSeconds, openSignalPeer, pairIceServers, readListings } from './nostr.js'
@@ -104,7 +103,7 @@ async function startLocalRoom({ relayUrl, log, hz, stunUrl }, listing) {
 
         if (peer?.connected) return
         peer?.close()
-        const next = await openSignalPeer(relayUrl, receiveSignal, identity)
+        const next = await openSignalPeer(relayUrl, receiveSignal, { identity })
         if (role === 'closed') return next.close()
 
         peer = next
@@ -208,7 +207,7 @@ async function startLocalRoom({ relayUrl, log, hz, stunUrl }, listing) {
         try {
             current = connect(sender, attempt)
             await current.link.pc.setRemoteDescription(description)
-            const answer = await describe(current.link.pc)
+            const answer = await current.link.describe()
             if (current === connection) await peer.send(sender, { roomId, attempt, description: answer })
         } catch {
             if (current) release(current, 'Не удалось ответить гостю')
@@ -227,7 +226,7 @@ async function startLocalRoom({ relayUrl, log, hz, stunUrl }, listing) {
         pendingEntry = entry
 
         async function negotiate() {
-            const description = await describe(current.link.pc)
+            const description = await current.link.describe()
             if (current !== connection) return
             entry.awaitingAnswer = true
             entry.progress = 'Хост не ответил'

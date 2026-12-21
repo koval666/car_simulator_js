@@ -7,11 +7,48 @@
     <link rel="stylesheet" href="./lab.css">
 </head>
 <body>
+<main id="check" hidden>
+    <header><strong><i></i>yaGonka</strong><a href="?">К ручному стенду</a></header>
+    <div class="bar"><h1>Проверка связи с телефона</h1></div>
+    <section class="panel">
+        <h2 id="checkRole"></h2>
+        <div id="settings" hidden>
+            <label>Хост<select id="checkHost"><option value="pc">ПК</option><option value="phone">Телефон</option></select></label>
+            <label>Сеть ПК<select id="pcNetwork">
+                <option value="unknown">Не указана</option><option value="wired">Кабель</option>
+                <option value="wifi">Wi-Fi</option><option value="mobile">Мобильная</option>
+            </select></label>
+            <label>Сеть телефона<select id="phoneNetwork">
+                <option value="wifi">Wi-Fi</option><option value="mobile">Мобильная</option>
+                <option value="unknown">Не указана</option>
+            </select></label>
+            <label id="stunChoice" hidden>Использовать STUN<input type="checkbox" id="checkStun"></label>
+        </div>
+        <div id="notice" hidden>
+            <p id="services"></p>
+            <p>После запуска реле увидит IP, время запросов, временные публичные ключи и служебные данные объявлений и зашифрованных сообщений. Второй участник и включённый STUN могут видеть ваш IP.</p>
+            <p>Оставьте вкладку открытой. Замер синтетического потока займёт 30 секунд. Телефон отправит отчёт прямо на ПК по WebRTC. В каталог он не попадёт.</p>
+        </div>
+        <div id="invitation" hidden>
+            <p id="shareHint"></p>
+            <p>Для повтора сначала запустите проверку на ПК, затем на стороне телефона.</p>
+            <input id="checkLink" type="text" readonly>
+            <button id="copyLink">Скопировать ссылку</button>
+        </div>
+        <p id="checkStatus"></p>
+        <button id="beginCheck" class="primary" hidden>Начать проверку</button>
+        <button id="cancelCheck" hidden>Отменить</button>
+        <button id="copyReport" hidden>Скопировать отчёт</button>
+        <p id="copyStatus" hidden></p>
+        <pre id="checkReport" hidden></pre>
+    </section>
+</main>
 <main>
     <header><strong><i></i>yaGonka</strong><a class="localLab" href="./collisions.html">Столкновения →</a><small id="mode">LOCAL · WEBRTC</small></header>
     <section class="live">
         <div class="bar">
             <h1>Комната на двоих</h1>
+            <a href="?check=pc">Проверка с телефона →</a>
             <a href="./" target="_blank" rel="noopener">Открыть вторую вкладку ↗</a>
         </div>
         <div class="pair">

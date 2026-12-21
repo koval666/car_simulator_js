@@ -16,12 +16,21 @@ export function createEndpoint(iceServers = []) {
     }
 }
 
-export async function describe(pc) {
+export async function describe(pc, signal) {
     await pc.setLocalDescription()
+    signal?.throwIfAborted()
     if (pc.iceGatheringState !== 'complete') {
-        await new Promise(resolve => {
+        await new Promise((resolve, reject) => {
+            function finish() {
+                pc.onicegatheringstatechange = null
+                signal?.removeEventListener('abort', finish)
+                if (signal?.aborted) reject(signal.reason)
+                else resolve()
+            }
+
+            signal?.addEventListener('abort', finish)
             pc.onicegatheringstatechange = () => {
-                if (pc.iceGatheringState === 'complete') resolve()
+                if (pc.iceGatheringState === 'complete') finish()
             }
         })
     }

@@ -1,4 +1,4 @@
-import { createEndpoint } from './rtcLink.js'
+import { createEndpoint, describe } from './rtcLink.js'
 
 const snapshotBytes = 64
 const maxQueuedSnapshots = 4
@@ -40,6 +40,12 @@ function trackSnapshots(channel, hz, metrics, disconnect) {
     let nextSlot = 1
     let timer
 
+    function maxGapMs(now) {
+        if (started === undefined) return 0
+        const gap = now - Math.max(started, lastArrival ?? started)
+        return Math.max(metrics.maxGapMs, gap)
+    }
+
     channel.onmessage = ({ data }) => {
         if (!allowed() || !(data instanceof ArrayBuffer) || data.byteLength !== snapshotBytes) {
             return disconnect('Нарушено ограничение потока снимков')
@@ -53,8 +59,7 @@ function trackSnapshots(channel, hz, metrics, disconnect) {
 
         if (sequence > newest) {
             const now = performance.now()
-            const gap = now - (lastArrival ?? started ?? now)
-            metrics.maxGapMs = Math.max(metrics.maxGapMs, gap)
+            metrics.maxGapMs = maxGapMs(now)
             lastArrival = now
             newest = sequence
         } else {
@@ -96,6 +101,7 @@ function trackSnapshots(channel, hz, metrics, disconnect) {
             started = now
             schedule()
         },
+        maxGapMs,
         stop() {
             clearTimeout(timer)
             channel.onmessage = null
@@ -106,7 +112,9 @@ function trackSnapshots(channel, hz, metrics, disconnect) {
 export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, onClose, onEvent }) {
     if (hz !== 30 && hz !== 60) throw new RangeError('Частота снимков должна быть 30 или 60 Гц')
     const { pc, events, snapshots } = createEndpoint(iceServers)
+    const controller = new AbortController()
     const metrics = {
+        rttSamples: 0, minRttMs: 0, meanRttMs: 0, maxRttMs: 0,
         hz, sent: 0, received: 0, missing: 0, late: 0, skipped: 0, throttled: 0,
         peakBufferedBytes: 0, maxGapMs: 0, sentBytes: 0, receivedBytes: 0,
         route: null, transportSentBytes: null, transportReceivedBytes: null
@@ -121,18 +129,22 @@ export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, 
     let rttMs
     let readingStats = false
     let heartbeat
+    let finished
 
     function close() {
         if (closed) return
         closed = true
+        controller.abort()
         clearInterval(heartbeat)
         stream.stop()
+        if (started !== undefined && !finished) finished = snapshot()
         pc.onconnectionstatechange = events.onmessage = null
         for (const channel of [events, snapshots]) {
             channel.onopen = channel.onerror = channel.onclose = null
             channel.close()
         }
         pc.close()
+        if (finished) onMetrics?.(finished)
     }
 
     function disconnect(reason) {
@@ -159,13 +171,13 @@ export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, 
         readingStats = true
         try {
             const stats = await pc.getStats()
-            if (!closed) Object.assign(metrics, transportMetrics(stats))
+            if (!closed && !finished) Object.assign(metrics, transportMetrics(stats))
         } catch {
             metrics.route = metrics.transportSentBytes = metrics.transportReceivedBytes = null
         } finally {
             readingStats = false
         }
-        if (!closed) report()
+        if (!closed && !finished) report()
     }
 
     function ping() {
@@ -177,9 +189,39 @@ export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, 
         pingAt = performance.now()
     }
 
+    function snapshot() {
+        const now = performance.now()
+        return { ...metrics, elapsedMs: now - started, maxGapMs: stream.maxGapMs(now), rttMs: rttMs ?? null }
+    }
+
     function report() {
-        const elapsedMs = performance.now() - started
-        onMetrics?.({ ...metrics, elapsedMs, rttMs: rttMs ?? null })
+        onMetrics?.(snapshot())
+    }
+
+    async function finishMetrics() {
+        if (closed || started === undefined) return
+        if (finished) return finished
+        clearInterval(heartbeat)
+        stream.stop()
+        finished = snapshot()
+
+        let timer, cancel
+        const limit = new Promise(resolve => {
+            cancel = () => resolve(null)
+            timer = setTimeout(cancel, 1000)
+            controller.signal.addEventListener('abort', cancel)
+        })
+        try {
+            const stats = await Promise.race([pc.getStats(), limit])
+            if (stats) Object.assign(finished, transportMetrics(stats))
+            else finished.transportSentBytes = finished.transportReceivedBytes = null
+        } catch {
+            finished.transportSentBytes = finished.transportReceivedBytes = null
+        } finally {
+            clearTimeout(timer)
+            controller.signal.removeEventListener('abort', cancel)
+        }
+        return finished
     }
 
     function start() {
@@ -217,6 +259,10 @@ export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, 
             }
         } else if (data === 'pong' && pingAt !== undefined) {
             rttMs = performance.now() - pingAt
+            metrics.rttSamples++
+            metrics.minRttMs = metrics.rttSamples === 1 ? rttMs : Math.min(metrics.minRttMs, rttMs)
+            metrics.maxRttMs = Math.max(metrics.maxRttMs, rttMs)
+            metrics.meanRttMs += (rttMs - metrics.meanRttMs) / metrics.rttSamples
             pingAt = undefined
             if (started === undefined) start()
         } else if (started !== undefined && data.startsWith('{')) {
@@ -233,5 +279,5 @@ export function createLiveLink({ iceServers, hz = 60, role, onMetrics, onReady, 
         if (pc.connectionState === 'failed') disconnect('Нет прямого соединения WebRTC')
     }
 
-    return { pc, sendEvent, close }
+    return { pc, describe: () => describe(pc, controller.signal), sendEvent, finishMetrics, close }
 }

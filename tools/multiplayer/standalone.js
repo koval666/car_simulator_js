@@ -14,6 +14,8 @@ const config = {
     base: './',
     define: {
         'import.meta.env.VITE_MULTIPLAYER_STATIC': 'true',
+        'import.meta.env.VITE_PHONE_RELAY': JSON.stringify(process.env.MULTIPLAYER_PHONE_RELAY || ''),
+        'import.meta.env.VITE_PHONE_STUN': JSON.stringify(process.env.MULTIPLAYER_PHONE_STUN || ''),
         'import.meta.env.VITE_MULTIPLAYER_RELAY': JSON.stringify(`ws://${host}:${relayPort}`)
     },
     build: { outDir: '../../dist-multiplayer', emptyOutDir: false },

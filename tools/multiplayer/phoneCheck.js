@@ -1,0 +1,146 @@
+import { externalRelay, pairIceServers } from './nostr.js'
+import { startPhoneSession } from './phoneSession.js'
+import { failureText, formatPhoneReport } from './phoneReport.js'
+
+const $ = id => document.getElementById(id)
+const invitation = /^#([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})\/(host|guest)\/(wifi|mobile|unknown)\/([01])$/
+const stages = {
+    relay: 'Подключение к реле…',
+    publish: 'Ожидание подтверждения публикации…',
+    host: 'Ожидание хоста…',
+    guest: 'Ожидание гостя…',
+    signaling: 'Обмен параметрами связи…',
+    direct: 'Открытие прямого канала…',
+    measuring: 'Идёт замер · 30 секунд…',
+    delivery: 'Передача отчёта на ПК…'
+}
+
+function showStatus(message, error = false) {
+    $('checkStatus').textContent = message
+    $('checkStatus').classList.toggle('error', error)
+}
+
+async function copyText(element, text, message) {
+    try {
+        await navigator.clipboard.writeText(text)
+        $('copyStatus').textContent = message
+    } catch {
+        const selection = window.getSelection()
+        if (element.select) element.select()
+        else selection.selectAllChildren(element)
+        $('copyStatus').textContent = 'Автокопирование недоступно. Скопируйте выделенный текст вручную.'
+    }
+    $('copyStatus').hidden = false
+}
+
+export function configurePhoneCheck(side, localRelay) {
+    const pc = side === 'pc'
+    const link = invitation.exec(location.hash)
+    if (pc ? location.hash : side !== 'phone' || !link) {
+        showStatus('Ссылка повреждена. Скопируйте её целиком с ПК.', true)
+        return
+    }
+
+    const stun = localRelay ? '' : import.meta.env.VITE_PHONE_STUN
+    let relayUrl = localRelay
+    if (!localRelay) {
+        if (location.protocol !== 'https:' || !import.meta.env.VITE_PHONE_RELAY) {
+            showStatus('Нужны HTTPS и сборка с настроенным реле для проверки с телефона.', true)
+            return
+        }
+        try {
+            relayUrl = externalRelay(import.meta.env.VITE_PHONE_RELAY)
+            pairIceServers(relayUrl, stun)
+        } catch (error) {
+            showStatus(error.message, true)
+            return
+        }
+    }
+
+    if (!pc && link[4] === '1' && !stun) {
+        showStatus('Для этой проверки нужен STUN. Проверьте версию стенда на обоих устройствах.', true)
+        return
+    }
+
+    let checkId = pc ? crypto.randomUUID() : link[1]
+    let session
+    $('settings').hidden = !pc
+    $('stunChoice').hidden = !pc || !stun
+    $('notice').hidden = false
+    $('shareHint').textContent = localRelay ? 'Ссылка работает только на этом ПК. Откройте её во второй вкладке.'
+        : 'Передайте ссылку только владельцу телефона. ПК ждёт до 3 минут.'
+    $('beginCheck').hidden = false
+    if (!pc) {
+        $('checkHost').value = link[2] === 'host' ? 'phone' : 'pc'
+        $('phoneNetwork').value = link[3]
+        $('checkStun').checked = link[4] === '1'
+    }
+
+    function describe() {
+        const roles = $('checkHost').value === 'phone' ? 'Телефон — хост · ПК — гость' : 'ПК — хост · телефон — гость'
+        const phoneNetwork = $('phoneNetwork').selectedOptions[0].textContent
+        $('checkRole').textContent = pc ? 'Настройка на ПК' : roles + ' · сеть телефона — ' + phoneNetwork
+        $('services').textContent = 'Реле ' + (localRelay || relayUrl.url) + ' · STUN ' + ($('checkStun').checked ? stun : 'отключён')
+        showStatus(localRelay ? 'Локальная проверка. Телефон имитируется второй вкладкой на этом же ПК.'
+            : pc ? 'После запуска откройте ссылку на телефоне. ПК ждёт до 3 минут.'
+                : 'Сверьте сеть и роли с ПК. Открытие ссылки ничего не публикует.')
+    }
+
+    function setRunning(running) {
+        for (const field of $('settings').querySelectorAll('select, input')) field.disabled = running
+        $('beginCheck').hidden = running
+        $('cancelCheck').hidden = !running
+    }
+
+    function finish({ report, phoneReport, delivered }) {
+        session = null
+        setRunning(false)
+        const result = report.failure ? failureText(report.failure) + '.' : 'Замер завершён.'
+        const receipt = pc
+            ? phoneReport ? 'Отчёт телефона получен.' : 'Отчёт телефона не получен.'
+            : delivered ? 'ПК подтвердил получение отчёта.' : 'Скопируйте отчёт и передайте его вручную.'
+        showStatus(result + ' ' + receipt, Boolean(report.failure))
+        const reports = pc && phoneReport ? [report, phoneReport] : [report]
+        const context = localRelay ? 'Локальная проверка · роль телефона имитируется на ПК.\n\n' : ''
+        $('checkReport').textContent = context + reports.map(formatPhoneReport).join('\n\n')
+        $('checkReport').hidden = false
+        $('copyReport').hidden = false
+        $('beginCheck').textContent = 'Повторить проверку'
+    }
+
+    function begin() {
+        const role = $('checkHost').value === side ? 'host' : 'guest'
+        const stunUrl = $('checkStun').checked ? stun : ''
+        setRunning(true)
+        $('copyStatus').hidden = $('copyReport').hidden = $('checkReport').hidden = true
+        if (pc) {
+            const url = new URL(location.pathname, location.origin)
+            url.search = '?check=phone'
+            url.hash = [checkId, role === 'host' ? 'guest' : 'host', $('phoneNetwork').value, Number(Boolean(stunUrl))].join('/')
+            $('checkLink').value = url.href
+            $('invitation').hidden = false
+        }
+        session = startPhoneSession({
+            side, role, checkId, relayUrl, stunUrl,
+            network: $(side + 'Network').value,
+            onStage: stage => showStatus(stage === 'search'
+                ? pc ? 'Поиск телефона · до 3 минут…' : 'Поиск ПК · до 20 секунд…'
+                : stages[stage]),
+            onResult: finish
+        })
+    }
+
+    $('settings').onchange = () => {
+        checkId = crypto.randomUUID()
+        $('invitation').hidden = $('copyStatus').hidden = true
+        $('beginCheck').textContent = 'Начать проверку'
+        describe()
+    }
+    $('beginCheck').onclick = begin
+    $('cancelCheck').onclick = () => session?.cancel()
+    $('copyLink').onclick = () => copyText($('checkLink'), $('checkLink').value, 'Ссылка скопирована.')
+    $('copyReport').onclick = () => copyText($('checkReport'), $('checkReport').textContent, 'Отчёт скопирован.')
+    window.addEventListener('pagehide', () => session?.cancel())
+    window.addEventListener('hashchange', () => location.reload())
+    describe()
+}

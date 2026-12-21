@@ -1,4 +1,7 @@
 import { finalizeEvent, verifyEvent } from 'nostr-tools/pure'
+import { hmac } from '@noble/hashes/hmac.js'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 
 const game = 'yaGonka-Lab'
 const handoverKind = 21376
@@ -17,6 +20,39 @@ export const listingKind = 31376
 export const pairTag = 'yagonka-lab-pair'
 export const refreshSeconds = 15
 export const ttlSeconds = 45
+
+export function createCheckInvitation(checkId) {
+    const secret = utf8ToBytes(checkId)
+
+    function proof(message) {
+        return bytesToHex(hmac(sha256, secret, utf8ToBytes(message)))
+    }
+
+    const tag = proof('yagonka-lab-check-v1')
+
+    function sign(host, now) {
+        return finalizeEvent({
+            kind: listingKind,
+            created_at: now,
+            tags: [['d', tag], ['expiration', String(now + ttlSeconds)]],
+            content: proof('host:' + host.publicKey)
+        }, host.secretKey)
+    }
+
+    function accepts(event, now) {
+        const expires = event.created_at + ttlSeconds
+        return event.kind === listingKind && event.created_at <= now + maximumClockLead && expires > now
+            && event.tags.length === 2 && event.tags[0][0] === 'd' && event.tags[0][1] === tag
+            && event.tags[1][0] === 'expiration' && event.tags[1][1] === String(expires)
+            && event.content === proof('host:' + event.pubkey) && verifyEvent(event)
+    }
+
+    function guestProof(host, guest, attempt) {
+        return proof(`guest:${host}:${guest}:${attempt}`)
+    }
+
+    return { tag, sign, accepts, guestProof }
+}
 
 export function transferRoom(room, successor, now) {
     if (room.chain.length >= maximumTransfers) throw new Error('Достигнут предел передач комнаты')

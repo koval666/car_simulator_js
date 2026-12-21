@@ -1,3 +1,4 @@
+import { configurePhoneCheck } from './phoneCheck.js'
 import { TransportLab } from './transport.js'
 import { externalRelay, openSignalNetwork, runDirectoryExperiment } from './nostr.js'
 
@@ -292,45 +293,53 @@ function clearSearch() {
     showMessage('')
 }
 
-if (standalone) {
-    document.body.classList.add('standalone')
-    $('localRelay').onchange = () => {
-        clearSearch()
-        showLobby()
-    }
-    $('relayAddress').oninput = clearSearch
-    log('Выберите создание комнаты или поиск в каталоге.')
-} else configureLocalExperiments()
+function configureManualLab() {
+    if (standalone) {
+        document.body.classList.add('standalone')
+        $('localRelay').onchange = () => {
+            clearSearch()
+            showLobby()
+        }
+        $('relayAddress').oninput = clearSearch
+        log('Выберите создание комнаты или поиск в каталоге.')
+    } else configureLocalExperiments()
 
-roomAction('host', 'Публикация комнаты', () => enterRoom())
-$('search').onclick = requestSearch
-roomAction('catalog', 'Изменение подключения к каталогу', async () => {
-    await room.setCatalogEnabled(!room.report().catalogEnabled)
-})
-roomAction('transfer', 'Передача комнаты гостю', async () => {
-    await room.transfer()
-    room = null
-    return 'Комната передана. Найдите её в каталоге и войдите как гость.'
-})
-roomAction('leave', 'Выход из комнаты', async () => {
-    await room.close()
-    room = null
-    return 'Вы вышли из комнаты.'
-})
-document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-        clearTimeout(searchTimer)
+    roomAction('host', 'Публикация комнаты', () => enterRoom())
+    $('search').onclick = requestSearch
+    roomAction('catalog', 'Изменение подключения к каталогу', async () => {
+        await room.setCatalogEnabled(!room.report().catalogEnabled)
+    })
+    roomAction('transfer', 'Передача комнаты гостю', async () => {
+        await room.transfer()
+        room = null
+        return 'Комната передана. Найдите её в каталоге и войдите как гость.'
+    })
+    roomAction('leave', 'Выход из комнаты', async () => {
+        await room.close()
+        room = null
+        return 'Вы вышли из комнаты.'
+    })
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            clearTimeout(searchTimer)
+            clearTimeout(roomTimer)
+        } else if (room) showRoom()
+        else if (searchTimer && !busy && !lab) requestSearch()
+    })
+    window.addEventListener('pagehide', () => {
+        pageGeneration++
         clearTimeout(roomTimer)
-    } else if (room) showRoom()
-    else if (searchTimer && !busy && !lab) requestSearch()
-})
-window.addEventListener('pagehide', () => {
-    pageGeneration++
-    clearTimeout(roomTimer)
-    clearTimeout(searchTimer)
-    stop()
-    Promise.resolve(room?.close()).catch(() => {})
-    room = null
-})
-window.addEventListener('pageshow', controls)
-controls()
+        clearTimeout(searchTimer)
+        stop()
+        Promise.resolve(room?.close()).catch(() => {})
+        room = null
+    })
+    window.addEventListener('pageshow', controls)
+    controls()
+}
+
+const checkSide = new URLSearchParams(location.search).get('check')
+if (checkSide !== null) {
+    $('check').hidden = false
+    configurePhoneCheck(checkSide, !standalone || preview ? relayUrl : null)
+} else configureManualLab()

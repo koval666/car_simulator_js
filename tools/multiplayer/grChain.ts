@@ -1,27 +1,47 @@
 import { dt } from '../../src/simulation/clock'
-import { chainIndices, GrChainSteps, type ChainStep } from './grChainSteps'
-import { grGap, releaseGap, sameNormal, type GrContact } from './grContact'
+import { chainIndices, GrChainSteps, packChainSteps, unpackChainSteps, type ChainStep } from './grChainSteps'
+import { GrContacts, grGap, releaseGap, sameNormal, type GrContact } from './grContact'
 import { confidentContact, expiryMs, predictPose, snapshotMs, sweepPair, type GrSample } from './grDetect'
-import { accumulate, applyMotion, motion, offsetPose } from './grEpisodes'
+import { accumulate, applyMotion, motion, offsetPose, type Motion } from './grEpisodes'
+import { addMotion } from './grInterval'
 import { createVirtualLink, type GrLink, type GrLinkOptions, type GrLinkStats } from './grLink'
 import type { GrMode } from './grNetwork'
-import { grScenarios, runGrScenario, sampleGrDriver, startGrDriver, updateGrCommand, type Frame } from './grRun'
+import { grScenarios, sampleGrDriver, startGrDriver, updateGrCommand, type Frame } from './grRun'
 
 const stepMs = dt * 1000
 const pairs = [[0, 1], [0, 2], [1, 2]] as const
 const recoveryMs = 100
 const drivers = grScenarios.find(scenario => scenario.id === 'chain')!.drivers
+export type GrChainVariant = 'original' | 'revised'
+
+function pairIndex(a: number, b: number) {
+    return a + b - 1
+}
 
 export type GrChainEvent = {
     ms: number
     stepMs: number
     pair: string
-    kind: 'confirm' | 'predict' | 'apply' | 'cancel' | 'match' | 'skip'
+    kind: 'confirm' | 'predict' | 'apply' | 'cancel' | 'match' | 'skip' | 'reject'
     impulse: number
     started: boolean
 }
 
+export type GrChainAction = {
+    ms: number
+    stepMs: number
+    pairs: string[]
+    kind: 'predict' | 'apply' | 'revert' | 'adjust'
+    vx: number
+    vz: number
+    spin: number
+    x: number
+    z: number
+}
+
 export type GrChainOwner = {
+    pairGhostFlags: boolean[][]
+    actions: GrChainAction[]
     frames: Frame[]
     ghostFlags: boolean[][]
     events: GrChainEvent[]
@@ -40,6 +60,8 @@ export type GrChainOwner = {
 }
 
 export type GrChainRun = {
+    variant: GrChainVariant
+    pairGhostFlags: boolean[][]
     options: GrLinkOptions
     mode: GrMode
     reference: Frame[]
@@ -49,9 +71,25 @@ export type GrChainRun = {
     owners: GrChainOwner[]
 }
 
-type Snapshot = { pose: GrSample, free: GrSample, stale: boolean }
-type Message = { type: 'decision', steps: ChainStep[], throughMs: number } | { type: 'ghost', ms: number, active: boolean }
-type Link = GrLink<Snapshot, Message>
+type Snapshot = { pose: GrSample, free: GrSample, stale: boolean | number, pendingMs?: number, resetMs?: number }
+type Message = { type: 'decision', steps: ChainStep[] | number[], throughMs: number } | { type: 'ghost', ms: number, flags: boolean[] }
+type Link = GrLink<Snapshot | number[], Message>
+
+function packSnapshot({ pose, free, stale, pendingMs, resetMs }: Snapshot) {
+    return [pose.ms, Number(stale), pose.x, pose.z, pose.yaw, pose.vx, pose.vz, pose.yawRate,
+        pose.torqueNm, free.x, free.z, free.yaw, free.vx, free.vz, free.yawRate, pendingMs ?? -1, resetMs ?? 0]
+}
+
+function unpackSnapshot(packet: Snapshot | number[]): Snapshot {
+    if (!Array.isArray(packet)) return packet
+    const [ms, stale, x, z, yaw, vx, vz, yawRate, torqueNm] = packet
+    const pose = { ms, x, z, yaw, vx, vz, yawRate, torqueNm, speed: Math.hypot(vx, vz), steering: 0, brake: 0 }
+    const free = {
+        ...pose, x: packet[9], z: packet[10], yaw: packet[11], vx: packet[12], vz: packet[13],
+        speed: Math.hypot(packet[12], packet[13]), yawRate: packet[14],
+    }
+    return { pose, free, stale, pendingMs: packet[15], resetMs: packet[16] }
+}
 
 function event(ms: number, stepMs: number, contact: GrContact, kind: GrChainEvent['kind']): GrChainEvent {
     const { a, b, normalImpulse } = contact
@@ -75,63 +113,114 @@ function append(history: GrSample[], pose: GrSample) {
 }
 
 class ChainHost {
+    private readonly resetMs = drivers.map(() => 0)
     readonly events: GrChainEvent[] = []
+    readonly pairGhostFlags: boolean[][] = []
     private readonly poses = drivers.map((): GrSample[] => [])
     private readonly free = drivers.map((): GrSample[] => [])
-    private readonly stale = drivers.map(() => false)
+    private readonly stale = drivers.map(() => 0)
     private readonly solver = new GrChainSteps()
     private readonly offsets = drivers.map(motion)
+    private readonly stableSince = pairs.map(() => 0)
+    private readonly historyFrom = drivers.map(() => 0)
+    private readonly resumeMs = pairs.map(() => 0)
+    private flags = pairs.map(() => false)
     private checkedMs = 0
-    private ghost = false
-    private stableSince = 0
+    private sentMs = 0
+    private claimMs = -1
+
+    constructor(private readonly revised: boolean, private readonly grid: GrSample[]) {}
 
     receive(i: number, snapshot: Snapshot) {
         if (snapshot.pose.ms <= (this.poses[i].at(-1)?.ms ?? -1)) return
+        if (snapshot.resetMs && snapshot.resetMs > this.resetMs[i]) {
+            this.resetMs[i] = snapshot.resetMs
+            this.historyFrom[i] = snapshot.pose.ms
+            this.free[i].length = 0
+            this.offsets[i] = motion()
+        }
         append(this.poses[i], snapshot.pose)
         append(this.free[i], snapshot.free)
-        this.stale[i] = snapshot.stale
+        this.stale[i] = Number(snapshot.stale)
+        if (snapshot.pendingMs && snapshot.pendingMs > this.sentMs) {
+            this.claimMs = this.claimMs > this.sentMs ? Math.min(this.claimMs, snapshot.pendingMs) : snapshot.pendingMs
+        }
     }
 
     update(ms: number, link: Link) {
-        const lost = this.poses.some((history, i) => ms - (history.at(-1)?.ms ?? 0) > expiryMs || this.stale[i])
-        if (lost) this.stableSince = ms
-        if (this.ghost !== lost) {
-            if (!lost && (ms - this.stableSince < recoveryMs || !this.separated(ms))) return
-            this.ghost = lost
-            this.checkedMs = ms
-            this.solver.reset()
-            for (const i of chainIndices) link.sendDecision(i, { type: 'ghost', ms, active: lost })
-        }
-        if (this.ghost) return
+        this.updateGhosts(ms, link)
+        this.pairGhostFlags.push(this.flags)
+        if (this.flags.every(Boolean)) return
 
-        const throughMs = Math.min(...this.free.map(history => history.at(-1)?.ms ?? 0))
+        let throughMs = ms
+        for (const [i, [a, b]] of pairs.entries()) {
+            if (this.flags[i]) continue
+            throughMs = Math.min(throughMs, this.free[a].at(-1)?.ms ?? 0, this.free[b].at(-1)?.ms ?? 0)
+        }
         if (throughMs <= this.checkedMs) return
         const steps: ChainStep[] = []
         for (let t = this.checkedMs + stepMs; t <= throughMs; t += stepMs) {
             const samples = this.free.map(history => predictPose(history, t))
-            if (samples.some(sample => !sample?.reliable)) continue
-            const poses = samples.map((sample, i) => offsetPose(sample!.pose, this.offsets[i]))
-            const step = this.solver.resolve(poses)
+            if (!this.revised && samples.some(sample => !sample?.reliable)) continue
+            const poses = samples.map((sample, i) => offsetPose(sample?.pose ?? this.grid[i], this.offsets[i]))
+            const step = this.solver.resolve(t, poses, (a, b) => {
+                const index = pairIndex(a, b)
+                return !this.flags[index] && t >= this.resumeMs[index] && !!samples[a]?.reliable && !!samples[b]?.reliable
+            })
             if (!step) continue
             for (const i of chainIndices) accumulate(this.offsets[i], contributions(step), i)
             for (const contact of step.contacts) this.events.push(event(ms, t, contact, 'confirm'))
             steps.push(step)
         }
         this.checkedMs = throughMs
-        if (steps.length) {
-            for (const i of chainIndices) link.sendDecision(i, { type: 'decision', steps, throughMs })
-        }
+        if (!steps.length && (this.claimMs <= this.sentMs || throughMs < this.claimMs + snapshotMs)) return
+        this.sentMs = throughMs
+        const message: Message = { type: 'decision', steps: this.revised ? packChainSteps(steps) : steps, throughMs }
+        for (const i of chainIndices) link.sendDecision(i, message, this.revised ? 8 : undefined)
     }
 
-    private separated(ms: number) {
-        const poses = this.poses.map(history => predictPose(history, ms))
-        if (poses.some(sample => !sample?.reliable)) return false
-        return pairs.every(([a, b]) => grGap(poses[a]!.pose, poses[b]!.pose) > releaseGap
-            && !sweepPair(this.poses[a], this.poses[b], ms, ms + recoveryMs))
+    private updateGhosts(ms: number, link: Link) {
+        const missing = this.poses.map(history => ms - (history.at(-1)?.ms ?? 0) > expiryMs)
+        const lost = missing.some(Boolean) || this.stale.some(Boolean)
+        if (!lost && !this.flags.some(Boolean)) return
+        const flags = pairs.map(([a, b], i) => {
+            const blocked = this.revised
+                ? missing[a] || missing[b] || !!(this.stale[a] & 1 << b) || !!(this.stale[b] & 1 << a)
+                : lost
+            if (blocked) this.stableSince[i] = ms
+            if (blocked || !this.flags[i]) return blocked
+            const start = Math.max(this.stableSince[i], this.historyFrom[a], this.historyFrom[b])
+            const latest = Math.min(this.poses[a].at(-1)?.ms ?? 0, this.poses[b].at(-1)?.ms ?? 0)
+            return (this.revised ? latest : ms) - start < recoveryMs || !this.separated(a, b, ms)
+        })
+        if (!this.revised) flags.fill(flags.some(Boolean))
+        if (flags.every((active, i) => active === this.flags[i])) return
+        for (const [i, active] of flags.entries()) {
+            if (!active && this.flags[i]) this.resumeMs[i] = ms
+        }
+        this.flags = flags
+        if (!this.revised || flags.every(Boolean)) {
+            this.checkedMs = ms
+            this.solver.reset()
+        }
+        for (const i of chainIndices) link.sendDecision(i, { type: 'ghost', ms, flags }, this.revised ? 8 : undefined)
+    }
+
+    private separated(a: number, b: number, ms: number) {
+        if (this.revised && (!predictPose(this.poses[a], ms + recoveryMs)?.reliable
+            || !predictPose(this.poses[b], ms + recoveryMs)?.reliable)) return false
+        const first = predictPose(this.poses[a], ms)
+        const second = predictPose(this.poses[b], ms)
+        return first?.reliable && second?.reliable && grGap(first.pose, second.pose) > releaseGap
+            && !sweepPair(this.poses[a], this.poses[b], ms, ms + recoveryMs)
     }
 }
 
 class ChainOwner {
+    private readonly resetMs = drivers.map(() => 0)
+    private waiting = 0
+    readonly pairGhostFlags: boolean[][] = []
+    readonly actions: GrChainAction[] = []
     readonly frames: Frame[] = []
     readonly ghostFlags: boolean[][] = []
     readonly events: GrChainEvent[] = []
@@ -145,14 +234,19 @@ class ChainOwner {
     private readonly offsets = drivers.map(motion)
     private readonly predictions: ChainStep[] = []
     private readonly inbox: Message[] = []
-    private ghost = false
+    private flags = pairs.map(() => false)
+    private readonly pendingMotion = motion()
+    private readonly pendingPairs = new Set<string>()
+    private pendingMs = 0
     private throughMs = -1
     private ghostMs = -1
     private readonly resyncMs = drivers.map(() => Infinity)
 
     constructor(private readonly index: number,
         private readonly mode: GrMode,
-        grid: GrSample[]) {
+        grid: GrSample[],
+        private readonly revised: boolean,
+        private readonly timeoutMs: number) {
         this.entry = startGrDriver(drivers[index])
         this.history = grid.map(pose => [pose])
         this.latest = [...grid]
@@ -161,6 +255,14 @@ class ChainOwner {
     receive(i: number, snapshot: Snapshot) {
         const history = this.history[i]
         if (snapshot.free.ms <= history.at(-1)!.ms) return
+        if (snapshot.resetMs && snapshot.resetMs > this.resetMs[i]) {
+            this.resetMs[i] = snapshot.resetMs
+            this.offsets[i] = motion()
+            for (const pending of this.predictions) {
+                if (pending.ms > snapshot.resetMs) accumulate(this.offsets[i], contributions(pending), i)
+            }
+            history.length = 0
+        }
         append(history, snapshot.free)
         this.latest[i] = snapshot.pose
     }
@@ -176,38 +278,66 @@ class ChainOwner {
         }
 
         const samples = this.history.map(history => predictPose(history, ms)!)
-        const stale = samples.some((sample, i) => i !== this.index && sample.ghost)
+        let stale = 0
+        for (const i of chainIndices) {
+            if (i !== this.index && samples[i].ageMs > this.timeoutMs) stale |= 1 << i
+            else if (this.revised && i !== this.index && samples[i].ghost) {
+                samples[i].pose = predictPose([samples[i].pose], ms)!.pose
+            }
+        }
+        if (this.revised) this.waiting |= stale
+        const blocked = (a: number, b: number) => this.flags[pairIndex(a, b)]
+            || (this.revised ? !!((stale | this.waiting) & (1 << a | 1 << b)) : !!stale)
         const contacts: GrContact[] = []
         for (const message of this.inbox) {
             if (message.type === 'ghost') {
                 if (message.ms <= this.ghostMs) continue
-                this.ghost = message.active
+                for (const i of chainIndices) {
+                    const pair = pairIndex(i, this.index)
+                    if (i !== this.index && this.flags[pair] && !message.flags[pair]) this.waiting &= ~(1 << i)
+                }
+                this.flags = message.flags
                 this.ghostMs = message.ms
-                this.solver.reset()
+                if (!this.revised) this.solver.reset()
             } else {
-                this.confirm(ms, message, stale || this.ghost, contacts)
+                this.confirm(ms, message, blocked, contacts)
             }
         }
         this.inbox.length = 0
 
-        const blocked = stale || this.ghost
-        if (blocked) this.resyncMs.fill(0)
-        while (this.predictions.length && (blocked || ms - this.predictions[0].ms > expiryMs)) {
-            const pending = this.predictions.shift()!
-            this.record(ms, pending, 'cancel')
+        const flags = pairs.map(([a, b]) => blocked(a, b))
+        const ghosts = drivers.map((_, i) => i === this.index ? !this.revised && flags.every(Boolean) : blocked(i, this.index))
+        for (const i of chainIndices) {
+            if (ghosts[i]) this.resyncMs[i] = 0
+        }
+        if (this.revised && this.pendingPairs.size) {
+            if (pairs.some(([a, b], i) => flags[i] && this.pendingPairs.has('ABC'[a] + 'ABC'[b]))) {
+                this.pendingPairs.clear()
+                Object.assign(this.pendingMotion, motion())
+                this.resetMotion(ms)
+            } else this.adjust(ms)
+        }
+        for (let i = 0; i < this.predictions.length;) {
+            const pending = this.predictions[i]
+            if (!pending.contacts.some(c => blocked(c.a, c.b)) && (this.revised || ms - pending.ms <= expiryMs)) {
+                i++
+                continue
+            }
+            this.predictions.splice(i, 1)
+            this.cancel(ms, pending)
         }
 
         const poses = samples.map((sample, i) => i === this.index
             ? { ms, ...sampleGrDriver(this.entry) } : offsetPose(sample.pose, this.offsets[i]))
-        if (!blocked && this.mode !== 'wait') {
-            const step = this.solver.resolve(poses)
+        if (!flags.every(Boolean) && this.mode !== 'wait') {
+            const step = this.solver.resolve(ms, poses, (a, b) => !blocked(a, b))
             if (step && (this.mode === 'predict' || step.contacts.every(({ a, b, started }) => {
                 const age = Math.max(a === this.index ? 0 : samples[a].ageMs, b === this.index ? 0 : samples[b].ageMs)
                 return !started || confidentContact(poses[a], poses[b], age)
             }))) {
                 this.predictions.push(step)
                 this.record(ms, step, 'predict')
-                this.change(ms, step, 1)
+                this.change(ms, step, 'predict')
                 contacts.push(...step.contacts)
             } else if (step) {
                 this.solver.reset()
@@ -217,8 +347,34 @@ class ChainOwner {
         const pose = { ms, ...sampleGrDriver(this.entry) }
         const cars = samples.map((sample, i) => i === this.index ? pose : this.visiblePose(ms, i, sample.pose))
         this.frames.push({ ms, cars, contacts })
-        this.ghostFlags.push(drivers.map(() => blocked))
-        return { pose, free: offsetPose(pose, motion(), this.offsets[this.index]), stale }
+        this.ghostFlags.push(ghosts)
+        this.pairGhostFlags.push(flags)
+        const snapshot: Snapshot = { pose, free: offsetPose(pose, motion(), this.offsets[this.index]), stale: this.revised ? stale : !!stale }
+        if (this.revised) {
+            for (const i of chainIndices) {
+                if (i !== this.index && !this.flags[pairIndex(i, this.index)]) stale |= this.waiting & 1 << i
+            }
+            snapshot.stale = stale
+            snapshot.pendingMs = this.predictions[0]?.ms
+            snapshot.resetMs = this.resetMs[this.index]
+        }
+        return snapshot
+    }
+
+    private resetMotion(ms: number) {
+        this.offsets[this.index] = motion()
+        this.resetMs[this.index] = ms
+    }
+
+    private cancel(ms: number, pending: ChainStep) {
+        if (this.revised) {
+            for (const i of chainIndices) {
+                if (!pending.contacts.some(c => c.a === i || c.b === i)) continue
+                if (i === this.index) this.resetMotion(ms)
+                else if (pending.ms > this.resetMs[i]) accumulate(this.offsets[i], contributions(pending), i, -1)
+            }
+        }
+        this.record(ms, pending, 'cancel')
     }
 
     private visiblePose(ms: number, i: number, free: GrSample) {
@@ -234,15 +390,22 @@ class ChainOwner {
 
     private confirm(ms: number,
         message: Extract<Message, { type: 'decision' }>,
-        blocked: boolean,
+        blocked: (a: number, b: number) => boolean,
         contacts: GrContact[]) {
         if (message.throughMs <= this.throughMs) {
             this.duplicates++
             return
         }
         this.throughMs = message.throughMs
-        for (const step of message.steps) {
-            if (blocked || ms - step.ms > expiryMs) {
+        const steps = this.revised ? unpackChainSteps(message.steps as number[]) : message.steps as ChainStep[]
+        for (const step of steps) {
+            const unavailable = step.contacts.some(c => blocked(c.a, c.b))
+            if (unavailable || ms - step.ms > expiryMs) {
+                if (this.revised && !unavailable) {
+                    const pending = this.predictions.findIndex(p => step.contacts.some(c => matches(p, step, c)))
+                    if (pending >= 0) this.defer(this.predictions.splice(pending, 1)[0], -1)
+                    this.defer(step, 1)
+                }
                 for (const { a, b, started } of step.contacts) {
                     if (!started || a !== this.index && b !== this.index) continue
                     const other = a === this.index ? b : a
@@ -262,7 +425,7 @@ class ChainOwner {
             }
             for (const prediction of matched) {
                 this.predictions.splice(this.predictions.indexOf(prediction), 1)
-                this.change(ms, prediction, -1)
+                this.change(ms, prediction, 'revert')
                 for (const contact of prediction.contacts) {
                     if (!step.contacts.some(c => c.a === contact.a && c.b === contact.b)
                         && (contact.a === this.index || contact.b === this.index)) {
@@ -270,12 +433,18 @@ class ChainOwner {
                     }
                 }
             }
-            this.change(ms, step, 1)
+            this.change(ms, step, 'apply')
         }
         while (this.predictions.length && this.predictions[0].ms <= message.throughMs) {
             const pending = this.predictions.shift()!
-            if (!blocked && ms - pending.ms <= expiryMs) this.change(ms, pending, -1)
-            this.record(ms, pending, 'cancel')
+            const unavailable = pending.contacts.some(c => blocked(c.a, c.b))
+            if (unavailable) {
+                this.cancel(ms, pending)
+                continue
+            }
+            if (this.revised) this.defer(pending, -1)
+            else if (ms - pending.ms <= expiryMs) this.change(ms, pending, 'revert')
+            this.record(ms, pending, this.revised ? 'reject' : 'cancel')
         }
     }
 
@@ -287,10 +456,51 @@ class ChainOwner {
         }
     }
 
-    private change(ms: number, step: ChainStep, sign: number) {
+    private defer(step: ChainStep, sign: number) {
+        for (const i of chainIndices) {
+            accumulate(i === this.index ? this.pendingMotion : this.offsets[i], contributions(step), i, sign)
+        }
+        for (const { a, b } of step.contacts) {
+            if (a !== this.index && b !== this.index) continue
+            this.pendingPairs.add('ABC'[a] + 'ABC'[b])
+            this.pendingMs = step.ms
+        }
+    }
+
+    private adjust(ms: number) {
+        if (!this.pendingPairs.size) return
+        const remaining = this.pendingMotion
+        const seconds = ms / 1000
+        const dx = remaining.x + remaining.vx * seconds
+        const dz = remaining.z + remaining.vz * seconds
+        const scale = Math.min(1, .0005 / Math.hypot(dx, dz), .001 / Math.hypot(remaining.vx, remaining.vz))
+        const delta = motion()
+        for (const key of Object.keys(delta) as (keyof Motion)[]) {
+            delta[key] = remaining[key] * scale
+            remaining[key] -= delta[key]
+        }
+        applyMotion(this.entry.car, ms, delta, true)
+        addMotion(this.offsets[this.index], delta)
+        this.actions.push({
+            ms, stepMs: this.pendingMs, pairs: [...this.pendingPairs], kind: 'adjust',
+            vx: delta.vx, vz: delta.vz, spin: delta.spin, x: dx * scale, z: dz * scale,
+        })
+        if (scale === 1) this.pendingPairs.clear()
+    }
+
+    private change(ms: number, step: ChainStep, kind: GrChainAction['kind']) {
+        const sign = kind === 'revert' ? -1 : 1
         const delta = motion()
         accumulate(delta, contributions(step), this.index, sign)
         applyMotion(this.entry.car, ms, delta, true)
+        const affected = step.contacts.filter(c => c.a === this.index || c.b === this.index)
+        if (affected.length) {
+            const { vx, vz, spin } = delta
+            this.actions.push({
+                ms, stepMs: step.ms, kind, pairs: affected.map(c => 'ABC'[c.a] + 'ABC'[c.b]),
+                vx, vz, spin, x: delta.x + vx * ms / 1000, z: delta.z + vz * ms / 1000,
+            })
+        }
         for (const i of chainIndices) accumulate(this.offsets[i], contributions(step), i, sign)
     }
 }
@@ -298,7 +508,7 @@ class ChainOwner {
 function measure(owner: ChainOwner, index: number, reference: Frame[]): GrChainOwner {
     const { frames, events, duplicates, costs, ghostFlags } = owner
     const result: GrChainOwner = {
-        frames, events, duplicates, ghostFlags, ghostMs: 0,
+        frames, events, duplicates, ghostFlags, ghostMs: 0, actions: owner.actions, pairGhostFlags: owner.pairGhostFlags,
         maxErrorM: 0, finalErrorM: 0, maxYawErrorRad: 0, maxTorqueErrorNm: 0,
         maxOverlapM: 0, peakMs: 0, overlapMs: 0, overlapM: [],
         p95CostMs: 0, maxCostMs: 0,
@@ -330,18 +540,39 @@ function measure(owner: ChainOwner, index: number, reference: Frame[]): GrChainO
     return result
 }
 
-export function runGrChain(options: GrLinkOptions, mode: GrMode = 'adaptive'): GrChainRun {
+function localReference(durationMs: number) {
+    const entries = drivers.map(startGrDriver)
+    const cars = entries.map(entry => entry.car)
+    const solver = new GrContacts()
+    const frames: Frame[] = [{ ms: 0, cars: entries.map(sampleGrDriver), contacts: [] }]
+    for (let ms = stepMs; ms <= durationMs; ms += stepMs) {
+        for (const entry of entries) {
+            updateGrCommand(entry, ms - stepMs)
+            entry.car.step(dt, entry.command)
+        }
+        const contacts = solver.solve(cars)
+        frames.push({ ms, cars: entries.map(sampleGrDriver), contacts })
+    }
+    return frames
+}
+
+export function runGrChain(options: GrLinkOptions,
+    mode: GrMode = 'adaptive',
+    durationMs = 10000,
+    variant: GrChainVariant = 'revised'): GrChainRun {
     if (options.phaseMs % stepMs !== 0 || options.phaseMs < 0 || options.phaseMs >= snapshotMs) {
         throw new Error('Фаза отправки должна совпадать с шагом физики внутри периода снимков')
     }
-    const reference = runGrScenario('chain').frames
+    const reference = localReference(durationMs)
     const grid = reference[0].cars.map(car => ({ ms: 0, ...car }))
-    const owners = drivers.map((_, index) => new ChainOwner(index, mode, grid))
-    const host = new ChainHost()
+    const revised = variant === 'revised'
+    const timeoutMs = revised ? expiryMs + options.delayMs : expiryMs
+    const owners = drivers.map((_, index) => new ChainOwner(index, mode, grid, revised, timeoutMs))
+    const host = new ChainHost(revised, grid)
     const frames: Frame[] = []
-    const link = createVirtualLink<Snapshot, Message>(owners.length, { ...options, measureTraffic: true }, {
-        hostPose: (i, snapshot) => host.receive(i, snapshot),
-        remotePose: (to, from, snapshot) => owners[to].receive(from, snapshot),
+    const link = createVirtualLink<Snapshot | number[], Message>(owners.length, { ...options, measureTraffic: true }, {
+        hostPose: (i, snapshot) => host.receive(i, unpackSnapshot(snapshot)),
+        remotePose: (to, from, snapshot) => owners[to].receive(from, unpackSnapshot(snapshot)),
         decision: (i, message) => owners[i].enqueue(message),
         claim: () => {},
     })
@@ -355,14 +586,15 @@ export function runGrChain(options: GrLinkOptions, mode: GrMode = 'adaptive'): G
                 const begin = performance.now()
                 const snapshot = owner.advance(ms)
                 owner.costs.push(performance.now() - begin)
-                if (ms % snapshotMs === options.phaseMs) link.sendPose(i, snapshot)
+                if (ms % snapshotMs === options.phaseMs) link.sendPose(i, revised ? packSnapshot(snapshot) : snapshot)
                 return snapshot.pose
             })
             link.advance(ms)
             frames.push({ ms, cars, contacts: [] })
         }
         return {
-            options, mode, stats: link.stats, reference, frames, events: host.events,
+            options, mode, stats: link.stats, reference, frames, events: host.events, variant,
+            pairGhostFlags: host.pairGhostFlags,
             owners: owners.map((owner, index) => measure(owner, index, reference)),
         }
     } finally {

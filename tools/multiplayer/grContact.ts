@@ -98,7 +98,7 @@ function separatingAxis(a: GrBox, b: GrBox) {
 
 type BoxPose = ReturnType<typeof grPose>
 
-function grBox({ x, z, yaw }: BoxPose) {
+export function grBox({ x, z, yaw }: BoxPose) {
     return new GrBox(new Vector3(x, 0, z), new Vector3(Math.sin(yaw), 0, Math.cos(yaw)))
 }
 
@@ -223,12 +223,19 @@ export function sameNormal(contact: Pick<GrContact, 'nx' | 'nz'>, nx: number, nz
 export class GrContacts {
     private readonly touching = new Set<string>()
 
-    solve(cars: readonly Dynamics[], previous?: GrContact): GrContact[] {
+    solve(cars: readonly Dynamics[],
+        previous?: GrContact,
+        allowed?: (a: number, b: number) => boolean): GrContact[] {
+
         const bodies = cars.map(car => new Body(car))
         const pairs: Pair[] = []
         for (let i = 0; i < bodies.length; i++) {
             for (let j = i + 1; j < bodies.length; j++) {
                 const key = `${i}:${j}`
+                if (allowed && !allowed(i, j)) {
+                    this.touching.delete(key)
+                    continue
+                }
                 const geometry = separatingAxis(bodies[i], bodies[j])
                 if (geometry.depth < -releaseGap) this.touching.delete(key)
                 if (geometry.depth < 0) continue

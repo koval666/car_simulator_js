@@ -13,6 +13,31 @@
         .eventHead { font-size:14px; color:var(--muted); padding:4px 11px }
         #episodes button span:last-child { text-align:right }
         #errors td:not(:first-child) { padding-left:5px }
+        .report { margin-top:16px }
+        .report .bar { margin:0 0 12px }
+        .scroll { overflow-x:auto }
+        .report :is(td,th) { padding:7px 8px }
+        .report button { padding:4px 7px; font-size:inherit; white-space:nowrap; color:var(--blue) }
+        .report .selected button { color:var(--lime) }
+        .report td span { display:block; color:var(--muted); white-space:nowrap }
+        #depths td:first-child { white-space:nowrap }
+        #depths button { white-space:normal; min-width:130px }
+        .chart { position:relative }
+        #cursor { position:absolute; top:0; bottom:0; width:1px; background:white; pointer-events:none }
+        .map .bar label { margin-left:0 }
+        #starts { max-height:108px; overflow:auto }
+        #physical { min-height:3em }
+        #traceCaption { margin:0 }
+        #impactStep { width:92px }
+        #recovery button { margin:2px }
+        #effects td { vertical-align:top }
+        #effects td:not(:nth-child(3)) { white-space:nowrap }
+        .actions[hidden] { display:none }
+        #eventPages { margin-top:6px }
+        .map { justify-content:flex-start }
+        @media(max-width:850px) {
+            .report td:first-child, .report th:first-child { position:sticky; left:0; background:#171e25 }
+        }
         @media(max-width:540px) {
             #episodes button, .eventHead { font-size:12px; padding:6px 4px; gap:4px }
             table { font-size:12px }
@@ -30,6 +55,12 @@
     <form id="settings">
         <div class="bar">
             <h1>Цепочка трёх GR86</h1>
+            <label>Проезд
+                <select name="variant" id="variant">
+                    <option value="revised">Доработанный</option>
+                    <option value="original">Исходный</option>
+                </select>
+            </label>
             <label>Отклик
                 <select name="mode" id="mode">
                     <option value="predict">Прогноз</option>
@@ -37,7 +68,7 @@
                     <option value="wait">Ожидание хоста</option>
                 </select>
             </label>
-            <label><input name="repeat" id="repeat" type="checkbox"> Дубли решений</label>
+            <label title="Каждое доставленное решение передаётся водителю дважды"><input name="repeat" id="repeat" type="checkbox"> Дополнительные дубли при получении</label>
             <button class="primary">Запустить</button>
         </div>
         <fieldset>
@@ -56,7 +87,8 @@
             </label>
         </fieldset>
     </form>
-    <p>Готовые опыты · <a href="./grChain.html">Без обрыва</a> · <a href="?cut=both">Обрыв между ударами</a> · <a href="?cut=down&amp;repeat=on">Обрыв к B и дубли</a></p>
+    <p>Готовые опыты · <a href="./grChain.html">Доработанный</a> · <a href="?variant=original">Исходный</a> · <a href="?variant=original&amp;loss=0">Исходный без потерь</a> · <a href="?loss=0">Доработанный без потерь</a></p>
+    <p>Обрыв связи B · <a href="?cut=up">К хосту</a> · <a href="?cut=down">От хоста</a> · <a href="?cut=both">Оба пути</a> · <a href="?cut=down&amp;repeat=on">От хоста и дубли</a></p>
     <p id="notice">Модель сети · расчёт проезда…</p>
     <div id="result" hidden>
         <div class="layout">
@@ -76,11 +108,16 @@
                 <div class="bar">
                     <button id="play" class="primary">Старт</button>
                     <button id="peak">К пику</button>
+                    <button id="three">3 с</button>
+                    <button id="end">10 с</button>
                     <select id="rate" title="Скорость воспроизведения"><option value=".1">×0,1</option><option value=".25" selected>×0,25</option><option value="1">×1</option></select>
                     <output id="time"></output>
                 </div>
-                <p id="traceCaption"></p>
-                <canvas id="trace" title="Выбрать кадр"></canvas>
+                <div class="bar">
+                    <select id="tracePair" title="Пара на графике"><option>A–B</option><option>A–C</option><option>B–C</option></select>
+                    <p id="traceCaption"></p>
+                </div>
+                <div class="chart"><canvas id="trace" title="Выбрать кадр"></canvas><div id="cursor"></div></div>
                 <input id="position" type="range" min="0" value="0" title="Шаг физики">
                 <footer id="status"></footer>
                 <p id="physical"></p>
@@ -95,21 +132,65 @@
                     <label><input type="checkbox" id="startsOnly" checked> Только начала контактов</label>
                 </div>
                 <p id="summary"></p>
-                <p>Время события и шаг контакта даны в мс. Нажмите на строку для перехода к событию.</p>
+                <p>Время события и шаг контакта даны в мс. Нажмите строку для перехода к событию и разбора воздействий под картой.</p>
                 <div class="eventHead"><span>Время</span><span>Шаг</span><span>Пара</span><span>Действие</span><span>Н·с</span></div>
                 <div id="episodes"></div>
-                <p>«Снят прогноз» означает, что водитель больше не ждёт подтверждения. При свежем решении хоста отклик компенсируется. Если прошло больше 300 мс или включён режим призрака, внесённый отклик сохраняется.</p>
+                <div class="actions" id="eventPages" hidden>
+                    <button id="earlier">← Ранее</button>
+                    <button id="later">Позже →</button>
+                </div>
+                <p>«Снят прогноз» означает, что водитель больше не ждёт подтверждения. «Отклонён» отмечает отклонение прогноза после проверки хоста. Фактические изменения скорости приведены под картой.</p>
                 <p id="stats"></p>
             </section>
         </div>
+        <section class="panel report">
+            <div class="bar">
+                <h2>Проникновение кузовов</h2>
+                <select id="depthPair" title="Пара в таблице"><option>A–B</option><option>A–C</option><option>B–C</option></select>
+                <label><input type="checkbox" id="includeGhosts" checked> Включать пересечения призраков</label>
+            </div>
+            <div class="scroll">
+                <table>
+                    <thead><tr><th>Источник</th><th>Пик</th><th>Суммарно</th><th>На 3 с</th><th>Разошлись</th><th>На 10 с</th></tr></thead>
+                    <tbody id="depths"></tbody>
+                </table>
+            </div>
+            <p>Для выхода из пересечения выбирается ось с наименьшей глубиной. Процент рассчитан от длины (426,5 см), ширины (177,5 см) или проекции кузова на эту ось. Если проекции различаются, показаны доли обеих машин. Нажмите значение, чтобы открыть кадр и соответствующий вид.</p>
+            <p>«Разошлись» показывает первый кадр без пересечения после 3 с, если на 3 с кузова пересекались. При отключённых контактах пары её значения помечены звёздочкой. Для поз владельцев допуск пары определяет хост.</p>
+        </section>
+        <section class="panel report">
+            <h2>Возврат контактов</h2>
+            <div class="scroll">
+                <table>
+                    <thead><tr><th>Пара</th><th>Хост</th><th>У A</th><th>У B</th><th>У C</th></tr></thead>
+                    <tbody id="recovery"></tbody>
+                </table>
+            </div>
+            <p>Интервалы в мс от отключения контактов до возврата. «До конца» означает, что к 10 с контакт не восстановлен. Нажмите интервал для перехода к возврату или к концу проезда.</p>
+        </section>
+        <section class="panel report">
+            <div class="bar">
+                <h2>Решение и отклик владельцев</h2>
+                <label>Шаг, мс <input type="number" id="impactStep" step="2" min="0" max="10000" value="1412" required></label>
+                <button id="impact">К шагу</button>
+            </div>
+            <p id="decision"></p>
+            <div class="scroll">
+                <table>
+                    <thead><tr><th>Кто</th><th>Время</th><th>Пара · событие</th><th>Δv X / Z, м/с</th><th>Δω, рад/с</th><th>Δx / z, см</th></tr></thead>
+                    <tbody id="effects"></tbody>
+                </table>
+            </div>
+            <p>Для выбранного шага показаны события и сумма фактических поправок владельца за такт их обработки, включая компенсацию предыдущих прогнозов. В скобках указан шаг каждой поправки. Общая коррекция нескольких шагов относится к последнему из них.</p>
+        </section>
         <div id="analysis" class="layout">
             <section class="panel">
                 <h2>Отклонение от локального проезда</h2>
                 <table>
-                    <thead><tr><th>За 3 секунды</th><th>A</th><th>B</th><th>C</th></tr></thead>
+                    <thead><tr><th>За 10 секунд</th><th>A</th><th>B</th><th>C</th></tr></thead>
                     <tbody id="errors"></tbody>
                 </table>
-                <p>Положение, курс и момент на руле измеряются у владельца каждой машины. Перекрытие измеряется на экране водителя без участия призраков.</p>
+                <p>Положение, курс и момент на руле измеряются у владельца каждой машины. Трафик указан в обоих направлениях без заголовков транспорта. В доработанном проезде хост отправляет резервные копии решений. Дополнительные дубли при получении не увеличивают трафик.</p>
                 <p>Время расчёта такта владельца за 2 мс игрового времени не включает доставку и упаковку данных. P95 — граница для 95% замеров.</p>
             </section>
             <section class="panel">

@@ -57,7 +57,7 @@ export type GrLink<P, D> = {
     stats: GrLinkStats
     sendPose(owner: number, pose: P): void
     sendClaim(owner: number, claim: D): void
-    sendDecision(owner: number, decision: D): void
+    sendDecision(owner: number, decision: D, repeatAfterMs?: number): void
     advance(ms: number): void
     close(): void
 }
@@ -155,7 +155,11 @@ function createLink<P, D extends { type: EventType }>(owners: number,
         if (!peers) receive(from, to, packet)
     }
 
-    function send(from: number, to: number, packet: Packet<P, D>) {
+    function send(from: number,
+        to: number,
+        packet: Packet<P, D>,
+        repeatAfterMs?: number) {
+
         if (closed) return
         const reliable = 'event' in packet
         const route = `${from}:${to}:${reliable ? 'events' : packet.owner}`
@@ -164,19 +168,22 @@ function createLink<P, D extends { type: EventType }>(owners: number,
         const pending = { ready: false, send: () => transmit(from, to, packet) }
         if (reliable) channel.pending.push(pending)
 
-        function attempt() {
+        function attempt(copy = false) {
+            if (pending.ready && !copy) return
             const direction = from === host ? 'down' : 'up'
             const owner = from === host ? to : from
             const blocked = cut && cut.owner === owner && now >= cut.fromMs && now < cut.toMs
                 && (cut.direction === direction || cut.direction === 'both')
-            const lost = channel.random() * 100 < lossPercent
-            const delay = Math.max(0, delayMs + jitterMs * (2 * channel.random() - 1))
+            const path = copy ? channels.get(route + ':copy')! : channel
+            const lost = path.random() * 100 < lossPercent
+            const delay = Math.max(0, delayMs + jitterMs * (2 * path.random() - 1))
             if (blocked || lost) {
-                if (!reliable) {
+                if (!reliable || copy) {
                     stats.dropped++
                     return
                 }
                 schedule(blocked ? cut.toMs : now + Math.max(2, 2 * delayMs), () => {
+                    if (pending.ready) return
                     stats.retries++
                     if (stats.traffic) {
                         stats.traffic.retries++
@@ -188,20 +195,30 @@ function createLink<P, D extends { type: EventType }>(owners: number,
             }
 
             schedule(now + delay, () => {
-                if (!reliable) return pending.send()
+                if (!reliable || pending.ready && !channel.pending.includes(pending)) return pending.send()
+                if (pending.ready) {
+                    channel.pending.splice(channel.pending.indexOf(pending) + 1, 0, { ...pending })
+                    return
+                }
                 pending.ready = true
                 while (channel.pending[0]?.ready) channel.pending.shift()!.send()
             })
         }
 
         attempt()
+        if (repeatAfterMs !== undefined && !peers) {
+            const key = route + ':copy'
+            if (!channels.has(key)) channels.set(key, createChannel(seed, key))
+            schedule(now + repeatAfterMs, () => attempt(true))
+        }
     }
 
     const link: GrLink<P, D> = {
         stats,
         sendPose: (owner, pose) => send(owner, host, { owner, pose: structuredClone(pose) }),
         sendClaim: (owner, claim) => send(owner, host, { event: structuredClone(claim) }),
-        sendDecision: (owner, decision) => send(host, owner, { event: structuredClone(decision) }),
+        sendDecision: (owner, decision, repeatAfterMs) =>
+            send(host, owner, { event: structuredClone(decision) }, repeatAfterMs),
         advance(ms) {
             if (ms < now) throw new RangeError('Время модели не может идти назад')
             while (queue[0]?.at <= ms) {

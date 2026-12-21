@@ -1,5 +1,5 @@
 import { runGrChain, type GrChainRun } from './grChain'
-import { grGap } from './grContact'
+import { grBox, grSeparation } from './grContact'
 import type { GrLinkOptions } from './grLink'
 import type { GrMode } from './grNetwork'
 import { colors, drawScene, drawTrace } from './grView'
@@ -24,15 +24,26 @@ const peak = get<HTMLButtonElement>('peak')
 const track = get<HTMLCanvasElement>('track')
 const trace = get<HTMLCanvasElement>('trace')
 const episodes = get('episodes')
+const tracePair = select('tracePair')
+const depthPair = select('depthPair')
+const includeGhosts = get<HTMLInputElement>('includeGhosts')
+const marker = get('cursor')
+const impactStep = get<HTMLInputElement>('impactStep')
+const earlier = get<HTMLButtonElement>('earlier')
+const later = get<HTMLButtonElement>('later')
+const pairs = [[0, 1], [0, 2], [1, 2]] as const
+const actionNames = { predict: 'Прогноз', apply: 'Применение', revert: 'Компенсация', adjust: 'Коррекция' }
 const actions = {
     confirm: 'Решение', predict: 'Прогноз', apply: 'Отклик',
-    cancel: 'Снят прогноз', match: 'Совпадение', skip: 'Пропуск',
+    cancel: 'Снят прогноз', match: 'Совпадение', skip: 'Пропуск', reject: 'Отклонён',
 }
 const format = (n: number, digits = 1) => n.toFixed(digits).replace('.', ',')
 const distance = (m: number) => Math.abs(m) >= 1 ? format(m, 2) + ' м' : format(m * 100) + ' см'
 const angle = (rad: number) => format(rad * 180 / Math.PI, 2) + '°'
 const torque = (value: number) => format(value, 2) + ' Н·м'
 const time = (ms: number) => Math.round(ms) + ' мс'
+const percentage = (value: number) => value < .05 ? '<0,05%' : format(value) + '%'
+const centimeters = (meters: number) => meters > 0 && meters < .00005 ? '<0,005 см' : format(meters * 100, 2) + ' см'
 
 function readSettings(): GrLinkOptions {
     for (let ms = 0; ms < 20; ms += 2) phase.add(new Option(String(ms)))
@@ -71,8 +82,10 @@ function showMetrics(run: GrChainRun) {
         ['Позиция, пик', ...owners.map(owner => distance(owner.maxErrorM))],
         ['Курс, пик', ...owners.map(owner => angle(owner.maxYawErrorRad))],
         ['Момент, пик', ...owners.map(owner => torque(owner.maxTorqueErrorNm))],
-        ['Перекрытие, пик', ...owners.map(owner => distance(owner.maxOverlapM))],
-        ['Время перекрытия', ...owners.map(owner => time(owner.overlapMs))],
+        ['Трафик', ...owners.map((_, i) => {
+            const peer = run.stats.traffic?.peers[i]
+            return peer ? format((peer.upstream + peer.downstream) / 1000) + ' кБ' : '—'
+        })],
         ['С призраками', ...owners.map(owner => time(owner.ghostMs))],
         ['Дубли решений', ...owners.map(owner => String(owner.duplicates))],
         ['Расчёт такта, P95', ...owners.map(owner => format(owner.p95CostMs, 2) + ' мс')],
@@ -80,14 +93,207 @@ function showMetrics(run: GrChainRun) {
     ], driver.selectedIndex + 1)
 }
 
+type RecordView = {
+    label: string
+    frames: GrChainRun['frames']
+    flags?: boolean[][]
+    driver?: number
+}
+
+function projectedSize(box: ReturnType<typeof grBox>, normal: ReturnType<typeof grSeparation>['normal']) {
+    const along = Math.abs(box.back.dot(normal))
+    const axis = along > 1 - 1e-10 ? 'длины' : along < 1e-10 ? 'ширины' : 'проекции'
+    return { axis, meters: 2 * box.radius(normal) }
+}
+
+function measureDepths(record: RecordView, pairIndex: number, stepMs: number) {
+    const [a, b] = pairs[pairIndex]
+    const depths: number[] = []
+    const sizes: ReturnType<typeof projectedSize>[][] = []
+    const visible: number[] = []
+    const excludeGhosts = !includeGhosts.checked
+    let duration = 0
+    let peak = 0
+    let separated: number | undefined
+    const third = 3000 / stepMs
+    for (const [step, frame] of record.frames.entries()) {
+        const first = frame.cars[a]
+        const second = frame.cars[b]
+        const { depth, normal } = grSeparation(first, second)
+        depths.push(depth)
+        if (depth > 0) sizes[step] = [
+            projectedSize(grBox(first), normal),
+            projectedSize(grBox(second), normal),
+        ]
+        const excluded = excludeGhosts && record.flags?.[step][pairIndex]
+        visible.push(excluded ? 0 : Math.max(0, depth))
+        if (visible[step] > visible[peak]) peak = step
+        if (visible[step] > 0 && step) duration += stepMs
+        if (step > third && visible[third] > 0 && depth <= 0 && separated === undefined) separated = step
+    }
+
+    function describe(step: number) {
+        const ghost = record.flags?.[step][pairIndex]
+        if (ghost && excludeGhosts) return 'Исключено *'
+        const mark = ghost ? ' *' : ''
+        const depth = depths[step]
+        if (depth <= 0) return 'Зазор ' + centimeters(-depth) + mark
+        const [first, second] = sizes[step]
+        const share = (size: typeof first) => percentage(depth * 100 / size.meters) + ' ' + size.axis
+        const percent = first.axis === second.axis && Math.abs(first.meters - second.meters) < 1e-8
+            ? share(first)
+            : 'ABC'[a] + ' ' + share(first) + ' / ' + 'ABC'[b] + ' ' + share(second)
+        return percent + ' · ' + centimeters(depth) + mark
+    }
+
+    return { record, visible, peak, duration, separated, describe }
+}
+
+type DepthReport = ReturnType<typeof measureDepths>
+type OpenFrame = (record: RecordView, ms: number) => void
+
+function frameButton(label: string, open: () => void) {
+    const button = document.createElement('button')
+    button.textContent = label
+    button.onclick = open
+    return button
+}
+
+function showDepths(reports: DepthReport[], stepMs: number, open: OpenFrame) {
+    const rows = reports.map(({ record, visible, peak, duration, separated, describe }) => {
+        const row = document.createElement('tr')
+        row.insertCell().textContent = record.label
+        function addFrame(step: number, label: string) {
+            const cell = row.insertCell()
+            cell.append(frameButton(label, () => open(record, step * stepMs)))
+            return cell
+        }
+
+        if (visible[peak]) {
+            const caption = document.createElement('span')
+            caption.textContent = time(peak * stepMs)
+            addFrame(peak, describe(peak)).append(caption)
+        } else {
+            row.insertCell().textContent = 'Нет'
+        }
+        row.insertCell().textContent = time(duration)
+        addFrame(3000 / stepMs, describe(3000 / stepMs))
+        if (separated !== undefined) addFrame(separated, time(separated * stepMs))
+        else row.insertCell().textContent = visible[3000 / stepMs] ? 'Не разошлись' : '—'
+        addFrame(visible.length - 1, describe(visible.length - 1))
+        return row
+    })
+    get('depths').replaceChildren(...rows)
+}
+
+function showRecovery(records: RecordView[], stepMs: number, open: OpenFrame) {
+    const rows = pairs.map(([a, b], pairIndex) => {
+        const row = document.createElement('tr')
+        row.insertCell().textContent = 'ABC'[a] + '–' + 'ABC'[b]
+        for (const record of records) {
+            const flags = record.flags!
+            const cell = row.insertCell()
+            let start: number | undefined
+            for (let step = 0; step < flags.length; step++) {
+                const blocked = flags[step][pairIndex]
+                if (blocked && start === undefined) start = step * stepMs
+                if (start === undefined || (blocked && step < flags.length - 1)) continue
+                const ms = step * stepMs
+                const text = start + '–' + (blocked ? 'до конца' : ms)
+                cell.append(frameButton(text, () => {
+                    tracePair.selectedIndex = pairIndex
+                    open(record, ms)
+                }))
+                start = undefined
+            }
+            if (!cell.childElementCount) cell.textContent = 'Без отключений'
+        }
+        return row
+    })
+    get('recovery').replaceChildren(...rows)
+}
+
+function showImpact(run: GrChainRun, stepMs: number, seek: (ms: number) => void) {
+    impactStep.valueAsNumber = stepMs
+    const host = run.events.filter(event => event.stepMs === stepMs)
+    const details = host.map(event => event.pair + ' · ' + format(event.impulse, 2) + ' Н·с в ' + time(event.ms))
+    get('decision').textContent = 'Хост · шаг ' + time(stepMs) + ' · ' +
+        (details.length ? details.join(' / ') : 'решения о контакте нет')
+    const rows: HTMLTableRowElement[] = []
+    for (const [index, owner] of run.owners.entries()) {
+        const events = owner.events.filter(event => event.stepMs === stepMs)
+        const changes = owner.actions.filter(action => action.stepMs === stepMs)
+        const batches = new Map<number, typeof changes>()
+        for (const item of [...events, ...changes]) batches.set(item.ms, [])
+        for (const action of owner.actions) batches.get(action.ms)?.push(action)
+        if (!batches.size) {
+            const row = document.createElement('tr')
+            row.insertCell().textContent = 'ABC'[index]
+            const empty = row.insertCell()
+            empty.colSpan = 5
+            empty.textContent = 'Нет событий и воздействий для этого шага'
+            rows.push(row)
+        }
+        for (const [ms, batch] of [...batches].sort(([a], [b]) => a - b)) {
+            const row = document.createElement('tr')
+            row.insertCell().textContent = 'ABC'[index]
+            row.insertCell().append(frameButton(time(ms), () => seek(ms)))
+            const names = events.filter(event => event.ms === ms).map(event => event.pair + ' · ' + actions[event.kind])
+            const sum = { vx: 0, vz: 0, spin: 0, x: 0, z: 0 }
+            for (const action of batch) {
+                names.push(action.pairs.join('+') + ' · ' + actionNames[action.kind] + ' (' + action.stepMs + ')')
+                sum.vx += action.vx
+                sum.vz += action.vz
+                sum.spin += action.spin
+                sum.x += action.x
+                sum.z += action.z
+            }
+            row.insertCell().textContent = names.join(', ')
+            row.insertCell().textContent = format(sum.vx, 4) + ' / ' + format(sum.vz, 4)
+            row.insertCell().textContent = format(sum.spin, 4)
+            row.insertCell().textContent = format(sum.x * 100, 3) + ' / ' + format(sum.z * 100, 3)
+            rows.push(row)
+        }
+    }
+    get('effects').replaceChildren(...rows)
+}
+
 function startPlayback(run: GrChainRun) {
     const last = run.frames.length - 1
     const stepMs = run.frames[1].ms - run.frames[0].ms
     const eventButtons = new Map<number, HTMLButtonElement[]>()
-    let cursor = run.reference.findIndex(frame => frame.contacts.length)
-    if (cursor < 0) cursor = 0
+    const actual: RecordView = { label: 'Владельцы', frames: run.frames, flags: run.pairGhostFlags }
+    const local: RecordView = { label: 'Эталон', frames: run.reference }
+    const drivers: RecordView[] = run.owners.map((owner, driver) => ({
+        label: 'Вид ' + 'ABC'[driver], frames: owner.frames, flags: owner.pairGhostFlags, driver,
+    }))
+    const records = [actual, ...drivers, local]
+    const details = get<HTMLTableSectionElement>('detail')
+    for (const label of ['Положение X', 'Положение Z', 'Курс', 'Момент']) {
+        const row = details.insertRow()
+        row.insertCell().textContent = label
+        row.insertCell()
+        row.insertCell()
+    }
+    let reports: DepthReport[]
+    let chart: DepthReport
+    let cursor = 3000 / stepMs
     let previous = 0
     let animation = 0
+    let previousDetailStep = -1
+    let previousDetailDriver = -1
+
+    function trailStart(index: number) {
+        const interval = 500 / stepMs
+        return Math.max(0, Math.floor(index / interval) * interval - 2000 / stepMs)
+    }
+
+    function sceneWindow(from: number) {
+        const to = from + 2600 / stepMs
+        return { from, records: records.map(record => record.frames.slice(from, to)) }
+    }
+
+    let scene = sceneWindow(trailStart(cursor))
 
     function pause() {
         cancelAnimationFrame(animation)
@@ -99,13 +305,13 @@ function startPlayback(run: GrChainRun) {
         const i = driver.selectedIndex
         const owner = run.owners[i]
         const step = Math.floor(index)
-        const local = view.value === 'local'
-        const frames = local ? run.reference : view.value === 'actual' ? run.frames : owner.frames
         const ghosts = view.value === 'driver' ? owner.ghostFlags[step] : undefined
-        reference.disabled = local
-        const frame = drawScene(track, frames, index, reference.checked && !local ? run.reference : undefined,
-            ghosts, run.frames)
-        drawTrace(trace, owner.overlapM, index, Math.max(.001, owner.maxOverlapM), colors[i])
+        const from = trailStart(step)
+        if (scene.from !== from) scene = sceneWindow(from)
+        const overlay = reference.checked && !reference.disabled ? scene.records.at(-1) : undefined
+        const frame = drawScene(track, scene.records[records.indexOf(chart.record)], index - scene.from,
+            overlay, ghosts, scene.records[0])
+        marker.style.left = Math.min(100, 100 * index / last) + '%'
         eventButtons.get(Math.floor(cursor))?.forEach(button => button.classList.remove('current'))
         eventButtons.get(step)?.forEach(button => button.classList.add('current'))
         cursor = index
@@ -113,21 +319,25 @@ function startPlayback(run: GrChainRun) {
         get('time').textContent = time(frame.ms)
         get('status').textContent = frame.cars.map((car, j) =>
             'ABC'[j] + ' · ' + format(car.speed * 3.6) + ' км/ч' + (ghosts?.[j] ? ' · призрак' : '')).join('  /  ')
-        get('physical').textContent = [0, 1].map(a => {
-            const gap = grGap(frame.cars[a], frame.cars[a + 1])
-            const disabled = ghosts?.[a] || ghosts?.[a + 1] ? ' (контакт отключён)' : ''
-            return ['A–B', 'B–C'][a] + (gap < 0 ? ' перекрытие ' : ' зазор ') + distance(Math.abs(gap)) + disabled
-        }).join(' · ')
-        get('traceCaption').textContent = 'Перекрытие у ' + driver.value + ' без призраков · ' +
-            distance(owner.overlapM[step]) + ' · пик ' + distance(owner.maxOverlapM)
+        const pairName = tracePair.value
+        const blocked = chart.record.flags?.[step][tracePair.selectedIndex]
+        get('traceCaption').textContent = chart.record.label + ' · ' + chart.describe(step) +
+            (blocked ? ' · контакт отключён' : '')
+        get('physical').textContent = pairName + ' по владельцам · ' + reports[0].describe(step) +
+            ' / У ' + driver.value + ' · ' + reports[i + 1].describe(step)
         get('frameTitle').textContent = 'Водитель ' + driver.value + ' · ' + time(run.frames[step].ms)
-        const cars = [run.frames[step].cars[i], run.reference[step].cars[i]]
-        showRows('detail', [
-            ['Положение X', ...cars.map(car => distance(car.x))],
-            ['Положение Z', ...cars.map(car => distance(car.z))],
-            ['Курс', ...cars.map(car => angle(car.yaw))],
-            ['Момент', ...cars.map(car => torque(car.torqueNm))],
-        ])
+        if (step !== previousDetailStep || i !== previousDetailDriver) {
+            const cars = [run.frames[step].cars[i], run.reference[step].cars[i]]
+            cars.forEach((car, column) => {
+                const values = [distance(car.x), distance(car.z), angle(car.yaw), torque(car.torqueNm)]
+                values.forEach((value, row) => {
+                    const cell = details.rows[row].cells[column + 1]
+                    if (cell.textContent !== value) cell.textContent = value
+                })
+            })
+            previousDetailStep = step
+            previousDetailDriver = i
+        }
     }
 
     function seek(ms: number) {
@@ -143,16 +353,24 @@ function startPlayback(run: GrChainRun) {
         else animation = requestAnimationFrame(advance)
     }
 
-    function showEvents() {
+    function showEvents(start = 0) {
         const owner = run.owners[driver.selectedIndex]
         source.options[0].text = 'Водитель ' + driver.value
         const events = source.value === 'host' ? run.events : owner.events
         const filtered = events.filter(event =>
             (!startsOnly.checked || event.started) && (!pair.value || event.pair === pair.value))
-        get('summary').textContent = 'Событий ' + filtered.length + ' из ' + events.length +
+        const pageSize = 80
+        const end = Math.min(start + pageSize, filtered.length)
+        const range = filtered.length > pageSize ? ' · ' + (start + 1) + '–' + end : ''
+        get('summary').textContent = 'Событий ' + filtered.length + ' из ' + events.length + range +
             '. У ' + driver.value + ' отброшено дублей ' + owner.duplicates + '.'
+        get('eventPages').hidden = filtered.length <= pageSize
+        earlier.disabled = !start
+        later.disabled = end === filtered.length
+        earlier.onclick = () => showEvents(start - pageSize)
+        later.onclick = () => showEvents(end)
         eventButtons.clear()
-        episodes.replaceChildren(...filtered.map(event => {
+        episodes.replaceChildren(...filtered.slice(start, end).map(event => {
             const button = document.createElement('button')
             const step = Math.round(event.ms / stepMs)
             const buttons = eventButtons.get(step) ?? []
@@ -161,20 +379,53 @@ function startPlayback(run: GrChainRun) {
             button.classList.toggle('current', step === Math.floor(cursor))
             button.innerHTML = [event.ms, event.stepMs, event.pair, actions[event.kind], format(event.impulse)]
                 .map(value => '<span>' + value + '</span>').join('')
-            button.onclick = () => seek(event.ms)
+            button.onclick = () => {
+                seek(event.ms)
+                showImpact(run, event.stepMs, seek)
+            }
             return button
         }))
         if (!filtered.length) episodes.textContent = 'Нет событий с такими фильтрами.'
         episodes.scrollTop = 0
     }
 
+    function changeView() {
+        const index = view.value === 'actual' ? 0 : view.value === 'local' ? records.length - 1 : driver.selectedIndex + 1
+        chart = reports[index]
+        for (const [i, row] of Array.from(get('depths').children).entries()) row.classList.toggle('selected', i === index)
+        reference.disabled = chart.record === local
+        const depth = chart.visible[chart.peak]
+        peak.disabled = !depth
+        peak.onclick = () => seek(chart.peak * stepMs)
+        drawTrace(trace, chart.visible, 0, Math.max(.0001, depth), colors[driver.selectedIndex])
+        show(cursor)
+    }
+
+    function openFrame(record: RecordView, ms: number) {
+        pause()
+        cursor = ms / stepMs
+        view.value = record === actual ? 'actual' : record === local ? 'local' : 'driver'
+        if (record.driver !== undefined && driver.selectedIndex !== record.driver) {
+            driver.selectedIndex = record.driver
+            showMetrics(run)
+            showEvents()
+        }
+        if (tracePair.selectedIndex !== depthPair.selectedIndex) measurePair()
+        else changeView()
+        track.scrollIntoView({ block: 'center' })
+    }
+
     function changeDriver() {
-        const owner = run.owners[driver.selectedIndex]
-        peak.disabled = owner.maxOverlapM === 0
-        peak.onclick = () => seek(owner.peakMs)
         showMetrics(run)
         showEvents()
-        show(cursor)
+        changeView()
+    }
+
+    function measurePair() {
+        depthPair.selectedIndex = tracePair.selectedIndex
+        reports = records.map(record => measureDepths(record, tracePair.selectedIndex, stepMs))
+        showDepths(reports, stepMs, openFrame)
+        changeView()
     }
 
     const starts = run.reference.flatMap(frame => frame.contacts.filter(contact => contact.started).map(contact => {
@@ -186,14 +437,27 @@ function startPlayback(run: GrChainRun) {
     get('starts').replaceChildren(...starts)
     const stats = run.stats
     get('network').textContent = 'Пакетов отправлено ' + stats.sent + ', получено ' + stats.received +
-        '. Отброшено снимков ' + stats.dropped + ', повторных отправок событий ' + stats.retries + '.'
+        '. Отброшено снимков и копий решений ' + stats.dropped + ', повторных отправок событий ' + stats.retries + '.'
     get('stats').textContent = 'Прозрачные машины — призраки. Переключайте водителя на одном кадре для сравнения.'
     position.max = String(last)
+    get('three').onclick = () => seek(3000)
+    get('end').onclick = () => seek(10000)
+    get('impact').onclick = () => {
+        if (!impactStep.reportValidity()) return
+        seek(impactStep.valueAsNumber)
+        showImpact(run, impactStep.valueAsNumber, seek)
+    }
     position.oninput = () => seek(position.valueAsNumber * stepMs)
     trace.onclick = event => seek(event.offsetX / trace.clientWidth * last * stepMs)
     driver.onchange = changeDriver
-    view.onchange = reference.onchange = () => show(cursor)
-    source.onchange = pair.onchange = startsOnly.onchange = showEvents
+    tracePair.onchange = includeGhosts.onchange = measurePair
+    depthPair.onchange = () => {
+        tracePair.selectedIndex = depthPair.selectedIndex
+        measurePair()
+    }
+    view.onchange = changeView
+    reference.onchange = () => show(cursor)
+    source.onchange = pair.onchange = startsOnly.onchange = () => showEvents()
     play.onclick = () => {
         if (animation) return pause()
         if (cursor >= last) seek(0)
@@ -204,12 +468,12 @@ function startPlayback(run: GrChainRun) {
     get('save').onclick = () => {
         const link = document.createElement('a')
         link.href = URL.createObjectURL(new Blob([JSON.stringify(run)], { type: 'application/json' }))
-        link.download = 'gr86-chain-' + run.mode + '-' + run.options.seed + '.json'
+        link.download = 'gr86-chain-' + run.variant + '-' + run.mode + '-' + run.options.seed + '.json'
         link.click()
         setTimeout(() => URL.revokeObjectURL(link.href), 1000)
     }
     window.onresize = () => {
-        if (!result.hidden) show(cursor)
+        if (!result.hidden) changeView()
     }
     document.onvisibilitychange = () => {
         if (document.hidden) pause()
@@ -220,13 +484,18 @@ function startPlayback(run: GrChainRun) {
         notice.textContent = 'Настройки изменены. Нажмите «Запустить» для нового расчёта.'
     }
     result.hidden = false
-    notice.textContent = 'Модель сети · A догоняет B, после удара B догоняет C. Запись длится 3 секунды.'
-    changeDriver()
+    notice.textContent = 'Модель сети · A догоняет B, после удара B догоняет C. Запись длится 10 с и открывается на 3 с.'
+    showRecovery([actual, ...drivers], stepMs, openFrame)
+    showImpact(run, impactStep.valueAsNumber, seek)
+    showEvents()
+    showMetrics(run)
+    measurePair()
 }
 
 try {
     const settings = readSettings()
-    startPlayback(runGrChain(settings, select('mode').value as GrMode))
+    const variant = select('variant').value === 'original' ? 'original' : 'revised'
+    startPlayback(runGrChain(settings, select('mode').value as GrMode, 10000, variant))
 } catch (error) {
     result.hidden = true
     notice.textContent = 'Ошибка опыта. ' + String(error)

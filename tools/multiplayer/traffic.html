@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Нагрузка рассылки · yaGonka</title>
+    <link rel="stylesheet" href="./lab.css">
+    <link rel="stylesheet" href="./traffic.css">
+</head>
+<body>
+<main>
+    <header><strong><i></i>yaGonka</strong><a href="./">К сетевому стенду</a></header>
+    <div class="bar"><h1>Нагрузка рассылки</h1><a id="download" download="traffic.json" hidden>Скачать JSON</a></div>
+    <section class="panel">
+        <h2>Равномерная и адаптивная рассылка</h2>
+        <p>Одинаковые траектории в одной вкладке. В середине заезда меняется хост. Оставьте вкладку на переднем плане до конца замера.</p>
+        <fieldset id="settings">
+            <label>Участники<select id="count"></select></label>
+            <label>На режим<select id="duration"><option>4 с</option><option selected>6 с</option><option>15 с</option><option>30 с</option></select></label>
+            <label>Траектория<select id="scenario">
+                <option value="approach">Сближение</option>
+                <option value="dense">Плотная группа</option>
+            </select></label>
+            <label>Канал<select id="fault">
+                <option value="clean">Без помех</option>
+                <option value="loss">Потери и перестановки</option>
+                <option value="congested">Перегрузка хоста</option>
+            </select></label>
+            <button id="start" class="primary">Сравнить</button>
+            <button id="batch">Серия из 4 сравнений</button>
+        </fieldset>
+        <p>Серия включает сближение и плотную группу без помех, затем сближение с потерями и с перегрузкой.</p>
+        <button hidden id="stop">Остановить</button>
+        <output id="status"></output>
+        <progress hidden></progress>
+    </section>
+    <div id="results"></div>
+</main>
+<script type="module" src="./traffic.js"></script>
+</body>
+</html>

@@ -1,0 +1,176 @@
+import { DistributionFeed, nodeCount } from './distributionFeed.js'
+import { RtcLink } from './rtcLink.js'
+
+export { nodeCount, stateBytes } from './distributionFeed.js'
+
+function wait(ms) {
+    return new Promise(resolve => setTimeout(resolve, Math.ceil(ms)))
+}
+
+function faultSample(from, to, tick) {
+    let value = tick * 256 + from * 16 + to
+    value = Math.imul(value ^ (value >>> 16), 0x7feb352d)
+    value = Math.imul(value ^ (value >>> 15), 0x846ca68b)
+    return ((value ^ (value >>> 16)) >>> 0) % 100
+}
+
+class DistributionLinks {
+    #links = new Array()
+    #routes
+    #transport = { reliable: 0, bytes: 0, skipped: 0, peakBufferedAmount: 0 }
+    #feed
+    #fault
+    #metrics
+    #pending = new Array()
+    #failure
+    #start
+    #receiveMs = 0
+
+    constructor(count, feed, fault, metrics) {
+        this.#routes = Array.from({ length: count }, () => [])
+        this.#feed = feed
+        this.#fault = fault
+        this.#metrics = metrics
+    }
+
+    async connect(signal) {
+        let abort
+        const cancelled = new Promise((_, reject) => {
+            abort = () => reject(signal.reason)
+            signal?.addEventListener('abort', abort, { once: true })
+        })
+        try {
+            for (let a = 0; a < nodeCount; a++) {
+                const opening = new Array()
+                for (let b = a + 1; b < this.#routes.length; b++) {
+                    signal?.throwIfAborted()
+                    const link = new RtcLink(a, b, a + '-' + b, this.#transport, this.#receive)
+                    this.#links.push(link)
+                    this.#routes[a][b] = this.#routes[b][a] = link
+                    opening.push(link.connect((from, to, description) => description))
+                }
+                await Promise.race([Promise.all(opening), cancelled])
+            }
+        } finally {
+            signal?.removeEventListener('abort', abort)
+        }
+        this.#start = performance.now()
+        return this.#start
+    }
+
+    send = (from, to, packet, count) => {
+        const host = this.#feed.host
+        this.#transport.peakBufferedAmount = 0
+        if (!this.#routes[from][to].sendSnapshot(from, packet)) {
+            this.#metrics.dropped(from, to, 'queue', count, host)
+            return false
+        }
+        this.#metrics.sent(from, to, packet.byteLength, count, this.#transport.peakBufferedAmount, host)
+        return true
+    }
+
+    #receive = (from, to, data) => {
+        const start = performance.now()
+        try {
+            const nowMs = start - this.#start
+            const packet = new Float64Array(data)
+            const host = packet[0] % 2
+            this.#metrics.received(from, to, data.byteLength, host)
+
+            let releaseMs = to >= nodeCount ? packet[1] : 0
+            if (this.#fault === 'loss') {
+                const fault = faultSample(from, to, Math.floor(packet[0] / 2))
+                if (fault < 5) {
+                    const count = to >= nodeCount ? (packet.length - 4) / 8 : 1
+                    this.#metrics.dropped(from, to, 'loss', count, host)
+                    return
+                }
+                if (fault < 15) releaseMs = nowMs + 50
+            }
+
+            if (releaseMs > nowMs) this.#pending.push({ from, to, packet, releaseMs })
+            else this.#feed.receive(from, to, packet, nowMs)
+        } catch (error) {
+            this.#failure = error
+        } finally {
+            this.#receiveMs += performance.now() - start
+        }
+    }
+
+    deliver(nowMs) {
+        if (this.#failure) throw this.#failure
+        let waiting = 0
+        for (const entry of this.#pending) {
+            if (entry.releaseMs <= nowMs) this.#feed.receive(entry.from, entry.to, entry.packet, nowMs)
+            else this.#pending[waiting++] = entry
+        }
+        this.#pending.length = waiting
+        const receiveMs = this.#receiveMs
+        this.#receiveMs = 0
+        return receiveMs
+    }
+
+    report() {
+        const values = this.#links.map(link => link.rttMs).filter(Number.isFinite)
+        const rttMs = values.length ? values.reduce((a, b) => a + b) / values.length : null
+        return { links: this.#links.length, rttMs }
+    }
+
+    close() {
+        for (const link of this.#links) link.close()
+    }
+}
+
+export async function runDistribution({ count, mode, fault, durationMs, sample, metrics, signal, onProgress }) {
+    if (!Number.isInteger(count) || count < 5 || count > 16) throw new RangeError('Нужно от 5 до 16 машин')
+    const feed = new DistributionFeed(count, mode, fault, metrics)
+    const links = new DistributionLinks(count, feed, fault, metrics)
+    const totalTicks = Math.ceil(durationMs * 60 / 1000)
+    let nextTick = 0
+    let skipped = 0
+    let progressMs = 0
+
+    try {
+        const start = await links.connect(signal)
+        while (true) {
+            signal?.throwIfAborted()
+            const before = performance.now()
+            const nowMs = before - start
+            if (nowMs >= durationMs) break
+
+            const tick = Math.floor(nowMs * 60 / 1000)
+            if (tick < nextTick) {
+                await wait(Math.min(durationMs, nextTick * 1000 / 60) - nowMs)
+                continue
+            }
+            skipped += tick - nextTick
+            nextTick = tick + 1
+
+            const receiveMs = links.deliver(nowMs)
+            if (feed.host === 0 && nowMs >= durationMs / 2) feed.switchHost(nowMs, fault)
+            const step = Math.floor(tick * 500 / 60)
+            feed.sample(tick, step, sample)
+            metrics.tick(nowMs, step, feed.host)
+            feed.publish(tick, nowMs, links.send)
+            metrics.work(performance.now() - before + receiveMs)
+            if (nowMs >= progressMs) {
+                onProgress?.(nowMs / durationMs)
+                progressMs = nowMs + 200
+            }
+            const deadline = Math.min(durationMs, nextTick * 1000 / 60)
+            await wait(start + deadline - performance.now())
+        }
+
+        skipped += totalTicks - nextTick
+        const elapsedMs = performance.now() - start
+        for (let i = 0; i < 6; i++) {
+            await wait(1000 / 60)
+            signal?.throwIfAborted()
+            links.deliver(performance.now() - start)
+        }
+        onProgress?.(1)
+        return { ...links.report(), elapsedMs, skipped }
+    } finally {
+        links.close()
+    }
+}

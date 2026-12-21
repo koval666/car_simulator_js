@@ -1,0 +1,230 @@
+import { nodeCount, stateBytes } from './distribution.js'
+
+function createRole(role, members) {
+    return {
+        role, members, sentBytes: 0, receivedBytes: 0, sentPackets: 0, receivedPackets: 0,
+        sentStates: 0, accepted: 0, dropped: 0, droppedStates: 0, rejected: 0,
+        queueBytes: 0, simulatedQueueBytes: 0
+    }
+}
+
+function createAgeSample() {
+    const ages = []
+    let samples = 0
+    let missing = 0
+    let fullRate = 0
+    let maxMs = null
+
+    function observe(sourceMs, intervalMs, nowMs) {
+        samples++
+        if (sourceMs < 0) {
+            missing++
+            return
+        }
+
+        const age = nowMs - sourceMs
+        const bin = Math.round(age)
+        ages[bin] = (ages[bin] ?? 0) + 1
+        if (intervalMs <= 17) fullRate++
+        if (maxMs === null || age > maxMs) maxMs = age
+    }
+
+    function report() {
+        let p95Ms = null
+        let remaining = Math.ceil((samples - missing) * 0.95)
+        for (let i = 0; remaining > 0 && i < ages.length; i++) {
+            remaining -= ages[i] ?? 0
+            if (remaining <= 0) p95Ms = i
+        }
+        return { samples, missing, fullRate, p95Ms, maxMs }
+    }
+
+    return { observe, report }
+}
+
+function createFreshnessProbe(cars, dense) {
+    const count = cars.length
+    const source = new Float64Array(count * count).fill(-1)
+    const intervals = new Float64Array(count * count)
+    const approach = createAgeSample()
+    const headOn = createAgeSample()
+    const entry = createAgeSample()
+    let entered = false
+
+    function observePair(sample, i, j, nowMs) {
+        const first = i * count + j
+        const second = j * count + i
+        sample.observe(source[first], intervals[first], nowMs)
+        sample.observe(source[second], intervals[second], nowMs)
+    }
+
+    function tick(nowMs) {
+        if (nowMs < 500) return
+
+        for (let i = nodeCount; i < count; i++) {
+            const a = cars[i]
+            for (let j = i + 1; j < count; j++) {
+                const b = cars[j]
+                const dx = b.x - a.x
+                const dz = b.z - a.z
+                const distance2 = dx * dx + dz * dz
+                if (dense) {
+                    if (distance2 > 30 ** 2) continue
+                } else {
+                    if (distance2 > 60 ** 2) continue
+                    if (dx * (b.vx - a.vx) + dz * (b.vz - a.vz) >= 0) continue
+                    const meeting = i === 3 && j === 4
+                    if (distance2 <= 30 ** 2) {
+                        if (meeting && !entered) {
+                            observePair(entry, i, j, nowMs)
+                            entered = true
+                        }
+                        continue
+                    }
+                    if (meeting) observePair(headOn, i, j, nowMs)
+                }
+                observePair(approach, i, j, nowMs)
+            }
+        }
+    }
+
+    function report() {
+        if (dense) return { approach: approach.report() }
+        return { approach: approach.report(), headOn: headOn.report(), entry: entry.report() }
+    }
+
+    function accepted(to, owner, sourceMs, intervalMs) {
+        const index = to * count + owner
+        source[index] = sourceMs
+        intervals[index] = intervalMs
+    }
+
+    return { accepted, tick, report }
+}
+
+function createTransferProbe(count) {
+    const previous = new Float64Array(count).fill(-1)
+    const arrivals = new Float64Array(count * count).fill(-1)
+    const intervals = new Float64Array(count * count)
+    const transfer = { expected: count - nodeCount, recovered: 0, firstMs: null, lastMs: null, gapMs: null }
+    const streams = { expected: transfer.expected * (count - 1), recovered: 0, lastMs: null, gapMs: null, excessMs: null }
+    let switchedAt
+    let nextHost
+
+    function switched(nowMs, host) {
+        switchedAt = nowMs
+        nextHost = host
+    }
+
+    function accepted(to, owner, intervalMs, host, nowMs) {
+        const index = to * count + owner
+        if (nextHost === undefined) {
+            previous[to] = nowMs
+            arrivals[index] = nowMs
+            intervals[index] = intervalMs
+            return
+        }
+        if (host !== nextHost || arrivals[index] === Infinity) return
+
+        const delay = nowMs - switchedAt
+        streams.recovered++
+        streams.lastMs = delay
+        if (arrivals[index] >= 0) {
+            const gap = nowMs - arrivals[index]
+            streams.gapMs = Math.max(streams.gapMs ?? 0, gap)
+            streams.excessMs = Math.max(streams.excessMs ?? 0, gap - intervals[index])
+        }
+        arrivals[index] = Infinity
+
+        if (previous[to] === Infinity) return
+        transfer.recovered++
+        transfer.firstMs ??= delay
+        transfer.lastMs = delay
+        if (previous[to] >= 0) transfer.gapMs = Math.max(transfer.gapMs ?? 0, nowMs - previous[to])
+        previous[to] = Infinity
+    }
+
+    return { switched, accepted, transfer, streams }
+}
+
+export function createLoadMetrics({ count, scenario }, cars) {
+    const roles = [createRole('host', 1), createRole('reserve', nodeCount - 1),
+        createRole('client', count - nodeCount)]
+    const direct = Array.from({ length: nodeCount }, () => new Uint32Array(count))
+    const freshness = createFreshnessProbe(cars, scenario === 'dense')
+    const handover = createTransferProbe(count)
+    const workTimes = []
+    const reasons = {}
+
+    function roleOf(id, host) {
+        return id === host ? roles[0] : id < nodeCount ? roles[1] : roles[2]
+    }
+
+    function report(elapsedMs) {
+        const mbpsPerByte = 8 / (elapsedMs * 1000)
+        const outMbps = roles.reduce((total, role) => total + role.sentBytes, 0) * mbpsPerByte
+        workTimes.sort((a, b) => a - b)
+        const workP95Ms = workTimes[Math.ceil(workTimes.length * 0.95) - 1] ?? null
+        const nodes = direct.map((counts, id) => {
+            const min = Math.min(...counts.filter((_, owner) => owner !== id))
+            return { id, minHz: min * 1000 / elapsedMs }
+        })
+
+        return {
+            ticks: workTimes.length, workP95Ms, outMbps, nodes, reasons,
+            ...freshness.report(), transfer: handover.transfer, streams: handover.streams,
+            roles: roles.map(role => ({
+                ...role,
+                outMbps: role.sentBytes * mbpsPerByte / role.members,
+                inMbps: role.receivedBytes * mbpsPerByte / role.members,
+                payloadMbps: role.sentStates * stateBytes * mbpsPerByte / role.members,
+                hz: role.accepted * 1000 / (elapsedMs * role.members * (count - 1))
+            }))
+        }
+    }
+
+    return {
+        report,
+        switched: handover.switched,
+        tick: freshness.tick,
+        work(cpuMs) {
+            workTimes.push(cpuMs)
+        },
+        sent(from, to, bytes, stateCount, bufferedBytes, host) {
+            const role = roleOf(from, host)
+            role.sentPackets++
+            role.sentBytes += bytes
+            role.sentStates += stateCount
+            role.queueBytes = Math.max(role.queueBytes, bufferedBytes)
+        },
+        queued(from, to, bytes, host) {
+            const role = roleOf(from, host)
+            role.simulatedQueueBytes = Math.max(role.simulatedQueueBytes, bytes)
+        },
+        received(from, to, bytes, host) {
+            const role = roleOf(to, host)
+            role.receivedPackets++
+            role.receivedBytes += bytes
+        },
+        dropped(from, to, reason, stateCount, host) {
+            const role = roleOf(from, host)
+            role.dropped++
+            role.droppedStates += stateCount
+            reasons[reason] = (reasons[reason] ?? 0) + 1
+        },
+        rejected(to, reason, host) {
+            roleOf(to, host).rejected++
+            reasons[reason] = (reasons[reason] ?? 0) + 1
+        },
+        accepted(to, owner, sourceMs, intervalMs, host, nowMs) {
+            roleOf(to, host).accepted++
+            if (to < nodeCount) {
+                direct[to][owner]++
+                return
+            }
+
+            freshness.accepted(to, owner, sourceMs, intervalMs)
+            handover.accepted(to, owner, intervalMs, host, nowMs)
+        }
+    }
+}

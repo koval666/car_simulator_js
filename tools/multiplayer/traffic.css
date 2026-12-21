@@ -1,0 +1,23 @@
+main { max-width:840px }
+header { justify-content:space-between }
+p { line-height:1.45; font-size:14px }
+fieldset { border:0; padding:0; margin:0; display:grid; grid-template-columns:1fr 1fr; gap:12px; min-width:0 }
+label { color:var(--muted); display:grid; grid-template-columns:1fr; gap:4px; min-width:0 }
+select,button { min-height:44px; font-size:16px; width:100% }
+progress { width:100%; accent-color:var(--lime); margin-top:8px }
+output { overflow-wrap:anywhere }
+#stop { margin-bottom:12px }
+article { margin-top:16px }
+table { width:100%; border-collapse:collapse; table-layout:fixed; font-variant-numeric:tabular-nums }
+td,th { text-align:right; padding:6px 0; border-bottom:1px solid var(--line); font-weight:600; overflow-wrap:anywhere }
+th:first-child { width:46%; text-align:left; color:var(--muted) }
+td:nth-child(2),th:nth-child(2) { color:var(--blue) }
+td:last-child,th:nth-child(3) { color:var(--lime) }
+th[colspan] { padding-top:18px; color:white }
+summary { cursor:pointer; padding-top:14px }
+@media(max-width:560px) {
+    .panel { padding:12px }
+    fieldset > :nth-child(n+3) { grid-column:1/-1 }
+    table { font-size:13px }
+    select { padding-inline:6px }
+}

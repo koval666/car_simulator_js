@@ -62,7 +62,8 @@ function opponentStatus(pair: NonNullable<Display['pair']>) {
 
 export function setupMultiplayerMenu(client: SimulationClient,
     session: Session,
-    launch: (multiplayer: Multiplayer, track: PairTrack) => void) {
+    launch: (multiplayer: Multiplayer, track: PairTrack) => void,
+    endDrive: () => void) {
     setupDriverButton('pair-driver')
     const pairButton = document.querySelector<HTMLButtonElement>('#pair-open')!
     const groupButton = document.querySelector<HTMLButtonElement>('#group-open')!
@@ -149,9 +150,15 @@ export function setupMultiplayerMenu(client: SimulationClient,
     }
     leaving.oncancel = event => event.preventDefault()
     leave.onclick = async () => {
+        if (!session.multiplayer || !session.canLaunch || leaving.open) return
         if (client.room) leaving.showModal()
         await client.stopNetwork()
-        location.replace(location.pathname + location.search)
+        leaving.close()
+        if (session.failed) return
+        clearStatus()
+        trackDay.start()
+        leave.hidden = true
+        endDrive()
     }
 
     function enable() {
@@ -161,13 +168,18 @@ export function setupMultiplayerMenu(client: SimulationClient,
         else if (invitedPair()) open(false)
     }
 
+    function clearStatus() {
+        hud.hidden = summary.hidden = true
+        hud.textContent = ''
+        joinHint.hidden = true
+        joinHint.textContent = ''
+    }
+
     function ready(fromMenu: boolean, admitted?: RoomSession) {
         const multiplayer = session.multiplayer
         if (fromMenu || !multiplayer) trackDay.start(session.timedTrack ? admitted?.room.name : undefined)
         leave.hidden = !multiplayer
-        hud.hidden = summary.hidden = true
-        hud.textContent = ''
-        joinHint.hidden = true
+        clearStatus()
         if (!multiplayer) {
             void client.stopNetwork()
             return

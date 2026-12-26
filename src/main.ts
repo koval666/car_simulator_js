@@ -62,6 +62,7 @@ onDriverChange(profile => {
 const session = new Session(client, parkingArea)
 const renderLoop = createRenderLoop(session, stand, timeAttack, sound, slot => client.opponentProfile(slot))
 let frame: Display | undefined
+let gameStarted = false
 
 function ffbRestriction(): string | undefined {
     if (document.hidden || !document.hasFocus()) return 'Страница неактивна'
@@ -158,7 +159,6 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     const transition = session.accept(message.generation)
     if (!transition) return
     const { oldView, fromMenu } = transition
-    const first = !frame
     frameHistory.reset()
     preparation.close()
     cancelInteriorView()
@@ -182,7 +182,8 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     stand.resetSmoke()
     acceptDisplay(message.data)
     stand.resetCamera(new Vector3().fromArray(message.data.instruments.center))
-    if (first) {
+    if (!gameStarted) {
+        gameStarted = true
         mixer.start()
         canvas.after(cameraControls.panel)
         recordGameEvent('game_start', {
@@ -250,10 +251,23 @@ const navigation = createNavigation(session, stand, choice, {
     startDrive: title => void launch({ kind: 'drive' }, title)
 })
 const { leaveMenu, describeSettings, showHome } = navigation
+
+function endMultiplayerDrive() {
+    const oldView = session.stop()
+    frame = undefined
+    timeAttack.start()
+    stand.setArea('parking')
+    stand.prepareOpponents()
+    oldView?.dispose()
+    sound.reset()
+    engineering.reset()
+    showHome()
+}
+
 const multiplayerMenu = setupMultiplayerMenu(client, session, (multiplayer, slug) => {
     const position = trackPosition(slug)
     void launch({ kind: 'drive', multiplayer }, locationName(position), position)
-})
+}, endMultiplayerDrive)
 const roomMenu = setupRoomMenu(client, session, (slug, enter) => {
     const position = trackPosition(slug)
     return launch({ kind: 'drive' }, locationName(position), position, enter)

@@ -65,10 +65,14 @@ export class SimulationClient {
 
     startNetwork(options: PairOptions | GroupOptions, onStatus: (text: string) => void) {
         void this.stopNetwork()
-        const receive = (message: Request) => this.send(message, this.generation)
+        const receive = (message: Request) => {
+            if (this.network === network) this.send(message, this.generation)
+        }
         const network = 'slot' in options ? new GroupSession(options, receive) : new PairSession(options, receive)
         this.network = network
-        this.preparation = network.start(onStatus).then(() => {
+        this.preparation = network.start(message => {
+            if (this.network === network) onStatus(message)
+        }).then(() => {
             if (this.network === network && this.driverProfile) network.setDriverProfile(this.driverProfile)
         }).finally(() => {
             if (this.network === network) this.preparation = undefined

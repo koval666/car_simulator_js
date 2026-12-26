@@ -307,9 +307,15 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             if (!run.replay && !run.clock.paused) run.controls.queue.push(message)
             break
         case 'pause':
-        case 'stop':
             pause(run)
             break
+        case 'stop':
+            cancelWake()
+            resetWakePolicy()
+            torque.stop('Заезд завершён')
+            simulation = undefined
+            track = undefined
+            return
         case 'resume':
             if (run.finished || !run.clock.paused) return
             run.multiplayer?.resume()

@@ -132,6 +132,17 @@ export class Session {
         if (!this.failed) this.phase = 'finished'
     }
 
+    stop() {
+        this.send({ type: 'stop' })
+        const oldView = this.area.track?.view
+        this.area = { position: 'parking', track: undefined, quality: this.area.quality }
+        this.cachedTrack = undefined
+        this.generation = 0
+        this.mode = { kind: 'drive' }
+        this.phase = 'idle'
+        return oldView
+    }
+
     fail() {
         this.phase = 'failed'
         this.releasePending()

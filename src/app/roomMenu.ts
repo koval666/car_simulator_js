@@ -42,6 +42,10 @@ export function setupRoomMenu(client: SimulationClient,
     const back = document.querySelector<HTMLButtonElement>('#rooms-back')!
     const controls = menu.querySelector('fieldset')!
     const status = document.getElementById('rooms-status')!
+    const searching = document.getElementById('rooms-searching')!
+    const loading = document.querySelector<HTMLDialogElement>('#room-loading')!
+    const stage = loading.querySelector('h2')!
+    const details = loading.querySelector('p')!
     const refresh = document.querySelector<HTMLButtonElement>('#rooms-refresh')!
     const filter = document.querySelector<HTMLSelectElement>('#rooms-filter')!
     const available = document.querySelector<HTMLInputElement>('#rooms-available')!
@@ -71,7 +75,7 @@ export function setupRoomMenu(client: SimulationClient,
             const current = room.id === client.room?.id
             const ping = current ? client.networkStats()?.rttMs : undefined
             const row = roomRow(room, current, ping, () => {
-                void enter(room.track, async signal => {
+                void enter(room.track, room.name, 'Подключаемся к комнате…', async signal => {
                     const { joinRoom } = await import('../multiplayer/roomSession')
                     signal.throwIfAborted()
                     return joinRoom(room, signal)
@@ -93,13 +97,16 @@ export function setupRoomMenu(client: SimulationClient,
         attempt = { action, controller }
         controls.disabled = action === 'enter'
         refresh.disabled = action === 'search'
-        status.textContent = action === 'search' ? 'Ищем комнаты…' : 'Готовим трассу…'
+        searching.hidden = action !== 'search'
+        status.textContent = action === 'search' ? '' : 'Готовим трассу…'
         back.textContent = action === 'search' ? 'Назад' : 'Отмена'
         return controller.signal
     }
 
     function finish(message = '') {
         attempt = undefined
+        searching.hidden = true
+        loading.close()
         controls.disabled = false
         refresh.disabled = false
         back.textContent = 'Назад'
@@ -125,13 +132,20 @@ export function setupRoomMenu(client: SimulationClient,
         }
     }
 
-    async function enter(track: PairTrack, admit: Admission) {
+    async function enter(track: PairTrack,
+        title: string,
+        message: string,
+        admit: Admission) {
+
         if (!import.meta.env.DEV || attempt?.action === 'enter' || !session.canLaunch) return
         const signal = begin('enter')
         try {
             await launch(track, async () => {
                 signal.throwIfAborted()
-                status.textContent = 'Подключаемся к комнате…'
+                status.textContent = ''
+                stage.textContent = message
+                details.textContent = title + ' · ' + locationName(trackPosition(track))
+                loading.showModal()
                 const room = await admit(signal)
                 if (signal.aborted) {
                     await room.close()
@@ -156,6 +170,12 @@ export function setupRoomMenu(client: SimulationClient,
         menu.close()
     }
 
+    function cancelAdmission() {
+        attempt?.controller.abort()
+        finish()
+        if (!entries) void search()
+    }
+
     open.onclick = () => {
         if (!canStartRooms() || !session.canLaunch || menu.open) return
         withNickname(() => {
@@ -169,7 +189,12 @@ export function setupRoomMenu(client: SimulationClient,
         event.preventDefault()
         cancel()
     }
+    loading.oncancel = event => {
+        event.preventDefault()
+        cancelAdmission()
+    }
     back.onclick = cancel
+    document.getElementById('room-cancel')!.onclick = cancelAdmission
     refresh.onclick = search
     filter.onchange = available.onchange = showRooms
     name.oninput = () => name.setCustomValidity('')
@@ -182,7 +207,7 @@ export function setupRoomMenu(client: SimulationClient,
             return
         }
         const track = route.value
-        void enter(track, async signal => {
+        void enter(track, title, 'Создаём комнату…', async signal => {
             const { createRoom } = await import('../multiplayer/roomSession')
             signal.throwIfAborted()
             return createRoom({ name: title, track, limit: maxRoomSize }, signal)

@@ -25,6 +25,10 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 .game-menu h2 {
     font-family: var(--display); font-weight: 900; font-style: italic; letter-spacing: -.025em;
 }
+.game-menu.loading-dialog { width: min(390px, 94vw); padding: 24px }
+.game-menu.loading-dialog h2 { margin: 10px 0 16px; font-size: 20px }
+.loading-dialog progress { width: 100%; accent-color: #65f1fa }
+.loading-dialog p { color: #c3d6e9; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
 .game-menu :is(button,select) {
     border-radius: 3px; background: var(--surface); border-color: var(--line); color: var(--text);
 }

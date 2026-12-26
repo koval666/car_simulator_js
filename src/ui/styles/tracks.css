@@ -1,9 +1,5 @@
 .track-quality { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; gap: 8px }
 .track-quality select { max-width: 60% }
-#track-loading { width: min(390px, 94vw); padding: 24px }
-#track-loading h2 { margin: 10px 0 16px; font-size: 20px }
-#track-loading progress { width: 100%; accent-color: #65f1fa }
-#track-loading p { color: #c3d6e9; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
 .venue-list { min-width: 0 }
 .venue-list > small, .course-info small {
     display: block; color: var(--secondary); text-transform: uppercase; font: 600 11px system-ui; letter-spacing: .1em;

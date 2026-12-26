@@ -196,6 +196,14 @@ export function createMaterials({textures, skin, addTexture, interior}) {
     return function exportMaterial(material, meshName) {
         const name = materialName(material, meshName)
         if (name === 'ext_body') return bodyPaint(material)
+        if (name === 'ext_plate') {
+            const plate = readFileSync(new URL('./gr86-plate.png', import.meta.url))
+            const index = addTexture(name, plate, 'image/png')
+            return {
+                name,
+                pbrMetallicRoughness: { ...surface(0xffffff, 0, 0.55), baseColorTexture: {index} },
+            }
+        }
         if (name === tachometerMaterial) {
             return {
                 name,

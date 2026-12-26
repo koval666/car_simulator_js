@@ -172,6 +172,12 @@ function configureMaterials(root: T.Object3D, reflections: T.Texture) {
         if (!(material instanceof T.MeshStandardMaterial)) return
         material.envMap = reflections
         material.envMapIntensity = .55
+        // Вдали шаг буфера глубины превышает зазор между номером и кузовом.
+        if (material.name === 'ext_plate') {
+            material.polygonOffset = true
+            material.polygonOffsetFactor = -1
+            material.polygonOffsetUnits = -2
+        }
         if (material.name === 'brake_lights') brakeLights.add(material)
     })
     return brakeLights
@@ -197,20 +203,34 @@ export function createBodyPaint(body: T.Object3D) {
     }
 }
 
+function rollingModel(root: T.Object3D) {
+    const body = requireNode(root, 'BODY')
+    const low = cockpit(root, 'LR')
+    const wheels = ['LF', 'RF', 'LR', 'RR'].map(side => {
+        const hub = requireNode(root, `HUB_${side}`)
+        const wheel = requireNode(hub, `WHEEL_${side}`)
+        return { hub, wheel }
+    })
+    return { body, low, wheels }
+}
+
+export type RollingModel = ReturnType<typeof rollingModel>
+
+export function copyWheel({ hub, wheel }: RollingModel['wheels'][number]) {
+    const carrier = hub.clone()
+    return { carrier, wheel: carrier.children[hub.children.indexOf(wheel)] }
+}
+
 export async function loadGR86(renderer: T.WebGLRenderer,
     road: T.Plane,
     report: ModelProgress,
     refresh: boolean) {
 
     const exterior = await loadPart('exterior', report, refresh)
-    const body = requireNode(exterior, 'BODY')
-    const low = cockpit(exterior, 'LR')
-    const wheels = ['LF', 'RF', 'LR', 'RR'].map(side => {
-        const hub = requireNode(exterior, `HUB_${side}`)
-        const wheel = requireNode(hub, `WHEEL_${side}`)
+    const { body, low, wheels } = rollingModel(exterior)
+    for (const { wheel } of wheels) {
         forEachMaterial(wheel, material => { material.clippingPlanes = [road] })
-        return { hub, wheel }
-    })
+    }
 
     const reflections = createReflections(renderer)
     const brakeLights = configureMaterials(exterior, reflections)
@@ -218,16 +238,23 @@ export async function loadGR86(renderer: T.WebGLRenderer,
 
     const materials = new Map<string, T.Material>()
     forEachMaterial(exterior, material => materials.set(material.name, material))
-    async function loadDistant() {
-        const model = await loadPart('distant', () => {}, false)
-        const distant = requireNode(model, 'BODY')
-        distant.traverse(node => {
+    async function loadLevel(file: 'distant' | 'far') {
+        const model = await loadPart(file, () => {}, false)
+        model.traverse(node => {
             if (!(node instanceof T.Mesh)) return
             const material = materials.get(node.material.name)
-            if (!material) throw new ModelError('Нет материала дальней GR86: ' + node.material.name)
+            if (!material) throw new ModelError('Нет материала GR86: ' + node.material.name)
             node.material = material
         })
-        return distant
+        return model
+    }
+
+    async function loadCompact() {
+        return rollingModel(await loadLevel('distant'))
+    }
+
+    async function loadFar() {
+        return requireNode(await loadLevel('far'), 'BODY')
     }
 
     async function loadInterior(report: ModelProgress, refresh: boolean) {
@@ -241,5 +268,5 @@ export async function loadGR86(renderer: T.WebGLRenderer,
         setBrakeLights(brakeLights, braking)
     }
 
-    return { body, low, wheels, setBraking, setPaint: createBodyPaint(body), loadInterior, loadDistant }
+    return { body, low, wheels, setBraking, setPaint: createBodyPaint(body), loadInterior, loadCompact, loadFar }
 }

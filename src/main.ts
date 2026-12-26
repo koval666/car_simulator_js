@@ -41,7 +41,7 @@ const sound = new Sound()
 const vibrationSettings = setupVibrationSettings()
 const vibration = vibrationSettings && createVibration(vibrationSettings)
 if (vibration) window.addEventListener('blur', vibration.stop)
-const stand = createStand(canvas)
+const stand = createStand(canvas, choice.quality)
 declare const __GAME_VERSION__: string
 const frameHistory = new FrameHistory()
 const timeAttack = new TimeAttack()

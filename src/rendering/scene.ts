@@ -9,7 +9,8 @@ import type { OpponentPose } from '../multiplayer/types'
 import { createShowroom } from './vehicle/showroom'
 import { buildBody } from './vehicle/body'
 import { buildCabin } from './vehicle/cabin'
-import { createBodyPaint, loadGR86, type ModelProgress } from './vehicle/gr86'
+import { copyWheel, createBodyPaint, loadGR86, type ModelProgress, type RollingModel } from './vehicle/gr86'
+import type { Quality } from '../world/tracks/trackPackage'
 import { createOpponent } from './vehicle/opponent'
 import { createChase } from './chase'
 import { createTireSmoke } from './tireSmoke'
@@ -142,9 +143,10 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
     let detailed = false
     function replaceWheel(model: Exterior['wheels'][number]) {
         assembly.remove(carrier)
-        carrier = model.hub
+        const copy = copyWheel(model)
+        carrier = copy.carrier
         carrier.position.set(0, 0, 0)
-        wheel = model.wheel
+        wheel = copy.wheel
         carrier.add(hub)
         wheel.add(stripe)
         assembly.add(carrier)
@@ -187,7 +189,7 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
         sizeArrow(tangent, Math.hypot(state.fx, state.fy))
         if (tangent.visible) tangent.setDirection(direction.set(-state.fy,0,-state.fx).normalize())
     }
-    function copyWheel() {
+    function copyFallbackWheel() {
         const copy = carrier.clone()
         const rolling = copy.children[carrier.children.indexOf(wheel)]
         copy.remove(copy.children[carrier.children.indexOf(hub)])
@@ -195,10 +197,10 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
         return { carrier: copy, wheel: rolling }
     }
 
-    return { assembly, contact, update, replaceWheel, setDiagnostics, copyWheel }
+    return { assembly, contact, update, replaceWheel, setDiagnostics, copyFallbackWheel }
 }
 
-export function createStand(canvas: HTMLCanvasElement) {
+export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     const renderer = new T.WebGLRenderer({ canvas, antialias: true })
     const scene = new T.Scene()
     scene.background = new T.Color(0xb6dcfa)
@@ -337,8 +339,11 @@ export function createStand(canvas: HTMLCanvasElement) {
     let bodyColor: number | undefined
     const opponents: (ReturnType<typeof createOpponent> | undefined)[] = []
     const opponentColors: (number | undefined)[] = []
-    let distantModel: T.Object3D | undefined
-    let loadingDistant = false
+    let playerModel: RollingModel | undefined
+    let compactModel: RollingModel | undefined
+    let farModel: T.Object3D | undefined
+    let loadingCompact = false
+    let loadingFar = false
     let clippedWheelsPrepared = false
     let interior: Awaited<ReturnType<Exterior['loadInterior']>> | undefined
 
@@ -359,9 +364,9 @@ export function createStand(canvas: HTMLCanvasElement) {
         chase.fov = inside ? (interior ? 65 : 72) : 53
         chase.updateProjectionMatrix()
 
-        if (!exterior) return
-        exterior.body.visible = !cabin.visible
-        exterior.low.cabin.visible = !inside
+        if (!playerModel) return
+        playerModel.body.visible = !cabin.visible
+        playerModel.low.cabin.visible = !inside
         if (interior) interior.cabin.visible = inside
     }
 
@@ -379,9 +384,23 @@ export function createStand(canvas: HTMLCanvasElement) {
         showroom.displayCar(exterior.body, exterior.low.cabin, exterior.wheels.map(item => item.hub))
         exterior.setPaint(bodyColor)
         car.remove(body)
-        car.add(exterior.body, exterior.low.cabin)
-        for (let i = 0; i < wheels.length; i++) wheels[i].replaceWheel(exterior.wheels[i])
+        setQuality(quality)
+    }
+
+    function selectPlayerModel() {
+        const model = quality === 'compact' && compactModel ? compactModel : exterior
+        if (!model || model === playerModel) return
+        if (playerModel) car.remove(playerModel.body, playerModel.low.cabin)
+        playerModel = model
+        car.add(model.body, model.low.cabin)
+        for (let i = 0; i < wheels.length; i++) wheels[i].replaceWheel(model.wheels[i])
         showCockpit()
+    }
+
+    function setQuality(level: Quality) {
+        quality = level
+        if (quality === 'compact') void loadCompactModel()
+        selectPlayerModel()
     }
 
     function showFallback() {
@@ -551,25 +570,40 @@ export function createStand(canvas: HTMLCanvasElement) {
     }
 
     function addOpponent(index: number) {
-        const copy = wheels.map(wheel => wheel.copyWheel())
+        const copy = exterior ? exterior.wheels.map(copyWheel) : wheels.map(wheel => wheel.copyFallbackWheel())
         const opponent = createOpponent(exterior?.body ?? body, exterior?.low.cabin, copy)
-        if (distantModel) opponent.addDistantModel(distantModel)
+        if (compactModel) opponent.addCompactModel(compactModel)
+        if (farModel) opponent.addFarModel(farModel)
         opponent.setPaint(opponentColors[index])
         scene.add(opponent.car)
         opponents[index] = opponent
         return opponent
     }
 
-    async function loadDistantModel() {
-        if (!exterior || distantModel || loadingDistant) return
-        loadingDistant = true
+    async function loadCompactModel() {
+        if (!exterior || compactModel || loadingCompact) return
+        loadingCompact = true
         try {
-            distantModel = await exterior.loadDistant()
-            for (const opponent of opponents) opponent?.addDistantModel(distantModel)
+            compactModel = await exterior.loadCompact()
+            selectPlayerModel()
+            for (const opponent of opponents) opponent?.addCompactModel(compactModel)
         } catch (error) {
-            console.warn('Для дальних машин сохранена подробная модель GR86.', error)
+            console.warn('Сохранена подробная модель GR86.', error)
         } finally {
-            loadingDistant = false
+            loadingCompact = false
+        }
+    }
+
+    async function loadFarModel() {
+        if (!exterior || farModel || loadingFar) return
+        loadingFar = true
+        try {
+            farModel = await exterior.loadFar()
+            for (const opponent of opponents) opponent?.addFarModel(farModel)
+        } catch (error) {
+            console.warn('Не удалось загрузить дальнюю GR86.', error)
+        } finally {
+            loadingFar = false
         }
     }
 
@@ -578,7 +612,8 @@ export function createStand(canvas: HTMLCanvasElement) {
         if (!multiplayer) return
 
         const sample = opponents[0] ?? addOpponent(0)
-        void loadDistantModel()
+        void loadCompactModel()
+        void loadFarModel()
         sample.prepare(renderer, chase, scene)
         if (renderer.localClippingEnabled && !clippedWheelsPrepared) {
             sample.prepareClippedWheels(renderer, scene)
@@ -618,10 +653,8 @@ export function createStand(canvas: HTMLCanvasElement) {
         target.copy(car.position)
         const inside = view === 'driver'
         const steering = pose.steering * T.MathUtils.degToRad(steeringLock)
-        if (exterior) {
-            exterior.setBraking(pose.brake > 0)
-            if (!inside) exterior.low.steer(steering)
-        }
+        exterior?.setBraking(pose.brake > 0)
+        if (!inside) playerModel?.low.steer(steering)
         if (inside) {
             if (interior) {
                 interior.steer(steering)
@@ -649,7 +682,7 @@ export function createStand(canvas: HTMLCanvasElement) {
             controls.target.copy(target)
             active = camera
         }
-        for (const opponent of opponents) opponent?.selectDetail(active)
+        for (const opponent of opponents) opponent?.selectDetail(active, quality)
         showGhost(active.position, reference)
         if (!fixed && view === 'side') renderSideView()
         else renderer.render(scene, active)
@@ -664,7 +697,7 @@ export function createStand(canvas: HTMLCanvasElement) {
     }
     return {
         renderer, showroom, showFallback, resize, loadExterior, loadInterior, needsInterior, setView, toggleFixedCamera,
-        resetCamera, draw, setDiagnostics, setArea, setBodyColor, setOpponentColor, prepareOpponents,
+        resetCamera, draw, setDiagnostics, setArea, setQuality, setBodyColor, setOpponentColor, prepareOpponents,
         waitingForFirstFrame, stepChase: follow.step,
         updateSmoke: smoke.update, resetSmoke: smoke.reset
     }

@@ -13,6 +13,7 @@ const sides = ['LF', 'RF', 'LR', 'RR']
 const turn = new Matrix4().makeRotationY(Math.PI)
 const toCar = new Matrix4().makeTranslation(0, -.012, .0129).multiply(turn)
 const hidden = new Set(['int_windshield', 'int_dash_lights'])
+const positionPrecision = 65536
 
 function readRpmThresholds() {
     const ini = readFileSync(resolve(source, 'extension/digital.ini'), 'utf8')
@@ -104,14 +105,14 @@ function groupName(mesh) {
     return 'BODY'
 }
 
-function tireTransform(mesh, fromWorld) {
+function tireTransform(mesh, fromWorld, tolerance) {
     const point = new Vector3()
     let radius = 0
     for (let i = 0; i < mesh.vertices.length; i += 3) {
         point.fromArray(mesh.vertices, i).applyMatrix4(fromWorld)
         radius = Math.max(radius, Math.hypot(point.y, point.z))
     }
-    if (Math.abs(radius - .3126) > .001) throw new Error(`Неожиданный радиус шины ${radius}`)
+    if (Math.abs(radius - .3126) > tolerance) throw new Error(`Неожиданный радиус шины ${radius}`)
     const scale = .3146 / radius
     return new Matrix4().makeScale(1, scale, scale).multiply(fromWorld)
 }
@@ -129,7 +130,7 @@ function tangentSigns(indices, uv) {
     return signs
 }
 
-function merge(meshes, fromWorld, normalMap, scaleTires = false) {
+function merge(meshes, fromWorld, normalMap, tireTolerance = 0) {
     const count = meshes.reduce((sum, m) => sum + m.vertices.length / 3, 0)
     const positions = new Float32Array(count * 3)
     const normals = new Float32Array(count * 4)
@@ -141,7 +142,9 @@ function merge(meshes, fromWorld, normalMap, scaleTires = false) {
     let start = 0
     let index = 0
     for (const mesh of meshes) {
-        const local = scaleTires && mesh.material.name === 'ext_tyre' ? tireTransform(mesh, fromWorld) : fromWorld
+        const local = tireTolerance && mesh.material.name === 'ext_tyre'
+            ? tireTransform(mesh, fromWorld, tireTolerance)
+            : fromWorld
         const basis = local.clone().multiply(mesh.transform)
         const normalMatrix = new Matrix3().getNormalMatrix(basis)
         const signs = tangents && tangentSigns(mesh.indices, mesh.uv)
@@ -151,7 +154,14 @@ function merge(meshes, fromWorld, normalMap, scaleTires = false) {
             n.fromArray(mesh.normals, i).applyNormalMatrix(normalMatrix).toArray(normals, j * 4)
             if (tangents) {
                 v.fromArray(mesh.tangents, i).transformDirection(basis)
-                v.addScaledVector(n, -v.dot(n)).normalize().toArray(tangents, j * 4)
+                v.addScaledVector(n, -v.dot(n))
+                if (!(v.lengthSq() > 1e-12)) {
+                    // В упрощённых KN5 на вырожденных UV встречаются касательные с NaN.
+                    if (Math.abs(n.x) < .9) v.set(1, 0, 0)
+                    else v.set(0, 1, 0)
+                    v.cross(n)
+                }
+                v.normalize().toArray(tangents, j * 4)
                 tangents[j * 4 + 3] = signs[i / 3] || 1
             }
         }
@@ -191,7 +201,7 @@ function optimize(geometry, interior) {
         return result
     }
     return {
-        positions: compact(positions, 3, 65536),
+        positions: compact(positions, 3, positionPrecision),
         normals: compact(normals, 4),
         tangents: tangents && compact(tangents, 4),
         uv: compact(uv, 2, 65536),
@@ -255,7 +265,7 @@ function exportModel({meshes, textures, transforms, thresholds}, interior) {
             if (index === materials.get(tachometerMaterial)) {
                 triangles += exportTachometer(glb, group, index, parts, thresholds)
             } else {
-                const merged = merge(parts, group.fromWorld, glb.materials[index].normalTexture, true)
+                const merged = merge(parts, group.fromWorld, glb.materials[index].normalTexture, .001)
                 const geometry = optimize(merged, interior)
                 glb.addMesh(group.node, index, geometry)
                 triangles += geometry.indices.length / 3
@@ -271,23 +281,45 @@ function exportModel({meshes, textures, transforms, thresholds}, interior) {
     return {path: resolve(target, name), data, materials: glb.materials}
 }
 
-function distantBatches(meshes) {
-    const batches = new Map()
-    function add(mesh, name = materialName(mesh.material, mesh.name)) {
-        if (!batches.has(name)) batches.set(name, [])
-        batches.get(name).push(mesh)
+function readLod(level, select) {
+    const data = readFileSync(resolve(source, `toyota_gr86_premium_lod_${level}.kn5`))
+    return readKn5(data, mesh => {
+        const name = mesh.material.name
+        if (mesh.active && mesh.visible && mesh.renderable && !hidden.has(name) && name !== tachometerMaterial) {
+            select(mesh, name)
+        }
+    }, {details: true})
+}
+
+function partitionMesh(mesh, classify) {
+    const partitions = new Map()
+    const {indices, vertices} = mesh
+    for (let i = 0; i < indices.length; i += 3) {
+        const triangle = indices.subarray(i, i + 3)
+        const names = Array.from(triangle, j => classify(vertices[j * 3], vertices[j * 3 + 2]))
+        const name = names[0]
+        if (!names.every(n => n === name)) throw new Error(`Нельзя разделить сетку ${mesh.name}`)
+        if (!partitions.has(name)) partitions.set(name, [])
+        partitions.get(name).push(...triangle)
     }
 
+    for (const [name, part] of partitions) partitions.set(name, {...mesh, indices: part})
+    return partitions
+}
+
+function selectDistantMeshes(meshes, exteriorMaterials, add) {
     const original = new Set(['ext_glass_windows', 'ext_headlight_detail', 'ext_tail_glass_detail', 'ext_plate'])
+    const trim = new Set(['int_smooth_plastic', 'int_screen', 'black', 'int_belts', 'int_speakers'])
     for (const mesh of meshes) {
         if (original.has(mesh.material.name)) add(mesh)
-    }
-
-    function readLod(level, select) {
-        const data = readFileSync(resolve(source, `toyota_gr86_premium_lod_${level}.kn5`))
-        readKn5(data, mesh => {
-            if (mesh.active && mesh.visible && mesh.renderable) select(mesh, mesh.material.name)
-        }, {details: true})
+        const parent = groupName(mesh)
+        if (parent !== 'COCKPIT_LR' && parent !== 'STEER_LR') continue
+        const name = mesh.material.name
+        const material = exteriorMaterials.find(m => m.name === name)
+        if (material.alphaMode && material.alphaMode !== 'OPAQUE') continue
+        if (parent === 'STEER_LR' || trim.has(name)) add(mesh, parent, 'int_smooth_plastic')
+        else if (name === 'mirror' || name === 'int_metal') add(mesh, parent, 'int_metal')
+        else add(mesh, parent, 'int_plastic_rough')
     }
 
     const exterior = new Set([
@@ -295,41 +327,166 @@ function distantBatches(meshes) {
         'ext_radiator', 'ext_gr_badge', 'ext_wiper_detail', 'ext_glass', 'ext_reverse_glass',
         'ext_headlight_glass', 'ext_headlight_detail3', 'ext_headlight_detail_white',
         'ext_tail_light_detail_middle', 'EXT_REFLECTOR_orange', 'EXT_REFLECTOR_red',
-        'ext_rim_black', 'ext_rim_chrome', 'disk',
+        'ext_rim_black', 'ext_rim_chrome', 'ext_rim_toyota_logo', 'ext_rim_small_badge',
     ])
     readLod('b', (mesh, name) => {
+        if (name === 'ext_glass') {
+            // После упрощения боковые стёкла отражателей местами проваливаются под оранжевую вставку.
+            const v = mesh.vertices
+            for (let i = 0; i < v.length; i += 3) {
+                if (Math.abs(v[i]) > .8 && v[i + 2] > 1.54 && v[i + 2] < 1.72 && v[i + 1] < .55) {
+                    v[i] += Math.sign(v[i]) * .001
+                }
+            }
+        }
         if (exterior.has(name) && groupName(mesh) !== 'STEER_LR') add(mesh)
-        if (name === 'ext_rim_toyota_logo') add(mesh, 'mirror')
-        if (name === 'caliper') add(mesh, 'ext_metal')
+        if (name !== 'disk' && name !== 'caliper') return
+
+        // В LOD B тормоза всех колёс объединены в две неподвижные сетки кузова.
+        const parts = partitionMesh(mesh, (x, z) => (x > 0 ? 'L' : 'R') + (z > 0 ? 'F' : 'R'))
+        const parent = name === 'disk' ? 'WHEEL' : 'HUB'
+        for (const [side, part] of parts) add(part, `${parent}_${side}`)
     })
 
-    const cabin = new Set(['int_cushion', 'int_plastic_rough', 'int_leather_dash', 'int_smooth_plastic', 'int_carpet'])
     readLod('c', (mesh, name) => {
         if (name === 'ext_body' || name === 'ext_tyre' || name === 'ext_chrome') add(mesh)
-        if (cabin.has(name)) add(mesh, 'int_plastic_rough')
     })
-    return batches
 }
 
-function exportDistant(meshes, exteriorMaterials) {
-    const glb = new Glb()
-    const body = glb.addNode('BODY')
-    const batches = distantBatches(meshes)
-    let triangles = 0
-    for (const [name, parts] of batches) {
-        const material = exteriorMaterials.find(m => m.name === name)
-        if (!material) throw new Error(`В основной модели GR86 нет материала ${name}`)
-        const index = glb.materials.push({name}) - 1
-        const geometry = optimize(merge(parts, toCar, material.normalTexture), false)
-        glb.addMesh(body, index, geometry)
-        triangles += geometry.indices.length / 3
+function createDiffuserBacking(body) {
+    // В LOD D между бампером и диффузором отсутствует полоса пластика.
+    const edges = new Map()
+    const key = point => point.toArray().map(v => Math.round(v * positionPrecision)).join(',')
+    const onBumper = p => p.z < -2 && p.y > .3 && p.y < .5
+    for (let i = 0; i < body.indices.length; i += 3) {
+        const triangle = Array.from(body.indices.subarray(i, i + 3), j => new Vector3().fromArray(body.vertices, j * 3))
+        for (let k = 0; k < 3; k++) {
+            const a = triangle[k]
+            const b = triangle[(k + 1) % 3]
+            if (!onBumper(a) || !onBumper(b)) continue
+            const start = key(a)
+            const end = key(b)
+            if (!edges.delete(`${end}:${start}`)) edges.set(`${start}:${end}`, [a, b])
+        }
     }
-    for (const name of ['ext_body', 'ext_glass_windows', 'ext_tyre', 'ext_rim_black', 'ext_plate', 'brake_lights']) {
-        if (!batches.has(name)) throw new Error(`В дальней модели GR86 нет материала ${name}`)
+    if (edges.size !== 8) throw new Error('Изменился нижний край бампера GR86 LOD D')
+
+    const vertices = []
+    const normals = []
+    const indices = []
+    const inset = p => new Vector3(p.x, .24, p.z + .1)
+    for (const [a, b] of edges.values()) {
+        const offset = vertices.length / 3
+        const normal = a.clone().sub(b).cross(inset(b).sub(b)).normalize()
+        for (const point of [b, a, inset(b), inset(a)]) {
+            vertices.push(...point)
+            normals.push(...normal)
+        }
+        indices.push(offset, offset + 1, offset + 2, offset + 2, offset + 1, offset + 3)
+    }
+    return {vertices, normals, indices, uv: new Float32Array(edges.size * 8), transform: new Matrix4()}
+}
+
+function selectFarMeshes(meshes, add) {
+    readLod('d', (mesh, name) => {
+        if (name === 'ext_body') add(createDiffuserBacking(mesh), 'BODY', 'ext_smooth_plastic')
+        if (name === 'ext_headlight_detail') {
+            // В LOD D фары и задние фонари слиты, а стоп-сигналы требуют отдельного материала.
+            const parts = partitionMesh(mesh, (_, z) => z > 0 ? 'front' : 'rear')
+            add(parts.get('front'))
+        } else if (name === '__LodGenBlack') {
+            add(mesh, 'BODY', 'black')
+        } else {
+            add(mesh)
+        }
+    })
+
+    for (const mesh of meshes) {
+        const name = materialName(mesh.material, mesh.name)
+        if (name === 'ext_plate' && mesh.name === 'plate_front.001') {
+            // Бампер LOD D выступает над верхней кромкой заднего номера на 2,5 мм.
+            const vertices = mesh.vertices.slice()
+            for (let i = 2; i < vertices.length; i += 3) vertices[i] -= .005
+            add({...mesh, vertices})
+        } else if (['ext_headlight_detail', 'brake_lights', 'ext_glass_windows', 'ext_plate'].includes(name)) {
+            add(mesh)
+        }
+    }
+}
+
+function removeDuplicateFaces({positions, indices}) {
+    const vertices = new Map()
+    const ids = new Uint32Array(positions.length / 3)
+    for (let i = 0; i < positions.length; i += 3) {
+        const point = positions.subarray(i, i + 3)
+        const key = Array.from(point, v => Math.round(v * positionPrecision)).join(',')
+        if (!vertices.has(key)) vertices.set(key, vertices.size)
+        ids[i / 3] = vertices.get(key)
+    }
+
+    // Обратная сторона панели должна сохраниться даже при совпадении всех трёх вершин.
+    const faces = new Set()
+    let count = 0
+    for (let i = 0; i < indices.length; i += 3) {
+        const a = ids[indices[i]]
+        const b = ids[indices[i + 1]]
+        const c = ids[indices[i + 2]]
+        if (a === b || a === c || b === c) continue
+        const key = a < b && a < c ? [a, b, c] : b < c ? [b, c, a] : [c, a, b]
+        const face = key.join(',')
+        if (faces.has(face)) continue
+        faces.add(face)
+        indices.copyWithin(count, i, i + 3)
+        count += 3
+    }
+    return indices.subarray(0, count)
+}
+
+function exportLod({meshes, transforms}, exteriorMaterials, far) {
+    const glb = new Glb()
+    const groups = far
+        ? new Map([['BODY', {node: glb.addNode('BODY'), fromWorld: toCar, batches: new Map()}]])
+        : createGroups(glb, transforms, 'LR')
+    const materials = new Map()
+    function add(mesh, parent = groupName(mesh), name = materialName(mesh.material, mesh.name)) {
+        if (!materials.has(name)) {
+            const material = exteriorMaterials.find(m => m.name === name)
+            if (!material) throw new Error(`В основной модели GR86 нет материала ${name}`)
+            const index = glb.materials.push({name}) - 1
+            materials.set(name, {index, normalMap: material.normalTexture})
+        }
+        const {batches} = groups.get(parent)
+        if (!batches.has(name)) batches.set(name, [])
+        batches.get(name).push(mesh)
+    }
+
+    if (far) selectFarMeshes(meshes, add)
+    else selectDistantMeshes(meshes, exteriorMaterials, add)
+
+    let triangles = 0
+    let calls = 0
+    for (const [parent, {node, fromWorld, batches}] of groups) {
+        let required = ['int_smooth_plastic']
+        if (parent === 'BODY') required = ['ext_body', 'ext_glass_windows', 'ext_plate', 'brake_lights']
+        if (parent.startsWith('HUB_')) required = ['caliper']
+        if (parent.startsWith('WHEEL_')) required = ['ext_tyre', 'ext_rim_black', 'disk']
+        for (const name of required) {
+            if (!batches.has(name)) throw new Error(`В узле ${parent} нет материала ${name}`)
+        }
+        for (const [name, parts] of batches) {
+            const {index, normalMap} = materials.get(name)
+            const merged = merge(parts, fromWorld, normalMap, far ? 0 : .005)
+            merged.indices = removeDuplicateFaces(merged)
+            const geometry = optimize(merged, false)
+            glb.addMesh(node, index, geometry)
+            triangles += geometry.indices.length / 3
+            calls++
+        }
     }
     const data = glb.serialize()
-    console.log('distant.glb', {bytes: data.length, triangles, calls: batches.size})
-    return {path: resolve(target, 'distant.glb'), data}
+    const filename = far ? 'far.glb' : 'distant.glb'
+    console.log(filename, {bytes: data.length, triangles, calls})
+    return {path: resolve(target, filename), data}
 }
 
 function save(models) {
@@ -361,5 +518,6 @@ function save(models) {
 await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready])
 const car = readCar()
 const exterior = exportModel(car, false)
-const distant = exportDistant(car.meshes, exterior.materials)
-save(process.argv.includes('--distant') ? [distant] : [exterior, exportModel(car, true), distant])
+const distant = exportLod(car, exterior.materials, false)
+const far = exportLod(car, exterior.materials, true)
+save(process.argv.includes('--distant') ? [distant, far] : [exterior, exportModel(car, true), distant, far])

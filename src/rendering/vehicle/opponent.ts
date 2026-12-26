@@ -1,28 +1,34 @@
 import * as T from 'three'
 import { coupe, hubs, sprungCenter } from '../../vehicle/coupe'
 import type { OpponentPose } from '../../multiplayer/types'
-import { createBodyPaint, setBrakeLights } from './gr86'
+import { copyWheel, createBodyPaint, setBrakeLights, type RollingModel } from './gr86'
+import type { Quality } from '../../world/tracks/trackPackage'
 
-export function createOpponent(body: T.Object3D,
-    cabin: T.Object3D | undefined,
-    wheels: { carrier: T.Object3D, wheel: T.Object3D }[]) {
+type Wheels = ReturnType<typeof copyWheel>[]
 
-    const car = new T.Group()
-    const detail = new T.Group()
-    car.add(detail)
-    let distant: T.Object3D | undefined
+function rollingGroup(body: T.Object3D, cabin: T.Object3D | undefined, wheels: Wheels) {
+    const group = new T.Group()
     const shell = body.clone()
     shell.visible = true
-    detail.add(shell)
-    if (cabin) {
-        const seats = cabin.clone()
+    group.add(shell)
+    const seats = cabin?.clone()
+    if (seats) {
         seats.visible = true
-        detail.add(seats)
+        group.add(seats)
     }
     wheels.forEach(({ carrier }, i) => {
         carrier.position.fromArray(hubs[i])
-        detail.add(carrier)
+        group.add(carrier)
     })
+    return { group, shell, wheels }
+}
+
+export function createOpponent(body: T.Object3D, cabin: T.Object3D | undefined, wheels: Wheels) {
+    const car = new T.Group()
+    const detail = rollingGroup(body, cabin, wheels)
+    car.add(detail.group)
+    let compact: ReturnType<typeof rollingGroup> | undefined
+    let far: T.Object3D | undefined
 
     const materials = new Map<T.Material, T.Material>()
     const lights = new Set<T.MeshStandardMaterial>()
@@ -49,21 +55,41 @@ export function createOpponent(body: T.Object3D,
     function copyMaterials(node: T.Object3D) {
         if (node instanceof T.Mesh) node.material = Array.isArray(node.material) ? node.material.map(copy) : copy(node.material)
     }
-    detail.traverse(copyMaterials)
+    car.traverse(copyMaterials)
 
-    function addDistantModel(model: T.Object3D) {
-        distant = model.clone()
-        distant.visible = false
-        distant.traverse(copyMaterials)
-        car.add(distant)
+    function addCompactModel(model: RollingModel) {
+        compact = rollingGroup(model.body, model.low.cabin, model.wheels.map(copyWheel))
+        compact.group.traverse(copyMaterials)
     }
 
-    function selectDetail(camera: T.Camera) {
-        if (!car.visible || !distant) return
-        const threshold = distant.visible ? 48 : 55
-        distant.visible = camera instanceof T.PerspectiveCamera &&
-            camera.position.distanceToSquared(car.position) > threshold ** 2
-        detail.visible = !distant.visible
+    function addFarModel(model: T.Object3D) {
+        far = model.clone()
+        far.traverse(copyMaterials)
+    }
+
+    let active: T.Object3D = detail.group
+    let band = 0
+    function selectDetail(camera: T.Camera, quality: Quality) {
+        if (!car.visible) return
+        const distance = camera instanceof T.PerspectiveCamera ? camera.position.distanceToSquared(car.position) : 0
+        if (distance > (band === 2 ? 110 : 125) ** 2) band = 2
+        else if (distance > (band === 0 ? 55 : 48) ** 2) band = 1
+        else band = 0
+
+        const level = quality === 'compact' ? band + 1 : band
+        const model = compact && level >= 1 ? compact : detail
+        const next = far && level >= 2 ? far : model.group
+        if (next !== active) {
+            car.remove(active)
+            car.add(next)
+            active = next
+        }
+        if (active === far) return
+        const rolling = model.wheels
+        for (let i = 0; i < rolling.length; i++) {
+            rolling[i].carrier.rotation.set(0, i < 2 ? steer : 0, 0)
+            rolling[i].wheel.rotation.x = -spin
+        }
     }
 
     function setOpacity(alpha: number) {
@@ -75,10 +101,12 @@ export function createOpponent(body: T.Object3D,
     let lastTime = 0
     let generation: number | undefined
     let spin = 0
+    let steer = 0
     function update(pose: OpponentPose | undefined, time: number) {
         car.visible = !!pose && pose.alpha > 0
         if (!pose || !car.visible) {
             generation = undefined
+            band = 0
             return
         }
         car.rotation.set(pose.pitch, pose.yaw, pose.roll, 'YXZ')
@@ -90,10 +118,7 @@ export function createOpponent(body: T.Object3D,
         else spin = 0
         generation = pose.generation
         lastTime = time
-        for (let i = 0; i < wheels.length; i++) {
-            wheels[i].carrier.rotation.set(0, i < 2 ? pose.steer : 0, 0)
-            wheels[i].wheel.rotation.x = -spin
-        }
+        steer = pose.steer
         setBrakeLights(lights, pose.brake)
         setOpacity(pose.alpha)
     }
@@ -138,7 +163,8 @@ export function createOpponent(body: T.Object3D,
     }
 
     return {
-        car, update, prepare, prepareClippedWheels, setPaint: createBodyPaint(shell), addDistantModel, selectDetail,
+        car, update, prepare, prepareClippedWheels, setPaint: createBodyPaint(detail.shell),
+        addCompactModel, addFarModel, selectDetail,
         get opacity() { return car.visible ? opacity : 0 }
     }
 }

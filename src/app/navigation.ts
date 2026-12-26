@@ -40,6 +40,7 @@ export function createNavigation(session: Session,
             return
         }
         choice.quality = session.area.quality = level
+        stand.setQuality(level)
         describeSettings()
         saveQuality(level)
         stand.resize()

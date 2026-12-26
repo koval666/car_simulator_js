@@ -127,7 +127,7 @@ export class Dynamics {
             right.omega += impulse / wheelInertia
             for (let i = 0; i < 4; i++) {
                 const index = iteration % 2 === 0 ? i : 3 - i
-                this.wheels[this.reverseOrder ? index ^ 1 : index].solve(this.velocity, dt)
+                this.wheels[this.reverseOrder ? index ^ 1 : index].solve(this.velocity)
             }
             const transfer = this.drive.solveDifferential(this.setup, left.omega, right.omega)
             left.omega += transfer / wheelInertia
@@ -137,7 +137,8 @@ export class Dynamics {
         }
         left.driveTorque = this.drive.axleTorque / 2 + this.drive.lockingTorque
         right.driveTorque = this.drive.axleTorque / 2 - this.drive.lockingTorque
-        for (const wheel of this.wheels) wheel.updateTire(this.velocity, dt)
+        const speed = Math.hypot(this.velocity[0], this.velocity[2])
+        for (const wheel of this.wheels) wheel.finishStep(this.velocity, speed, dt)
         this.reverseOrder = !this.reverseOrder
     }
 

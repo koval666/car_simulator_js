@@ -145,6 +145,10 @@ export class ContactPatch {
     private readonly inverse = new Quaternion()
     private readonly arc = new TreadArc()
     private readonly pointVelocity = new Vector3()
+    private readonly supportPose = {
+        mount: new Vector3(), orientation: new Quaternion(), up: new Vector3(),
+        length: NaN, restLength: NaN, steer: NaN, camber: NaN
+    }
     load = 0
     gravelLoad = 0
 
@@ -180,6 +184,46 @@ export class ContactPatch {
         }
     }
 
+    private locateSamples(mount: Vector3,
+        orientation: Quaternion,
+        up: Vector3,
+        length: number,
+        restLength: number,
+        steer: number,
+        camber: number) {
+
+        const pose = this.supportPose
+        if (!this.frictionAt && (!this.surface || this.surface.staticContacts)
+            && pose.length === length && pose.restLength === restLength
+            && pose.steer === steer && pose.camber === camber
+            && pose.mount.equals(mount) && pose.orientation.equals(orientation) && pose.up.equals(up)) return
+
+        pose.mount.copy(mount)
+        pose.orientation.copy(orientation)
+        pose.up.copy(up)
+        pose.length = length
+        pose.restLength = restLength
+        pose.steer = steer
+        pose.camber = camber
+
+        const c = Math.cos(steer)
+        const s = Math.sin(steer)
+        const cosCamber = Math.cos(camber)
+        const sinCamber = Math.sin(camber)
+        if (this.surface) {
+            this.axis.set(s, 0, c).applyQuaternion(orientation).setY(0).normalize()
+            this.inverse.copy(orientation).invert()
+        }
+
+        for (const part of this.samples) {
+            const lateral = cosCamber * part.lateral - sinCamber * part.radius
+            part.offset.set(c * lateral + s * part.longitudinal,
+                part.radius * (1 - cosCamber) - sinCamber * part.lateral,
+                c * part.longitudinal - s * lateral)
+            this.locateSupport(part, mount, orientation, up, length, restLength)
+        }
+    }
+
     update(mount: Vector3,
         orientation: Quaternion,
         up: Vector3,
@@ -191,31 +235,20 @@ export class ContactPatch {
         velocity: Float64Array,
         index: number,
         camber = 0) {
+        this.locateSamples(mount, orientation, up, length, restLength, steer, camber)
+
         this.load = 0
         this.gravelLoad = 0
         this.hasSlope = false
         this.normal.set(0,0,0)
         this.arm.set(0,0,0)
         this.pressureCenter.set(0,0,0)
-        const c = Math.cos(steer)
-        const s = Math.sin(steer)
-        const cosCamber = Math.cos(camber)
-        const sinCamber = Math.sin(camber)
         const angular = this.pointVelocity.fromArray(velocity, 3)
-        if (this.surface) {
-            this.axis.set(s, 0, c).applyQuaternion(orientation).setY(0).normalize()
-            this.inverse.copy(orientation).invert()
-        }
-
         for (const part of this.samples) {
-            const lateral = cosCamber * part.lateral - sinCamber * part.radius
-            const offset = part.offset.set(c * lateral + s * part.longitudinal,
-                part.radius * (1 - cosCamber) - sinCamber * part.lateral,
-                c * part.longitudinal - s * lateral)
-            this.locateSupport(part, mount, orientation, up, length, restLength)
             part.load = 0
             if (part.deflection <= 0) continue
 
+            const offset = part.offset
             const r = part.arm.copy(arm).add(offset)
             r.y -= part.radius
             const v = this.origin.crossVectors(angular, r)

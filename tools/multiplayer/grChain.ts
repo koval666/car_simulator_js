@@ -41,7 +41,7 @@ export type GrChainAction = {
 }
 
 export type GrChainOwner = {
-    snapshotAgeMs: Uint16Array[]
+    snapshotAgeMs: Float32Array[]
     pairGhostFlags: boolean[][]
     actions: GrChainAction[]
     frames: Frame[]
@@ -237,7 +237,7 @@ class ChainHost {
 }
 
 class ChainOwner {
-    readonly snapshotAgeMs: Uint16Array[]
+    readonly snapshotAgeMs: Float32Array[]
     private readonly resetMs = drivers.map(() => 0)
     private waiting = 0
     readonly pairGhostFlags: boolean[][] = []
@@ -272,7 +272,7 @@ class ChainOwner {
         frameCount: number) {
 
         this.entry = startGrDriver(drivers[index])
-        this.snapshotAgeMs = drivers.map(() => new Uint16Array(frameCount))
+        this.snapshotAgeMs = drivers.map(() => new Float32Array(frameCount))
         this.history = grid.map(pose => [pose])
         this.latest = [...grid]
     }

@@ -1,6 +1,6 @@
 import { grScenarios, runGrScenario } from './grRun'
 import { grDetectionReport, grGap } from './grDetect'
-import { drawScene, drawTrace, sampleGrFrame, sampleGrShake, type RivalPlayback } from './grView'
+import { createPhaseOptions, drawScene, drawTrace, sampleGrFrame, sampleGrShake, time, type RivalPlayback } from './grView'
 import { limitVisiblePose, type SmoothedView } from './grSmoothing'
 import { runGrNetwork, runGrRtc, type GrMode, type GrNetworkRun, type GrScope } from './grNetwork'
 import type { GrLinkOptions } from './grLink'
@@ -53,7 +53,6 @@ const controlScopes = {
 } as const
 let scopes: GrScope[] = []
 const format = (n: number, digits = 1) => n.toFixed(digits).replace('.', ',')
-const time = (ms: number | null) => ms === null ? '—' : format(ms, 0) + ' мс'
 function distance(meters: number) {
     if (Math.abs(meters) >= 1) return format(meters, 2) + ' м'
     if (Math.abs(meters) >= .01) return format(meters * 100) + ' см'
@@ -185,8 +184,8 @@ const signalNotes = {
     depth: 'Глубина пересечения при локальной проверке до отклика водителя. Поза на карте уже учитывает отклик.',
     poses: 'Глубина по позам обоих владельцев после шага. Исключены такты, где хотя бы у одного из них есть призрак.',
     shake: 'Тряска — изменение перемещения соперника относительно своей машины между соседними кадрами. Прогноз с импульсом и сглаживанием при 60 кадрах/с и ×1, без призраков.',
-    shift: 'Сдвиг центра своей машины при обработке контактов после обычного движения за шаг 2 мс.',
-    torque: 'Абсолютное изменение расчётного момента на руле между соседними шагами физики по 2 мс.',
+    shift: 'Сдвиг центра своей машины при обработке контактов после обычного движения за шаг физики.',
+    torque: 'Абсолютное изменение расчётного момента на руле между соседними шагами физики.',
 }
 
 function stabilitySignals(run: GrNetworkRun, index: number) {
@@ -415,7 +414,7 @@ function compareExperiment(index: number) {
         ['Ошибка прогноза соперника, пик', before.peak, after.peak],
         ['Скачок соперника после сглаживания, пик', distance(a.smoothing.predicted.maxCorrectionM), distance(b.smoothing.predicted.maxCorrectionM)],
         ['Сдвиг по решению хоста, пик', distance(a.correctionM), distance(b.correctionM)],
-        ['Скачок сырого момента за 2 мс, пик', torque(a.stability!.maxTorqueStepNm), torque(b.stability!.maxTorqueStepNm)],
+        ['Скачок сырого момента за шаг, пик', torque(a.stability!.maxTorqueStepNm), torque(b.stability!.maxTorqueStepNm)],
     ]
     if (showStability) rows.push(...compareStability(control, trial, index))
     if (b.rollback) rows.push(['Скачок момента при подстановке, пик', '—', format(b.rollback.maxTorqueJumpNm, 3) + ' Н·м'])
@@ -725,8 +724,7 @@ for (const item of grScenarios) {
 const rearCut = new URLSearchParams(location.search).get('experiment') === 'rear-cut'
 scenario.value = rearCut ? 'rear' : 'spin'
 sample.value = 'touch'
-for (let ms = 0; ms < 20; ms += 2) phase.add(new Option(String(ms)))
-phase.value = '12'
+phase.replaceChildren(...createPhaseOptions())
 for (const id of 'AB') driver.add(new Option('Водитель ' + id, id))
 if (rearCut) {
     experiment.value = 'pair'

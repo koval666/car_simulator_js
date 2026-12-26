@@ -4,7 +4,7 @@ import type { PairMessage } from '../simulation/simulationProtocol'
 import { DriveSampler, OpponentView } from './drivePose'
 import { grGap, grPose } from './grContact'
 import { DriveContacts, freshMs, sample, state } from './grDriveContact'
-import { predictPose, type DriveSample } from './grPrediction'
+import { nextClockOffsetMs, predictPose, type DriveSample } from './grPrediction'
 import { bodyCenter, PairContact } from './grSpatial'
 import type { DriveEvent, DriveSnapshot, OpponentPose } from './types'
 
@@ -142,7 +142,7 @@ export class LivePair {
 
     step(step: number, dueMs: number, brake: number) {
         if (!this.connected || this.stopped) return
-        this.offset += Math.max(-.02, Math.min(.02, this.targetOffset - this.offset))
+        this.offset = nextClockOffsetMs(this.offset, this.targetOffset)
         this.roomMs = dueMs + this.offset
         const own = this.own(brake)
         if (own.speed > .25) this.movedAt = own.ms

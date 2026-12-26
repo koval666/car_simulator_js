@@ -1,6 +1,6 @@
 import { OpponentView } from './drivePose'
 import { addDelta, freshMs, motion, sample, shifted } from './grDriveContact'
-import { advance, predictPose, type DriveSample } from './grPrediction'
+import { advance, nextClockOffsetMs, predictPose, type DriveSample } from './grPrediction'
 import { bodyCenter, PairContact } from './grSpatial'
 import type { ContactBatch } from './groupContacts'
 import type { GroupDecision, GroupSlot, GroupSnapshot } from './groupTypes'
@@ -91,7 +91,7 @@ export class GroupPeer {
     }
 
     predict(ms: number, batch?: ContactBatch) {
-        this.offset += Math.max(-.02, Math.min(.02, this.targetOffset - this.offset))
+        this.offset = nextClockOffsetMs(this.offset, this.targetOffset)
         const prediction = predictPose(this.history, ms)
         const expired = this.pending.length && ms - this.pending[0].time > 2 * freshMs
         if (!prediction?.reliable || expired || this.latest?.hz === 2) {

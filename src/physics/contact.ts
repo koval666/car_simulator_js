@@ -52,6 +52,8 @@ export class Wheel {
     private impulseLimit = 0
     private brakeImpulse = 0
     private brakeCapacity = 0
+    private minTravelSpeed = 0
+    private maxTravelSpeed = 0
     travel = 0
     speed = 0
     steer = 0
@@ -146,8 +148,14 @@ export class Wheel {
         localNormal.toArray(this.twist.row, 3)
     }
 
-    updateTire(velocity: Float64Array, dt: number) {
-        const speed = Math.hypot(velocity[0], velocity[2])
+    finishStep(velocity: Float64Array, speed: number, dt: number) {
+        this.brakeTorque = this.brakeImpulse / dt
+        if (this.impulseLimit > 0) {
+            this.fx = this.forward.impulse / dt
+            this.fy = this.left.impulse / dt
+            this.patchMoment = this.twist.impulse / dt
+        }
+
         const work = this.work
         resetWork(work)
         this.contactSpeed = this.appliedLoad ? dot(this.forward.row, velocity) : 0
@@ -181,6 +189,8 @@ export class Wheel {
     prepare(matrix: Inertia, velocity: Float64Array, dt: number, brake: number, rollingResistance: number) {
         this.brakeCapacity = brake * dt
         this.brakeImpulse = 0
+        this.minTravelSpeed = (-coupe.droop - this.travel) / dt
+        this.maxTravelSpeed = (coupe.bump - this.travel) / dt
         this.stop.prepare(matrix)
         this.driveTorque = 0
         this.appliedLoad = this.load
@@ -257,24 +267,22 @@ export class Wheel {
         drag.apply(velocity, Math.max(-limit, Math.min(0, stopImpulse)))
     }
 
-    solve(velocity: Float64Array, dt: number) {
+    solve(velocity: Float64Array) {
         const i = 6 + this.index
         const freeSpeed = velocity[i] - this.stop.impulse * this.stop.inverseMass
-        const targetSpeed = Math.max((-coupe.droop - this.travel) / dt,
-            Math.min((coupe.bump - this.travel) / dt, freeSpeed))
+        const targetSpeed = Math.max(this.minTravelSpeed, Math.min(this.maxTravelSpeed, freeSpeed))
         this.stop.apply(velocity, (targetSpeed - freeSpeed) / this.stop.inverseMass)
 
-        if (this.impulseLimit > 0) this.solveTraction(velocity, dt)
+        if (this.impulseLimit > 0) this.solveTraction(velocity)
         if (this.gravelImpulseLimit > 0) this.solveGravelDrag(velocity)
 
         const target = this.brakeImpulse - wheelInertia * this.omega
         const brake = Math.max(-this.brakeCapacity, Math.min(this.brakeCapacity, target))
         this.omega += (brake - this.brakeImpulse) / wheelInertia
         this.brakeImpulse = brake
-        this.brakeTorque = brake / dt
     }
 
-    private solveTraction(velocity: Float64Array, dt: number) {
+    private solveTraction(velocity: Float64Array) {
         const slip = dot(this.forward.row, velocity) - this.rollingRadius * this.omega
         const vy = dot(this.left.row, velocity)
         const yaw = dot(this.twist.row, velocity)
@@ -294,8 +302,5 @@ export class Wheel {
         this.forward.apply(velocity, jx)
         this.left.apply(velocity, jy)
         this.twist.apply(velocity, moment)
-        this.fx = jx / dt
-        this.fy = jy / dt
-        this.patchMoment = moment / dt
     }
 }

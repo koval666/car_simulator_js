@@ -48,6 +48,7 @@ function height(face: Triangle, x: number, z: number) {
 }
 
 export class TrackSurface implements Surface {
+    readonly staticContacts = true
     readonly walls?: TrackWalls
     readonly minimumHeight = Infinity
     private readonly kerbs?: TrackKerbs

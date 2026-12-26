@@ -22,6 +22,11 @@ export const maxAcceleration = 12
 export const accelerationMs = 250
 export const expiryMs = 300
 
+export function nextClockOffsetMs(current: number, target: number) {
+    const limit = 10 * dt
+    return current + Math.max(-limit, Math.min(limit, target - current))
+}
+
 export function advance<T extends GrSample>(car: T, elapsedMs: number, previous?: T): T {
     const seconds = elapsedMs / 1000
     const yaw = car.yaw + seconds * car.yawRate

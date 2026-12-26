@@ -1,8 +1,23 @@
+import { dt } from '../../src/simulation/clock'
 import { coupe } from '../../src/vehicle/coupe'
+import { snapshotMs } from './grDetect'
 import type { runGrScenario } from './grRun'
 
 type Frames = ReturnType<typeof runGrScenario>['frames']
 export const colors = ['#c3ff56', '#65d7fc', '#ffa575']
+
+export function createPhaseOptions() {
+    const stepMs = dt * 1000
+    const selected = Math.round(12 / stepMs)
+    return Array.from({ length: snapshotMs / stepMs }, (_, index) => {
+        const value = String(index * stepMs)
+        return new Option(value.replace('.', ','), value, index === selected, index === selected)
+    })
+}
+
+export function time(ms: number | null) {
+    return ms === null ? '—' : ms.toFixed(1).replace(/\.0$/, '').replace('.', ',') + ' мс'
+}
 
 function surface(canvas: HTMLCanvasElement) {
     const width = canvas.clientWidth

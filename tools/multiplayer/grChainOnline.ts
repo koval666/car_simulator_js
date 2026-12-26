@@ -3,7 +3,7 @@ import { measureChainView, smoothGrChain, type GrChainViewMetrics } from './grCh
 import { grBox, grSeparation } from '../../src/multiplayer/grContact'
 import type { GrLinkOptions } from './grLink'
 import type { GrMode } from './grNetwork'
-import { colors, drawScene, drawTrace } from './grView'
+import { colors, createPhaseOptions, drawScene, drawTrace, time } from './grView'
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const select = (id: string) => get<HTMLSelectElement>(id)
@@ -47,13 +47,11 @@ const format = (n: number, digits = 1) => n.toFixed(digits).replace('.', ',')
 const distance = (m: number) => Math.abs(m) >= 1 ? format(m, 2) + ' м' : format(m * 100) + ' см'
 const angle = (rad: number) => format(rad * 180 / Math.PI, 2) + '°'
 const torque = (value: number) => format(value, 2) + ' Н·м'
-const time = (ms: number) => Math.round(ms) + ' мс'
 const percentage = (value: number) => value < .05 ? '<0,05%' : format(value) + '%'
 const centimeters = (meters: number) => meters > 0 && meters < .00005 ? '<0,005 см' : format(meters * 100, 2) + ' см'
 
 function readSettings(): GrLinkOptions {
-    for (let ms = 0; ms < 20; ms += 2) phase.add(new Option(String(ms)))
-    phase.value = '12'
+    phase.replaceChildren(...createPhaseOptions())
     const query = new URLSearchParams(location.search)
     for (const field of form.querySelectorAll('select')) {
         const value = query.get(field.name)
@@ -736,7 +734,8 @@ function startPlayback(run: GrChainRun) {
     result.hidden = false
     notice.textContent = 'Модель сети · 10 с. Переключение сглаживания ставит запись на паузу и меняет только изображение соперников.'
     showRecovery([actual, ...drivers.raw], stepMs, openFrame)
-    showImpact(run, impactStep.valueAsNumber, seek)
+    impactStep.step = String(stepMs)
+    showImpact(run, run.events[0]?.stepMs ?? 0, seek)
     showEvents()
     showFades()
     showMetrics(run)

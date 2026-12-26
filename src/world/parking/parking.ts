@@ -63,6 +63,7 @@ const asphalt = { material: 'asphalt', friction: 1 } as const
 const curb = { material: 'curb', friction: 1 } as const
 
 export const parkingSurface: Surface = {
+    staticContacts: true,
     heightAt,
     contactAt(x, z, normal) {
         normal.set(heightAt(x - normalStep, z) - heightAt(x + normalStep, z),

@@ -19,10 +19,12 @@ export class Constraint {
     impulse = 0
 
     setPoint(r: Vector3, axis: Vector3, wheel?: number) {
-        this.row.set([axis.x, axis.y, axis.z,
-            r.y * axis.z - r.z * axis.y,
-            r.z * axis.x - r.x * axis.z,
-            r.x * axis.y - r.y * axis.x])
+        this.row[0] = axis.x
+        this.row[1] = axis.y
+        this.row[2] = axis.z
+        this.row[3] = r.y * axis.z - r.z * axis.y
+        this.row[4] = r.z * axis.x - r.x * axis.z
+        this.row[5] = r.x * axis.y - r.y * axis.x
         if (wheel !== undefined) this.row[6 + wheel] = axis.y
     }
 

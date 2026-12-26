@@ -105,6 +105,10 @@ export class LapPanel {
             this.currentLap = lap
             this.splitCount = this.until = 0
         }
+        if (this.room && record.personalBest !== previous && record.personalBest !== undefined) {
+            this.message = (record.temporary ? 'Рекорд вкладки' : 'Личный рекорд') + ' · ' + lapTime(record.personalBest)
+            this.until = 4
+        }
         if (data.results && !this.room) {
             for (const result of data.results) {
                 const row = createRow(result)

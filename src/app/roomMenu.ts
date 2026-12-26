@@ -1,7 +1,6 @@
 import { canStartRooms, networkTrack } from '../multiplayer/availability'
 import { botTracks, loadBotLine } from '../multiplayer/botLine'
 import { botCount, maxRoomSize } from '../multiplayer/groupTypes'
-import { botDrivers } from '../profile'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
 import { addTrackOptions, createRouteMap, locationName, trackPosition, venueName } from '../ui/tracks/trackMenu'
 import type { RoomListing, RoomSession, RoomSettings } from '../multiplayer/roomSession'
@@ -93,13 +92,8 @@ function roomRow(room: RoomListing | RoomSettings,
     const position = trackPosition(room.track)
     const players = 'slots' in room ? room.slots.length : 0
     const bots = room.bots ? botCount(players) : 0
-    const drivers = 'slots' in room
-        ? room.slots.map(slot => '№' + (slot + 1) + (slot === room.host ? ' (хост)' : ''))
-        : []
-    for (let i = 0; i < bots; i++) drivers.push(botDrivers[i].nickname)
     const latency = ping == null ? '' : ' · ' + Math.round(ping) + ' мс'
-    summary.append(name, locationName(position) + ' · ' + (players + bots) + '/' + room.limit + latency,
-        document.createElement('br'), drivers.join(', '))
+    summary.append(name, locationName(position) + ' · ' + (players + bots) + '/' + room.limit + latency)
 
     const full = players >= room.limit
     const button = document.createElement('button')

@@ -235,7 +235,7 @@ export class Simulation {
         if (circuit && track && supportsLapTiming(track.id) && (!multiplayer || inRoom)) {
             const report = inRoom && network ? (event: LapEvent) => network.send({ type: 'trackDay', event }) : undefined
             this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center, report)
-            if (!this.replay && !multiplayer) this.trace = new LapTrace()
+            if (!this.replay) this.trace = new LapTrace()
         }
 
         if (run instanceof Trial) {

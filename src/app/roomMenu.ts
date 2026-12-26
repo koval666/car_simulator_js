@@ -55,7 +55,7 @@ export function setupRoomMenu(client: SimulationClient,
 
     let entries: RoomListing[] | undefined
     let expiry: number | undefined
-    let attempt: AbortController | undefined
+    let attempt: { action: 'search' | 'enter', controller: AbortController } | undefined
 
     function showRooms() {
         clearTimeout(expiry)
@@ -87,45 +87,47 @@ export function setupRoomMenu(client: SimulationClient,
         if (entries.length) expiry = window.setTimeout(showRooms, expires - now)
     }
 
-    function begin(message: string) {
+    function begin(action: 'search' | 'enter') {
+        attempt?.controller.abort()
         const controller = new AbortController()
-        attempt = controller
-        controls.disabled = true
-        status.textContent = message
-        back.textContent = 'Отмена'
+        attempt = { action, controller }
+        controls.disabled = action === 'enter'
+        refresh.disabled = action === 'search'
+        status.textContent = action === 'search' ? 'Ищем комнаты…' : 'Готовим трассу…'
+        back.textContent = action === 'search' ? 'Назад' : 'Отмена'
         return controller.signal
     }
 
     function finish(message = '') {
         attempt = undefined
         controls.disabled = false
+        refresh.disabled = false
         back.textContent = 'Назад'
         status.textContent = message
     }
 
     async function search() {
         if (!import.meta.env.DEV || attempt) return
-        const signal = begin('Ищем комнаты…')
+        const signal = begin('search')
+        entries = undefined
+        showRooms()
         try {
             const { listRooms } = await import('../multiplayer/roomSession')
             signal.throwIfAborted()
             const rooms = await listRooms()
             if (signal.aborted) return
             entries = rooms
-            refresh.textContent = 'Обновить'
             showRooms()
             finish()
         } catch {
             if (signal.aborted) return
-            entries = undefined
-            showRooms()
-            finish('Не удалось получить список комнат. Повторите поиск.')
+            finish('Не удалось получить список комнат. Нажмите «Обновить», чтобы повторить поиск.')
         }
     }
 
     async function enter(track: PairTrack, admit: Admission) {
-        if (!import.meta.env.DEV || attempt || !session.canLaunch) return
-        const signal = begin('Готовим трассу…')
+        if (!import.meta.env.DEV || attempt?.action === 'enter' || !session.canLaunch) return
+        const signal = begin('enter')
         try {
             await launch(track, async () => {
                 signal.throwIfAborted()
@@ -148,7 +150,7 @@ export function setupRoomMenu(client: SimulationClient,
     }
 
     function cancel() {
-        attempt?.abort()
+        attempt?.controller.abort()
         finish()
         clearTimeout(expiry)
         menu.close()
@@ -157,10 +159,10 @@ export function setupRoomMenu(client: SimulationClient,
     open.onclick = () => {
         if (!canStartRooms() || !session.canLaunch || menu.open) return
         withNickname(() => {
-            if (!session.canLaunch) return
+            if (!session.canLaunch || menu.open) return
             menu.showModal()
             menu.scrollTop = 0
-            showRooms()
+            void search()
         })
     }
     menu.oncancel = event => {

@@ -27,7 +27,7 @@
             <div class="multiplayer-actions">
                 <button id="rooms-open" hidden>
                     <svg viewBox="0 0 24 24"><path d="M3 20V4h18v16M2 20h20M6 20v-9h12v9M6 15h12M6 7h12"/></svg>
-                    Комнаты
+                    <span>Комнаты<small>Реле видит IP</small></span>
                 </button>
                 <button id="pair-open" hidden>
                     <svg viewBox="0 0 24 24"><path d="M2 9h12l-2-5H4L2 9v6h4M4 12h2m4 2h12l-2-5h-8l-2 5v6h12v-6m-9 3h2m2 0h2"/></svg>
@@ -76,7 +76,7 @@
             <h2>Track Day · Открытые комнаты</h2>
             <button id="rooms-back">Назад</button>
         </div>
-        <p class="rooms-notice">При поиске реле Nostr видит ваш IP. Ему также доступны объявление, временный публичный ключ и метаданные. При входе IP видят другие водители и сервер STUN. Параметры соединения зашифрованы.</p>
+        <p class="rooms-notice">При открытии и обновлении списка реле Nostr видит ваш IP. Ему также доступны объявление, временный публичный ключ и метаданные. При входе IP видят другие водители и сервер STUN. Параметры соединения зашифрованы.</p>
         <p id="rooms-status"></p>
         <fieldset>
             <div class="rooms-catalog">
@@ -85,7 +85,7 @@
                     <select id="rooms-filter" title="Фильтр по трассе">
                         <option value="all">Все трассы</option>
                     </select>
-                    <button id="rooms-refresh">Найти комнаты</button>
+                    <button id="rooms-refresh">Обновить</button>
                 </div>
                 <label class="rooms-check"><input type="checkbox" id="rooms-available"> Скрыть заполненные</label>
                 <ul id="room-list"></ul>

@@ -1,13 +1,38 @@
 import * as T from 'three'
 import type { Pose } from './poses'
 import type { Frame } from '../audio/signals'
+import type { OpponentPose } from '../multiplayer/types'
+import { hubs } from '../vehicle/coupe'
+import { smokeStrength } from '../vehicle/tireSmoke'
 
 const lifetime = 1.15
 const rate = 18
-const capacity = 4 * Math.ceil(lifetime * rate)
-const onsetPowerPerNewton = 4.5
-const maxFullPower = 40000
+const bankSize = 4 * Math.ceil(lifetime * rate)
+const capacity = 2 * bankSize
 const onsetDelay = .15
+
+class WheelSmoke {
+    private duration = new Float32Array(4)
+    private emission = new Float32Array(4)
+
+    reset() {
+        this.duration.fill(0)
+        this.emission.fill(0)
+    }
+
+    shouldEmit(i: number, strength: number, elapsed: number, frequency: number) {
+        if (strength <= 0) {
+            this.duration[i] = this.emission[i] = 0
+            return false
+        }
+        this.duration[i] += elapsed
+        if (this.duration[i] < onsetDelay) return false
+        this.emission[i] += elapsed * frequency * (.25 + .75 * strength)
+        if (this.emission[i] < 1) return false
+        this.emission[i]--
+        return true
+    }
+}
 
 function smokeTexture() {
     const canvas = document.createElement('canvas')
@@ -80,18 +105,59 @@ export function createTireSmoke() {
     const mesh = new T.Mesh(geometry, material)
     mesh.frustumCulled = false
     mesh.visible = false
-    const emission = new Float32Array(4)
-    const slipDuration = new Float32Array(4)
+    const local = new WheelSmoke()
+    const opponents: { generation: number, smoke: WheelSmoke }[] = []
+    const origin = new T.Vector3()
     let next = 0
+    let nextRemote = 0
     let lastEmission = -Infinity
     geometry.instanceCount = 0
 
     function reset() {
-        emission.fill(0)
-        slipDuration.fill(0)
-        next = geometry.instanceCount = time.value = 0
+        local.reset()
+        opponents.length = 0
+        strengths.array.fill(0)
+        nextRemote = next = geometry.instanceCount = time.value = 0
         lastEmission = -Infinity
         mesh.visible = false
+    }
+
+    function emit(index: number, x: number, y: number, z: number, strength: number) {
+        origins.setXYZW(index, x, y, z, time.value)
+        strengths.setX(index, strength)
+        geometry.instanceCount = Math.max(geometry.instanceCount, index + 1)
+        if (lastEmission !== time.value) {
+            origins.needsUpdate = strengths.needsUpdate = true
+            mesh.visible = true
+            lastEmission = time.value
+        }
+    }
+
+    function updateOpponent(index: number,
+        pose: OpponentPose | undefined,
+        car: T.Object3D,
+        camera: T.Camera,
+        elapsed: number) {
+
+        const distance = camera.position.distanceToSquared(car.position)
+        if (!pose?.wheels || !car.visible || distance >= 75 ** 2) {
+            opponents[index]?.smoke.reset()
+            return
+        }
+        const state = opponents[index] ??= { generation: pose.generation, smoke: new WheelSmoke() }
+        if (state.generation !== pose.generation) {
+            state.smoke.reset()
+            state.generation = pose.generation
+        }
+        const frequency = distance < 25 ** 2 ? rate : distance < 45 ** 2 ? rate / 2 : rate / 4
+        for (let i = 0; i < hubs.length; i++) {
+            const strength = pose.wheels[i].smoke
+            if (!state.smoke.shouldEmit(i, strength, elapsed, frequency)) continue
+            const [x, , z] = hubs[i]
+            origin.set(x, 0, z).applyQuaternion(car.quaternion).add(car.position)
+            emit(bankSize + nextRemote, origin.x, origin.y, origin.z, strength * pose.alpha)
+            nextRemote = (nextRemote + 1) % bankSize
+        }
     }
 
     function update(seconds: number, pose: Pose, frame?: Frame) {
@@ -100,11 +166,10 @@ export function createTireSmoke() {
         time.value = seconds
         if (mesh.visible && seconds - lastEmission >= lifetime) {
             mesh.visible = false
-            next = geometry.instanceCount = 0
+            nextRemote = next = geometry.instanceCount = 0
         }
         if (!frame) {
-            slipDuration.fill(0)
-            emission.fill(0)
+            local.reset()
             return
         }
 
@@ -112,31 +177,12 @@ export function createTireSmoke() {
             const wheel = pose.wheels[i]
             const signal = frame.wheels[i]
             const power = signal.slip - signal.looseSlip - signal.roughSlip
-            const onsetPower = T.MathUtils.clamp(wheel.load * onsetPowerPerNewton, 10000, 23000)
-            if (!signal.contact || wheel.load <= 0 || power <= onsetPower) {
-                slipDuration[i] = 0
-                emission[i] = 0
-                continue
-            }
-            slipDuration[i] += elapsed
-            if (slipDuration[i] < onsetDelay) continue
-
-            const fullPower = Math.min(maxFullPower, 2 * onsetPower)
-            const strength = Math.min(1, (power - onsetPower) / (fullPower - onsetPower))
-            emission[i] += elapsed * rate * (.25 + .75 * strength)
-            if (emission[i] < 1) continue
-            emission[i]--
-            origins.setXYZW(next, wheel.pressureX, wheel.pressureY, wheel.pressureZ, seconds)
-            strengths.setX(next, strength)
-            geometry.instanceCount = Math.max(geometry.instanceCount, next + 1)
-            next = (next + 1) % capacity
-            lastEmission = seconds
-        }
-        if (lastEmission === seconds) {
-            origins.needsUpdate = strengths.needsUpdate = true
-            mesh.visible = true
+            const strength = signal.contact ? smokeStrength(wheel.load, power) : 0
+            if (!local.shouldEmit(i, strength, elapsed, rate)) continue
+            emit(next, wheel.pressureX, wheel.pressureY, wheel.pressureZ, strength)
+            next = (next + 1) % bankSize
         }
     }
 
-    return { mesh, update, reset }
+    return { mesh, update, updateOpponent, reset }
 }

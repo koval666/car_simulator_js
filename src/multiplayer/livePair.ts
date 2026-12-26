@@ -7,6 +7,7 @@ import { DriveContacts, freshMs, sample, state } from './grDriveContact'
 import { nextClockOffsetMs, predictPose, type DriveSample } from './grPrediction'
 import { bodyCenter, PairContact } from './grSpatial'
 import type { DriveEvent, DriveSnapshot, OpponentPose } from './types'
+import { forwardSpeed } from './wheelMotion'
 
 const ready = 1
 const receiving = 2
@@ -195,7 +196,7 @@ export class LivePair {
             const { x, z } = this.flat ? pose : bodyCenter(pose)
             const { y, pitch, roll } = pose.elevation
             remote = {
-                x, y, z, pitch, roll, yaw: pose.yaw, speed: pose.speed,
+                x, y, z, pitch, roll, yaw: pose.yaw, speed: forwardSpeed(pose),
                 steer: pose.steering, brake: !!pose.brake,
                 ghost, generation: this.peerGeneration, alpha: (ghost ? .46 : 1) * opacity,
             }

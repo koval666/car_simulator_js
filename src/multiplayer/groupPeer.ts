@@ -5,6 +5,7 @@ import { bodyCenter, PairContact } from './grSpatial'
 import type { ContactBatch } from './groupContacts'
 import type { GroupDecision, GroupSlot, GroupSnapshot } from './groupTypes'
 import type { OpponentPose } from './types'
+import { decodeWheelMotion, forwardSpeed } from './wheelMotion'
 
 export const recoveryMs = 100
 const handoverMs = 600
@@ -82,6 +83,7 @@ export class GroupPeer {
         this.latest = { ...snapshot, time }
         while (this.pending.length && this.pending[0].decision <= snapshot.decision) this.pending.shift()
         const pose = sample(this.latest)
+        pose.wheels = decodeWheelMotion(snapshot.wheelMotion, snapshot)
         this.history.push(pose)
         if (replaceRetained) this.view.reset(pose)
         if (this.history.length > 20) this.history.shift()
@@ -135,7 +137,9 @@ export class GroupPeer {
             const { x, z } = bodyCenter(pose)
             const { y, pitch, roll } = pose.elevation
             remote = {
-                x, y, z, pitch, roll, yaw: pose.yaw, speed: pose.speed,
+                x, y, z, pitch, roll, yaw: pose.yaw, speed: forwardSpeed(pose),
+                wheels: this.latest && (ageMs ?? 0) <= Math.max(freshMs, interval + recoveryMs)
+                    ? pose.wheels : undefined,
                 steer: pose.steering, brake: !!pose.brake,
                 ghost, generation: this.appearance, alpha: (ghost ? .46 : 1) * opacity,
             }

@@ -96,24 +96,27 @@ export const trackProtocol = {
     snapshotBytes: trackBytes,
     isDriveEvent: isTrackEvent,
     writeSnapshot(packet: DataView, snapshot: TrackSnapshot) {
-        if (!validTrack(snapshot) || !writeBase(packet, snapshot, 2)) return false
-        packet.setUint8(3, Number(snapshot.brake))
-        packet.setFloat32(64, snapshot.y)
-        packet.setFloat32(68, snapshot.vy)
-        packet.setFloat32(72, snapshot.pitch)
-        packet.setFloat32(76, snapshot.roll)
-        packet.setFloat32(80, snapshot.steer)
-        return true
+        return writeTrackPacket(packet, snapshot, 2)
     },
     readSnapshot(data: unknown): TrackSnapshot | null {
         if (!(data instanceof ArrayBuffer) || data.byteLength !== trackBytes) return null
-        return readTrackPacket(new DataView(data))
+        return readTrackPacket(new DataView(data), 2)
     }
 }
 
-export function readTrackPacket(packet: DataView): TrackSnapshot | null {
+export function writeTrackPacket(packet: DataView, snapshot: TrackSnapshot, version: number) {
+    if (!validTrack(snapshot) || !writeBase(packet, snapshot, version)) return false
+    packet.setUint8(3, Number(snapshot.brake))
+    packet.setFloat32(64, snapshot.y)
+    packet.setFloat32(68, snapshot.vy)
+    packet.setFloat32(72, snapshot.pitch)
+    packet.setFloat32(76, snapshot.roll)
+    packet.setFloat32(80, snapshot.steer)
+    return true
+}
 
-    if (packet.getUint16(0) !== 2 || packet.getUint8(3) > 1) return null
+export function readTrackPacket(packet: DataView, version: number): TrackSnapshot | null {
+    if (packet.getUint16(0) !== version || packet.getUint8(3) > 1) return null
     const base = readBase(packet)
     if (!base) return null
 

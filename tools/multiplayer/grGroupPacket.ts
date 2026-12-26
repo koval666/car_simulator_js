@@ -6,8 +6,9 @@ import {
 } from '../../src/multiplayer/groupTypes'
 import type { Response } from '../../src/multiplayer/types'
 import { startChannel, type ChannelTraffic, type Endpoint, type Tunnel } from './grChannel'
-import { readTrackPacket, trackProtocol } from './grChannelPacket'
+import { readTrackPacket, writeTrackPacket } from './grChannelPacket'
 
+const groupVersion = 4
 const headerBytes = 94
 const forwardBytes = headerBytes + 4
 const frequencies = [2, 5, 15, 30, 60]
@@ -28,6 +29,7 @@ function response(delta: Response) {
 function valid(snapshot: GroupSnapshot, limit: number) {
     return snapshot.slot < limit && snapshot.host < limit && frequencies.includes(snapshot.hz)
         && identifier(snapshot.occupant) && identifier(snapshot.epoch)
+        && identifier(snapshot.wheelMotion) && snapshot.wheelMotion < 2 ** 28
         && identifier(snapshot.flags) && snapshot.flags < 2 ** limit
         && (!snapshot.paused || (snapshot.slot === snapshot.host && !snapshot.flags))
         && snapshot.generations.length === limit && snapshot.generation === snapshot.generations[snapshot.slot]
@@ -39,12 +41,12 @@ function writeGroupPacket(packet: DataView,
     seats: GroupSlot[]) {
 
     if (!valid(snapshot, seats.length)) return false
-    if (!trackProtocol.writeSnapshot(packet, { ...snapshot, flags: 3, peerGeneration: snapshot.occupant })) return false
+    const base = { ...snapshot, flags: snapshot.wheelMotion >>> 20, peerGeneration: snapshot.occupant }
+    if (!writeTrackPacket(packet, base, groupVersion)) return false
     packet.setUint32(84, snapshot.epoch)
-    packet.setUint8(88, snapshot.slot)
-    packet.setUint8(89, snapshot.host)
-    packet.setUint8(90, snapshot.hz)
-    packet.setUint8(91, Number(snapshot.paused))
+    packet.setUint32(88, snapshot.slot << 28 | snapshot.host << 24
+        | frequencies.indexOf(snapshot.hz) << 21 | Number(snapshot.paused) << 20
+        | (snapshot.wheelMotion & 0xfffff))
     packet.setUint16(92, snapshot.flags)
     if (packet.byteLength === forwardBytes) {
         if (snapshot.slot === snapshot.host || !identifier(snapshot.generations[recipient])) return false
@@ -71,10 +73,11 @@ function writeGroupPacket(packet: DataView,
 }
 
 function readGroupPacket(packet: DataView, recipient: GroupSlot, seats: GroupSlot[]) {
-    const base = readTrackPacket(packet)
-    if (!base || base.flags !== 3 || packet.getUint8(91) > 1) return null
-    const slot = seats[packet.getUint8(88)]
-    const host = seats[packet.getUint8(89)]
+    const base = readTrackPacket(packet, groupVersion)
+    if (!base) return null
+    const header = packet.getUint32(88)
+    const slot = seats[header >>> 28]
+    const host = seats[(header >>> 24) & 15]
     if (slot === undefined || host === undefined || slot === recipient) return null
     const forwarded = packet.byteLength === forwardBytes
     if (forwarded && slot === host) return null
@@ -100,8 +103,9 @@ function readGroupPacket(packet: DataView, recipient: GroupSlot, seats: GroupSlo
 
     const snapshot: GroupSnapshot = {
         ...base, slot, host, generations, grants, forwarded,
-        epoch: packet.getUint32(84), occupant: base.peerGeneration, hz: packet.getUint8(90),
-        paused: !!packet.getUint8(91), flags: packet.getUint16(92),
+        epoch: packet.getUint32(84), occupant: base.peerGeneration, hz: frequencies[(header >>> 21) & 7],
+        paused: !!(header & (1 << 20)), flags: packet.getUint16(92),
+        wheelMotion: (base.flags << 20) | (header & 0xfffff),
     }
     return valid(snapshot, seats.length) ? snapshot : null
 }
@@ -130,7 +134,7 @@ export function startGroupChannel(options: GroupCallbacks & RoomLink): Channel {
     const snapshotBytes = headerBytes + 8 * (seats.length - 1)
 
     return startChannel<GroupSnapshot, GroupSignal>({ ...options, profiles: true, role, room: route }, {
-        invitation: 'gr86-group-v3:',
+        invitation: `gr86-group-v${groupVersion}:`,
         peerClock: true,
         batch: relay,
         queueLimit: relay ? snapshotBytes + (seats.length - 2) * forwardBytes : undefined,

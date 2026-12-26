@@ -627,6 +627,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         opponents[index]?.setPaint(color)
     }
 
+    let lastOpponentTime = 0
     function draw(pose: Pose,
         stepsAgo: number,
         reference?: Pick<Pose, 'position' | 'orientation'>,
@@ -682,7 +683,14 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
             controls.target.copy(target)
             active = camera
         }
-        for (const opponent of opponents) opponent?.selectDetail(active, quality)
+        const elapsed = Math.max(0, Math.min(.1, time - lastOpponentTime))
+        lastOpponentTime = time
+        for (let i = 0; i < opponents.length; i++) {
+            const opponent = opponents[i]
+            if (!opponent) continue
+            opponent.selectDetail(active, quality)
+            smoke.updateOpponent(i, remotes[i], opponent.car, active, elapsed)
+        }
         showGhost(active.position, reference)
         if (!fixed && view === 'side') renderSideView()
         else renderer.render(scene, active)

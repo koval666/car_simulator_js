@@ -48,6 +48,7 @@ export type GroupSnapshot = Omit<DriveSnapshot, 'peerGeneration'> & {
     occupant: number
     epoch: number
     hz: number
+    wheelMotion: number
     generations: number[]
     grants: number[]
 }

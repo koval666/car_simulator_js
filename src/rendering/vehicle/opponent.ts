@@ -88,7 +88,7 @@ export function createOpponent(body: T.Object3D, cabin: T.Object3D | undefined, 
         const rolling = model.wheels
         for (let i = 0; i < rolling.length; i++) {
             rolling[i].carrier.rotation.set(0, i < 2 ? steer : 0, 0)
-            rolling[i].wheel.rotation.x = -spin
+            rolling[i].wheel.rotation.x = -spin[i]
         }
     }
 
@@ -100,7 +100,7 @@ export function createOpponent(body: T.Object3D, cabin: T.Object3D | undefined, 
 
     let lastTime = 0
     let generation: number | undefined
-    let spin = 0
+    const spin = new Float64Array(4)
     let steer = 0
     function update(pose: OpponentPose | undefined, time: number) {
         car.visible = !!pose && pose.alpha > 0
@@ -114,8 +114,11 @@ export function createOpponent(body: T.Object3D, cabin: T.Object3D | undefined, 
         car.position.x += pose.x
         car.position.y += pose.y
         car.position.z += pose.z
-        if (generation === pose.generation) spin += (time - lastTime) * pose.speed / coupe.radius
-        else spin = 0
+        if (generation === pose.generation) {
+            for (let i = 0; i < spin.length; i++) {
+                spin[i] += (time - lastTime) * (pose.wheels?.[i].omega ?? pose.speed / coupe.radius)
+            }
+        } else spin.fill(0)
         generation = pose.generation
         lastTime = time
         steer = pose.steer

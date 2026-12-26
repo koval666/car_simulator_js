@@ -6,6 +6,7 @@ import type { DriveSample } from './grPrediction'
 import { PairContact } from './grSpatial'
 import { ContactBatch, GroupContacts, nearby } from './groupContacts'
 import { GroupPeer, recoveryMs } from './groupPeer'
+import { encodeWheelMotion } from './wheelMotion'
 import {
     pairIndex, pairs, slots, trioSlots, type GroupDisplay, type GroupEvent, type GroupPair,
     type GroupMessage, type GroupSlot, type GroupSnapshot,
@@ -296,6 +297,7 @@ export class LiveGroup {
             slot: this.slot, host: this.host, generation: this.generation, generations,
             step: this.groupStep, flags: this.flags, grants: this.grants.slice(), decision: this.decision,
             steer: own.steering, brake: own.brake > 0, paused: this.stopped,
+            wheelMotion: this.stopped ? 0 : encodeWheelMotion(this.car.wheels, own),
         }
         this.emit({ type: 'groupSnapshot', snapshot })
     }

@@ -4,9 +4,12 @@ type Pose = { x: number, y: number, z: number, yaw: number, pitch: number, roll:
 type State = Pose & { vx: number, vy: number, vz: number, spin: number }
 type Controls = { steer: number, brake: boolean }
 
+export type OpponentWheel = { omega: number, smoke: number }
+
 export type OpponentPose = Pose & Controls & {
     generation: number
     speed: number
+    wheels?: OpponentWheel[]
     ghost: boolean
     alpha: number
 }

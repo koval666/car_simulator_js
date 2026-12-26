@@ -1,5 +1,7 @@
 import { dt } from '../simulation/clock'
 import { boxOffset, grSeparation } from './grContact'
+import { interpolateWheels } from './interpolation'
+import type { OpponentWheel } from './types'
 
 type Elevation = { y: number, vy: number, pitch: number, roll: number }
 export type GrSample = {
@@ -15,6 +17,7 @@ export type GrSample = {
     brake: number
     torqueNm: number
     elevation?: Elevation
+    wheels?: OpponentWheel[]
 }
 export type DriveSample = GrSample & { elevation: Elevation }
 
@@ -86,6 +89,7 @@ function interpolate<T extends GrSample>(a: T, b: T, ms: number): T {
             roll: p.roll + t * Math.atan2(Math.sin(roll), Math.cos(roll)),
         }
     }
+    if (b.wheels) result.wheels = interpolateWheels(a.wheels, b.wheels, t)
     return result
 }
 

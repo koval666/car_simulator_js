@@ -30,6 +30,8 @@ let prepared: { generation: number, run: Simulation, circuit?: Circuit } | undef
 let track: Circuit | undefined
 let simulation: Simulation | undefined
 let lastInputMs = 0
+const stepDurations = new Float64Array(stepsPerSecond)
+let recordedSteps = 0
 let botHostLoad: BotHostLoad | undefined
 let diagnostics = false
 let requestContacts = false
@@ -92,10 +94,10 @@ function pause(run: Simulation, cause?: Interruption | 'menu') {
     run.interruptRoomLap(interruption ? 'Прерван расчёт' : 'Пауза')
     torque.stop(interruption?.reason ?? 'Пауза')
 
+    let adjustment: -1 | undefined
     if (run.group?.hostsBots && !run.driverPaused) {
         botHostLoad ??= new BotHostLoad()
-        const delta = botHostLoad.recordPause(!!interruption)
-        if (delta) send({ type: 'adjustBots', delta })
+        adjustment = botHostLoad.recordPause(!!interruption)
     }
 
     if (cause === 'menu' && multiplayer && !run.clock.paused) {
@@ -111,11 +113,19 @@ function pause(run: Simulation, cause?: Interruption | 'menu') {
     }
     publish(run)
     send({ type: 'state', paused: true, interruption })
+    // Состав для статистики остановки нужен до снятия бота.
+    if (adjustment) send({ type: 'adjustBots', delta: adjustment })
 }
 
-function interrupt(run: Simulation, reason: string, detectedMs: number) {
+function interrupt(run: Simulation, cause: Interruption['cause'], detectedMs: number) {
+    const stepCount = Math.min(recordedSteps, stepDurations.length)
+    let totalMs = 0
+    for (let i = 0; i < stepCount; i++) totalMs += stepDurations[i]
+
     pause(run, {
-        reason, detectedMs, lastInputMs, inputAgeMs: detectedMs - lastInputMs,
+        cause, reason: cause === 'lag' ? 'Симуляция не успевает за временем' : 'Прервано обновление ввода',
+        stepCount, avgStepMs: stepCount ? totalMs / stepCount : undefined,
+        detectedMs, lastInputMs, inputAgeMs: detectedMs - lastInputMs,
         lagMs: run.clock.lag(detectedMs), thresholdMs: maxInterruptionMs,
         wheels: run.countOutsideWheels()
     })
@@ -129,6 +139,7 @@ function step(run: Simulation, dueMs: number, first: boolean) {
     const { clock, controls } = run
     const lagMs = clock.lag(completedMs)
     clock.stepMs = completedMs - startedMs
+    stepDurations[recordedSteps++ % stepDurations.length] = clock.stepMs
     torque.sample(run.car, run.steering, controls.axis, {
         step: clock.steps, dueMs, startedMs, completedMs,
         inputMs: run.replay ? lastInputMs : controls.timeMs, lagMs, first
@@ -163,8 +174,8 @@ function tick() {
     const start = nowMs()
     const rate = clock.playbackRate
     if (rate > 1) clock.limitLag(start, maxPlaybackLagMs)
-    else if (clock.lag(start) > maxInterruptionMs) return interrupt(run, 'Симуляция не успевает за временем', start)
-    if (start - lastInputMs > maxInterruptionMs) return interrupt(run, 'Прервано обновление ввода', start)
+    else if (clock.lag(start) > maxInterruptionMs) return interrupt(run, 'lag', start)
+    if (start - lastInputMs > maxInterruptionMs) return interrupt(run, 'input', start)
 
     observeWake(start)
     const before = clock.steps
@@ -251,6 +262,7 @@ function commit(target: number) {
     previousAckMs = blockedStep = undefined
     lastCompletedMs = 0
     lastInputMs = 0
+    recordedSteps = 0
     botHostLoad = undefined
     send({
         type: 'ready', title: run.title, setup: run.car.setup, surface: run.replay?.run.surface,
@@ -344,6 +356,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             return
         case 'resume':
             if (run.finished || !run.driverPaused) return
+            recordedSteps = 0
             if (run.controls.inMenu) run.controls.clear()
             run.multiplayer?.resume()
             if (!run.replay) run.controls.queue.push(message)

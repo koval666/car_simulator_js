@@ -1,6 +1,6 @@
 import type { GroupDisplay, GroupStats } from '../multiplayer/groupTypes'
 import type { RoomSession } from '../multiplayer/roomSession'
-import type { Display } from '../simulation/simulationProtocol'
+import type { Display, Interruption } from '../simulation/simulationProtocol'
 import type { VehicleSetup } from '../vehicle/setup'
 
 declare const __GAME_VERSION__: string
@@ -9,7 +9,7 @@ type Properties = Record<string, string | number>
 type Tracker = { track(name?: string, data?: Properties): Promise<unknown> }
 type GameEvent = 'game_start' | 'track_load_error' | 'model_load_error' | 'lap_completed'
     | 'room_search' | 'room_entry' | 'room_start' | 'room_shared' | 'room_progress' | 'room_session'
-    | 'solo_start' | 'solo_progress' | 'solo_session'
+    | 'solo_start' | 'solo_progress' | 'solo_session' | 'simulation_interruption'
 
 function loadTracker() {
     return new Promise<Tracker | undefined>(resolve => {
@@ -91,9 +91,16 @@ class RoomStats {
     private pingSum = 0
     private maxPingMs = 0
 
-    constructor(host: number, players: number, private readonly slot: number) {
-        this.host = host
-        this.peakPlayers = players
+    constructor(private readonly listing: RoomSession['room'], private readonly slot: number) {
+        this.host = listing.host
+        this.peakPlayers = listing.slots.length
+    }
+
+    currentRoster() {
+        return {
+            role: this.listing.host === this.slot ? 'host' : 'guest',
+            players: this.listing.slots.length, activeBots: this.listing.botCount
+        }
     }
 
     observe(players: number, stats: GroupStats) {
@@ -151,7 +158,7 @@ class DriveStats {
     private restarts = 0
     private laps = 0
     private invalidLaps = 0
-    interruptions = 0
+    private interruptions = 0
 
     constructor(settings: DriveSettings, admission?: RoomSession) {
         const { track, input, quality, shift, clutch, setup } = settings
@@ -160,7 +167,7 @@ class DriveStats {
         started.add(key)
         if (admission) {
             const { room, options } = admission
-            this.room = new RoomStats(room.host, room.slots.length, options.slot)
+            this.room = new RoomStats(room, options.slot)
             this.initial.role = room.host === options.slot ? 'host' : 'guest'
             this.initial.players = room.slots.length
             this.initial.bots = Number(!!room.botRoster)
@@ -169,6 +176,18 @@ class DriveStats {
             ...this.initial, shift: shift ? 'auto' : 'manual', clutch: clutch ? 'auto' : 'manual',
             abs: Number(setup.abs), tc: Number(setup.tc), differential: setup.differential
         })
+    }
+
+    recordInterruption(event: Interruption) {
+        this.interruptions++
+        const data: Properties = {
+            ...this.initial, ...this.room?.currentRoster(),
+            mode: this.room ? 'room' : 'solo', cause: event.cause,
+            lagMs: Math.round(event.lagMs), inputAgeMs: Math.round(event.inputAgeMs),
+            stepCount: event.stepCount, seconds: this.elapsed(), interruptions: this.interruptions
+        }
+        if (event.avgStepMs !== undefined) data.avgStepMs = Math.round(event.avgStepMs * 1000) / 1000
+        recordGameEvent('simulation_interruption', data)
     }
 
     observeRoom(slots: readonly number[], stats: GroupStats, group: GroupDisplay) {

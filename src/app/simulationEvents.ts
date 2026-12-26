@@ -71,7 +71,7 @@ export function simulationEvents(session: Session,
                 session.receiveState(message.paused)
                 sound.pause(session.paused)
                 if (message.interruption) {
-                    if (currentDrive) currentDrive.interruptions++
+                    currentDrive?.recordInterruption(message.interruption)
                     clearInput()
                     engineering.preventPanelResume()
                     showError(message.interruption.reason, undefined, message.interruption)

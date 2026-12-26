@@ -99,6 +99,9 @@ export type Request =
     | { type: 'torque', data: TorqueRequest }
 
 export type Interruption = {
+    cause: 'lag' | 'input'
+    stepCount: number
+    avgStepMs?: number
     reason: string
     detectedMs: number
     lastInputMs: number

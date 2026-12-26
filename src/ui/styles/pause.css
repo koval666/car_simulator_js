@@ -18,6 +18,7 @@
 #pause-menu .pause-options button:not(#setup)::after { content: '›'; float: right; color: var(--accent) }
 #pause-menu #diagnostics { border: 1px solid transparent; font-size: 13px }
 .menu-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px }
+.pause-primary .menu-grid:has(#replay[hidden]) { grid-template-columns: 1fr }
 .pause-options { align-self: center; display: grid; gap: 12px }
 .pause-card :is(button,select), #input-settings button { min-height: 44px; padding: 6px; font-size: 14px }
 #resume { width: 100%; margin-bottom: 8px; min-height: 52px }

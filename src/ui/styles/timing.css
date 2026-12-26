@@ -45,9 +45,55 @@
 }
 @container (width < 540px) {
     #lap-reference { width: 55cqw }
-    section:not(.hide-timing):has(#lap-panel:not([hidden])) :is(.timing,.drive-actions,.touch-actions,#starter,#multiplayer-summary) {
+    section:not(.hide-timing):has(#lap-panel:not([hidden])) :is(.timing,.drive-actions,.touch-actions,#starter,#multiplayer-summary,#room-standings) {
         --top: max(56px, env(safe-area-inset-top) + 46px);
     }
+}
+#room-standings {
+    --row-height: 24px;
+    position: absolute; top: calc(var(--top) + 80px); right: var(--right);
+    bottom: calc(var(--bottom) + 116px); width: var(--standings-width, 240px);
+    max-height: calc(16 * var(--row-height)); pointer-events: none;
+    font: 600 14px/var(--row-height) system-ui; font-variant-numeric: tabular-nums;
+    color: white;
+}
+.hide-standings #room-standings { display: none }
+section:has(#cameras[open]) #room-standings { visibility: hidden }
+#room-standings > div {
+    display: grid; grid-template-columns: 2ch minmax(0,1fr) auto; gap: 7px;
+    padding-inline: 7px; background: #06111cde;
+}
+#room-standings > div:first-child { border-radius: 6px 6px 0 0 }
+#room-standings > div:last-child { border-bottom-left-radius: 6px; border-bottom-right-radius: 6px }
+#room-standings b { text-align: right; color: var(--secondary) }
+#room-standings bdi {
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    align-self: center; padding-inline-start: 6px; border-inline-start: 4px solid var(--paint);
+    line-height: 1.2;
+}
+#room-standings .mine { background: #125554ed; color: var(--accent) }
+#room-standings .mine b { color: inherit }
+#room-standings .left { color: #a1aab3 }
+.touch-mode .track-day > * { --standings-width: 184px }
+.touch-mode #room-standings {
+    --row-height: 20px;
+    max-height: calc(5 * var(--row-height)); font-size: 12px;
+    bottom: calc(var(--pedal-edge) + var(--pedal-height) + 56px);
+}
+@container (width < 540px) {
+    .touch-mode #room-standings { bottom: calc(var(--pedal-edge) + var(--pedal-height) + 160px) }
+    .touch-mode section:has(#starter:not([hidden])) #room-standings { visibility: hidden }
+}
+@container (width <= 600px) {
+    .touch-mode .track-day > * { --standings-width: 156px }
+    #room-standings > div { gap: 4px; padding-inline: 4px }
+}
+@container (height < 370px) or ((width < 540px) and (height < 570px)) {
+    .touch-mode #room-standings { --row-height: 16px; max-height: 48px; font-size: 11px }
+}
+@container (width < 760px) {
+    main:not(.touch-mode) #room-standings { width: 156px; font-size: 11px }
+    main:not(.touch-mode) section:has(#starter:not([hidden])) #room-standings { visibility: hidden }
 }
 #lap-reference.ahead { color: #70ffa0 }
 #lap-reference.behind { color: #ff897a }

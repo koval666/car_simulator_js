@@ -1,13 +1,3 @@
-#rooms-menu {
-    --gutter: clamp(12px, 3vw, 40px);
-    --vertical: clamp(12px, 3dvh, 32px);
-    inset: 0; margin: 0; width: 100%; height: 100dvh; max-width: none; max-height: none;
-    padding: max(var(--vertical), env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right))
-        max(var(--vertical), env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
-    border: none; border-radius: 0;
-    scrollbar-width: thin; flex-direction: column;
-}
-#rooms-menu[open] { display: flex }
 .rooms-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px }
 #rooms-capacity { color: var(--accent); font-size: 14px; font-weight: 600 }
 #room-creation { width: min(450px, 96vw); padding: clamp(12px, 3vw, 24px) }
@@ -86,7 +76,6 @@
     .rooms-tools { flex-direction: column; align-items: stretch; gap: 8px }
 }
 @media (max-height: 480px) {
-    #rooms-menu { --vertical: 10px; --gutter: 14px }
     #room-creation { padding: 10px 14px }
     .rooms-heading h2 { font-size: 22px }
     #rooms-menu fieldset { margin-top: 6px }
@@ -95,7 +84,6 @@
     .rooms-notice { margin: 5px 0; font-size: 12px }
 }
 @media (max-height: 350px) {
-    #rooms-menu { --vertical: 5px }
     #rooms-menu fieldset { margin-top: 4px }
     .rooms-filters { margin: 4px 0 }
     #room-list li { padding-block: 5px }

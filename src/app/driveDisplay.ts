@@ -110,7 +110,6 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
             : frame.group ? 'ВТРОЁМ' : frame.pair ? 'ВДВОЁМ' : replay ? 'ПОВТОР' : 'ЗАПИСЬ'
         element('status').textContent = mode + (session.paused ? ' · ПАУЗА' : ` · ${stepsPerSecond} ГЦ`)
         replayButton.disabled = !!session.multiplayer || !frame.recordedSteps
-        element('reset').textContent = replay ? 'За руль' : 'Начать заново'
         const showKeys = hudPreferences.keys ?? (!state.touchEnabled && !state.wheelEnabled)
         element('key-hint').hidden = session.paused || replay || !showKeys
         element('timer').textContent = (steps / stepsPerSecond).toFixed(3) + ' с'
@@ -140,6 +139,8 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
             rideName = mode + ' · ' + rideName
         }
         replayButton.hidden = !!session.multiplayer
+        element('reset').textContent = replay ? 'За руль' : session.multiplayer ? 'Вернуться на старт' : 'Начать заново'
+        element('home').hidden = !!session.multiplayer
         const trackDay = !!session.timedTrack && session.inRoom
         scene.classList.toggle('track-day', trackDay)
         laps.start(rideName, !!session.timedTrack && !session.multiplayer, replay, trackDay)

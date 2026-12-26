@@ -3,6 +3,8 @@
     --pedal-gap: 7px;
     --side: max(8px, min(2cqw, 26px));
     --pedal-right: max(var(--side), env(safe-area-inset-right));
+    --pedal-edge: max(var(--side), env(safe-area-inset-bottom));
+    --pedal-height: clamp(76px, 30cqh, 155px);
 }
 .touch-panel {
     flex: none;
@@ -14,8 +16,6 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
-    --edge: max(8px, min(2cqw, 26px), env(safe-area-inset-bottom));
-    --height: clamp(76px, 30cqh, 155px);
 }
 .touch-panel [hidden] { display: none !important }
 .touch-panel button {
@@ -43,7 +43,7 @@
 .steering-hint { text-shadow: 0 1px 4px black; font-size: clamp(11px, 3cqw, 16px) }
 .steering-meter {
     position: absolute;
-    bottom: var(--elevation, calc(var(--edge) + 62px));
+    bottom: var(--elevation, calc(var(--pedal-edge) + 62px));
     left: var(--origin, 50%);
     width: calc(2 * var(--range));
     transform: translateX(-50%);
@@ -87,11 +87,11 @@
 .steering-meter .beyond { border-color: #ffab39; background: #a24b00bd }
 .touch-left, .touch-right {
     position: absolute;
-    bottom: var(--edge);
+    bottom: var(--pedal-edge);
     display: grid;
     grid-auto-columns: var(--pedal);
     gap: var(--pedal-gap);
-    grid-template-rows: 44px var(--height);
+    grid-template-rows: 44px var(--pedal-height);
 }
 .touch-right { right: var(--pedal-right); direction: rtl }
 .touch-left { left: max(var(--side), env(safe-area-inset-left)) }

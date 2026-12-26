@@ -5,31 +5,33 @@
                 <div id="pause-location"></div>
                 <div id="trip"></div>
                 <button id="open-laps" hidden>Круги</button>
-                <button id="open-track-day" hidden>Лучшие круги</button>
+                <button id="open-track-day" hidden>Таблица лидеров</button>
                 <button id="resume" class="primary">Продолжить</button>
                 <div class="menu-grid">
                     <button id="reset">Начать заново</button>
                     <button id="replay">Посмотреть повтор</button>
-                    <button id="pair-leave" hidden>Выйти из пары</button>
                 </div>
             </div>
             <div class="pause-options">
                 <button id="setup">Автомобиль <span id="diff-name"></span><span id="abs-state">ABS</span><span id="tc-state">TC</span></button>
                 <button id="pause-settings">Настройки</button>
                 <button id="pause-hide" title="Скрыть интерфейс · H">Скрыть интерфейс</button>
+                <button id="pair-leave" hidden>Выйти из пары</button>
                 <button id="home">В главное меню</button>
                 <button id="diagnostics">Инженерный режим · F3</button>
             </div>
         </div>
     </div>
     <dialog id="room-leaving" class="game-menu">Выходим из комнаты…</dialog>
-    <dialog id="track-day" class="game-menu">
-        <form method="dialog" class="heading"><h2>Лучшие круги</h2><button>‹ Назад</button></form>
+    <dialog id="track-day" class="game-menu full-menu">
+        <form method="dialog" class="heading"><h2>Таблица лидеров</h2><button>‹ Назад</button></form>
         <div class="day-summary"><span id="day-room"></span><b id="room-clock"></b></div>
-        <table>
-            <thead><tr><th>Место</th><th>Водитель</th><th>Круг</th><th>Отрыв</th></tr></thead>
-            <tbody id="room-results"></tbody>
-        </table>
+        <div id="standings-scroll">
+            <table>
+                <thead><tr><th>Место</th><th>Водитель</th><th>Круг</th><th>Отставание</th></tr></thead>
+                <tbody id="room-results"></tbody>
+            </table>
+        </div>
         <p id="day-notice"></p>
         <small>Засчитанные круги остаются в таблице до закрытия комнаты.</small>
     </dialog>

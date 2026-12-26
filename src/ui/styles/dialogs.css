@@ -22,6 +22,22 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
     border-top: 2px solid var(--accent); border-radius: 4px;
     font-variant-numeric: tabular-nums;
 }
+.game-menu.full-menu {
+    --gutter: clamp(12px, 3vw, 40px);
+    --vertical: clamp(12px, 3dvh, 32px);
+    inset: 0; margin: 0; width: 100%; height: 100dvh; max-width: none; max-height: none;
+    padding: max(var(--vertical), env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right))
+        max(var(--vertical), env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+    border: none; border-radius: 0;
+    scrollbar-width: thin; flex-direction: column;
+}
+.full-menu[open] { display: flex }
+@media (max-height: 480px) {
+    .game-menu.full-menu { --vertical: 10px; --gutter: 14px }
+}
+@media (max-height: 350px) {
+    .game-menu.full-menu { --vertical: 5px }
+}
 .game-menu h2 {
     font-family: var(--display); font-weight: 900; font-style: italic; letter-spacing: -.025em;
 }

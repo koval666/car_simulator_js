@@ -1,7 +1,7 @@
 import type { Session } from './session'
 import type { createStand } from '../rendering/scene'
 import { changeQuality, type Choice } from './trackLoader'
-import { displayTrackButton, locationName, requestTrackChoice, saveQuality } from '../ui/tracks/trackMenu'
+import { displayTrackButton, locationName, requestTrackChoice, saveQuality, showPersonalRecords } from '../ui/tracks/trackMenu'
 import { setupSettingsNavigation } from '../ui/settingsNavigation'
 
 const element = (id: string) => document.getElementById(id)!
@@ -60,15 +60,34 @@ export function createNavigation(session: Session,
     element('assist-panel').onchange = describeSettings
 
     const continuation = element('continue')
+    const modes = element('ride-modes')
+    const solo = element('solo-actions')
+    const soloButton = element('solo-open')
+
+    function showModes() {
+        modes.hidden = false
+        solo.hidden = true
+        element('home-card').scrollTop = 0
+        if (!mainMenu.inert) (continuation.hidden ? soloButton : continuation).focus({ preventScroll: true })
+    }
+
+    soloButton.onclick = () => {
+        modes.hidden = true
+        solo.hidden = false
+        start.focus({ preventScroll: true })
+    }
+    element('modes-back').onclick = showModes
+    element('home-records').onclick = showPersonalRecords
+
     function showHome() {
         if (session.pending || session.failed) return
         pauseForInterruption()
         cancelInteriorView()
         mainMenu.showModal()
         element('engineering-settings').append(engineeringRuns)
-        element('home-card').scrollTop = 0
         displayPauseMenu()
         continuation.hidden = !session.generation
+        showModes()
         element('continue-action').textContent = session.finished ? 'Ещё раз' : 'Продолжить'
         element('continue-ride').textContent = actions.rideName
         start.textContent = session.generation ? 'Новый заезд' : 'Ехать'
@@ -98,13 +117,16 @@ export function createNavigation(session: Session,
         displayTrackButton(selected)
     }
 
-    mainMenu.oncancel = event => event.preventDefault()
+    mainMenu.oncancel = event => {
+        event.preventDefault()
+        if (!solo.hidden) showModes()
+    }
 
     const trialButton = document.querySelector<HTMLButtonElement>('#test-lanes')!
     function allowStart() {
         start.hidden = trialButton.disabled = false
         runs.disabled = runs.options.length === 1
-        if (!document.querySelector('dialog[open]:not(#start-screen)')) start.focus({ preventScroll: true })
+        if (!document.querySelector('dialog[open]:not(#start-screen)')) soloButton.focus({ preventScroll: true })
     }
     start.onclick = () => actions.startDrive(locationName(choice.position))
 

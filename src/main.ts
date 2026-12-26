@@ -141,7 +141,7 @@ const { cancelInteriorView } = cameraControls
 function acceptDisplay(data: Display) {
     const finishStart = data.results ? nowMs() : undefined
     const previous = timeAttack.personalBest
-    if (session.mode.kind === 'drive' && !session.multiplayer) timeAttack.accept(data.completedLap)
+    if (session.mode.kind === 'drive') timeAttack.accept(data)
     laps.accept(data, timeAttack, previous)
     if (finishStart !== undefined) frameHistory.recordFinish(nowMs() - finishStart)
     if (session.paused) displayTrip(data)
@@ -167,7 +167,8 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     if (session.mode.kind === 'drive') void recordFirstTrackLoad(track?.entry.slug ?? 'parking')
     const parking = session.parking
     drive.applySetup(message.setup)
-    timeAttack.start(session.multiplayer && !session.inRoom ? undefined : session.timedTrack, session.inRoom)
+    if (session.inRoom) timeAttack.start(session.timedTrack, fromMenu ? 'trackDay' : 'resetTrackDay')
+    else timeAttack.start(session.multiplayer ? undefined : session.timedTrack)
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
     stand.prepareOpponents(session.multiplayer)
     multiplayerMenu.ready(fromMenu, transition.room)
@@ -304,7 +305,7 @@ function render(time: number) {
     updateInstruments(instruments, display.starterVisible)
     engineering.frame(time)
     renderLoop.draw(frame, time)
-    if (session.multiplayer) multiplayerMenu.update(time, frame, engineering.active || display.showNetwork)
+    if (session.multiplayer) multiplayerMenu.update(time, frame, display.showNetwork, engineering.active)
     if (!session.paused) frameHistory.record(startMs, frame, timeAttack.deltaMs)
     if (!stand.waitingForFirstFrame() && !client.preparingNetwork && session.takeStart()) resume()
 }

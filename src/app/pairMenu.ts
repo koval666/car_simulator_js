@@ -70,7 +70,10 @@ export function setupMultiplayerMenu(client: SimulationClient,
     const heading = menu.querySelector('h2')!
     const notice = document.getElementById('pair-notice')!
     const hud = document.getElementById('pair-status')!
+    const summary = document.getElementById('multiplayer-summary')!
+    const participants = document.getElementById('participant-count')!
     const network = document.getElementById('network-status')!
+    const latency = document.getElementById('network-latency')!
     const joinHint = document.getElementById('room-join-hint')!
     const trackDay = createTrackDayPanel()
     const enter = document.querySelector<HTMLButtonElement>('#pair-enter')!
@@ -87,6 +90,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
     let room = ''
     let nextUpdate = 0
     let roomWarning = ''
+    let connectionStatus = ''
 
     function selectTrack() {
         const groupGuest = group ? invitedGroup() : undefined
@@ -160,8 +164,9 @@ export function setupMultiplayerMenu(client: SimulationClient,
     function ready(fromMenu: boolean, admitted?: RoomSession) {
         const multiplayer = session.multiplayer
         if (fromMenu || !multiplayer) trackDay.start(session.timedTrack ? admitted?.room.name : undefined)
-        hud.hidden = leave.hidden = !multiplayer
-        network.hidden = true
+        leave.hidden = !multiplayer
+        hud.hidden = summary.hidden = true
+        hud.textContent = ''
         joinHint.hidden = true
         if (!multiplayer) {
             void client.stopNetwork()
@@ -170,6 +175,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
         if (!fromMenu) return
         if (invitedPair() || invitedGroup()) history.replaceState(null, '', location.pathname + location.search)
         roomWarning = ''
+        connectionStatus = ''
         nextUpdate = 0
         if (admitted) {
             leave.textContent = 'Выйти из комнаты'
@@ -180,42 +186,42 @@ export function setupMultiplayerMenu(client: SimulationClient,
             return
         }
         leave.textContent = 'slot' in multiplayer ? 'Выйти из группы' : 'Выйти из пары'
-        hud.textContent = 'Подключение…'
+        connectionStatus = 'Подключение…'
         client.startNetwork({ ...multiplayer, room, track }, message => {
-            hud.textContent = message
+            connectionStatus = message
             nextUpdate = 0
         })
     }
 
-    function update(time: number, frame: Display, showNetwork: boolean) {
-        if (hud.hidden || time < nextUpdate) return
+    function update(time: number, frame: Display, showNetwork: boolean, engineering: boolean) {
+        if (!session.multiplayer || time < nextUpdate) return
         nextUpdate = time + 250
         const stats = client.networkStats()
         const room = client.room
-        const hint = roomWarning ? '' : room?.joinHint ?? ''
+        const connected = stats && (room || stats.connected)
+        const hint = roomWarning || room?.joinHint || (connected ? '' : connectionStatus)
         if (joinHint.textContent !== hint) joinHint.textContent = hint
         joinHint.hidden = !hint
-        network.hidden = !showNetwork || !room || !stats || !('host' in stats)
-        if (!stats || !room && !stats.connected) return
-        const ping = stats.rttMs === null ? '' : ' · ' + Math.round(stats.rttMs) + ' мс'
+        summary.hidden = !connected
+        hud.hidden = !engineering || !connected
+        if (!connected) return
+
+        const count = room?.slots.length ?? ('peers' in stats ? stats.peers + 1 : 2)
+        if (participants.textContent !== String(count)) participants.textContent = String(count)
+        network.hidden = !(showNetwork || engineering)
+        const ping = stats.rttMs === null ? '—' : Math.round(stats.rttMs) + ' мс'
+        if (latency.textContent !== ping) latency.textContent = ping
+        const view = room && session.timedTrack && client.trackDay()
+        const clock = view ? trackDay.update(view) + ' · ' : ''
+        if (!engineering) return
+
         if (frame.pair) {
             const nickname = client.opponentProfile(session.pairOpponentSlot)?.nickname
-            hud.textContent = (nickname ? nickname + ' · ' : '') + opponentStatus(frame.pair) + ping
-        } else if (frame.group && session.multiplayer && 'slot' in session.multiplayer) {
+            hud.textContent = (nickname ? nickname + ' · ' : '') + opponentStatus(frame.pair) + ' · ' + ping
+        } else if (frame.group && 'slot' in session.multiplayer && 'host' in stats) {
             const local = 'Вы №' + (session.multiplayer.slot + 1) + ' · Хост №' + ((room?.host ?? frame.group.host) + 1)
-            let path = ''
-            if (room && 'host' in stats) {
-                const isHost = stats.host === session.multiplayer.slot
-                if (showNetwork) network.textContent = roomDiagnostics(stats, isHost, !!roomWarning)
-                else if (!isHost && !(stats.recovering && roomWarning)) path = ' · ' + roomRoute(stats)
-            }
-            const lines = [network.hidden ? local + path + ping : local]
-            if (room) {
-                const view = session.timedTrack && client.trackDay()
-                const clock = view ? trackDay.update(view) + ' · ' : ''
-                lines.unshift(clock + room.slots.length + '/' + room.limit + ' · ' + room.name)
-            }
-            if (roomWarning) lines.push(roomWarning)
+            const lines = [local, roomDiagnostics(stats, stats.host === session.multiplayer.slot, !!roomWarning)]
+            if (room) lines.unshift(clock + count + '/' + room.limit + ' · ' + room.name)
             const opponents = room
                 ? frame.group.opponents.filter(item => room.slots.includes(item.slot))
                 : frame.group.opponents

@@ -74,38 +74,46 @@ function bracket(values: number[], target: number) {
     return lo
 }
 
-export class LapComparison {
-    private readonly firstSplit: number
-    private readonly course
-    private readonly times
+class LapPace {
     private readonly distances = [0]
     private readonly arrivals = [0]
-    private readonly position = new Vector3()
-    private readonly orientation = new Quaternion()
-    private readonly ghost = { position: new Vector3(), orientation: new Quaternion() }
 
-    constructor(course: Course, private readonly samples: LapSample[]) {
+    get duration() { return this.arrivals.at(-1)! }
+    get hasProgress() { return this.distances.length > 1 }
+
+    record(course: CourseDistance, time: number, x: number, z: number) {
+        const previous = this.distances.at(-1)!
+        const distance = course.at(x, z, previous > course.length / 2)
+        if (distance <= previous || distance >= course.length || distance - previous > course.length / 2) return
+        this.distances.push(distance)
+        this.arrivals.push(time)
+    }
+
+    finish(length: number, time: number) {
+        this.distances.push(length)
+        this.arrivals.push(time)
+    }
+
+    timeAt(distance: number) {
+        const i = bracket(this.distances, distance)
+        const t = (distance - this.distances[i]) / (this.distances[i + 1] - this.distances[i])
+        return this.arrivals[i] + (this.arrivals[i + 1] - this.arrivals[i]) * t
+    }
+}
+
+class PaceComparison {
+    private readonly firstSplit: number
+    private readonly mass = new Vector3()
+    protected readonly course
+    protected reference?: LapPace
+
+    constructor(course: Course) {
         this.course = new CourseDistance(course)
         const [x, z, u, v] = course.gates[1]
         this.firstSplit = this.course.at((x + u) / 2, (z + v) / 2, false)
-        this.times = samples.map(row => row[0])
-        const length = this.course.length
-        for (let i = 1; i < samples.length - 1; i++) {
-            const row = samples[i]
-            const { x, z } = this.center(this.position.fromArray(row, 1), this.orientation.fromArray(row, 4))
-            const previous = this.distances.at(-1)!
-            const distance = this.course.at(x, z, previous > length / 2)
-            if (distance <= previous || distance >= length || distance - previous > length / 2) continue
-            this.distances.push(distance)
-            this.arrivals.push(row[0])
-        }
-        this.distances.push(length)
-        this.arrivals.push(this.times.at(-1)!)
     }
 
-    private readonly mass = new Vector3()
-
-    private center(position: Vector3, orientation: Quaternion) {
+    protected center(position: Vector3, orientation: Quaternion) {
         return this.mass.fromArray(sprungCenter).applyQuaternion(orientation).add(position)
     }
 
@@ -114,12 +122,60 @@ export class LapComparison {
         velocity: number[],
         nearFinish: boolean) {
 
+        if (!this.reference) return
         const { x, z } = this.center(pose.position, pose.orientation)
         const distance = this.course.at(x, z, nearFinish, velocity)
         if (this.course.backwards || (nearFinish && distance < this.firstSplit)) return
-        const i = bracket(this.distances, distance)
-        const t = (distance - this.distances[i]) / (this.distances[i + 1] - this.distances[i])
-        return time - (this.arrivals[i] + (this.arrivals[i + 1] - this.arrivals[i]) * t)
+        return time - this.reference.timeAt(distance)
+    }
+}
+
+export class TrackDayComparison extends PaceComparison {
+    private current?: LapPace
+    private lap = 0
+    private nextSample = 0
+
+    reset() {
+        this.current = undefined
+        this.lap = 0
+    }
+
+    finish(lap: number, time?: number) {
+        if (!this.current?.hasProgress || lap !== this.lap || time === undefined) return
+        if (time >= (this.reference?.duration ?? Infinity)) return
+        this.current.finish(this.course.length, time)
+        this.reference = this.current
+        this.reset()
+    }
+
+    record(lap: number, time: number, center: number[]) {
+        if (this.lap !== lap) {
+            this.lap = lap
+            this.current = lap ? new LapPace() : undefined
+            this.nextSample = .05
+        }
+        if (!this.current || time < this.nextSample || time >= (this.reference?.duration ?? Infinity)) return
+        this.current.record(this.course, time, center[0], center[2])
+        this.nextSample = time + .05
+    }
+}
+
+export class LapComparison extends PaceComparison {
+    private readonly times
+    private readonly position = new Vector3()
+    private readonly orientation = new Quaternion()
+    private readonly ghost = { position: new Vector3(), orientation: new Quaternion() }
+
+    constructor(course: Course, private readonly samples: LapSample[]) {
+        super(course)
+        this.times = samples.map(row => row[0])
+        this.reference = new LapPace()
+        for (let i = 1; i < samples.length - 1; i++) {
+            const row = samples[i]
+            const { x, z } = this.center(this.position.fromArray(row, 1), this.orientation.fromArray(row, 4))
+            this.reference.record(this.course, row[0], x, z)
+        }
+        this.reference.finish(this.course.length, this.times.at(-1)!)
     }
 
     pose(time: number) {

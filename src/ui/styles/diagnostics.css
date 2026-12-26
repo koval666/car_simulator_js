@@ -1,3 +1,8 @@
+#pair-status {
+    padding: 8px; margin-bottom: 10px; border-left: 3px solid var(--accent);
+    background: #06111cde; color: #d6eef8; white-space: pre-line; overflow-wrap: anywhere;
+    font: 600 13px/1.45 system-ui; font-variant-numeric: tabular-nums;
+}
 aside { max-height: 100%; overflow: auto; padding-right: 5px }
 .torque-monitor { font: 12px/1.5 monospace; margin-top: 12px; white-space: pre-line }
 .torque-monitor canvas { height: auto; grid-area: auto; touch-action: auto; background: #060e19; margin: 8px 0 }

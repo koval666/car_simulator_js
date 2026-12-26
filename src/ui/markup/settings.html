@@ -52,7 +52,7 @@
                 <div data-hud="map">Карта трассы</div>
                 <div data-hud="timing">Хронометраж и дельта</div>
                 <div data-hud="names">Имена над машинами соперников</div>
-                <div data-hud="network" data-default="off">Состояние сети</div>
+                <div data-hud="network" data-default="on">Состояние сети</div>
                 <div data-hud="keys">Памятка клавиатуры</div>
                 <button id="hud-reset">Вернуть настройки по умолчанию</button>
                 <p>«Авто» учитывает режим и управление. В инженерном режиме состояние сети в комнате видно всегда.</p>
@@ -79,6 +79,8 @@
             <div id="engineering-settings" class="settings-page" hidden>
                 <h3>Инженерный режим</h3>
                 <button id="home-engineering">Инженерный режим · F3</button>
+                <button id="pair-open" hidden>Заезд вдвоём по ссылке</button>
+                <button id="group-open" hidden>Заезд втроём по ссылке</button>
                 <div id="engineering-runs" hidden>
                     <select id="runs" disabled><option value="" selected disabled>Манёвры</option></select>
                     <button id="test-lanes" disabled>Испытания</button>

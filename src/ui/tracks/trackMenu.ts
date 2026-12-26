@@ -29,6 +29,24 @@ export function locationName(position: Position) {
     return position === 'parking' ? 'Парковка' : position.title
 }
 
+export function showPersonalRecords() {
+    const dialog = document.querySelector<HTMLDialogElement>('#personal-records')!
+    const list = dialog.querySelector('ul')!
+    list.replaceChildren()
+    for (const layout of layouts) {
+        for (const track of layout.configurations) {
+            const record = new LapRecord({ id: track.id, physicsVersion: previews[track.slug].physicsVersion })
+            const row = document.createElement('li')
+            const time = document.createElement('b')
+            time.textContent = lapTime(record.time)
+            row.append(track.title, time)
+            list.append(row)
+        }
+    }
+    dialog.showModal()
+    dialog.scrollTop = 0
+}
+
 function displayRoute(map: SVGSVGElement, position: Position) {
     const preview = position === 'parking' ? undefined : previews[position.slug]
     map.classList.toggle('parking', position === 'parking')
@@ -40,6 +58,14 @@ function displayRoute(map: SVGSVGElement, position: Position) {
     }
     map.setAttribute('viewBox', preview?.viewBox ?? '0 0 160 160')
     map.querySelector('path')!.setAttribute('d', preview?.path ?? 'M20 20H140V140H20Z')
+}
+
+export function createRouteMap(position: Position) {
+    const namespace = 'http://www.w3.org/2000/svg'
+    const map = document.createElementNS(namespace, 'svg')
+    map.append(document.createElementNS(namespace, 'path'))
+    displayRoute(map, position)
+    return map
 }
 
 function distanceLabel(position: Position) {

@@ -79,7 +79,7 @@ export async function revealHome(menu: HTMLDialogElement,
         animation?.cancel()
         menu.classList.remove('startup', 'reveal')
         menu.inert = false
-        const action = menu.querySelector<HTMLButtonElement>('#start:not([hidden]), #model-retry:not([hidden])')
+        const action = menu.querySelector<HTMLButtonElement>('#solo-open, #model-retry:not([hidden])')
         if (menu.open) action?.focus({ preventScroll: true })
     }
 }

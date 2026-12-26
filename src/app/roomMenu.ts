@@ -1,13 +1,19 @@
 import { canStartRooms } from '../multiplayer/availability'
 import { maxRoomSize } from '../multiplayer/groupTypes'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
-import { addTrackOptions, locationName, trackPosition } from '../ui/tracks/trackMenu'
+import { addTrackOptions, createRouteMap, locationName, trackPosition } from '../ui/tracks/trackMenu'
 import type { RoomListing, RoomSession } from '../multiplayer/roomSession'
 import type { PairTrack } from '../multiplayer/types'
 import type { Session } from './session'
 import type { SimulationClient } from './simulationClient'
 
 type Admission = (signal: AbortSignal) => Promise<RoomSession>
+
+function randomRoomName() {
+    const adjectives = ['Утренний', 'Дневной', 'Вечерний', 'Ночной', 'Летний', 'Зимний', 'Весенний', 'Осенний']
+    const events = ['заезд', 'спринт', 'круг', 'старт', 'гран-при']
+    return adjectives[Math.floor(Math.random() * adjectives.length)] + ' ' + events[Math.floor(Math.random() * events.length)]
+}
 
 function roomRow(room: RoomListing,
     current: boolean,
@@ -18,18 +24,18 @@ function roomRow(room: RoomListing,
     const summary = document.createElement('div')
     const name = document.createElement('b')
     name.textContent = room.name
-    const track = locationName(trackPosition(room.track))
+    const position = trackPosition(room.track)
     const seats = room.slots.length + '/' + room.limit
     const drivers = room.slots.map(slot => '№' + (slot + 1) + (slot === room.host ? ' (хост)' : ''))
     const latency = ping == null ? '' : ' · ' + Math.round(ping) + ' мс'
-    summary.append(name, track + ' · ' + seats + latency, document.createElement('br'), drivers.join(', '))
+    summary.append(name, locationName(position) + ' · ' + seats + latency, document.createElement('br'), drivers.join(', '))
 
     const full = room.slots.length >= room.limit
     const button = document.createElement('button')
     button.disabled = current || full
     button.textContent = current ? 'Вы здесь' : full ? 'Нет мест' : 'Войти'
     button.onclick = join
-    row.append(summary, button)
+    row.append(createRouteMap(position), summary, button)
     return row
 }
 
@@ -50,6 +56,7 @@ export function setupRoomMenu(client: SimulationClient,
     const filter = document.querySelector<HTMLSelectElement>('#rooms-filter')!
     const available = document.querySelector<HTMLInputElement>('#rooms-available')!
     const list = document.getElementById('room-list')!
+    const creation = document.querySelector<HTMLDialogElement>('#room-creation')!
     const form = document.querySelector<HTMLFormElement>('#room-form')!
     const name = document.querySelector<HTMLInputElement>('#room-name')!
     const route = document.querySelector<HTMLSelectElement>('#room-track')!
@@ -111,6 +118,7 @@ export function setupRoomMenu(client: SimulationClient,
         refresh.disabled = false
         back.textContent = 'Назад'
         status.textContent = message
+        if (message) status.scrollIntoView({ block: 'nearest' })
     }
 
     async function search() {
@@ -138,6 +146,7 @@ export function setupRoomMenu(client: SimulationClient,
         admit: Admission) {
 
         if (!import.meta.env.DEV || attempt?.action === 'enter' || !session.canLaunch) return
+        creation.close()
         const signal = begin('enter')
         try {
             await launch(track, async () => {
@@ -159,7 +168,6 @@ export function setupRoomMenu(client: SimulationClient,
         } catch (error) {
             if (signal.aborted) return
             finish(error instanceof Error ? error.message : 'Не удалось подключиться. Обновите список комнат.')
-            status.scrollIntoView({ block: 'nearest' })
         }
     }
 
@@ -197,11 +205,18 @@ export function setupRoomMenu(client: SimulationClient,
     document.getElementById('room-cancel')!.onclick = cancelAdmission
     refresh.onclick = search
     filter.onchange = available.onchange = showRooms
+    document.getElementById('room-new')!.onclick = () => {
+        name.value = ''
+        name.placeholder = randomRoomName()
+        name.setCustomValidity('')
+        creation.showModal()
+    }
+    document.getElementById('room-dismiss')!.onclick = () => creation.close()
     name.oninput = () => name.setCustomValidity('')
     form.onsubmit = event => {
         event.preventDefault()
-        const title = name.value.trim()
-        if (!title || /[\u0000-\u001f\u007f]/.test(title)) {
+        const title = name.value.trim() || name.placeholder
+        if (/[\u0000-\u001f\u007f]/.test(title)) {
             name.setCustomValidity('Введите название без управляющих символов.')
             name.reportValidity()
             return

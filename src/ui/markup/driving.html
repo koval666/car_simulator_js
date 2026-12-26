@@ -10,7 +10,16 @@
         <section>
             <canvas></canvas>
             <div id="driver-names"></div>
-            <span id="pair-status" hidden></span>
+            <div id="multiplayer-summary" hidden>
+                <span title="Участники">
+                    <svg viewBox="0 0 20 16"><circle cx="7" cy="4" r="3.5"/><path d="M0 16a7 7 0 0 1 14 0ZM13 2a3 3 0 1 1 0 6 6 6 0 0 0 0-6Zm1 7a6 6 0 0 1 6 6h-4a9 9 0 0 0-2-6Z"/></svg>
+                    <b id="participant-count"></b>
+                </span>
+                <span id="network-status" title="Пинг">
+                    <svg viewBox="0 0 18 16"><path d="M0 12h3v4H0zM5 8h3v8H5zM10 4h3v12h-3zM15 0h3v16h-3z"/></svg>
+                    <b id="network-latency"></b>
+                </span>
+            </div>
             <nav class="drive-actions">
                 <details id="cameras">
                     <summary title="Камера"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="13" height="14" rx="2.5"/><path d="M15 10l7-4v12l-7-4Z"/></svg></summary>
@@ -59,14 +68,11 @@
             <div id="room-join-hint" hidden></div>
             <div id="lap-reference" hidden><i></i><b id="lap-delta"></b></div>
             <div class="timing">
-                <div class="drive-summary">
-                    <div id="lap-panel" hidden>
-                        <div><b id="lap-number"></b><span id="lap-clock"></span></div>
-                        <div id="lap-splits" hidden><span></span><span></span><span></span></div>
-                        <div id="lap-state"></div>
-                        <div id="room-best" hidden></div>
-                    </div>
-                    <div id="network-status" hidden></div>
+                <div id="lap-panel" hidden>
+                    <div><b id="lap-number"></b><span id="lap-clock"></span></div>
+                    <div id="lap-splits" hidden><span></span><span></span><span></span></div>
+                    <div id="lap-state"></div>
+                    <div id="room-best" hidden></div>
                 </div>
                 <div id="circuit-map" hidden>
                     <svg>

@@ -1,7 +1,7 @@
 import { readText, trySaveText } from '../storage/preferences'
 import { Vector3 } from 'three'
 import { courseMap } from '../timing/courseMap'
-import { LapComparison } from '../timing/lapComparison'
+import { LapComparison, TrackDayComparison } from '../timing/lapComparison'
 import { displayDelta } from '../ui/lapPanel'
 import { LapRecord } from '../timing/lapRecord'
 import type { Course } from '../world/tracks/course'
@@ -37,22 +37,40 @@ export class TimeAttack {
     private record?: LapRecord
     private course?: Course
     private comparison?: LapComparison
+    private trackDay?: TrackDayComparison
     private scale = 1
 
-    start(track?: { start: TrackStart, geometry: { course: Course } }, mapOnly = false) {
+    start(track?: { start: TrackStart, geometry: { course: Course } },
+        mode: 'solo' | 'trackDay' | 'resetTrackDay' = 'solo') {
+
         map.hidden = !track
         this.comparison = undefined
         this.deltaMs = undefined
         this.record = undefined
-        this.course = mapOnly ? undefined : track?.geometry.course
+        this.course = track?.geometry.course
+        if (mode !== 'resetTrackDay') this.trackDay = undefined
         if (!track) return
         this.scale = drawMap(track.geometry.course)
-        if (mapOnly) return
+        if (mode !== 'solo') {
+            this.trackDay ??= new TrackDayComparison(track.geometry.course)
+            this.trackDay.reset()
+            return
+        }
         this.record = new LapRecord(track.start)
         if (this.record.samples) this.comparison = new LapComparison(track.geometry.course, this.record.samples)
     }
 
-    accept(samples: Display['completedLap']) {
+    accept(data: Display) {
+        if (this.trackDay) {
+            if (data.results) {
+                for (const result of data.results) this.trackDay.finish(result.lap, result.time)
+            }
+            const timing = data.timing
+            if (timing) this.trackDay.record(timing.invalid ? 0 : timing.lap, timing.current, data.instruments.center)
+            return
+        }
+
+        const samples = data.completedLap
         if (samples && this.course && this.record?.improve(samples)) {
             this.comparison = new LapComparison(this.course, samples)
         }
@@ -73,10 +91,10 @@ export class TimeAttack {
         arrow.setAttribute('transform', `translate(${x} ${z}) rotate(${angle}) scale(${this.scale})`)
 
         const time = timing.current - interpolationDelay
-        const reference = timing.canCompare && time >= 0 ? this.comparison : undefined
+        const reference = timing.canCompare && time >= 0 ? this.trackDay ?? this.comparison : undefined
         const difference = reference?.delta(time, pose, velocity, timing.sectors.length === 2)
         this.deltaMs = difference === undefined ? undefined : Math.round(difference * 1000)
         displayDelta(this.deltaMs)
-        if (enabled.checked && difference !== undefined) return reference?.pose(time)
+        if (enabled.checked && difference !== undefined) return this.comparison?.pose(time)
     }
 }

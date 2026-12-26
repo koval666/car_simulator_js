@@ -56,9 +56,9 @@ class TrackLimits {
     }
 }
 
-export type LapEvent =
-    | { lap: number, gate: 0 | 1 | 2 | 3, time: number }
-    | { lap: number, invalid: string }
+export type CompletedLap = { lap: number, time: number }
+
+export type LapEvent = CompletedLap | { lap: number, invalid: string }
 
 export type LapResult = {
     lap: number
@@ -134,7 +134,6 @@ export class LapTimer {
             }
             this.sectors.push(time - this.split)
             this.split = time
-            if (!this.invalid && (index === 1 || index === 2)) this.report?.({ lap: this.lap, gate: index, time })
             return
         }
 
@@ -148,7 +147,7 @@ export class LapTimer {
                 this.sectors.push(time - this.split)
                 improved = duration < (this.best ?? Infinity)
                 if (improved) this.best = duration
-                this.report?.({ lap: this.lap, gate: 3, time })
+                this.report?.({ lap: this.lap, time: duration })
             }
             this.results ??= []
             this.results.push({ lap: this.lap, sectors: this.sectors, time: duration, invalid, improved })
@@ -157,10 +156,7 @@ export class LapTimer {
         this.sectors = []
         this.lap = crossingReason === 'Пит-лейн' ? 0 : this.nextLap++
         this.invalid = ''
-        if (this.lap) {
-            this.report?.({ lap: this.lap, gate: 0, time })
-            if (crossingReason) this.invalidate(crossingReason)
-        }
+        if (this.lap && crossingReason) this.invalidate(crossingReason)
         return { time, improved }
     }
 

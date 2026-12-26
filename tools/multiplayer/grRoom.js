@@ -291,6 +291,7 @@ export async function openRoom(settings, signal, listing) {
             if (!established) entry?.reject(new Error(reason))
             else {
                 recovering = true
+                trackDay.depart(link.peer)
                 attach()
                 status('Связь с хостом прервана. Повторите вход в комнату')
             }
@@ -380,7 +381,7 @@ export async function openRoom(settings, signal, listing) {
                 for (const other of links.values()) {
                     if (other !== link && other.offset !== undefined) report(other, true)
                 }
-                trackDay.resendCrossings()
+                trackDay.resume()
                 attach()
             }
             return

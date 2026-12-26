@@ -1,5 +1,5 @@
 import { networkTrack } from '../../src/multiplayer/availability'
-import { findRoom, refreshSeconds, roomTag, signListing, ttlSeconds, validRoomLimit, validRoomName } from './directory.js'
+import { findRoom, refreshSeconds, roomProtocol, roomTag, signListing, ttlSeconds, validRoomLimit, validRoomName } from './directory.js'
 import { pairRoute } from './grChannelSignal'
 import { nowSeconds, openSignalPeer, readListings } from './nostr.js'
 
@@ -20,7 +20,7 @@ export function driveSettings({ name, limit, track }) {
     if (!validRoomName(name)) throw new Error('Укажите название комнаты от 1 до 40 символов')
     return {
         name, limit, track, ...configuration,
-        physics: import.meta.env.VITE_GAME_VERSION, protocol: 3, car: 'GR86',
+        physics: import.meta.env.VITE_GAME_VERSION, protocol: roomProtocol, car: 'GR86',
     }
 }
 

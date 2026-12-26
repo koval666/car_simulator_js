@@ -34,9 +34,8 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
     let secret = driverTicket(room.id)
     let mine = driverId(room.id, secret)
     let generation = 0
-    let current = []
-    let pending
-    let needsRegistration = false
+    const pending = []
+    let registered = 0
     let retry
     let startedAt = slot === room.host ? nowMs() : undefined
     let origin
@@ -65,22 +64,15 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
         else startedAt += Math.max(-2, Math.min(2, target - startedAt))
     }
 
-    function forgetPending() {
-        clearTimeout(retry)
-        pending = undefined
-    }
-
     function acceptReceipt(reply) {
-        if (!pending || reply.generation !== generation || reply.lap !== pending[0]?.lap) return
-        if (reply.time !== null && (!Number.isFinite(reply.time) || reply.time <= 0)) return
-        if (typeof reply.reason !== 'string' || reply.reason.length > 80) return
-        if (reply.time === null && !reply.reason) return
-        forgetPending()
-        result = {
-            status: reply.reason ? 'invalid' : 'confirmed', lap: reply.lap,
-            lastTime: reply.time, reason: reply.reason,
+        const sent = pending[0]
+        if (!sent || reply.generation !== sent.generation || reply.lap !== sent.lap || reply.time !== sent.time) return
+
+        pending.shift()
+        if (sent.generation === generation && result.lap === sent.lap) {
+            result = { status: 'confirmed', lap: sent.lap, lastTime: sent.time, reason: '' }
         }
-        current.forEach(submit)
+        sendNext()
     }
 
     function register(peer, data) {
@@ -96,7 +88,7 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
             return
         }
         const row = table.register(peer, id, data.generation, driver)
-        if (row && waiting.get(peer)?.run < row.generation) waiting.delete(peer)
+        if (row && waiting.get(peer)?.generation < row.generation) waiting.delete(peer)
         broadcast(row)
     }
 
@@ -128,7 +120,7 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
         const { revision, version, row } = message
         if (revision !== room.revision || version !== confirmed + 1 || !room.canServe()
             || !room.coordinators.includes(slot) || !validStanding(row) || row.slot === null
-            || row.last?.lap !== row.lap) return
+            || !row.last) return
 
         proposed = { version, revision, row }
         send(room.host, { kind: 'saved', version, revision })
@@ -146,27 +138,22 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
             else send(row.slot, { kind: 'takeover' })
         }
 
-        for (const [driver, { run, event }] of waiting) {
+        for (const [driver, lap] of waiting) {
             waiting.delete(driver)
-            processEvent(driver, run, event)
+            processResult(driver, lap)
             if (proposed) break
         }
     }
 
-    function processEvent(peer, run, event) {
+    function processResult(peer, message) {
         if (proposed?.row.slot === peer) return
-        const response = table.evaluate(peer, run, event)
+        const response = table.evaluate(peer, message.generation, message)
         if (!response) return
         const { changed, receipt } = response
-        if (!receipt) {
-            table.restore(changed)
-            broadcast(changed)
-            return
-        }
-        if (!changed) return replyToDriver(peer, run, receipt)
+        if (!changed) return replyToDriver(peer, message.generation, receipt)
         if (!room.canServe()) return
         if (proposed) {
-            waiting.set(peer, { run, event })
+            waiting.set(peer, { generation: message.generation, ...receipt })
             return
         }
         if (room.coordinators.length === 1) return confirmFinish(changed)
@@ -175,26 +162,26 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
         requestSave()
     }
 
-    function submit(event) {
-        if (slot === room.host) processEvent(slot, generation, event)
-        else send(room.host, { kind: 'crossing', generation, event })
-    }
-
     function resume() {
-        needsRegistration = true
-        resendCrossings()
+        registered = 0
+        sendNext()
     }
 
-    function resendCrossings() {
+    function sendNext() {
+        clearTimeout(retry)
         if (!timed || !generation || disconnected) return
-        if (needsRegistration) {
-            if (slot === room.host) register(slot, { generation, secret })
-            else if (channels.has(room.host)) send(room.host, { kind: 'register', generation, secret })
+        const next = pending[0]
+        const run = next?.generation ?? generation
+        if (next) retry = setTimeout(sendNext, retryMs)
+        if (run !== registered) {
+            if (slot === room.host) register(slot, { generation: run, secret })
+            else if (channels.has(room.host)) send(room.host, { kind: 'register', generation: run, secret })
             else return
-            needsRegistration = false
+            registered = run
         }
-        if (pending) pending.forEach(submit)
-        else current.forEach(submit)
+        if (!next) return
+        if (slot === room.host) processResult(slot, next)
+        else send(room.host, { kind: 'result', ...next })
     }
 
     function confirmVersion(version) {
@@ -209,7 +196,7 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
             if (!timed) return
             if (message.kind === 'saved') acceptSave(peer, message)
             if (message.kind === 'register') register(peer, message)
-            if (message.kind === 'crossing') processEvent(peer, message.generation, message.event)
+            if (message.kind === 'result') processResult(peer, message)
             if (message.kind === 'more') sync(peer, message.offset)
             return
         }
@@ -243,36 +230,20 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
     function begin(run) {
         if (run === generation) return
         generation = run
-        forgetPending()
-        current = []
         result = { status: 'ready', lap: 0, reason: '', lastTime: null }
-        resume()
-    }
-
-    function retryFinish() {
-        if (!pending || disconnected) return
-        submit(pending.at(-1))
-        if (pending) retry = setTimeout(retryFinish, retryMs)
+        if (!pending.length) sendNext()
     }
 
     function record(run, event) {
-        if (!timed || run !== generation) return
-        if (disconnected) {
-            if (event.gate === 0) interrupt()
+        if (!timed || run !== generation || disconnected) return
+        if ('invalid' in event) {
+            result = { status: 'invalid', lap: event.lap, reason: event.invalid, lastTime: null }
             return
         }
-        if (event.gate === 0) current = []
-        current.push(event)
-        if (event.invalid) {
-            result = { status: 'invalid', lap: event.lap, reason: event.invalid, lastTime: null }
-        } else if (event.gate === 3) {
-            forgetPending()
-            pending = current
-            current = []
-            result = { status: 'pending', lap: event.lap, reason: '', lastTime: null }
-            retry = setTimeout(retryFinish, retryMs)
-        }
-        if (!pending || event.gate === 3) submit(event)
+
+        pending.push({ generation: run, lap: event.lap, time: event.time })
+        result = { status: 'pending', lap: event.lap, reason: '', lastTime: null }
+        if (pending.length === 1) sendNext()
     }
 
     function depart(peer) {
@@ -281,13 +252,14 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
         else if (slot === room.host) broadcast(table.depart(peer))
         else if (peer === room.host) {
             disconnected = true
-            forgetPending()
+            clearTimeout(retry)
             interrupt()
         }
     }
 
     function transfer(former) {
         origin = undefined
+        if (disconnected) interrupt()
         disconnected = false
         waiting.clear()
         clearTimeout(repeatProposal)
@@ -323,11 +295,11 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
 
     function close() {
         clearTimeout(repeatProposal)
-        forgetPending()
+        clearTimeout(retry)
     }
 
     return {
-        begin, record, view, receive, sync, followClock, transfer, depart, resendCrossings, resume, updateProfile, close,
+        begin, record, view, receive, sync, followClock, transfer, depart, resume, updateProfile, close,
         version: () => proposed?.version ?? confirmed,
         settled: () => !proposed,
     }

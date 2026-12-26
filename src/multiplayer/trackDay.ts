@@ -1,5 +1,5 @@
 import { isPaintId, validNickname, type DriverProfile } from '../profile'
-import type { LapEvent } from '../timing/lapTimer'
+import type { CompletedLap } from '../timing/lapTimer'
 import { slots, type GroupSlot } from './groupTypes'
 
 export type TrackDayEntry = DriverProfile & {
@@ -18,45 +18,26 @@ export type TrackDayView = {
     lastTime: number | null
 }
 
-type Receipt = { lap: number, time: number | null, reason: string }
-
 type Standing = Omit<TrackDayEntry, 'mine'> & {
     generation: number
-    lap: number
-    crossings: number[]
-    invalid: string
-    last: Receipt | null
+    last: CompletedLap | null
 }
 
 function counter(value: number) {
     return Number.isSafeInteger(value) && value > 0
 }
 
-function duration(value: number | null) {
-    return value === null || Number.isFinite(value) && value > 0
-}
-
-function validReason(value: string) {
-    return typeof value === 'string' && value.length <= 80
+function duration(value: number) {
+    return Number.isFinite(value) && value > 0
 }
 
 export function validStanding(row: Standing) {
     return !!row && typeof row.id === 'string' && /^[a-f0-9]{64}$/.test(row.id)
         && validNickname(row.nickname) && isPaintId(row.color)
-        && (row.slot === null || slots.includes(row.slot)) && duration(row.best)
-        && counter(row.generation) && (row.lap === 0 || counter(row.lap))
-        && validReason(row.invalid) && Array.isArray(row.crossings) && row.crossings.length <= 4
-        && row.crossings.every((time, i) => Number.isFinite(time) && time >= 0 && (!i || time > row.crossings[i - 1]))
-        && (row.last === null || row.last && counter(row.last.lap)
-            && duration(row.last.time) && validReason(row.last.reason))
-}
-
-function finish(row: Standing): Receipt {
-    const { lap, crossings } = row
-    const reason = row.invalid || (crossings.length === 4 ? '' : 'Нарушен порядок секторов')
-    const time = reason ? null : crossings[3] - crossings[0]
-    if (time !== null && (row.best === null || time < row.best)) row.best = time
-    return { lap, time, reason }
+        && (row.slot === null || slots.includes(row.slot)) && (row.best === null || duration(row.best))
+        && counter(row.generation)
+        && (row.last === null || !!row.last && counter(row.last.lap) && duration(row.last.time)
+            && row.best !== null && row.best <= row.last.time)
 }
 
 export class TrackDayTable {
@@ -102,7 +83,7 @@ export class TrackDayTable {
 
         const row: Standing = {
             id, slot, generation, nickname: profile.nickname, color: profile.color,
-            best: this.rows.get(id)?.best ?? null, lap: 0, crossings: [], invalid: '', last: null,
+            best: this.rows.get(id)?.best ?? null, last: null,
         }
         this.restore(row)
         return row
@@ -120,43 +101,22 @@ export class TrackDayTable {
     depart(slot: GroupSlot) {
         const row = this.active.get(slot)
         if (!row) return
-        const retired = { ...row, slot: null, lap: 0, crossings: [], invalid: '', last: null }
+        const retired = { ...row, slot: null, last: null }
         this.restore(retired)
         return retired
     }
 
-    evaluate(slot: GroupSlot, generation: number, event: LapEvent) {
-        const active = this.active.get(slot)
-        if (!active || active.generation !== generation || !event || !counter(event.lap)) return
+    evaluate(slot: GroupSlot, generation: number, result: CompletedLap) {
+        const row = this.active.get(slot)
+        if (!row || row.generation !== generation || !result) return
 
-        const row = { ...active, crossings: [...active.crossings] }
-        if ('gate' in event && event.gate === 3 && row.last?.lap === event.lap) {
-            return { receipt: row.last }
-        }
-        if (event.lap < row.lap || row.last?.lap === event.lap) return
-        if ('invalid' in event) {
-            if (event.lap !== row.lap || !validReason(event.invalid) || !event.invalid) return
-            row.invalid ||= event.invalid
-            return { changed: row }
-        }
+        const { lap, time } = result
+        if (!counter(lap) || !duration(time)) return
+        if (row.last && lap < row.last.lap) return
+        if (row.last?.lap === lap) return { receipt: row.last }
 
-        const { gate, time, lap } = event
-        if (!Number.isInteger(gate) || gate < 0 || gate > 3 || !Number.isFinite(time) || time < 0) return
-        if (lap > row.lap) {
-            row.lap = lap
-            row.crossings = []
-            row.invalid = gate === 0 ? '' : 'Нет старта круга'
-        }
-
-        if (row.crossings[gate] === time) return
-        if (gate !== row.crossings.length || time <= (row.crossings.at(-1) ?? -1)) {
-            row.invalid ||= 'Нарушен порядок секторов'
-        } else {
-            row.crossings.push(time)
-        }
-        if (gate !== 3) return { changed: row }
-
-        row.last = finish(row)
-        return { changed: row, receipt: row.last }
+        const receipt = { lap, time }
+        const best = Math.min(row.best ?? Infinity, time)
+        return { changed: { ...row, best, last: receipt }, receipt }
     }
 }

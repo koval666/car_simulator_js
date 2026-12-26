@@ -20,6 +20,7 @@ export const signalKind = 21375
 export const signalSeconds = 30
 export const listingKind = 31376
 export const pairTag = 'yagonka-lab-pair'
+export const roomProtocol = 4
 export const roomTag = 'yagonka-gr86-room-v1'
 export const refreshSeconds = 15
 export const ttlSeconds = 45
@@ -185,7 +186,7 @@ function validDrive(data) {
         && Array.isArray(slots) && slots.length === occupancy && new Set(slots).size === occupancy
         && slots.every(slot => Number.isInteger(slot) && slot >= 0 && slot < limit)
         && (!occupancy || slots.includes(host))
-        && protocol === 3 && car === 'GR86' && typeof physics === 'string' && physics.length <= 48
+        && protocol === roomProtocol && car === 'GR86' && typeof physics === 'string' && physics.length <= 48
         && typeof track === 'string' && /^[a-z0-9-]{1,64}$/.test(track)
         && typeof configuration === 'string' && /^[a-z0-9-]{1,64}$/.test(configuration)
         && typeof trackVersion === 'string'

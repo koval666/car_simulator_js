@@ -1,4 +1,4 @@
-import { Vector3 } from 'three'
+import { MathUtils, Vector3 } from 'three'
 import type { OpponentPose } from '../multiplayer/types'
 import type { Pose } from '../rendering/poses'
 import { courseMap } from '../timing/courseMap'
@@ -9,7 +9,7 @@ type Point = { x: number, z: number }
 const markerRadius = 8
 const spacing = 2 * markerRadius
 
-function placeMarker(pose: Point, player: Point, placed: Point[], box: DOMRect, scale: number) {
+function parkedMarker(pose: Point, player: Point, placed: Point[], box: DOMRect, scale: number) {
     const dx = (pose.x - player.x) / scale
     const dz = (pose.z - player.z) / scale
     const distance = Math.hypot(dx, dz)
@@ -28,10 +28,10 @@ function placeMarker(pose: Point, player: Point, placed: Point[], box: DOMRect, 
                 cz < box.y + margin || cz > box.y + box.height - margin) continue
             if (placed.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < spacing ** 2 - .01)) continue
             placed.push({ x, z })
-            return `translate(${cx} ${cz})`
+            return { x: cx, z: cz }
         }
     }
-    return `translate(${pose.x} ${pose.z})`
+    return pose
 }
 
 function parkingMap() {
@@ -74,7 +74,7 @@ export function createCircuitMap() {
         })
     }
 
-    function update(pose: Pose, opponents: (OpponentPose | undefined)[], time: number) {
+    function update(pose: Pose, speed: number, opponents: (OpponentPose | undefined)[], time: number) {
         if (map.hidden) return
         const { x, z } = pose.position
         direction.set(0, 0, -1).applyQuaternion(pose.orientation)
@@ -93,8 +93,15 @@ export function createCircuitMap() {
                 mark.setAttribute('d', 'M0 -8L6 6L0 3L-6 6Z')
                 layer.append(mark)
             }
-            const position = placeMarker(opponent, pose.position, placed, svg.viewBox.baseVal, scale)
-            mark.setAttribute('transform', `${position} rotate(${-opponent.yaw * 180 / Math.PI}) scale(${scale})`)
+            let { x, z } = opponent
+            const motion = Math.max(Math.abs(speed), Math.abs(opponent.speed))
+            if (motion < 2) {
+                const parked = parkedMarker(opponent, pose.position, placed, svg.viewBox.baseVal, scale)
+                const weight = 1 - MathUtils.smoothstep(motion, .1, 2)
+                x += (parked.x - x) * weight
+                z += (parked.z - z) * weight
+            }
+            mark.setAttribute('transform', `translate(${x} ${z}) rotate(${-opponent.yaw * 180 / Math.PI}) scale(${scale})`)
         }
         while (layer.childElementCount > count) layer.lastElementChild!.remove()
     }

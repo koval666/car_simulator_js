@@ -1,3 +1,4 @@
+import { botDrivers } from '../profile'
 import { crossing, type CompletedLap } from '../timing/lapTimer'
 import { coupe } from '../vehicle/coupe'
 import type { BotLine } from './botLine'
@@ -7,7 +8,6 @@ import type { Response } from './types'
 import { rollingWheelMotion } from './wheelMotion'
 
 const dt = 1 / 60
-const pace = [1, .94, .87]
 
 export type BotState = {
     distance: number, speed: number, offset: number, drift: number, angle: number, spin: number
@@ -45,7 +45,7 @@ export class BotDrive {
         index: number,
         saved?: BotState) {
 
-        this.pace = pace[index]
+        this.pace = botDrivers[index].pace
         const distance = line.length - 165 - index * 115
         this.state = {
             distance, speed: line.sample(distance).speed * this.pace,

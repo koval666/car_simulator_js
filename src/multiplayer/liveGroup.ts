@@ -58,6 +58,10 @@ export class LiveGroup {
         this.since = this.members.map(() => Infinity)
     }
 
+    get hostsBots() {
+        return !!this.line && this.slot === this.host
+    }
+
     link(slot: GroupSlot, connected: boolean, offsetMs: number, host: GroupSlot, bot?: BotLink) {
         if (slot === this.slot) return
         const peer = this.members[slot]
@@ -247,8 +251,14 @@ export class LiveGroup {
         return grant
     }
 
+    private advanceTimeIfAlone(time: number) {
+        if (this.peers.some(peer => peer.connected)) return false
+        this.time = time
+        return true
+    }
+
     step(step: number, dueMs: number, brake: number, driving = true) {
-        if (this.stopped || !this.peers.some(peer => peer.connected)) return
+        if (this.stopped || this.advanceTimeIfAlone(dueMs)) return
         this.groupStep = Math.max(step, this.groupStep + 1)
         const own = this.sampler.capture(this.car, dueMs, brake)
         if (driving) {
@@ -263,7 +273,7 @@ export class LiveGroup {
 
     serveGuests(now: number) {
         if (!this.stopped || this.slot !== this.host || now < this.nextService) return
-        if (!this.peers.some(peer => peer.connected)) return
+        if (this.advanceTimeIfAlone(now)) return
 
         if (now - this.nextService >= publishMs) this.nextService = now
         this.nextService += publishMs

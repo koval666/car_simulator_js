@@ -223,7 +223,9 @@ function showError(reason: string,
         speedMps: frame?.instruments.speed
     })
     replayError.querySelector('small')!.textContent = title
-    replayError.querySelector('p')!.textContent = reason
+    replayError.querySelector('p')!.textContent = import.meta.env.DEV && interruption && session.multiplayer
+        ? `${reason}. Отставание физики ${Math.round(interruption.lagMs)} мс · Возраст ввода ${Math.round(interruption.inputAgeMs)} мс`
+        : reason
     if (!replayError.open) replayError.showModal()
 }
 

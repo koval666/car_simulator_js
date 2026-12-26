@@ -1,4 +1,5 @@
 import { Simulation } from './simulation'
+import { BotHostLoad } from './botHostLoad'
 import { forceHz, nowMs, stepsPerSecond } from './clock'
 import { maneuvers } from '../scenarios/maneuvers'
 import type { Course } from '../world/tracks/course'
@@ -29,6 +30,7 @@ let prepared: { generation: number, run: Simulation, circuit?: Circuit } | undef
 let track: Circuit | undefined
 let simulation: Simulation | undefined
 let lastInputMs = 0
+let botHostLoad: BotHostLoad | undefined
 let diagnostics = false
 let requestContacts = false
 let waitingForDisplay = false
@@ -89,6 +91,13 @@ function pause(run: Simulation, cause?: Interruption | 'menu') {
     const interruption = cause === 'menu' ? undefined : cause
     run.interruptRoomLap(interruption ? 'Прерван расчёт' : 'Пауза')
     torque.stop(interruption?.reason ?? 'Пауза')
+
+    if (run.group?.hostsBots && !run.driverPaused) {
+        botHostLoad ??= new BotHostLoad()
+        const delta = botHostLoad.recordPause(!!interruption)
+        if (delta) send({ type: 'adjustBots', delta })
+    }
+
     if (cause === 'menu' && multiplayer && !run.clock.paused) {
         multiplayer.suspendContacts()
         run.controls.startMenuBraking()
@@ -118,11 +127,18 @@ function step(run: Simulation, dueMs: number, first: boolean) {
     const completedMs = nowMs()
     lastCompletedMs = completedMs
     const { clock, controls } = run
+    const lagMs = clock.lag(completedMs)
     clock.stepMs = completedMs - startedMs
     torque.sample(run.car, run.steering, controls.axis, {
         step: clock.steps, dueMs, startedMs, completedMs,
-        inputMs: run.replay ? lastInputMs : controls.timeMs, lagMs: clock.lag(completedMs), first
+        inputMs: run.replay ? lastInputMs : controls.timeMs, lagMs, first
     })
+
+    if (run.group?.hostsBots && !run.driverPaused) {
+        botHostLoad ??= new BotHostLoad()
+        const delta = botHostLoad.recordStep(lagMs, completedMs - lastInputMs)
+        if (delta) send({ type: 'adjustBots', delta })
+    }
 }
 
 function checkEnd(run: Simulation) {
@@ -235,6 +251,7 @@ function commit(target: number) {
     previousAckMs = blockedStep = undefined
     lastCompletedMs = 0
     lastInputMs = 0
+    botHostLoad = undefined
     send({
         type: 'ready', title: run.title, setup: run.car.setup, surface: run.replay?.run.surface,
         data: run.takeDisplay(diagnostics)
@@ -270,6 +287,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
         case 'groupLink':
             if (run.clock.paused) run.group?.stop()
             run.group?.link(message.peer, message.connected, message.offsetMs, message.host, message.bot)
+            if (!run.group?.hostsBots) botHostLoad = undefined
             break
         case 'groupSnapshot':
             run.group?.receive(message.snapshot)

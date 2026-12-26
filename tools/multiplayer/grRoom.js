@@ -1,6 +1,6 @@
-import { isPaintId, validNickname } from '../../src/profile'
+import { botProfiles, isPaintId, validNickname } from '../../src/profile'
 import { validBotState } from '../../src/multiplayer/botDrive'
-import { assignBots, botProfiles } from './grRoomBots.js'
+import { assignBots } from './grRoomBots.js'
 import { createCouncil } from './grRoomCouncil.js'
 import { assignPits } from './grRoomPits.js'
 import { RoomFeed } from './grRoomFeed.js'
@@ -59,6 +59,7 @@ export async function openRoom(settings, signal, listing) {
     const routes = new RoomRoutes()
     const feed = new RoomFeed(drive.limit)
     let occupants = seats.map(() => 0)
+    let botLimit = drive.botRoster?.length ?? 0
     let bots = []
     let botStates = []
     const retiringBots = new Map()
@@ -84,8 +85,9 @@ export async function openRoom(settings, signal, listing) {
     }
     if (!previous) occupants[slot] = newOccupant()
     const info = {
-        id, name: drive.name, track: drive.track, bots: drive.bots, limit: room.limit, host: room.host,
+        id, name: drive.name, track: drive.track, botRoster: drive.botRoster, limit: room.limit, host: room.host,
         slots: previous?.data.slots ?? [0], expires: previous?.expires ?? 0,
+        get botCount() { return drive.botCount },
         get joinHint() {
             if (performance.now() >= joinHintUntil) return ''
             return 'Гостю не удалось подключиться. ' + localNetworkHint + ' Попросите гостя повторить вход.'
@@ -96,8 +98,8 @@ export async function openRoom(settings, signal, listing) {
         const previous = council.current
         const revision = previous ? previous.revision + 1 : 0
         const pits = assignPits(previous, occupants, room.pitCount)
-        const bots = drive.bots ? assignBots(previous, occupants) : undefined
-        return { revision, occupants, keys, coordinators, pits, bots }
+        const bots = assignBots(previous, occupants, botLimit)
+        return { revision, occupants, keys, coordinators, pits, botLimit, bots }
     }
 
     function startTiming() {
@@ -133,7 +135,8 @@ export async function openRoom(settings, signal, listing) {
         bots.forEach((peer, index) => {
             if (next.includes(peer)) return
             feed.forget(peer)
-            retiringBots.set(peer, { profile: botProfiles[index], until: performance.now() + botFadeMs })
+            const profile = botProfiles[drive.botRoster[index]]
+            retiringBots.set(peer, { profile, until: performance.now() + botFadeMs })
         })
         bots = next
         botStates.length = next.length
@@ -142,11 +145,11 @@ export async function openRoom(settings, signal, listing) {
 
     function attach() {
         const online = !closing && !retired && !recovering && (slot === room.host || channels.has(room.host))
-        if (drive.bots && council?.current) updateBots()
+        if (drive.botRoster && council?.current) updateBots()
         for (const peer of seats) {
             if (peer === slot) continue
             const index = bots.indexOf(peer)
-            const bot = index < 0 ? undefined : { index, saved: botStates[index] }
+            const bot = index < 0 ? undefined : { index: drive.botRoster[index], saved: botStates[index] }
             dispatch(peer, online && (!!occupants[peer] || !!bot), bot)
         }
     }
@@ -169,6 +172,7 @@ export async function openRoom(settings, signal, listing) {
     }
 
     function describeCouncil() {
+        drive.botCount = council.current.bots.length
         info.coordinators = room.coordinators
         info.generation = room.chain.length
     }
@@ -223,6 +227,15 @@ export async function openRoom(settings, signal, listing) {
         return selected
     }
 
+    function adjustBots(delta) {
+        if (slot !== room.host || !drive.botRoster || closing || retired || disposed) return
+        const limit = delta < 0 ? Math.max(0, council.current.bots.length - 1)
+            : Math.min(drive.botRoster.length, botLimit + 1)
+        if (limit === botLimit) return
+        botLimit = limit
+        reconcile()
+    }
+
     function reconcile() {
         if (closing || retired || slot !== room.host || !room.canServe() || !trackDay.settled()) return
         const next = [...occupants]
@@ -242,7 +255,8 @@ export async function openRoom(settings, signal, listing) {
         const slots = seats.filter(peer => next[peer])
         const coordinators = selectCoordinators(slots)
         if (slots.length >= 3 && coordinators.length < 2) return
-        if (next.every((value, peer) => value === occupants[peer])
+        if (botLimit === council.current.botLimit
+            && next.every((value, peer) => value === occupants[peer])
             && coordinators.length === room.coordinators.length
             && coordinators.every((peer, i) => peer === room.coordinators[i])) return
         void council.agree(rosterRecord(next, keys, coordinators)).then(roster)
@@ -647,6 +661,7 @@ export async function openRoom(settings, signal, listing) {
 
         if (changed) {
             council.adopt(record)
+            botLimit = record.botLimit
             describeCouncil()
         }
         info.slots = slots
@@ -818,6 +833,7 @@ export async function openRoom(settings, signal, listing) {
         forget(former)
         occupants = record.occupants
         council.adopt(record)
+        botLimit = record.botLimit
         describeCouncil()
         recovering = !council.hasQuorum()
         if (retired) {
@@ -829,7 +845,7 @@ export async function openRoom(settings, signal, listing) {
         status(recovering ? recoveryStatus() : '')
         trackDay.transfer(former)
         for (const peer of bots) feed.forget(peer)
-        if (drive.bots && successor === slot) {
+        if (drive.botRoster && successor === slot) {
             botStates = bots.map((_, index) => {
                 const saved = message.botStates?.[index]
                 return validBotState(saved) ? saved : undefined
@@ -870,7 +886,7 @@ export async function openRoom(settings, signal, listing) {
             { publicKey: successor.key }, nowSeconds())
         const message = {
             type: 'handover', successor: successor.peer, proof: transferred.chain.at(-1),
-            epoch: room.chain.length, record, botStates: drive.bots ? botStates : undefined,
+            epoch: room.chain.length, record, botStates: drive.botRoster ? botStates : undefined,
         }
         const guests = new Set(channels.keys())
         guests.delete(successor.peer)
@@ -963,7 +979,7 @@ export async function openRoom(settings, signal, listing) {
             notify(warning)
             attach()
         },
-        attach, close, send,
+        attach, close, send, adjustBots,
         setDriverProfile(profile) {
             driverProfile = profile
             updateProfile(slot, profile)
@@ -972,7 +988,8 @@ export async function openRoom(settings, signal, listing) {
         opponentProfile(peer) {
             const retiring = retiringBots.get(peer)
             if (!occupants[peer] && retiring && retiring.until > performance.now()) return retiring.profile
-            return botProfiles[bots.indexOf(peer)] ?? profiles.get(peer)
+            const index = bots.indexOf(peer)
+            return index < 0 ? profiles.get(peer) : botProfiles[drive.botRoster[index]]
         },
         stats() {
             const now = performance.now()

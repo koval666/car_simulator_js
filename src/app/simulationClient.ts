@@ -36,6 +36,12 @@ export class SimulationClient {
                 }
                 return
             }
+            if (data.type === 'adjustBots') {
+                if (data.generation === this.generation && this.network && 'room' in this.network) {
+                    this.network.adjustBots(data.delta)
+                }
+                return
+            }
             if (data.type === 'trackDay') {
                 if (data.generation === this.generation) this.timing?.record(data.generation, data.event)
                 return

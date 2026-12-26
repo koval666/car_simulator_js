@@ -5,8 +5,8 @@ import { canStartRooms } from './availability'
 import type { GroupInput, GroupMessage, GroupOptions, GroupSlot, GroupStats } from './groupTypes'
 import type { PairTrack } from './types'
 
-export type RoomSettings = { name: string, track: PairTrack, limit: number, bots?: boolean }
-export type RoomListing = RoomSettings & { id: string, slots: GroupSlot[], host: GroupSlot, expires: number }
+export type RoomSettings = { name: string, track: PairTrack, limit: number, botRoster?: number[] }
+export type RoomListing = RoomSettings & { id: string, slots: GroupSlot[], host: GroupSlot, expires: number, botCount: number }
 
 export type RoomSession = {
     readonly options: GroupOptions & { pit: number }
@@ -19,6 +19,7 @@ export type RoomSession = {
     bind(receive: (input: GroupInput | { type: 'lapInterrupted' }) => void, status: (text: string) => void): void
     attach(): void
     send(message: GroupMessage): void
+    adjustBots(delta: -1 | 1): void
     setDriverProfile(profile: DriverProfile): void
     opponentProfile(slot: GroupSlot): DriverProfile | undefined
     stats(): GroupStats

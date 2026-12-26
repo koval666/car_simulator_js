@@ -1,3 +1,4 @@
+import { maxBots, validBotRoster } from './grRoomBots.js'
 import { finalizeEvent, getEventHash, verifyEvent } from 'nostr-tools/pure'
 import { hmac } from '@noble/hashes/hmac.js'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -20,7 +21,7 @@ export const signalKind = 21375
 export const signalSeconds = 30
 export const listingKind = 31376
 export const pairTag = 'yagonka-lab-pair'
-export const roomProtocol = 6
+export const roomProtocol = 7
 export const roomTag = 'yagonka-gr86-room-v1'
 export const refreshSeconds = 15
 export const ttlSeconds = 45
@@ -182,7 +183,9 @@ export function validRoomLimit(limit) {
 function validDrive(data) {
     const { name, track, slots, occupancy, limit, host, configuration, trackVersion, physics, protocol, car } = data
     return validRoomName(name) && validRoomLimit(limit)
-        && (data.bots === undefined || typeof data.bots === 'boolean' && (!data.bots || limit === 16))
+        && validBotRoster(data.botRoster, limit)
+        && Number.isInteger(data.botCount) && data.botCount >= 0
+        && data.botCount <= maxBots(occupancy, data.botRoster?.length ?? 0)
         && Number.isInteger(host) && host >= 0 && host < limit
         && Array.isArray(slots) && slots.length === occupancy && new Set(slots).size === occupancy
         && slots.every(slot => Number.isInteger(slot) && slot >= 0 && slot < limit)

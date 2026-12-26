@@ -112,6 +112,7 @@ export type Response =
     | GroupMessage
     | PairMessage
     | TrackDayMessage
+    | { type: 'adjustBots', delta: -1 | 1 }
     | { type: 'maneuvers', names: string[] }
     | { type: 'prepared' }
     | { type: 'ready', title: string, setup: VehicleSetup, surface?: 'split' | 'slippery', data: Display }

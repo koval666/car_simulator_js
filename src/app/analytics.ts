@@ -163,7 +163,7 @@ class DriveStats {
             this.room = new RoomStats(room.host, room.slots.length, options.slot)
             this.initial.role = room.host === options.slot ? 'host' : 'guest'
             this.initial.players = room.slots.length
-            this.initial.bots = Number(!!room.bots)
+            this.initial.bots = Number(!!room.botRoster)
         }
         recordGameEvent(this.room ? 'room_start' : 'solo_start', {
             ...this.initial, shift: shift ? 'auto' : 'manual', clutch: clutch ? 'auto' : 'manual',

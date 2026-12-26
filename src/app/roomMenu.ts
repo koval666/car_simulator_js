@@ -1,6 +1,7 @@
 import { canStartRooms, networkTrack } from '../multiplayer/availability'
 import { botTracks, loadBotLine } from '../multiplayer/botLine'
-import { botCount, maxRoomSize } from '../multiplayer/groupTypes'
+import { maxRoomSize } from '../multiplayer/groupTypes'
+import { botDrivers } from '../profile'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
 import { addTrackOptions, createRouteMap, locationName, trackPosition, venueName } from '../ui/tracks/trackMenu'
 import type { RoomListing, RoomSession, RoomSettings } from '../multiplayer/roomSession'
@@ -18,9 +19,30 @@ function roomName(track: PairTrack, number: number) {
     return venueName(trackPosition(track)) + ' ' + number
 }
 
-function rotationIndex(interval: number, count: number) {
+function rotationSeed(interval: number) {
     const seed = Math.imul(interval ^ interval >>> 16, 0x45d9f3b)
-    return ((seed ^ seed >>> 16) >>> 0) % count
+    return (seed ^ seed >>> 16) >>> 0
+}
+
+function rotationIndex(interval: number, count: number) {
+    return rotationSeed(interval) % count
+}
+
+function featuredBots(interval: number) {
+    const available = botDrivers.map((_, index) => index)
+    let seed = rotationSeed(rotationSeed(interval))
+    function draw(size: number) {
+        const index = seed % size
+        seed = Math.floor(seed / size)
+        return index
+    }
+
+    const count = 1 + draw(available.length)
+    const roster: number[] = []
+    while (roster.length < count) {
+        roster.push(available.splice(draw(available.length), 1)[0])
+    }
+    return roster
 }
 
 function featuredRoom(now: number): RoomSettings | undefined {
@@ -36,7 +58,7 @@ function featuredRoom(now: number): RoomSettings | undefined {
         while (index === before || index === after) index = (index + 1) % count
     }
     const track = tracks[index]
-    return { name: roomName(track, 100 + rotationIndex(interval, 900)), track, limit: maxRoomSize, bots: true }
+    return { name: roomName(track, 100 + rotationIndex(interval, 900)), track, limit: maxRoomSize, botRoster: featuredBots(interval) }
 }
 
 function watchOnline(open: HTMLButtonElement, menu: HTMLDialogElement) {
@@ -91,7 +113,7 @@ function roomRow(room: RoomListing | RoomSettings,
     name.textContent = room.name
     const position = trackPosition(room.track)
     const players = 'slots' in room ? room.slots.length : 0
-    const bots = room.bots ? botCount(players) : 0
+    const bots = 'slots' in room ? room.botCount : room.botRoster?.length ?? 0
     const latency = ping == null ? '' : ' · ' + Math.round(ping) + ' мс'
     summary.append(name, locationName(position) + ' · ' + (players + bots) + '/' + room.limit + latency)
 
@@ -229,7 +251,7 @@ export function setupRoomMenu(client: SimulationClient,
         void enter(settings, 'create', async (signal, pitCount) => {
             const { createRoom, listRooms } = await import('../multiplayer/roomSession')
             signal.throwIfAborted()
-            if (settings.bots) {
+            if (settings.botRoster) {
                 const rooms = await listRooms().catch(() => {
                     throw new Error('Не удалось проверить список комнат. Обновите его и попробуйте ещё раз.')
                 })
@@ -258,7 +280,7 @@ export function setupRoomMenu(client: SimulationClient,
         try {
             await launch(track, async pitCount => {
                 signal.throwIfAborted()
-                const botLine = settings.bots ? await loadBotLine(track) : undefined
+                const botLine = settings.botRoster ? await loadBotLine(track) : undefined
                 signal.throwIfAborted()
                 phase = 'connection'
                 status.textContent = ''

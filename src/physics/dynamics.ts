@@ -121,7 +121,7 @@ export class Dynamics {
         this.ground.prepare(this.center, this.orientation, this.inverse, this.inertia, dt)
         this.barriers?.prepare(this.center, this.orientation, this.inertia, this.velocity, dt)
         const [, , left, right] = this.wheels
-        for (let iteration = 0; iteration < 32; iteration++) {
+        for (let iteration = 0; iteration < 24; iteration++) {
             const impulse = this.drive.solveClutch(left.omega, right.omega)
             left.omega += impulse / wheelInertia
             right.omega += impulse / wheelInertia

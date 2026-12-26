@@ -29,6 +29,10 @@ export function locationName(position: Position) {
     return position === 'parking' ? 'Парковка' : position.title
 }
 
+export function venueName(position: Position) {
+    return position === 'parking' ? 'Парковка' : position.trackName
+}
+
 export function showPersonalRecords() {
     const dialog = document.querySelector<HTMLDialogElement>('#personal-records')!
     const list = dialog.querySelector('ul')!
@@ -75,7 +79,7 @@ function distanceLabel(position: Position) {
 export function displayTrackButton(position: Position) {
     const parking = position === 'parking'
     displayRoute(document.querySelector<SVGSVGElement>('#tracks svg')!, position)
-    document.getElementById('venue-name')!.textContent = parking ? 'Парковка' : position.trackName
+    document.getElementById('venue-name')!.textContent = venueName(position)
     document.getElementById('configuration-name')!.textContent =
         (parking ? '' : position.name + ' · ') + distanceLabel(position)
 }
@@ -145,7 +149,7 @@ export function requestTrackChoice(initial: Position) {
         }
         variants.hidden = practice
         if (menu.open) focus.querySelector<HTMLButtonElement>('.active')?.focus()
-        menu.querySelector('#route-name')!.textContent = parking ? 'Парковка' : position.trackName
+        menu.querySelector('#route-name')!.textContent = venueName(position)
         menu.querySelector('#distance-label')!.textContent = parking ? 'Площадка' : position === bridge ? 'Длина' : 'Длина круга'
         menu.querySelector('#record-label')!.textContent = practice ? 'Режим' : 'Личный рекорд'
         const length = menu.querySelector('#distance')!

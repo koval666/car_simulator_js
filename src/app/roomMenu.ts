@@ -1,19 +1,13 @@
 import { canStartRooms } from '../multiplayer/availability'
 import { maxRoomSize } from '../multiplayer/groupTypes'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
-import { addTrackOptions, createRouteMap, locationName, trackPosition } from '../ui/tracks/trackMenu'
+import { addTrackOptions, createRouteMap, locationName, trackPosition, venueName } from '../ui/tracks/trackMenu'
 import type { RoomListing, RoomSession } from '../multiplayer/roomSession'
 import type { PairTrack } from '../multiplayer/types'
 import type { Session } from './session'
 import type { SimulationClient } from './simulationClient'
 
 type Admission = (signal: AbortSignal) => Promise<RoomSession>
-
-function randomRoomName() {
-    const adjectives = ['Утренний', 'Дневной', 'Вечерний', 'Ночной', 'Летний', 'Зимний', 'Весенний', 'Осенний']
-    const events = ['заезд', 'спринт', 'круг', 'старт', 'гран-при']
-    return adjectives[Math.floor(Math.random() * adjectives.length)] + ' ' + events[Math.floor(Math.random() * events.length)]
-}
 
 function roomRow(room: RoomListing,
     current: boolean,
@@ -184,6 +178,11 @@ export function setupRoomMenu(client: SimulationClient,
         if (!entries) void search()
     }
 
+    function suggestRoomName() {
+        const number = Math.floor(100 + Math.random() * 900)
+        name.placeholder = venueName(trackPosition(route.value)) + ' ' + number
+    }
+
     open.onclick = () => {
         if (!canStartRooms() || !session.canLaunch || menu.open) return
         withNickname(() => {
@@ -205,9 +204,10 @@ export function setupRoomMenu(client: SimulationClient,
     document.getElementById('room-cancel')!.onclick = cancelAdmission
     refresh.onclick = search
     filter.onchange = available.onchange = showRooms
+    route.onchange = suggestRoomName
     document.getElementById('room-new')!.onclick = () => {
         name.value = ''
-        name.placeholder = randomRoomName()
+        suggestRoomName()
         name.setCustomValidity('')
         creation.showModal()
     }

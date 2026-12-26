@@ -83,7 +83,7 @@
     <dialog id="rooms-menu" class="game-menu">
         <div class="rooms-heading">
             <div class="rooms-title">
-                <h2>Track Day · Открытые комнаты</h2>
+                <h2>Track Day</h2>
                 <span id="rooms-capacity"></span>
             </div>
             <button id="rooms-back">Назад</button>
@@ -91,7 +91,10 @@
         <p id="rooms-status"></p>
         <fieldset>
             <div class="rooms-tools">
-                <button id="rooms-driver" class="driver-name"></button>
+                <div class="driver-field">
+                    <label for="rooms-driver">Ник</label>
+                    <button id="rooms-driver" class="driver-name"></button>
+                </div>
                 <button id="room-new" class="primary">Создать комнату</button>
             </div>
             <div class="rooms-filters">
@@ -123,7 +126,10 @@
     <dialog id="pair-menu" class="game-menu">
         <small>TRACK DAY · GR86</small>
         <h2>Заезд вдвоём</h2>
-        <button id="pair-driver" class="driver-name"></button>
+        <div class="driver-field">
+            <label for="pair-driver">Ник</label>
+            <button id="pair-driver" class="driver-name"></button>
+        </div>
         <select id="pair-track"></select>
         <p id="pair-details"></p>
         <p id="pair-notice"></p>

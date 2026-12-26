@@ -30,7 +30,7 @@ export function setupDriverButton(id: string) {
     const button = document.getElementById(id)!
     button.onclick = () => requestNickname()
     onDriverChange(({ nickname }) => {
-        button.textContent = 'Ник · ' + nickname + '  ✎'
+        button.textContent = nickname
     })
 }
 

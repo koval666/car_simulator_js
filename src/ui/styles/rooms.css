@@ -5,9 +5,9 @@
     padding: max(var(--vertical), env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right))
         max(var(--vertical), env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
     border: none; border-radius: 0;
-    scrollbar-width: thin;
+    scrollbar-width: thin; flex-direction: column;
 }
-#rooms-menu[open] { display: flex; flex-direction: column }
+#rooms-menu[open] { display: flex }
 .rooms-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px }
 #rooms-capacity { color: var(--accent); font-size: 14px; font-weight: 600 }
 #room-creation { width: min(450px, 96vw); padding: clamp(12px, 3vw, 24px) }
@@ -54,19 +54,21 @@
 #driver-dialog h2 { margin: 0 0 16px }
 #driver-dialog button { min-height: 44px; flex: 1; padding: 6px }
 #nickname { padding: 10px; font-size: 16px; margin-top: 6px }
+.driver-field { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 }
+.driver-field label { color: var(--secondary); font-weight: 600 }
 #rooms-menu .driver-name, #pair-menu .driver-name {
-    display: block; text-align: left;
-    color: var(--accent); overflow-wrap: anywhere; white-space: normal; max-width: none;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: 1;
+    min-width: 0; text-align: left; color: var(--accent); overflow-wrap: anywhere; white-space: normal;
 }
-#rooms-menu .driver-name { flex: 1 }
-#pair-menu .driver-name { width: 100%; margin-bottom: 10px }
+.driver-name::after { content: '✎' }
+#pair-menu .driver-field { margin-bottom: 10px }
 #room-name, #nickname {
     background: var(--surface); color: var(--text);
     border: 1px solid var(--line); border-radius: 3px; width: 100%;
 }
 #room-leaving { width: fit-content }
 @media (orientation: landscape) {
-    #rooms-menu .driver-name { flex: 0 1 auto }
+    #rooms-menu .driver-field { flex: 0 1 auto }
     #rooms-menu #rooms-filter {
         field-sizing: content;
         width: auto; min-width: min(170px, 100%); max-width: 100%; justify-self: start;

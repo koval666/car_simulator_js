@@ -3,10 +3,30 @@ import { setupDriverButton, withNickname } from '../ui/driverDialog'
 import { createTrackDayPanel } from '../ui/trackDayPanel'
 import { addTrackOptions, trackPosition } from '../ui/tracks/trackMenu'
 import type { PairTrack } from '../multiplayer/types'
+import type { GroupStats } from '../multiplayer/groupTypes'
 import type { RoomSession } from '../multiplayer/roomSession'
 import type { Display, Multiplayer } from '../simulation/simulationProtocol'
 import type { SimulationClient } from './simulationClient'
 import type { Session } from './session'
+
+function roomRoute(stats: GroupStats) {
+    if (stats.recovering) return 'Ищем связь…'
+    if (stats.via !== undefined) return 'Через №' + (stats.via + 1)
+    return stats.connected ? 'Напрямую' : 'Подключение…'
+}
+
+function roomDiagnostics(stats: GroupStats, isHost: boolean, hasWarning: boolean) {
+    const { rxBytesPerSecond, txBytesPerSecond, controlLossPct, rttMs } = stats
+    const route = isHost ? 'Хост' : stats.recovering && hasWarning ? 'Гость' : roomRoute(stats)
+    const ping = rttMs === null ? '' : (isHost ? ' · макс. ' : ' · ') + Math.round(rttMs) + ' мс'
+    const lines = [route + ping]
+    if (rxBytesPerSecond != null && txBytesPerSecond != null) {
+        const rate = (bytes: number) => (bytes * 8 / 1_000_000).toFixed(2)
+        lines.push('↓' + rate(rxBytesPerSecond) + ' ↑' + rate(txBytesPerSecond) + ' Мбит/с')
+    }
+    if (controlLossPct != null) lines.push('Пробы без ответа ' + Math.round(controlLossPct) + '%')
+    return lines.join('\n')
+}
 
 function invitationRow(name: string) {
     const link = document.querySelector<HTMLInputElement>('#' + name + '-link')!
@@ -50,6 +70,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
     const heading = menu.querySelector('h2')!
     const notice = document.getElementById('pair-notice')!
     const hud = document.getElementById('pair-status')!
+    const network = document.getElementById('network-status')!
     const trackDay = createTrackDayPanel()
     const enter = document.querySelector<HTMLButtonElement>('#pair-enter')!
     const leave = document.querySelector<HTMLButtonElement>('#pair-leave')!
@@ -139,6 +160,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
         const multiplayer = session.multiplayer
         if (fromMenu || !multiplayer) trackDay.start(session.timedTrack ? admitted?.room.name : undefined)
         hud.hidden = leave.hidden = !multiplayer
+        network.hidden = true
         if (!multiplayer) {
             void client.stopNetwork()
             return
@@ -163,11 +185,12 @@ export function setupMultiplayerMenu(client: SimulationClient,
         })
     }
 
-    function update(time: number, frame: Display) {
+    function update(time: number, frame: Display, showNetwork: boolean) {
         if (hud.hidden || time < nextUpdate) return
         nextUpdate = time + 250
         const stats = client.networkStats()
         const room = client.room
+        network.hidden = !showNetwork || !room || !stats || !('host' in stats)
         if (!stats || !room && !stats.connected) return
         const ping = stats.rttMs === null ? '' : ' · ' + Math.round(stats.rttMs) + ' мс'
         if (frame.pair) {
@@ -176,12 +199,12 @@ export function setupMultiplayerMenu(client: SimulationClient,
         } else if (frame.group && session.multiplayer && 'slot' in session.multiplayer) {
             const local = 'Вы №' + (session.multiplayer.slot + 1) + ' · Хост №' + ((room?.host ?? frame.group.host) + 1)
             let path = ''
-            if (room && 'host' in stats && stats.host !== session.multiplayer.slot) {
-                if (stats.recovering) path = ' · Ищем связь…'
-                else if (stats.via !== undefined) path = ' · Через №' + (stats.via + 1)
-                else if (stats.connected) path = ' · Напрямую'
+            if (room && 'host' in stats) {
+                const isHost = stats.host === session.multiplayer.slot
+                if (showNetwork) network.textContent = roomDiagnostics(stats, isHost, !!roomWarning)
+                else if (!isHost && !(stats.recovering && roomWarning)) path = ' · ' + roomRoute(stats)
             }
-            const lines = [local + path + ping]
+            const lines = [network.hidden ? local + path + ping : local]
             if (room) {
                 const view = session.timedTrack && client.trackDay()
                 const clock = view ? trackDay.update(view) + ' · ' : ''

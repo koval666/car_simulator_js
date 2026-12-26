@@ -156,6 +156,7 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
         start, cameras, laps, displayTrip, displayClock, displayPauseMenu, requestEngineStart,
         toggleInterface, restoreInterface, closePauseMenu, openPauseMenu,
         get rideName() { return rideName },
+        get showNetwork() { return hudPreferences.network === true },
         get starterVisible() { return !starter.hidden }
     }
 }

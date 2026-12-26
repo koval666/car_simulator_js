@@ -304,7 +304,7 @@ function render(time: number) {
     updateInstruments(instruments, display.starterVisible)
     engineering.frame(time)
     renderLoop.draw(frame, time)
-    if (session.multiplayer) multiplayerMenu.update(time, frame)
+    if (session.multiplayer) multiplayerMenu.update(time, frame, engineering.active || display.showNetwork)
     if (!session.paused) frameHistory.record(startMs, frame, timeAttack.deltaMs)
     if (!stand.waitingForFirstFrame() && !client.preparingNetwork && session.takeStart()) resume()
 }

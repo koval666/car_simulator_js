@@ -37,8 +37,28 @@ type ChannelOptions<S, E> = Omit<PairCallbacks, 'track' | 'onSnapshot' | 'onEven
     onProfile?(profile: DriverProfile): void
     onTransit?(data: ArrayBuffer): void
     tunnel?: Tunnel
+    traffic?: ChannelTraffic
     endpoint?: Endpoint
     profiles?: boolean
+}
+
+export class ChannelTraffic {
+    sentBytes = 0
+    receivedBytes = 0
+    private sampleAt = performance.now()
+    private txBytesPerSecond: number | null = null
+    private rxBytesPerSecond: number | null = null
+
+    stats(now: number) {
+        const elapsed = now - this.sampleAt
+        if (elapsed >= 1000) {
+            this.txBytesPerSecond = this.sentBytes * 1000 / elapsed
+            this.rxBytesPerSecond = this.receivedBytes * 1000 / elapsed
+            this.sampleAt = now
+            this.sentBytes = this.receivedBytes = 0
+        }
+        return { txBytesPerSecond: this.txBytesPerSecond, rxBytesPerSecond: this.rxBytesPerSecond }
+    }
 }
 
 function receiveLimit(perSecond: number) {
@@ -68,6 +88,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
 
     const { snapshotBytes, writeSnapshot, readSnapshot, isDriveEvent } = protocol
     const { tunnel } = options
+    const traffic = tunnel ? undefined : options.traffic
     const endpoint = tunnel ? undefined : options.endpoint ?? createEndpoint()
     const signaling = new AbortController()
     const packet = new DataView(new ArrayBuffer(snapshotBytes))
@@ -149,6 +170,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         try {
             if (tunnel) return tunnel.sendPacket(packet)
             endpoint!.snapshots.send(packet)
+            if (traffic) traffic.sentBytes += packet.byteLength
         } catch {
             return false
         }
@@ -204,6 +226,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     }
 
     function receivePacket(data: unknown) {
+        if (traffic && data instanceof ArrayBuffer) traffic.receivedBytes += data.byteLength
         if (connected && options.onTransit && data instanceof ArrayBuffer && data.byteLength % 2) {
             if (data.byteLength <= 1120 && allowTransit()) options.onTransit(data)
             return
@@ -242,6 +265,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         try {
             if (tunnel) tunnel.sendMessage(data)
             else endpoint!.events.send(data)
+            if (traffic) traffic.sentBytes += size
             recordQueue()
         } catch {
             fail('Не удалось отправить событие WebRTC')
@@ -304,6 +328,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     function receiveMessage(data: unknown) {
         const arrival = nowMs()
         if (!allowEvent() || typeof data !== 'string' || data.length > eventLimit) return fail('Неверный поток событий')
+        if (traffic) traffic.receivedBytes += encoder.encode(data).length
         let message
         try {
             message = JSON.parse(data)

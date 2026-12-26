@@ -39,6 +39,10 @@ body:has(#garage[open], #start-screen[open]) #driver-names { display: none }
     }
     .touch-mode .track-day #circuit-map { width: 54px }
 }
+@container (width >= 480px) and (width <= 600px) {
+    .touch-mode .track-day:has(#network-status:not([hidden])) #pair-status { max-width: calc(100% - 306px) }
+    .touch-mode .track-day #network-status { position: absolute; bottom: calc(100% + 10px); left: 0 }
+}
 #driver-names { position: absolute; inset: 0; overflow: hidden; pointer-events: none }
 #driver-names span {
     position: absolute; top: 0; left: 0; translate: -50% -100%;

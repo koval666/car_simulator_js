@@ -18,12 +18,12 @@ export function setupHudPreferences(scene: HTMLElement) {
         for (const row of rows) {
             const name = row.dataset.hud!
             const value = overrides[name]
-            if (name !== 'keys') scene.classList.toggle('hide-' + name, value === false)
-            const state = value === undefined ? 'auto' : value ? 'on' : 'off'
+            if (name !== 'keys' && name !== 'network') scene.classList.toggle('hide-' + name, value === false)
+            const state = value === undefined ? row.dataset.default ?? 'auto' : value ? 'on' : 'off'
             row.querySelector<HTMLInputElement>('input[value=' + state + ']')!.checked = true
         }
         const count = Object.keys(overrides).length
-        element('hud-menu').querySelector('small')!.textContent = count ? 'Вручную ' + count + ' из ' + rows.length : 'Авто'
+        element('hud-menu').querySelector('small')!.textContent = count ? 'Вручную ' + count + ' из ' + rows.length : 'По умолчанию'
     }
 
     function save() {
@@ -34,14 +34,16 @@ export function setupHudPreferences(scene: HTMLElement) {
     for (const row of rows) {
         const group = document.createElement('div')
         const name = row.dataset.hud!
+        const initial = row.dataset.default ?? 'auto'
         for (const [value, title] of [['auto', 'Авто'], ['on', 'Вкл'], ['off', 'Выкл']]) {
+            if (value === 'auto' && initial !== 'auto') continue
             const label = document.createElement('label')
             const input = document.createElement('input')
             input.type = 'radio'
             input.name = name
             input.value = value
             input.onchange = () => {
-                if (value === 'auto') delete overrides[name]
+                if (value === initial) delete overrides[name]
                 else overrides[name] = value === 'on'
                 save()
             }

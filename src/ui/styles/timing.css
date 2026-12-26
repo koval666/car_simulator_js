@@ -20,8 +20,19 @@
     #circuit-map { top: 6px }
 }
 .timing { pointer-events: none }
-#lap-panel {
+.drive-summary {
     position: absolute; top: var(--top); left: var(--left);
+    display: grid; justify-items: start; gap: 5px;
+}
+#network-status {
+    border-radius: 6px; padding: 4px 7px; background: #06111cde; color: #d6eef8;
+    font: 600 12px/1.35 system-ui; font-variant-numeric: tabular-nums; white-space: pre;
+}
+#network-status::first-line { color: var(--accent) }
+@container (height < 480px) or (width < 820px) {
+    #network-status { padding: 3px 5px; font-size: 11px }
+}
+#lap-panel {
     width: 220px; padding: 10px 14px; background: linear-gradient(110deg,#06111cf2,#06111cc9);
     color: white; font: italic 900 20px/1.15 var(--display);
     border-radius: 9px; font-variant-numeric: tabular-nums;
@@ -72,7 +83,7 @@
 .touch-mode .timing {
     position: absolute; top: var(--top); left: var(--left); display: grid; justify-items: start; gap: 6px;
 }
-.touch-mode #lap-panel, .touch-mode #circuit-map { position: static }
+.touch-mode .drive-summary, .touch-mode #circuit-map { position: static }
 .touch-mode #lap-panel { padding: 7px 9px; font-size: 15px; width: 158px }
 .touch-mode #lap-splits { display: none !important }
 .touch-mode #circuit-map { width: clamp(60px,18cqh,100px); padding: 1px }

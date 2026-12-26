@@ -5,7 +5,15 @@ export const slots = [...trioSlots, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 export const maxRoomSize = slots.length
 export type GroupSlot = typeof slots[number]
 export type GroupOptions = { slot: GroupSlot, room: string, track: PairTrack }
-export type GroupStats = PairStats & { host: GroupSlot, peers: number, via?: GroupSlot, recovering?: boolean }
+export type GroupStats = PairStats & {
+    host: GroupSlot
+    peers: number
+    via?: GroupSlot
+    recovering?: boolean
+    controlLossPct?: number | null
+    txBytesPerSecond?: number | null
+    rxBytesPerSecond?: number | null
+}
 
 export function pairIndex(a: number, b: number) {
     const upper = Math.max(a, b)

@@ -6,6 +6,7 @@ export class LinkQuality {
     #samples = []
     #sequence = 0
     #sentAt
+    #sent = false
     #received = false
     #lastEcho = -Infinity
 
@@ -24,7 +25,7 @@ export class LinkQuality {
     sample(channel, rtt) {
         const now = performance.now()
         if (this.#sentAt !== undefined && now - this.#sentAt < maxAgeMs) {
-            this.#samples.push({ rtt: Math.round(rtt), lost: !this.#received })
+            this.#samples.push({ rtt: Math.round(rtt), sent: this.#sent, lost: !this.#received })
             if (this.#samples.length > sampleCount) this.#samples.shift()
         } else {
             this.#samples.length = 0
@@ -33,11 +34,24 @@ export class LinkQuality {
         this.#sequence = (this.#sequence + 1) & 255
         this.#received = false
         this.#sentAt = now
-        channel.sendTransit(new Uint8Array([probeTag, 0, this.#sequence]))
+        this.#sent = channel.sendTransit(new Uint8Array([probeTag, 0, this.#sequence]))
+    }
+
+    hasFreshSamples(now) {
+        return this.#samples.length === sampleCount && now - this.#sentAt < maxAgeMs
+    }
+
+    countProbes(now, totals) {
+        if (!this.hasFreshSamples(now)) return
+        for (const sample of this.#samples) {
+            if (!sample.sent) continue
+            totals.sent++
+            if (sample.lost) totals.lost++
+        }
     }
 
     read(now) {
-        if (this.#samples.length !== sampleCount || now - this.#sentAt >= maxAgeMs) return
+        if (!this.hasFreshSamples(now)) return
         const times = this.#samples.map(sample => sample.rtt).sort((a, b) => a - b)
         const losses = this.#samples.filter(sample => sample.lost).length
         return [times[3] - times[1], losses, times[2]]

@@ -7,6 +7,7 @@ import { reserveCount, RoomRoutes } from './grRoomRoutes.js'
 import { groupStats } from '../../src/multiplayer/groupSession'
 import { readSuccessor, stateDigest, transferRoom } from './directory.js'
 import { driveSettings, lookupRoom, openCatalog } from './grCatalog.js'
+import { ChannelTraffic } from './grChannel'
 import { startGroupChannel } from './grGroupPacket'
 import { nowSeconds } from './nostr.js'
 import { createEndpoint } from './rtcLink.js'
@@ -45,6 +46,7 @@ export async function openRoom(settings, signal, listing) {
     const channels = new Map()
     const attempts = new Map()
     const profiles = new Map()
+    const traffic = new ChannelTraffic()
     const routes = new RoomRoutes()
     const feed = new RoomFeed(drive.limit)
     let occupants = seats.map(() => 0)
@@ -135,6 +137,10 @@ export async function openRoom(settings, signal, listing) {
         return { ready, version: trackDay.version(), decision }
     }
 
+    function recoveryStatus() {
+        return slot === room.host ? 'Нет подтверждения большинства' : 'Восстанавливаем связь'
+    }
+
     function reviewCouncil() {
         if (disposed || retired) return
         council.tick()
@@ -143,7 +149,7 @@ export async function openRoom(settings, signal, listing) {
         if (stalled !== recovering) {
             recovering = stalled
             attach()
-            if (stalled) status('Восстанавливаем связь')
+            if (stalled) status(recoveryStatus())
             else {
                 status('')
                 trackDay.resume()
@@ -404,8 +410,18 @@ export async function openRoom(settings, signal, listing) {
 
     function* activeChannels() {
         for (const [peer, channel] of channels) {
-            if (activeRoute(peer)) yield channel
+            if (occupants[peer] && activeRoute(peer)) yield channel
         }
+    }
+
+    function controlLossPct(now) {
+        if (slot !== room.host || info.slots.length < 3) return null
+        const totals = { sent: 0, lost: 0 }
+        for (const peer of channels.keys()) {
+            const link = links.get(peer)
+            if (occupants[peer] && link.via === undefined) link.quality.countProbes(now, totals)
+        }
+        return totals.sent ? 100 * totals.lost / totals.sent : null
     }
 
     function fromOwner(link, state) {
@@ -476,7 +492,7 @@ export async function openRoom(settings, signal, listing) {
         const endpoint = firstEndpoint
         firstEndpoint = undefined
         link.channel = startGroupChannel({
-            slot, peer, room: ticket, track: drive.track, endpoint, tunnel, relay: true, limit: room.limit,
+            slot, peer, room: ticket, track: drive.track, endpoint, tunnel, traffic, relay: true, limit: room.limit,
             onTransit: tunnel ? undefined : data => {
                 const packet = new Uint8Array(data)
                 if (!link.quality.receive(link.channel, packet)) transit(link, packet[0], undefined, packet)
@@ -741,7 +757,7 @@ export async function openRoom(settings, signal, listing) {
             dispose()
             return
         }
-        status(recovering ? 'Восстанавливаем связь' : '')
+        status(recovering ? recoveryStatus() : '')
         trackDay.transfer(former)
         attach()
         if (successor === slot) {
@@ -880,17 +896,19 @@ export async function openRoom(settings, signal, listing) {
             return profiles.get(peer)
         },
         stats() {
+            const now = performance.now()
             const link = links.get(room.host)
-            const stats = groupStats(room.host,
-                slot === room.host || channels.has(room.host) ? info.slots.length - 1 : 0,
-                probe === undefined ? channels.values() : activeChannels())
-            stats.recovering = recovering
-            if (slot !== room.host) {
-                stats.recovering = recovering || !!link?.recovering
-                stats.via = stats.recovering ? undefined : link?.via
+            const peers = slot === room.host || channels.has(room.host) ? info.slots.length - 1 : 0
+            const stats = groupStats(room.host, peers, activeChannels())
+            stats.recovering = recovering || !!link?.recovering
+            if (stats.recovering) {
+                stats.rttMs = null
+            } else if (slot !== room.host) {
+                stats.via = link?.via
                 stats.rttMs = channels.get(room.host)?.stats().rttMs ?? null
             }
-            return stats
+            stats.controlLossPct = stats.recovering ? null : controlLossPct(now)
+            return { ...stats, ...traffic.stats(now) }
         },
     }
 }

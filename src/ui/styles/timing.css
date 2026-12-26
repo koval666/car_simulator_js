@@ -45,7 +45,8 @@
 }
 @container (width < 540px) {
     #lap-reference { width: 55cqw }
-    section:not(.hide-timing):has(#lap-panel:not([hidden])) :is(.timing,.drive-actions,.touch-actions,#starter,#multiplayer-summary,#room-standings) {
+    section:not(.hide-timing):has(#lap-panel:not([hidden])) :is(.timing,.drive-actions,.touch-actions,#starter,#multiplayer-summary,#room-standings),
+    .touch-mode section:has(.room-warning:not([hidden])) :is(.timing,.drive-actions,.touch-actions,#starter,#multiplayer-summary,#room-standings) {
         --top: max(56px, env(safe-area-inset-top) + 46px);
     }
 }

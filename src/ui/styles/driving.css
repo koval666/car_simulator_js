@@ -194,6 +194,18 @@ main:not(.clean) #playback #play-hide { display: none }
 @container (width <= 600px) and (height < 500px) {
     main #room-join-hint { top: calc(var(--top) + 130px); bottom: auto; line-height: 14px }
 }
+.touch-mode #room-join-hint.room-warning {
+    top: var(--top); bottom: auto; left: calc(var(--left) + 156px); right: calc(var(--right) + 152px);
+    transform: none; width: fit-content; margin-inline: auto; text-align: center;
+    padding: 6px 9px; font-size: 12px; line-height: 15px;
+}
+.touch-mode .room-warning:not([hidden]) + #lap-reference { visibility: hidden }
+@container (width > 820px) {
+    .touch-mode #room-join-hint.room-warning { left: calc(var(--left) + 228px); right: calc(var(--right) + 228px) }
+}
+@container (width < 540px) {
+    .touch-mode #room-join-hint.room-warning { left: var(--left); right: var(--right) }
+}
 #key-hint .keys { margin: 0; font-size: 12px; gap: 4px 12px }
 @container (width < 810px) {
     section #key-hint { max-width: calc(100cqw - 180px); bottom: var(--bottom) }

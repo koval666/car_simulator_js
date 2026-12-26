@@ -12,7 +12,7 @@ export type DriveInput = {
 export const wheelInertia = 1.3
 const engineInertia = 0.22
 const radiansPerRpm = Math.PI / 30
-const idleRpm = 850
+export const idleRpm = 850
 const ignitionRpm = 350
 const starterTorque = 45
 const clutchCapacity = 340
@@ -25,6 +25,7 @@ export const finalDrive = 4.1
 const gearRatios = [-3.438, 0, 3.626, 2.189, 1.541, 1.213, 1, 0.767]
 export const topGear = gearRatios.length - 2
 export const revLimit = 7400
+export const directionSpeedLimit = 20 / 3.6
 
 function ratioFor(gear: number) {
     return gearRatios[gear + 1] * finalDrive
@@ -136,8 +137,8 @@ export class Powertrain {
 
     begin(dt: number, input: DriveInput, speed: number, throttle: number) {
         const requested = input.gear
-        const reverseAllowed = requested !== -1 || Math.abs(speed) <= 0.5
-        const forwardAllowed = requested <= 0 || speed >= -0.5
+        const reverseAllowed = requested !== -1 || Math.abs(speed) <= directionSpeedLimit
+        const forwardAllowed = requested <= 0 || speed >= -directionSpeedLimit
         const validGear = Number.isInteger(requested) && requested >= -1 && requested <= topGear
         this.shifted = requested !== this.gear && validGear && reverseAllowed && forwardAllowed
         if (this.shifted) {

@@ -212,6 +212,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
         const connected = stats && (room || stats.connected)
         const hint = roomWarning || room?.joinHint || (connected ? '' : connectionStatus)
         if (joinHint.textContent !== hint) joinHint.textContent = hint
+        joinHint.classList.toggle('room-warning', !!roomWarning)
         joinHint.hidden = !hint
         summary.hidden = !connected
         hud.hidden = !engineering || !connected

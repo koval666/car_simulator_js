@@ -3,6 +3,7 @@ import { createWheelSettings } from '../ui/controls/wheelSettings'
 import { setupHidPanel } from '../ui/diagnostics/hidPanel'
 import { createTouch } from '../ui/controls/touch'
 import { TiltPanel } from '../ui/controls/tiltPanel'
+import { canSelectDirection } from '../simulation/driver'
 import type { Display, Input } from '../simulation/simulationProtocol'
 import type { setupLiveForcePanel } from '../ui/diagnostics/liveForcePanel'
 import type { Session } from './session'
@@ -155,8 +156,9 @@ export function createInputController(session: Session,
 
     function displayTouch(frame: Display) {
         if (!touch.panel.hidden) {
-            const { speed, drive } = frame.instruments
-            touch.updateButtons(autoShift.checked, autoClutch.checked, Math.abs(speed) <= .5, drive.stalled || drive.cranking)
+            const { speed, linear, drive } = frame.instruments
+            const directionAvailable = canSelectDirection(autoShift.checked, speed, Math.hypot(linear[0], linear[2]))
+            touch.updateButtons(autoShift.checked, autoClutch.checked, directionAvailable, drive.stalled || drive.cranking)
             touch.showSteering(frame.current.pose.steering, tilt.active ? tilt.target : undefined)
         }
     }

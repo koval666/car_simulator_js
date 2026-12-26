@@ -131,10 +131,10 @@ export function createTouch(press: (code: string) => void, requestCalibration: (
     function gearButton(label: keyof typeof gearCodes) {
         const button = createButton(label)
         button.onpointerdown = event => {
-            if (event.button === 0) press(gearCodes[label])
+            if (!button.disabled && event.button === 0) press(gearCodes[label])
         }
         button.onclick = event => {
-            if (event.detail === 0) press(gearCodes[label])
+            if (!button.disabled && event.detail === 0) press(gearCodes[label])
         }
         return button
     }
@@ -143,8 +143,9 @@ export function createTouch(press: (code: string) => void, requestCalibration: (
     const down = gearButton('−')
     up.className = 'upshift'
     down.className = 'downshift'
+    const reverse = gearButton('R')
     const forward = gearButton('1')
-    direction.append(gearButton('R'), gearButton('N'), forward)
+    direction.append(reverse, gearButton('N'), forward)
     const actions = createRow('touch-actions')
     actions.append(center, starter, direction)
     panel.append(steering.button, actions, left, right)
@@ -176,12 +177,13 @@ export function createTouch(press: (code: string) => void, requestCalibration: (
 
     function updateButtons(autoShift: boolean,
         autoClutch: boolean,
-        stopped: boolean,
+        directionAvailable: boolean,
         stalled: boolean) {
 
         clutch.button.hidden = autoClutch && !extra.has('clutch')
         up.hidden = down.hidden = autoShift && !extra.has('shift')
-        direction.hidden = !stopped && !extra.has('direction')
+        direction.hidden = !directionAvailable && !extra.has('direction')
+        reverse.disabled = forward.disabled = autoShift && !directionAvailable
         const label = autoShift ? 'D' : '1'
         if (forward.textContent !== label) forward.textContent = label
         starter.hidden = stalled || !extra.has('starter')

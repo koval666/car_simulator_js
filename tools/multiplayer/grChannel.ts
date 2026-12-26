@@ -11,6 +11,7 @@ type Protocol<S, E> = {
     invitation: string
     peerClock?: boolean
     batch?: boolean
+    queueLimit?: number
     forwardBytes?: number
     snapshotBytes: number
     readSnapshot(data: unknown): S | null
@@ -60,6 +61,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     const signaling = new AbortController()
     const packet = new DataView(new ArrayBuffer(snapshotBytes))
     const forwardBytes = protocol.forwardBytes ?? snapshotBytes
+    const queueLimit = protocol.queueLimit ?? 4 * snapshotBytes
     const capacity = protocol.batch ? Math.max(1, Math.floor(1100 / forwardBytes)) : 1
     const buffer = new ArrayBuffer(forwardBytes * capacity)
     const blocks = Array.from({ length: capacity }, (_, index) =>
@@ -128,36 +130,55 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         queueBytes = Math.max(queueBytes, snapshots.bufferedAmount + events.bufferedAmount)
     }
 
-    function sendPacket(packet: Uint8Array<ArrayBuffer> | ArrayBuffer, count: number) {
-        const queueLimit = 4 * snapshotBytes * (protocol.batch ? 15 : 1)
-        if (snapshots.bufferedAmount >= queueLimit) {
-            dropped += count
-            return
-        }
+    function trySendPacket(packet: Uint8Array<ArrayBuffer> | ArrayBuffer) {
         try {
             snapshots.send(packet)
-            recordQueue()
-            sent += count
         } catch {
-            dropped += count
+            return false
         }
+        recordQueue()
+        return true
     }
 
     function sendSnapshot(snapshot: S) {
-        if (!connected) return
-        if (!writeSnapshot(packet, snapshot)) return fail('Состояние машины вне диапазона снимка')
-        sendPacket(packet.buffer, 1)
+        if (!connected) return false
+        if (!writeSnapshot(packet, snapshot)) {
+            fail('Состояние машины вне диапазона снимка')
+            return false
+        }
+
+        if (snapshots.bufferedAmount + snapshotBytes <= queueLimit && trySendPacket(packet.buffer)) {
+            sent++
+            return true
+        }
+        dropped++
+        return false
     }
 
-    function sendSnapshots(states: S[]) {
-        if (!connected) return
-        for (let start = 0; start < states.length; start += capacity) {
-            const count = Math.min(capacity, states.length - start)
-            for (let i = 0; i < count; i++) {
-                if (!writeSnapshot(blocks[i], states[start + i])) return fail('Состояние машины вне диапазона снимка')
-            }
-            sendPacket(packets[count - 1], count)
+    function sendSnapshots(host: S, states: S[]) {
+        if (!sendSnapshot(host)) {
+            dropped += states.length
+            return 0
         }
+        if (!states.length) return 0
+
+        const available = Math.floor((queueLimit - snapshots.bufferedAmount) / forwardBytes)
+        const limit = Math.min(states.length, available)
+        let accepted = 0
+        while (accepted < limit) {
+            const count = Math.min(capacity, limit - accepted)
+            for (let i = 0; i < count; i++) {
+                if (!writeSnapshot(blocks[i], states[accepted + i])) {
+                    fail('Состояние машины вне диапазона снимка')
+                    return accepted
+                }
+            }
+            if (!trySendPacket(packets[count - 1])) break
+            accepted += count
+        }
+        sent += accepted
+        dropped += states.length - accepted
+        return accepted
     }
 
     snapshots.onmessage = ({ data }) => {

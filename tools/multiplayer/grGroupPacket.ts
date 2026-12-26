@@ -115,7 +115,7 @@ type RoomLink = {
 }
 type Channel = GroupChannel & {
     sendRoom(payload: unknown): void
-    sendSnapshots(snapshots: GroupSnapshot[]): void
+    sendSnapshots(host: GroupSnapshot, snapshots: GroupSnapshot[]): number
 }
 
 export function startGroupChannel(options: GroupCallbacks & RoomLink): Channel {
@@ -129,6 +129,7 @@ export function startGroupChannel(options: GroupCallbacks & RoomLink): Channel {
         invitation: 'gr86-group-v3:',
         peerClock: true,
         batch: relay,
+        queueLimit: relay ? snapshotBytes + (seats.length - 2) * forwardBytes : undefined,
         forwardBytes: relay ? forwardBytes : undefined,
         snapshotBytes,
         writeSnapshot(packet, snapshot) {

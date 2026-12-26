@@ -80,8 +80,13 @@ export class LiveGroup {
             return
         }
 
-        if (this.batch) this.flush(this.batch)
         this.nextService = 0
+        this.suspendContacts()
+    }
+
+    suspendContacts() {
+        if (this.batch) this.flush(this.batch)
+        this.drivingSince = Infinity
         this.movedAt = -Infinity
         this.flags = 0
         this.revoke(this.slot)
@@ -230,12 +235,14 @@ export class LiveGroup {
         return grant
     }
 
-    step(step: number, dueMs: number, brake: number) {
+    step(step: number, dueMs: number, brake: number, driving = true) {
         if (this.stopped || !this.peers.some(peer => peer.connected)) return
         this.groupStep = Math.max(step, this.groupStep + 1)
-        this.drivingSince = Math.min(dueMs, this.drivingSince)
         const own = this.sampler.capture(this.car, dueMs, brake)
-        if (own.speed > .25) this.movedAt = dueMs
+        if (driving) {
+            this.drivingSince = Math.min(dueMs, this.drivingSince)
+            if (own.speed > .25) this.movedAt = dueMs
+        }
         this.updateGroup(own)
         if (step * publishHz % stepsPerSecond < publishHz) {
             this.sendSnapshot(this.sampler.capture(this.car, dueMs, brake))

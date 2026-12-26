@@ -129,7 +129,7 @@ const display = createDriveDisplay(session, {
     get touchEnabled() { return input.touchEnabled },
     get wheelEnabled() { return input.wheelEnabled },
     togglePause: () => drive.togglePause(),
-    pause: () => drive.pause(),
+    pause: () => drive.pause('menu'),
     startEngine: () => button('KeyI')
 })
 const { cameras, laps, displayTrip, displayClock, displayPauseMenu, requestEngineStart,

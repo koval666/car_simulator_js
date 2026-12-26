@@ -42,12 +42,12 @@ export function createDriveController(session: Session,
     let activeSetup = nextSetup
     garage.display(nextSetup)
 
-    function pause() {
+    function pause(source: 'menu' | 'stop' = 'stop') {
         restoreInterface()
         actions.stopForce('Пауза')
         actions.stopTorque('Пауза')
         clearInput()
-        session.pause()
+        session.pause(source === 'menu' && !document.hidden && document.hasFocus())
         sound.pause(true)
         displayClock()
     }
@@ -74,7 +74,7 @@ export function createDriveController(session: Session,
         if (!session.canLaunch || mainMenu.open) return
         if (session.finished) restart(session.mode, session.area, true)
         else if (session.paused) resume()
-        else pause()
+        else pause('menu')
     }
 
     function restart(next: Mode,

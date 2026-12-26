@@ -65,6 +65,11 @@ export class LivePair {
         this.send({ type: 'stop', generation: this.generation })
     }
 
+    suspendContacts() {
+        this.movedAt = -Infinity
+        this.disable()
+    }
+
     resume() {
         if (!this.stopped) return
         this.stopped = false
@@ -138,12 +143,13 @@ export class LivePair {
         return this.sampler.capture(this.car, this.roomMs, brake, this.flat)
     }
 
-    step(step: number, dueMs: number, brake: number) {
+    step(step: number, dueMs: number, brake: number, driving = true) {
         if (!this.connected || this.stopped) return
         this.offset = nextClockOffsetMs(this.offset, this.targetOffset)
         this.roomMs = dueMs + this.offset
         const own = this.own(brake)
-        if (own.speed > .25) this.movedAt = own.ms
+        if (!driving) this.freshSince = Infinity
+        else if (own.speed > .25) this.movedAt = own.ms
         const prediction = predictPose(this.history, own.ms)
         if (this.latest && prediction) this.observe(own, prediction.pose, prediction.reliable, this.latest)
         if (step * this.hz % stepsPerSecond >= this.hz) return

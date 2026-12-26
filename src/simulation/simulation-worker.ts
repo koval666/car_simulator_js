@@ -43,7 +43,7 @@ function send(response: Response, target = generation) {
 }
 
 function restriction() {
-    if (!simulation || simulation.clock.paused) return 'Заезд приостановлен'
+    if (!simulation || simulation.driverPaused) return 'Заезд приостановлен'
     if (simulation.replay) return 'Повтор или испытание'
     if (simulation.clock.lag(nowMs()) > 40) return 'Отставание физики'
 }
@@ -56,7 +56,7 @@ function publish(run: Simulation) {
     const data = run.takeDisplay(diagnostics && (requestContacts || run.clock.paused))
     if (run.controls.liveForce) data.forceTiming = { completedMs: lastCompletedMs, previousAckMs, blockedStep }
     blockedStep = undefined
-    send({ type: 'snapshots', data, paused: run.clock.paused })
+    send({ type: 'snapshots', data, paused: run.driverPaused })
     requestContacts = false
 }
 
@@ -84,15 +84,22 @@ function cancelWake() {
     wake++
 }
 
-function pause(run: Simulation, interruption?: Interruption) {
-    cancelWake()
-    resetWakePolicy()
-    run.clock.paused = true
+function pause(run: Simulation, cause?: Interruption | 'menu') {
+    const multiplayer = run.multiplayer
+    const interruption = cause === 'menu' ? undefined : cause
     run.interruptRoomLap(interruption ? 'Прерван расчёт' : 'Пауза')
-    run.multiplayer?.stop()
-    run.group?.serveGuests(nowMs())
-    run.controls.clear()
     torque.stop(interruption?.reason ?? 'Пауза')
+    if (cause === 'menu' && multiplayer && !run.clock.paused) {
+        multiplayer.suspendContacts()
+        run.controls.startMenuBraking()
+    } else {
+        cancelWake()
+        resetWakePolicy()
+        run.clock.paused = true
+        multiplayer?.stop()
+        run.group?.serveGuests(nowMs())
+        run.controls.clear()
+    }
     publish(run)
     send({ type: 'state', paused: true, interruption })
 }
@@ -125,8 +132,9 @@ function checkEnd(run: Simulation) {
         return true
     }
     if (run.fallen) {
+        const continueDriving = !run.controls.inMenu
         pause(run)
-        send({ type: 'reset' })
+        send({ type: 'reset', continueDriving })
         return true
     }
     return false
@@ -295,7 +303,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             const data = message.data
             lastInputMs = message.timeMs
             torque.input(data.restriction, lastInputMs, data.polled)
-            if (!run.replay && !run.clock.paused) run.controls.queue.push(message)
+            if (!run.replay && !run.driverPaused) run.controls.queue.push(message)
             requestContacts = data.diagnostics
             if (diagnostics !== data.diagnostics) {
                 diagnostics = data.diagnostics
@@ -304,10 +312,10 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             break
         }
         case 'button':
-            if (!run.replay && !run.clock.paused) run.controls.queue.push(message)
+            if (!run.replay && !run.driverPaused) run.controls.queue.push(message)
             break
         case 'pause':
-            pause(run)
+            pause(run, message.menu ? 'menu' : undefined)
             break
         case 'stop':
             cancelWake()
@@ -317,13 +325,16 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             track = undefined
             return
         case 'resume':
-            if (run.finished || !run.clock.paused) return
+            if (run.finished || !run.driverPaused) return
+            if (run.controls.inMenu) run.controls.clear()
             run.multiplayer?.resume()
             if (!run.replay) run.controls.queue.push(message)
             lastInputMs = message.timeMs
-            run.clock.resume(nowMs())
             send({ type: 'state', paused: false })
-            tick()
+            if (run.clock.paused) {
+                run.clock.resume(nowMs())
+                tick()
+            }
             break
         case 'singleStep':
             if (run.finished || run.multiplayer) return

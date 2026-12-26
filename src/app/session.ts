@@ -97,11 +97,11 @@ export class Session {
         if (this.transition === selection) this.transition = undefined
     }
 
-    pause() {
+    pause(menu: boolean) {
         if (this.transition?.stage === 'selecting') this.transition.interrupted = true
         else if (this.transition) this.transition.resume = false
         if (this.phase === 'running' || this.starting) this.phase = 'paused'
-        if (this.generation && !this.failed) this.send({ type: 'pause' })
+        if (this.generation && !this.failed) this.send({ type: 'pause', menu })
     }
 
     startAfterFrame() {

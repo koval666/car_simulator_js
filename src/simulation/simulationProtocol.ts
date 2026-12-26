@@ -92,7 +92,8 @@ export type Request =
     | { type: 'pairLink', connected: boolean, offsetMs: number }
     | { type: 'playbackRate', rate: number }
     | { type: 'prepare', selection: Selection, geometry?: TrackGeometry }
-    | { type: 'commit' | 'cancel' | 'pause' | 'stop' | 'received' }
+    | { type: 'commit' | 'cancel' | 'stop' | 'received' }
+    | { type: 'pause', menu: boolean }
     | { type: 'input' | 'resume' | 'singleStep', data: Input }
     | { type: 'button', data: Button }
     | { type: 'torque', data: TorqueRequest }
@@ -117,7 +118,7 @@ export type Response =
     | { type: 'snapshots', data: Display, paused: boolean }
     | { type: 'state', paused: boolean, interruption?: Interruption }
     | { type: 'finished', result?: TrialReport }
-    | { type: 'reset' }
+    | { type: 'reset', continueDriving: boolean }
     | { type: 'error', reason: string }
     | { type: 'torque', data: TorqueResponse }
 

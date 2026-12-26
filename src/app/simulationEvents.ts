@@ -84,7 +84,7 @@ export function simulationEvents(session: Session,
                 sound.pause(true)
                 break
             case 'reset':
-                if (!session.pending && !mainMenu.open) reset(0, 0, true)
+                if (!session.pending && !mainMenu.open) reset(0, 0, message.continueDriving)
                 break
             case 'torque':
                 engineering.receive(message.data)

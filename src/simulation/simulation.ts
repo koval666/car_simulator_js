@@ -71,6 +71,9 @@ function environment(surface: TrackSurface | undefined, mode: Selection['mode'])
 
 type Control = Extract<ToSimulation, { type: 'input' | 'resume' | 'singleStep' | 'button' }>
 
+const menuBrakeTarget = .35
+const menuBrakeRiseSeconds = .7
+
 class Controls {
     readonly queue: Control[] = []
     private readonly keys = new Keyboard()
@@ -78,6 +81,7 @@ class Controls {
     private readonly steeringAssist = new SteeringAssist()
     private readonly gyro = new SteeringGyro()
     private input?: Input
+    private menuBrake?: number
     private previousSteering = 0
     private steering = 0
     private durationMs = 0
@@ -90,8 +94,16 @@ class Controls {
         this.gyro.reset()
         this.assists.cancelEngineStart()
         this.input = undefined
+        this.menuBrake = undefined
         this.timeMs = this.steering = this.durationMs = 0
     }
+
+    startMenuBraking() {
+        this.clear()
+        this.menuBrake = 0
+    }
+
+    get inMenu() { return this.menuBrake !== undefined }
 
     get axis() { return this.input?.rawAxis ?? null }
     get liveForce() { return this.input?.liveForce }
@@ -130,6 +142,15 @@ class Controls {
     }
 
     command(car: Dynamics, dueMs: number) {
+        if (this.menuBrake !== undefined) {
+            this.menuBrake = Math.min(menuBrakeTarget, this.menuBrake + dt * menuBrakeTarget / menuBrakeRiseSeconds)
+            const command = this.assists.command(dt, {
+                steering: 0, throttle: 0, brake: this.menuBrake, handbrake: 0, clutch: 1
+            }, car)
+            command.throttle = 0
+            return command
+        }
+
         while (this.queue.length && this.queue[0].timeMs <= dueMs) this.apply(this.queue.shift()!)
         const input = this.input
         const source = input?.steeringSource
@@ -237,6 +258,7 @@ export class Simulation {
         this.previous = this.current = { pose: capturePose(this.car), step: 0, dueMs: nowMs() }
     }
 
+    get driverPaused() { return this.clock.paused || this.controls.inMenu }
     get finished() { return !!this.replay && this.clock.steps >= this.replay.run.steps }
 
     countOutsideWheels() {
@@ -264,9 +286,10 @@ export class Simulation {
         this.acceleration.copy(car.linear)
         const { x, z } = car.center
         car.step(dt, command)
-        this.multiplayer?.step(clock.steps + 1, dueMs, command.brake)
+        this.multiplayer?.step(clock.steps + 1, dueMs, command.brake, !this.controls.inMenu)
         this.distance += Math.hypot(car.center.x - x, car.center.z - z)
         const finish = this.timer?.step(car, clock.steps * dt, dt)
+        if (finish && this.controls.inMenu) this.interruptRoomLap('Пауза')
         this.playbackSignals.append(this.audio.step(car, dt), clock.playbackRate)
         this.measurement?.sample(car, clock.steps)
         this.acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(this.inverse.copy(car.orientation).invert())

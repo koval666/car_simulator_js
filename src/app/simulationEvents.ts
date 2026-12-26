@@ -5,7 +5,7 @@ import type { setupLiveForcePanel } from '../ui/diagnostics/liveForcePanel'
 import type { Sound } from '../audio/sound'
 import type { Display, FromSimulation, Interruption } from '../simulation/simulationProtocol'
 import { nowMs } from '../simulation/clock'
-import { recordGameEvent } from './analytics'
+import { currentDrive, recordGameEvent } from './analytics'
 
 type Events = {
     ready(message: Extract<FromSimulation, { type: 'ready' }>): void
@@ -71,6 +71,7 @@ export function simulationEvents(session: Session,
                 session.receiveState(message.paused)
                 sound.pause(session.paused)
                 if (message.interruption) {
+                    if (currentDrive) currentDrive.interruptions++
                     clearInput()
                     engineering.preventPanelResume()
                     showError(message.interruption.reason, undefined, message.interruption)

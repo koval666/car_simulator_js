@@ -1,6 +1,15 @@
+import type { GroupDisplay, GroupStats } from '../multiplayer/groupTypes'
+import type { RoomSession } from '../multiplayer/roomSession'
+import type { Display } from '../simulation/simulationProtocol'
+import type { VehicleSetup } from '../vehicle/setup'
+
+declare const __GAME_VERSION__: string
+
 type Properties = Record<string, string | number>
 type Tracker = { track(name?: string, data?: Properties): Promise<unknown> }
 type GameEvent = 'game_start' | 'track_load_error' | 'model_load_error' | 'lap_completed'
+    | 'room_search' | 'room_entry' | 'room_start' | 'room_shared' | 'room_progress' | 'room_session'
+    | 'solo_start' | 'solo_progress' | 'solo_session'
 
 function loadTracker() {
     return new Promise<Tracker | undefined>(resolve => {
@@ -57,12 +66,175 @@ export async function recordFirstTrackLoad(track: string) {
 let seconds = 0
 let frames = 0
 const milestones = [60, 300, 900]
+let milestone = 0
 
-export function recordDrivingInterval(duration: number, frameCount: number) {
-    if (!tracker || !milestones.length) return
+export function recordDrivingInterval(duration: number, frameCount: number, camera: string) {
+    if (!tracker) return
+    currentDrive?.interval(duration, frameCount, camera)
+    if (milestone === milestones.length) return
     seconds += duration
     frames += frameCount
-    if (seconds < milestones[0]) return
-    const minutes = milestones.shift()! / 60
+    if (seconds < milestones[milestone]) return
+    const minutes = milestones[milestone++] / 60
     void send('drive_' + minutes + '_min', { fps: Math.round(frames / seconds) })
 }
+
+class RoomStats {
+    private host: number
+    private shared = false
+    private peakPlayers: number
+    private hostChanges = 0
+    private recovering = false
+    private recoveries = 0
+    private viaBackup = false
+    private pings = 0
+    private pingSum = 0
+    private maxPingMs = 0
+
+    constructor(host: number, players: number, private readonly slot: number) {
+        this.host = host
+        this.peakPlayers = players
+    }
+
+    observe(players: number, stats: GroupStats) {
+        this.peakPlayers = Math.max(this.peakPlayers, players)
+        if (this.host !== stats.host) {
+            this.host = stats.host
+            this.hostChanges++
+        }
+        if (stats.recovering && !this.recovering) this.recoveries++
+        this.recovering = !!stats.recovering
+        if (stats.via !== undefined) this.viaBackup = true
+        if (players > 1 && stats.rttMs !== null && !this.recovering) {
+            this.pings++
+            this.pingSum += stats.rttMs
+            this.maxPingMs = Math.max(this.maxPingMs, stats.rttMs)
+        }
+    }
+
+    firstOpponent(group: GroupDisplay) {
+        if (this.shared || !group.opponents.some(peer => peer.remote)) return false
+        this.shared = true
+        return true
+    }
+
+    summary(): Properties {
+        const data: Properties = {
+            peakPlayers: this.peakPlayers, shared: Number(this.shared),
+            hostChanges: this.hostChanges, recoveries: this.recoveries, viaBackup: Number(this.viaBackup),
+            endRole: this.host === this.slot ? 'host' : 'guest'
+        }
+        if (this.pings) {
+            data.avgPingMs = Math.round(this.pingSum / this.pings)
+            data.maxPingMs = Math.round(this.maxPingMs)
+        }
+        return data
+    }
+}
+
+const started = new Set<string>()
+
+type DriveSettings = {
+    track: string, input: string, quality: string, shift: boolean, clutch: boolean, setup: VehicleSetup
+}
+
+class DriveStats {
+    private readonly start = performance.now()
+    private readonly initial: Properties
+    private readonly room?: RoomStats
+    private readonly views = new Map<string, number>()
+    private seconds = 0
+    private frames = 0
+    private milestone = 0
+    private distance = 0
+    private previousDistance = 0
+    private restarts = 0
+    private laps = 0
+    private invalidLaps = 0
+    interruptions = 0
+
+    constructor(settings: DriveSettings, admission?: RoomSession) {
+        const { track, input, quality, shift, clutch, setup } = settings
+        const key = (admission ? 'room:' : 'solo:') + track
+        this.initial = { track, input, quality, version: __GAME_VERSION__, repeat: Number(started.has(key)) }
+        started.add(key)
+        if (admission) {
+            const { room, options } = admission
+            this.room = new RoomStats(room.host, room.slots.length, options.slot)
+            this.initial.role = room.host === options.slot ? 'host' : 'guest'
+            this.initial.players = room.slots.length
+        }
+        recordGameEvent(this.room ? 'room_start' : 'solo_start', {
+            ...this.initial, shift: shift ? 'auto' : 'manual', clutch: clutch ? 'auto' : 'manual',
+            abs: Number(setup.abs), tc: Number(setup.tc), differential: setup.differential
+        })
+    }
+
+    observeRoom(players: number, stats: GroupStats, group: GroupDisplay) {
+        if (!this.room) return
+        this.room.observe(players, stats)
+        if (this.room.firstOpponent(group)) {
+            recordGameEvent('room_shared', { ...this.initial, players, seconds: this.elapsed() })
+        }
+    }
+
+    restart() {
+        this.previousDistance += this.distance
+        this.distance = 0
+        this.restarts++
+    }
+
+    accept(data: Display) {
+        this.distance = data.distance
+        if (!data.results) return
+        for (const result of data.results) {
+            if (result.invalid) this.invalidLaps++
+            else this.laps++
+        }
+    }
+
+    interval(duration: number, frameCount: number, camera: string) {
+        this.seconds += duration
+        this.frames += frameCount
+        this.views.set(camera, (this.views.get(camera) ?? 0) + duration)
+        if (this.milestone < milestones.length && this.seconds >= milestones[this.milestone]) {
+            recordGameEvent(this.room ? 'room_progress' : 'solo_progress', {
+                ...this.summary(), minutes: milestones[this.milestone++] / 60
+            })
+        }
+    }
+
+    private elapsed() { return Math.round((performance.now() - this.start) / 1000) }
+
+    private summary() {
+        const data: Properties = {
+            ...this.initial, ...this.room?.summary(), seconds: this.elapsed(), activeSeconds: Math.round(this.seconds),
+            meters: Math.round(this.previousDistance + this.distance), restarts: this.restarts,
+            laps: this.laps, invalidLaps: this.invalidLaps, interruptions: this.interruptions
+        }
+        if (this.seconds) {
+            data.fps = Math.round(this.frames / this.seconds)
+            data.camera = [...this.views].sort((a, b) => b[1] - a[1])[0][0]
+        }
+        return data
+    }
+
+    finish(reason: string) {
+        recordGameEvent(this.room ? 'room_session' : 'solo_session', { ...this.summary(), reason })
+    }
+}
+
+export let currentDrive: DriveStats | undefined
+
+export function startDriveStats(settings: DriveSettings, room?: RoomSession) {
+    if (!tracker) return
+    endDriveStats('replace')
+    currentDrive = new DriveStats(settings, room)
+}
+
+export function endDriveStats(reason: 'leave' | 'pagehide' | 'worker_error' | 'replace' | 'replay' | 'trial') {
+    currentDrive?.finish(reason)
+    currentDrive = undefined
+}
+
+if (tracker) window.addEventListener('pagehide', () => endDriveStats('pagehide'))

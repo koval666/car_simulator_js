@@ -168,6 +168,8 @@ export function createInputController(session: Session,
 
     return {
         clearInput, updateInput, sampleInput, steeringSource, describe, displayTouch,
+        get autoShift() { return autoShift.checked },
+        get autoClutch() { return autoClutch.checked },
         get wheelEnabled() { return wheelEnabled },
         get touchEnabled() { return touchEnabled },
         get polling() { return dialog.open || wheelEnabled },

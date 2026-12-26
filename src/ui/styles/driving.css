@@ -54,8 +54,10 @@ body:has(#garage[open], #start-screen[open]) #driver-names { display: none }
     .track-day #lap-panel { width: 148px; padding: 6px 8px; font-size: 14px }
     #room-best { font-size: 11px }
 }
+.touch-mode #multiplayer-summary:not([hidden]) ~ .timing #circuit-map { width: clamp(88px, 28cqh, 118px) }
+.touch-mode #map-car { stroke-width: 1.2px }
+.touch-mode #map-opponents path { stroke-width: .8px }
 @container (max-width: 600px) {
-    .touch-mode .track-day #circuit-map { width: 54px }
     #multiplayer-summary { font-size: 12px; padding: 3px 6px }
     .touch-mode .track-day #multiplayer-summary.host { font-size: 11px }
     #multiplayer-summary.host #network-status svg { display: none }

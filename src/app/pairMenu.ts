@@ -8,6 +8,7 @@ import type { RoomSession } from '../multiplayer/roomSession'
 import type { Display, Multiplayer } from '../simulation/simulationProtocol'
 import type { SimulationClient } from './simulationClient'
 import type { Session } from './session'
+import { currentDrive } from './analytics'
 
 function roomRoute(stats: GroupStats) {
     if (stats.recovering) return 'Ищем связь…'
@@ -219,6 +220,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
         if (!connected) return
 
         const count = room?.slots.length ?? ('peers' in stats ? stats.peers + 1 : 2)
+        if (room && frame.group && 'host' in stats) currentDrive?.observeRoom(count, stats, frame.group)
         if (participants.textContent !== String(count)) participants.textContent = String(count)
         const ping = stats.rttMs === null ? '—' : Math.round(stats.rttMs) + ' мс'
         const isHost = !!room && 'slot' in session.multiplayer && room.host === session.multiplayer.slot

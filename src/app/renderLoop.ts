@@ -71,7 +71,9 @@ export function createRenderLoop(session: Session,
     function measure(time: number) {
         frames++
         if (time - fpsStart >= 500) {
-            if (!session.paused && session.mode.kind === 'drive') recordDrivingInterval((time - fpsStart) / 1000, frames)
+            if (!session.paused && session.mode.kind === 'drive') {
+                recordDrivingInterval((time - fpsStart) / 1000, frames, stand.cameraView)
+            }
             fps = frames * 1000 / (time - fpsStart)
             fpsStart = time
             frames = 0

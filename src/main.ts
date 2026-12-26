@@ -15,7 +15,7 @@ import { SimulationClient } from './app/simulationClient'
 import { Session } from './app/session'
 import { TimeAttack } from './scenarios/timeAttack'
 import { createMixer } from './ui/mixer'
-import { recordFirstTrackLoad, recordGameEvent } from './app/analytics'
+import { currentDrive, endDriveStats, recordFirstTrackLoad, recordGameEvent, startDriveStats } from './app/analytics'
 import { Sound } from './audio/sound'
 import { createGarage } from './ui/garage'
 import { setupLiveForcePanel } from './ui/diagnostics/liveForcePanel'
@@ -140,6 +140,7 @@ const cameraControls = createCameraControls(stand, canvas, cameras, restoreInter
 }, () => start.click())
 const { cancelInteriorView } = cameraControls
 function acceptDisplay(data: Display) {
+    currentDrive?.accept(data)
     const finishStart = data.results ? nowMs() : undefined
     const previous = timeAttack.personalBest
     if (session.mode.kind === 'drive') timeAttack.accept(data)
@@ -164,7 +165,17 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     cancelInteriorView()
     updateInput()
     const track = session.track
-    if (session.mode.kind === 'drive') void recordFirstTrackLoad(track?.entry.slug ?? 'parking')
+    if (session.mode.kind === 'drive') {
+        const slug = track?.entry.slug ?? 'parking'
+        void recordFirstTrackLoad(slug)
+        if (session.multiplayer && !session.inRoom) endDriveStats('replace')
+        else if (fromMenu || !currentDrive) {
+            startDriveStats({
+                track: slug, input: steeringSource(), quality: track?.view.quality ?? 'default',
+                shift: input.autoShift, clutch: input.autoClutch, setup: message.setup
+            }, transition.room)
+        } else currentDrive.restart()
+    } else endDriveStats(session.mode.kind === 'replay' ? 'replay' : 'trial')
     const parking = session.parking
     drive.applySetup(message.setup)
     renderLoop.resetMap()
@@ -188,6 +199,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
         mixer.start()
         canvas.after(cameraControls.panel)
         recordGameEvent('game_start', {
+            mode: session.inRoom ? 'room' : session.multiplayer ? 'invitation' : 'solo',
             track: track?.entry.slug ?? 'parking', quality: track?.view.quality ?? 'default',
             input: steeringSource(), model: cameraControls.model
         })
@@ -217,6 +229,7 @@ function showError(reason: string,
 
 function failWorker() {
     if (session.failed) return
+    endDriveStats('worker_error')
     session.fail()
     pauseForInterruption()
     client.stop()
@@ -254,6 +267,7 @@ const navigation = createNavigation(session, stand, choice, {
 const { leaveMenu, describeSettings, showHome } = navigation
 
 function endMultiplayerDrive() {
+    endDriveStats('leave')
     const oldView = session.stop()
     frame = undefined
     renderLoop.resetMap()

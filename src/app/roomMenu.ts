@@ -6,6 +6,7 @@ import type { RoomListing, RoomSession } from '../multiplayer/roomSession'
 import type { PairTrack } from '../multiplayer/types'
 import type { Session } from './session'
 import type { SimulationClient } from './simulationClient'
+import { recordGameEvent } from './analytics'
 
 type Admission = (signal: AbortSignal, pitCount?: number) => Promise<RoomSession>
 
@@ -77,7 +78,7 @@ export function setupRoomMenu(client: SimulationClient,
             const current = room.id === client.room?.id
             const ping = current ? client.networkStats()?.rttMs : undefined
             const row = roomRow(room, current, ping, () => {
-                void enter(room.track, room.name, 'Подключаемся к комнате…', async (signal, pitCount) => {
+                void enter(room.track, room.name, 'join', async (signal, pitCount) => {
                     const { joinRoom } = await import('../multiplayer/roomSession')
                     signal.throwIfAborted()
                     return joinRoom(room, signal, pitCount)
@@ -119,6 +120,8 @@ export function setupRoomMenu(client: SimulationClient,
     async function search() {
         if (!import.meta.env.DEV || attempt) return
         const signal = begin('search')
+        const start = performance.now()
+        let result = 'error'
         entries = undefined
         showRooms()
         try {
@@ -128,26 +131,37 @@ export function setupRoomMenu(client: SimulationClient,
             if (signal.aborted) return
             entries = rooms
             showRooms()
+            result = 'ok'
             finish()
         } catch {
             if (signal.aborted) return
             finish('Не удалось получить список комнат. Нажмите «Обновить», чтобы повторить поиск.')
+        } finally {
+            const found = !signal.aborted && result === 'ok' ? entries : undefined
+            recordGameEvent('room_search', {
+                result: signal.aborted ? 'cancelled' : result, ms: Math.round(performance.now() - start),
+                rooms: found?.length ?? 0, available: found?.filter(room => room.slots.length < room.limit).length ?? 0
+            })
         }
     }
 
     async function enter(track: PairTrack,
         title: string,
-        message: string,
+        action: 'create' | 'join',
         admit: Admission) {
 
         if (!import.meta.env.DEV || attempt?.action === 'enter' || !session.canLaunch) return
         creation.close()
         const signal = begin('enter')
+        const start = performance.now()
+        let phase = 'track'
+        let result = 'error'
         try {
             await launch(track, async pitCount => {
                 signal.throwIfAborted()
+                phase = 'connection'
                 status.textContent = ''
-                stage.textContent = message
+                stage.textContent = action === 'create' ? 'Создаём комнату…' : 'Подключаемся к комнате…'
                 details.textContent = title + ' · ' + locationName(trackPosition(track))
                 loading.showModal()
                 const room = await admit(signal, pitCount)
@@ -158,11 +172,17 @@ export function setupRoomMenu(client: SimulationClient,
                 return room
             })
             if (signal.aborted) return
+            result = session.pending ? 'admitted' : 'not_started'
             finish()
             if (session.pending) menu.close()
         } catch (error) {
             if (signal.aborted) return
             finish(error instanceof Error ? error.message : 'Не удалось подключиться. Обновите список комнат.')
+        } finally {
+            recordGameEvent('room_entry', {
+                action, track, stage: phase, result: signal.aborted ? 'cancelled' : result,
+                ms: Math.round(performance.now() - start)
+            })
         }
     }
 
@@ -223,7 +243,7 @@ export function setupRoomMenu(client: SimulationClient,
             return
         }
         const track = route.value
-        void enter(track, title, 'Создаём комнату…', async (signal, pitCount) => {
+        void enter(track, title, 'create', async (signal, pitCount) => {
             const { createRoom } = await import('../multiplayer/roomSession')
             signal.throwIfAborted()
             return createRoom({ name: title, track, limit: maxRoomSize }, signal, pitCount)

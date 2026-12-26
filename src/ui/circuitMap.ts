@@ -6,14 +6,14 @@ import { bounds, storeBox } from '../world/parking/parking'
 import type { Course } from '../world/tracks/course'
 
 type Point = { x: number, z: number }
-const markerRadius = 5
+const markerRadius = 8
 const spacing = 2 * markerRadius
 
 function placeMarker(pose: Point, player: Point, placed: Point[], box: DOMRect, scale: number) {
     const dx = (pose.x - player.x) / scale
     const dz = (pose.z - player.z) / scale
     const distance = Math.hypot(dx, dz)
-    const stretch = distance > 0 ? Math.max(1, 16 / distance) : 1
+    const stretch = distance > 0 ? Math.max(1, 19 / distance) : 1
     const margin = markerRadius * scale
     for (let ring = 0; ring <= 5; ring++) {
         const count = Math.max(1, 6 * ring)
@@ -21,17 +21,17 @@ function placeMarker(pose: Point, player: Point, placed: Point[], box: DOMRect, 
             const angle = i * 2 * Math.PI / count
             const x = dx * stretch + ring * spacing * Math.cos(angle)
             const z = dz * stretch + ring * spacing * Math.sin(angle)
-            if (x * x + z * z < 15 ** 2) continue
+            if (x * x + z * z < 18 ** 2) continue
             const cx = player.x + x * scale
             const cz = player.z + z * scale
             if (cx < box.x + margin || cx > box.x + box.width - margin ||
                 cz < box.y + margin || cz > box.y + box.height - margin) continue
             if (placed.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < spacing ** 2 - .01)) continue
             placed.push({ x, z })
-            return `translate(${cx - pose.x} ${cz - pose.z})`
+            return `translate(${cx} ${cz})`
         }
     }
-    return ''
+    return `translate(${pose.x} ${pose.z})`
 }
 
 function parkingMap() {
@@ -89,13 +89,12 @@ export function createCircuitMap() {
             if (!opponent) continue
             let mark = layer.children.item(count++)
             if (!mark) {
-                mark = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
-                mark.setAttribute('r', String(markerRadius * scale))
+                mark = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+                mark.setAttribute('d', 'M0 -8L6 6L0 3L-6 6Z')
                 layer.append(mark)
             }
-            mark.setAttribute('cx', String(opponent.x))
-            mark.setAttribute('cy', String(opponent.z))
-            mark.setAttribute('transform', placeMarker(opponent, pose.position, placed, svg.viewBox.baseVal, scale))
+            const position = placeMarker(opponent, pose.position, placed, svg.viewBox.baseVal, scale)
+            mark.setAttribute('transform', `${position} rotate(${-opponent.yaw * 180 / Math.PI}) scale(${scale})`)
         }
         while (layer.childElementCount > count) layer.lastElementChild!.remove()
     }

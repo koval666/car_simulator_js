@@ -697,6 +697,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     }
     return {
         renderer, showroom, showFallback, resize, loadExterior, loadInterior, needsInterior, setView, toggleFixedCamera,
+        get cameraView() { return fixed ? 'fixed' : view },
         resetCamera, draw, setDiagnostics, setArea, setQuality, setBodyColor, setOpponentColor, prepareOpponents,
         waitingForFirstFrame, stepChase: follow.step,
         updateSmoke: smoke.update, resetSmoke: smoke.reset

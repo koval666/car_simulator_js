@@ -1,14 +1,22 @@
 #rooms-menu {
-    width: min(840px, 96vw);
-    padding: clamp(12px, 3vw, 24px);
+    --gutter: clamp(12px, 3vw, 40px);
+    --vertical: clamp(12px, 3dvh, 32px);
+    inset: 0; margin: 0; width: 100%; height: 100dvh; max-width: none; max-height: none;
+    padding: max(var(--vertical), env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right))
+        max(var(--vertical), env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+    border: none; border-radius: 0;
     scrollbar-width: thin;
 }
+#rooms-menu[open] { display: flex; flex-direction: column }
+.rooms-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px }
+#rooms-capacity { color: var(--accent); font-size: 14px; font-weight: 600 }
 #room-creation { width: min(450px, 96vw); padding: clamp(12px, 3vw, 24px) }
 .rooms-heading h2 { margin: 0; font-size: clamp(21px, 4vw, 32px) }
 .rooms-heading, .rooms-tools, .rooms-filters, #room-list li {
     display: flex; justify-content: space-between; align-items: center; gap: 10px;
 }
 #rooms-menu fieldset {
+    display: flex; flex-direction: column; flex: 1 0 auto;
     margin: 12px 0 0; padding: 0; min-width: 0; border: none;
 }
 .rooms-filters { margin: 8px 0 12px }
@@ -30,7 +38,8 @@
 #rooms-searching progress { display: block; width: 100%; margin-top: 8px; accent-color: var(--accent) }
 .rooms-check { display: flex; flex: none; align-items: center; gap: 8px; min-height: 44px; cursor: pointer }
 #rooms-available { width: 18px; height: 18px; margin: 0; accent-color: var(--accent) }
-#room-list { list-style: none; margin: 0; padding: 0; max-height: 55dvh; overflow: auto; scrollbar-width: thin }
+#room-list { flex: 1 0 72px; list-style: none; margin: 0; padding: 0; overflow: auto; scrollbar-width: thin }
+#room-list:empty { display: none }
 #room-list li { padding: 10px 0; border-top: 1px solid var(--line) }
 #room-list svg { flex: none; width: clamp(54px, 12vw, 108px); height: 64px }
 #room-list path { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round }
@@ -75,10 +84,18 @@
     .rooms-tools { flex-direction: column; align-items: stretch; gap: 8px }
 }
 @media (max-height: 480px) {
-    #rooms-menu, #room-creation { padding: 10px 14px }
+    #rooms-menu { --vertical: 10px; --gutter: 14px }
+    #room-creation { padding: 10px 14px }
     .rooms-heading h2 { font-size: 22px }
     #rooms-menu fieldset { margin-top: 6px }
     .rooms-filters { margin: 6px 0 }
     #room-form { gap: 8px }
     .rooms-notice { margin: 5px 0; font-size: 12px }
+}
+@media (max-height: 350px) {
+    #rooms-menu { --vertical: 5px }
+    #rooms-menu fieldset { margin-top: 4px }
+    .rooms-filters { margin: 4px 0 }
+    #room-list li { padding-block: 5px }
+    #room-list svg { height: 52px }
 }

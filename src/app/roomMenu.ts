@@ -39,6 +39,7 @@ export function setupRoomMenu(client: SimulationClient,
     setupDriverButton('rooms-driver')
     const open = document.querySelector<HTMLButtonElement>('#rooms-open')!
     const menu = document.querySelector<HTMLDialogElement>('#rooms-menu')!
+    document.getElementById('rooms-capacity')!.textContent = 'До ' + maxRoomSize + ' игроков в комнате'
     const back = document.querySelector<HTMLButtonElement>('#rooms-back')!
     const controls = menu.querySelector('fieldset')!
     const status = document.getElementById('rooms-status')!

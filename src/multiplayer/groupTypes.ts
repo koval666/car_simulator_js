@@ -1,3 +1,4 @@
+import { botDrivers } from '../profile'
 import type { CompletedLap } from '../timing/lapTimer'
 import type { BotState } from './botDrive'
 import type { DriveSnapshot, OpponentPose, PairCallbacks, PairStats, PairTrack, ProfileChannel, Response } from './types'
@@ -6,6 +7,11 @@ export const trioSlots = [0, 1, 2] as const
 export const slots = [...trioSlots, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const
 export const maxRoomSize = slots.length
 export const botFadeMs = 400
+
+export function botCount(players: number) {
+    return Math.max(0, Math.min(botDrivers.length, 5 - players))
+}
+
 export type GroupSlot = typeof slots[number]
 export type GroupOptions = { slot: GroupSlot, room: string, track: PairTrack }
 export type GroupStats = PairStats & {

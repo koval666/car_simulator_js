@@ -10,6 +10,12 @@ export const paints = {
 export type PaintId = keyof typeof paints
 export type DriverProfile = { nickname: string, color: PaintId }
 
+export const botDrivers: readonly DriverProfile[] = [
+    { nickname: 'Igor', color: 'neptune' },
+    { nickname: 'Slava', color: 'trackRed' },
+    { nickname: 'Nikita', color: 'haloWhite' }
+]
+
 export function paintHex(id: PaintId): number {
     return paints[id].hex
 }

@@ -1,6 +1,7 @@
 import { canStartRooms, networkTrack } from '../multiplayer/availability'
 import { botTracks, loadBotLine } from '../multiplayer/botLine'
-import { maxRoomSize } from '../multiplayer/groupTypes'
+import { botCount, maxRoomSize } from '../multiplayer/groupTypes'
+import { botDrivers } from '../profile'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
 import { addTrackOptions, createRouteMap, locationName, trackPosition, venueName } from '../ui/tracks/trackMenu'
 import type { RoomListing, RoomSession, RoomSettings } from '../multiplayer/roomSession'
@@ -13,6 +14,10 @@ type Admission = (signal: AbortSignal, pitCount?: number) => Promise<RoomSession
 type PreparedRoom = { room: RoomSession, botLine?: Float32Array }
 
 const rotationMs = 5 * 60 * 1000
+
+function roomName(track: PairTrack, number: number) {
+    return venueName(trackPosition(track)) + ' ' + number
+}
 
 function rotationIndex(interval: number, count: number) {
     const seed = Math.imul(interval ^ interval >>> 16, 0x45d9f3b)
@@ -32,7 +37,7 @@ function featuredRoom(now: number): RoomSettings | undefined {
         while (index === before || index === after) index = (index + 1) % count
     }
     const track = tracks[index]
-    return { name: venueName(trackPosition(track)) + ' · Track Day', track, limit: maxRoomSize, bots: true }
+    return { name: roomName(track, 100 + rotationIndex(interval, 900)), track, limit: maxRoomSize, bots: true }
 }
 
 function watchOnline(open: HTMLButtonElement, menu: HTMLDialogElement) {
@@ -84,20 +89,22 @@ function roomRow(room: RoomListing | RoomSettings,
     const row = document.createElement('li')
     const summary = document.createElement('div')
     const name = document.createElement('b')
-    name.textContent = room.name + (room.bots ? ' · AI' : '')
+    name.textContent = room.name
     const position = trackPosition(room.track)
-    summary.append(name, locationName(position))
-    if ('slots' in room) {
-        const drivers = room.slots.map(slot => '№' + (slot + 1) + (slot === room.host ? ' (хост)' : ''))
-        const latency = ping == null ? '' : ' · ' + Math.round(ping) + ' мс'
-        summary.append(' · ' + room.slots.length + '/' + room.limit + latency, document.createElement('br'), drivers.join(', '))
-    } else {
-        summary.append(document.createElement('br'), 'Начните с тремя ботами. Другие игроки смогут присоединиться.')
-    }
-    const full = 'slots' in room && room.slots.length >= room.limit
+    const players = 'slots' in room ? room.slots.length : 0
+    const bots = room.bots ? botCount(players) : 0
+    const drivers = 'slots' in room
+        ? room.slots.map(slot => '№' + (slot + 1) + (slot === room.host ? ' (хост)' : ''))
+        : []
+    for (let i = 0; i < bots; i++) drivers.push(botDrivers[i].nickname)
+    const latency = ping == null ? '' : ' · ' + Math.round(ping) + ' мс'
+    summary.append(name, locationName(position) + ' · ' + (players + bots) + '/' + room.limit + latency,
+        document.createElement('br'), drivers.join(', '))
+
+    const full = players >= room.limit
     const button = document.createElement('button')
     button.disabled = current || full
-    button.textContent = current ? 'Вы здесь' : full ? 'Нет мест' : 'slots' in room ? 'Войти' : 'Начать'
+    button.textContent = current ? 'Вы здесь' : full ? 'Нет мест' : 'Войти'
     button.onclick = join
     row.append(createRouteMap(position), summary, button)
     return row
@@ -301,7 +308,7 @@ export function setupRoomMenu(client: SimulationClient,
 
     function suggestRoomName() {
         const number = Math.floor(100 + Math.random() * 900)
-        name.placeholder = venueName(trackPosition(route.value)) + ' ' + number
+        name.placeholder = roomName(route.value, number)
     }
 
     open.onclick = () => {

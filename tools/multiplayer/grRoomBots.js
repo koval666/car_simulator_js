@@ -1,11 +1,10 @@
-export const botProfiles = [
-    { nickname: 'AI · Igor', color: 'neptune' },
-    { nickname: 'AI · Slava', color: 'trackRed' },
-    { nickname: 'AI · Nikita', color: 'haloWhite' },
-]
+import { botDrivers } from '../../src/profile'
+import { botCount } from '../../src/multiplayer/groupTypes'
+
+export const botProfiles = botDrivers.map(({ nickname, color }) => ({ nickname: 'AI · ' + nickname, color }))
 
 function count(occupants) {
-    return Math.max(0, Math.min(botProfiles.length, 5 - occupants.filter(Boolean).length))
+    return botCount(occupants.filter(Boolean).length)
 }
 
 export function assignBots(previous, occupants) {

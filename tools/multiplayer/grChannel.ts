@@ -144,10 +144,10 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         pc.close()
     }
 
-    function fail(reason: string) {
+    function fail(reason: string, code?: 'initialConnectionFailed') {
         if (closed) return
         close()
-        options.onClose(reason)
+        options.onClose(reason, code)
     }
 
     function stats() {
@@ -368,7 +368,9 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             channel.onerror = () => fail('Связь по WebRTC прервана')
         }
         pc.onconnectionstatechange = () => {
-            if (pc.connectionState === 'failed') fail('Нет прямого соединения WebRTC')
+            if (pc.connectionState === 'failed') {
+                fail('Нет прямого соединения WebRTC', connected ? undefined : 'initialConnectionFailed')
+            }
         }
         connectGrPair(pc, options, protocol.invitation, signaling.signal, fail).catch(error => {
             if (!signaling.signal.aborted) fail(error.message)

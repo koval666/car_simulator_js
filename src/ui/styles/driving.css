@@ -153,6 +153,37 @@ main:not(.clean) #playback #play-hide { display: none }
     pointer-events: none; left: var(--left); transform: none;
     max-width: min(750px,100cqw - 340px); padding: 9px 13px; border-radius: 5px; background: #07111dc9;
 }
+#room-join-hint {
+    position: absolute; bottom: var(--bottom); left: var(--left); pointer-events: none;
+    width: min(470px, 100cqw - 340px); padding: 9px 13px; border-radius: 6px;
+    background: #06111cde; color: #d6eef8; font: 500 14px/1.35 system-ui;
+}
+#room-join-hint::first-line { color: var(--accent) }
+#key-hint:has(+ #room-join-hint:not([hidden])) { visibility: hidden }
+:where(.touch-mode) #room-join-hint {
+    left: 50%; transform: translateX(-50%); top: calc(var(--top) + 68px); bottom: auto;
+    width: min(470px, 100cqw - 344px);
+}
+@container (width < 820px) or (height < 480px) {
+    #room-join-hint { padding: 6px 9px; font-size: 12px }
+    :where(main:not(.touch-mode)) #room-join-hint { width: min(430px, 100cqw - 180px) }
+}
+@container (width <= 600px) {
+    main #room-join-hint {
+        width: calc(100cqw - var(--left) - var(--right)); top: auto; bottom: calc(var(--bottom) + 220px);
+        left: var(--left); transform: none;
+    }
+}
+@container (width <= 600px) and (height < 500px) {
+    #pair-status:has(~ #room-join-hint:not([hidden])) { visibility: hidden }
+    main #room-join-hint { top: calc(var(--top) + 50px); bottom: auto; line-height: 14px }
+    .track-day #room-join-hint { top: var(--top) }
+}
+@container (width >= 480px) and (width <= 600px) and (height < 500px) {
+    .touch-mode .track-day:has(#network-status:not([hidden])) #room-join-hint {
+        left: calc(var(--left) + 120px); right: var(--right); width: auto;
+    }
+}
 #key-hint .keys { margin: 0; font-size: 12px; gap: 4px 12px }
 @container (width < 810px) {
     section #key-hint { max-width: calc(100cqw - 180px); bottom: var(--bottom) }

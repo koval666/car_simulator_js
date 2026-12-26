@@ -71,6 +71,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
     const notice = document.getElementById('pair-notice')!
     const hud = document.getElementById('pair-status')!
     const network = document.getElementById('network-status')!
+    const joinHint = document.getElementById('room-join-hint')!
     const trackDay = createTrackDayPanel()
     const enter = document.querySelector<HTMLButtonElement>('#pair-enter')!
     const leave = document.querySelector<HTMLButtonElement>('#pair-leave')!
@@ -161,6 +162,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
         if (fromMenu || !multiplayer) trackDay.start(session.timedTrack ? admitted?.room.name : undefined)
         hud.hidden = leave.hidden = !multiplayer
         network.hidden = true
+        joinHint.hidden = true
         if (!multiplayer) {
             void client.stopNetwork()
             return
@@ -190,6 +192,9 @@ export function setupMultiplayerMenu(client: SimulationClient,
         nextUpdate = time + 250
         const stats = client.networkStats()
         const room = client.room
+        const hint = roomWarning ? '' : room?.joinHint ?? ''
+        if (joinHint.textContent !== hint) joinHint.textContent = hint
+        joinHint.hidden = !hint
         network.hidden = !showNetwork || !room || !stats || !('host' in stats)
         if (!stats || !room && !stats.connected) return
         const ping = stats.rttMs === null ? '' : ' · ' + Math.round(stats.rttMs) + ' мс'

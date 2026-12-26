@@ -1,4 +1,4 @@
-import type { DriveSnapshot, OpponentPose, PairStats, PairTrack, ProfileChannel, Response } from './types'
+import type { DriveSnapshot, OpponentPose, PairCallbacks, PairStats, PairTrack, ProfileChannel, Response } from './types'
 
 export const trioSlots = [0, 1, 2] as const
 export const slots = [...trioSlots, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const
@@ -30,7 +30,7 @@ export type GroupCallbacks = GroupOptions & {
     onClock(offsetMs: number): void
     onSnapshot(snapshot: GroupSnapshot): void
     onEvent(event: GroupSignal): void
-    onClose(reason: string): void
+    onClose: PairCallbacks['onClose']
 }
 
 export type GroupChannel = ProfileChannel & {

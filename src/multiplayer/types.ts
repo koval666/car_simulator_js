@@ -40,7 +40,7 @@ export type PairCallbacks = PairOptions & {
     onClock(offsetMs: number): void
     onSnapshot(snapshot: DriveSnapshot): void
     onEvent(event: DriveEvent): void
-    onClose(reason: string): void
+    onClose(reason: string, code?: 'initialConnectionFailed'): void
 }
 
 export type ProfileChannel = {

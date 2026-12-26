@@ -10,7 +10,7 @@ export type RoomListing = RoomSettings & { id: string, slots: GroupSlot[], host:
 
 export type RoomSession = {
     readonly options: GroupOptions
-    readonly room: RoomListing
+    readonly room: RoomListing & { readonly joinHint: string }
     readonly trackDay: {
         begin(generation: number): void
         record(generation: number, event: LapEvent): void

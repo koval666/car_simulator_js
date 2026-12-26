@@ -15,6 +15,9 @@ import { createTrackDay } from './grTrackDay.js'
 
 export { listRooms } from './grCatalog.js'
 
+const joinHintDuration = 15000
+const localNetworkHint = 'Если вы играете в одной сети Wi-Fi, на Android 17 и новее проверьте разрешение. '
+    + 'Настройки → Приложения → Chrome → Разрешения → Устройства поблизости → Разрешить.'
 const linkTimeout = 30000
 const recoveryTimeout = 5000
 const relayAttemptMs = 1000
@@ -62,6 +65,7 @@ export async function openRoom(settings, signal, listing) {
     let firstEndpoint
     let established = !previous
     let warning = ''
+    let joinHintUntil = 0
     let slot = previous ? undefined : 0
     const catalog = await openCatalog(signal, invitation, status, refresh)
     const identity = catalog.identity
@@ -73,6 +77,10 @@ export async function openRoom(settings, signal, listing) {
     const info = {
         id, name: drive.name, track: drive.track, limit: room.limit, host: room.host,
         slots: previous?.data.slots ?? [0], expires: previous?.expires ?? 0,
+        get joinHint() {
+            if (performance.now() >= joinHintUntil) return ''
+            return 'Гостю не удалось подключиться. ' + localNetworkHint + ' Попросите гостя повторить вход.'
+        },
     }
 
     function startTiming() {
@@ -224,6 +232,7 @@ export async function openRoom(settings, signal, listing) {
         }
         occupants = record.occupants
         info.slots = seats.filter(peer => occupants[peer])
+        joinHintUntil = 0
         attach()
         announceRoutes()
         trackDay.resume()
@@ -276,7 +285,7 @@ export async function openRoom(settings, signal, listing) {
         channels.get(room.host)?.sendRoom({ type: 'route', peer: link.peer, ticket: link.ticket, connected })
     }
 
-    function disconnect(link, reason) {
+    function disconnect(link, reason, code) {
         if (links.get(link.peer) !== link) return
         clearTimeout(link.timer)
         clearTimeout(link.retry)
@@ -285,11 +294,18 @@ export async function openRoom(settings, signal, listing) {
         link.channel.close()
         if (closing) return
         if (slot === room.host) {
-            if (!occupants[link.peer]) return
+            if (!occupants[link.peer]) {
+                if (code === 'initialConnectionFailed' && info.slots.length === 1 && !channels.size) {
+                    joinHintUntil = performance.now() + joinHintDuration
+                }
+                return
+            }
             reconcile()
         } else if (link.peer === room.host) {
-            if (!established) entry?.reject(new Error(reason))
-            else {
+            if (!established) {
+                const hint = code === 'initialConnectionFailed' ? '. ' + localNetworkHint + ' Повторите вход.' : ''
+                entry?.reject(new Error(reason + hint))
+            } else {
                 recovering = true
                 trackDay.depart(link.peer)
                 attach()
@@ -320,11 +336,11 @@ export async function openRoom(settings, signal, listing) {
         if (slot !== room.host && link.peer === room.host) tryRelay(link, previous)
     }
 
-    function lost(link, reason) {
+    function lost(link, reason, code) {
         if (links.get(link.peer) !== link) return
         const hostRoute = slot === room.host || link.peer === room.host
         if (!closing && established && hostRoute && occupants[link.peer]) recover(link)
-        else disconnect(link, reason)
+        else disconnect(link, reason, code)
         if (closing) return
         for (const other of links.values()) {
             if (other.via === link.peer) recover(other)
@@ -387,6 +403,7 @@ export async function openRoom(settings, signal, listing) {
             return
         }
 
+        joinHintUntil = 0
         if (link.via === undefined) link.pending = newOccupant()
         link.synced = false
         trackDay.sync(link.peer)
@@ -516,7 +533,7 @@ export async function openRoom(settings, signal, listing) {
             },
             onEvent: event => eventFrom(link, event),
             onSnapshot: snapshot => snapshotFrom(link, snapshot),
-            onClose: reason => lost(link, reason),
+            onClose: (reason, code) => lost(link, reason, code),
         })
         if (driverProfile) link.channel.setDriverProfile(driverProfile)
     }

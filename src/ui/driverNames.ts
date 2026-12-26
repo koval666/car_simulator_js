@@ -5,7 +5,7 @@ import type { GroupDisplay } from '../multiplayer/groupTypes'
 
 function createLabel() {
     const element = document.createElement('span')
-    return { element, x: 0, y: 0, width: 0, height: 0 }
+    return { element, x: 0, y: 0, width: 0, height: 0, depth: 0 }
 }
 
 type Label = ReturnType<typeof createLabel>
@@ -25,6 +25,7 @@ function separate(a: Label, b: Label, width: number) {
 export function createDriverNames() {
     const layer = document.getElementById('driver-names')!
     const labels: Label[] = []
+    const visible: Label[] = []
     const point = new Vector3()
     const size = { width: 0, height: 0 }
     const observer = new ResizeObserver(entries => {
@@ -48,6 +49,7 @@ export function createDriverNames() {
             element.remove()
         }
         if (!size.width) return
+        visible.length = 0
         for (let i = 0; i < poses.length; i++) {
             const pose = poses[i]
             const name = profiles[i]?.nickname
@@ -74,11 +76,26 @@ export function createDriverNames() {
             const item = labels[i]
             item.x = Math.max(item.width / 2, Math.min(size.width - item.width / 2, (1 + point.x) * size.width / 2))
             item.y = (1 - point.y) * size.height / 2
+            item.depth = point.z
+            visible.push(item)
         }
 
-        if (labels.length === 2) separate(labels[0], labels[1], size.width)
-        for (const label of labels) {
-            if (label.element.hidden) continue
+        if (visible.length === 2) separate(visible[0], visible[1], size.width)
+        if (visible.length > 2) visible.sort((a, b) => a.depth - b.depth)
+        for (let i = 0; i < visible.length; i++) {
+            const label = visible[i]
+            let covered = false
+            for (let j = 0; j < i; j++) {
+                const other = visible[j]
+                if (other.element.style.visibility === 'hidden') continue
+                if (Math.abs(label.x - other.x) < (label.width + other.width) / 2 + 3 &&
+                    Math.abs(label.y - other.y) < Math.max(label.height, other.height) + 2) {
+                    covered = true
+                    break
+                }
+            }
+            label.element.style.visibility = covered ? 'hidden' : ''
+            if (covered) continue
             label.element.style.transform = `translate3d(${label.x}px,${label.y}px,0)`
         }
     }

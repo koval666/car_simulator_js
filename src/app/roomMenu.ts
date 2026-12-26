@@ -1,4 +1,5 @@
 import { canStartRooms } from '../multiplayer/availability'
+import { maxRoomSize } from '../multiplayer/groupTypes'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
 import { addTrackOptions, locationName, trackPosition } from '../ui/tracks/trackMenu'
 import type { RoomListing, RoomSession } from '../multiplayer/roomSession'
@@ -49,6 +50,10 @@ export function setupRoomMenu(client: SimulationClient,
     const name = document.querySelector<HTMLInputElement>('#room-name')!
     const route = document.querySelector<HTMLSelectElement>('#room-track')!
     const capacity = document.querySelector<HTMLSelectElement>('#room-limit')!
+    for (let size = 2; size <= maxRoomSize; size++) {
+        const label = size + (size < 5 ? ' водителя' : ' водителей')
+        capacity.add(new Option(label, String(size), size === 3, size === 3))
+    }
     addTrackOptions(filter)
     addTrackOptions(route, 'kazan')
 
@@ -179,7 +184,7 @@ export function setupRoomMenu(client: SimulationClient,
             return
         }
         const track = route.value
-        const limit = capacity.value === '2' ? 2 : 3
+        const limit = Number(capacity.value)
         void enter(track, async signal => {
             const { createRoom } = await import('../multiplayer/roomSession')
             signal.throwIfAborted()

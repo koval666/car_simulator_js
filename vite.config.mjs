@@ -45,7 +45,7 @@ const car = 'cars/gr86/'
 function gr86Package(build) {
     if (!build) return { directory: car, files: [] }
 
-    const files = ['exterior.glb', 'interior.glb'].map(name => ({
+    const files = ['exterior.glb', 'interior.glb', 'distant.glb'].map(name => ({
         name, source: readFileSync('public/' + car + name)
     }))
     const hash = createHash('sha256')

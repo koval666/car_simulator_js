@@ -128,6 +128,8 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
             for (const row of message.rows) table.restore(row)
             if (Number.isSafeInteger(message.next) && message.next > 0) {
                 send(peer, { kind: 'more', offset: message.next })
+            } else {
+                channels.get(peer)?.sendRoom({ type: 'synced', epoch: room.chain.length })
             }
         } else if (message.kind === 'standing') {
             table.restore(message.row)

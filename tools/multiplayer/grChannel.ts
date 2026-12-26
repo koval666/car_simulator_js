@@ -10,6 +10,8 @@ import type { PairCallbacks, PairChannel } from '../../src/multiplayer/types'
 type Protocol<S, E> = {
     invitation: string
     peerClock?: boolean
+    batch?: boolean
+    forwardBytes?: number
     snapshotBytes: number
     readSnapshot(data: unknown): S | null
     writeSnapshot(packet: DataView, snapshot: S): boolean
@@ -57,8 +59,15 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     const { pc, events, snapshots } = options.endpoint ?? createEndpoint()
     const signaling = new AbortController()
     const packet = new DataView(new ArrayBuffer(snapshotBytes))
+    const forwardBytes = protocol.forwardBytes ?? snapshotBytes
+    const capacity = protocol.batch ? Math.max(1, Math.floor(1100 / forwardBytes)) : 1
+    const buffer = new ArrayBuffer(forwardBytes * capacity)
+    const blocks = Array.from({ length: capacity }, (_, index) =>
+        new DataView(buffer, index * forwardBytes, forwardBytes))
+    const packets = blocks.map((_, index) => new Uint8Array(buffer, 0, (index + 1) * forwardBytes))
+    const eventLimit = protocol.batch ? 8192 : 4096
     const samples: { rtt: number, offset: number }[] = []
-    const allowSnapshot = receiveLimit(180)
+    const allowSnapshot = receiveLimit(protocol.batch ? 180 * (1 + Math.ceil(14 / capacity)) : 180)
     const allowEvent = receiveLimit(180)
     const encoder = new TextEncoder()
     let closed = false
@@ -119,24 +128,52 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         queueBytes = Math.max(queueBytes, snapshots.bufferedAmount + events.bufferedAmount)
     }
 
-    function sendSnapshot(snapshot: S) {
-        if (!connected) return
-        if (!writeSnapshot(packet, snapshot)) return fail('Состояние машины вне диапазона снимка')
-        if (snapshots.bufferedAmount >= snapshotBytes * 4) {
-            dropped++
+    function sendPacket(packet: Uint8Array<ArrayBuffer> | ArrayBuffer, count: number) {
+        const queueLimit = 4 * snapshotBytes * (protocol.batch ? 15 : 1)
+        if (snapshots.bufferedAmount >= queueLimit) {
+            dropped += count
             return
         }
         try {
-            snapshots.send(packet.buffer)
+            snapshots.send(packet)
             recordQueue()
-            sent++
+            sent += count
         } catch {
-            dropped++
+            dropped += count
+        }
+    }
+
+    function sendSnapshot(snapshot: S) {
+        if (!connected) return
+        if (!writeSnapshot(packet, snapshot)) return fail('Состояние машины вне диапазона снимка')
+        sendPacket(packet.buffer, 1)
+    }
+
+    function sendSnapshots(states: S[]) {
+        if (!connected) return
+        for (let start = 0; start < states.length; start += capacity) {
+            const count = Math.min(capacity, states.length - start)
+            for (let i = 0; i < count; i++) {
+                if (!writeSnapshot(blocks[i], states[start + i])) return fail('Состояние машины вне диапазона снимка')
+            }
+            sendPacket(packets[count - 1], count)
         }
     }
 
     snapshots.onmessage = ({ data }) => {
         if (!connected || !allowSnapshot()) return
+        if (protocol.batch) {
+            if (!(data instanceof ArrayBuffer) || !data.byteLength) return fail('Неверный размер пакета снимков')
+            const size = data.byteLength === snapshotBytes ? snapshotBytes : forwardBytes
+            if (data.byteLength > buffer.byteLength || data.byteLength % size) return fail('Неверный размер пакета снимков')
+            for (let i = 0; i < data.byteLength; i += size) {
+                const next = readSnapshot(data.byteLength === size ? data : data.slice(i, i + size))
+                if (!next) return fail('Неверный поток снимков')
+                received++
+                options.onSnapshot(next)
+            }
+            return
+        }
         const next = readSnapshot(data)
         if (!next) return fail('Неверный поток снимков')
         if (previous) {
@@ -154,7 +191,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     function send(message: object) {
         const data = JSON.stringify(message)
         const size = encoder.encode(data).length
-        if (size > 4096 || events.bufferedAmount + size > 16384) return fail('Переполнена очередь событий')
+        if (size > eventLimit || events.bufferedAmount + size > eventLimit * 4) return fail('Переполнена очередь событий')
         try {
             events.send(data)
             recordQueue()
@@ -217,7 +254,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
 
     events.onmessage = ({ data }) => {
         const arrival = nowMs()
-        if (!allowEvent() || typeof data !== 'string' || data.length > 4096) return fail('Неверный поток событий')
+        if (!allowEvent() || typeof data !== 'string' || data.length > eventLimit) return fail('Неверный поток событий')
         let message
         try {
             message = JSON.parse(data)
@@ -259,7 +296,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     }
 
     return {
-        close, sendSnapshot, sendEvent, sendRoom, stats, setDriverProfile,
+        close, sendSnapshot, sendSnapshots, sendEvent, sendRoom, stats, setDriverProfile,
         get opponentProfile() { return opponentProfile },
     }
 }

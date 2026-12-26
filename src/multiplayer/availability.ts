@@ -43,7 +43,7 @@ export function createGroupInvitation(track: PairTrack) {
     const room = crypto.randomUUID()
     function address(slot: 1 | 2) {
         const url = new URL(location.pathname, location.origin)
-        url.hash = 'gr86-group-v2/' + slot + '/' + track + '/' + room
+        url.hash = 'gr86-group-v3/' + slot + '/' + track + '/' + room
         return url.href
     }
 
@@ -52,7 +52,7 @@ export function createGroupInvitation(track: PairTrack) {
 }
 
 export function invitedGroup(): { room: string, track: PairTrack, slot: 1 | 2 } | undefined {
-    const match = canStartPair() && /^#gr86-group-v2\/([12])\/([a-z0-9-]+)\/([a-f0-9-]{36})$/.exec(location.hash)
+    const match = canStartPair() && /^#gr86-group-v3\/([12])\/([a-z0-9-]+)\/([a-f0-9-]{36})$/.exec(location.hash)
     if (!match || !networkTrack(match[2])) return undefined
     return { slot: match[1] === '1' ? 1 : 2, track: match[2], room: match[3] }
 }

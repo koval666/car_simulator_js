@@ -1,3 +1,5 @@
+import { closestDistanceSquared, nextBand, periods } from './distributionRates.js'
+
 export const nodeCount = 3
 export const stateBytes = 64
 const words = stateBytes / Float64Array.BYTES_PER_ELEMENT
@@ -6,11 +8,8 @@ const batchHeader = 4
 export const maxAgeMs = 250
 export const displayAgeMs = 500
 const receiptRange = 2 ** 32
-const distantPeriod = 30
+const distantPeriod = periods.at(-1)
 const retryDelay = 15
-const periods = [1, 2, 4, 12, distantPeriod]
-const enter = [30 ** 2, 100 ** 2, 300 ** 2, 1000 ** 2]
-const leave = [40 ** 2, 120 ** 2, 350 ** 2, 1100 ** 2]
 
 export function batchWords(count) {
     return batchHeader + words * (count - 1)
@@ -21,17 +20,7 @@ function distanceSquared(a, b) {
     const dz = a[5] - b[5]
     const vx = a[6] - b[6]
     const vz = a[7] - b[7]
-    const speedSquared = vx * vx + vz * vz
-    const approach = -(dx * vx + dz * vz)
-    const seconds = approach > 0 ? Math.min(0.5, approach / speedSquared) : 0
-    return (dx + vx * seconds) ** 2 + (dz + vz * seconds) ** 2
-}
-
-function nextBand(previous, distance) {
-    let band = previous
-    while (band > 0 && distance <= enter[band - 1]) band--
-    while (band < leave.length && distance > leave[band]) band++
-    return band
+    return closestDistanceSquared(dx, dz, vx, vz)
 }
 
 export function canUseForContact(sourceMs, nowMs) {

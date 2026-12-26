@@ -24,18 +24,40 @@ import type {
     ChaseStep, Display, Input, PairMessage, Selection, Snapshot, ToSimulation, TrackDayMessage, TrackStart
 } from './simulationProtocol'
 
-function multiplayerStart(track: TrackStart | undefined, surface: TrackSurface | undefined, slot: GroupSlot) {
-    if (!track) return { x: 0, y: 0, z: slot * 12, yaw: 0 }
+function gridCenter(grid: NonNullable<TrackStart['gridStart']>, corridor: number[]) {
+    let nearest = Infinity
+    let offset = 0
+    for (let i = 0; i < corridor.length; i += 4) {
+        const x = (corridor[i] + corridor[i + 2]) / 2 - grid.x
+        const z = (corridor[i + 1] + corridor[i + 3]) / 2 - grid.z
+        const distance = x * x + z * z
+        if (distance >= nearest) continue
+        nearest = distance
+        offset = x * Math.cos(grid.yaw) - z * Math.sin(grid.yaw)
+    }
+    return offset
+}
+
+function multiplayerStart(track: TrackStart | undefined,
+    circuit: { surface: TrackSurface, course: Course } | undefined,
+    slot: GroupSlot,
+    largeGrid: boolean) {
+
+    if (!track) return { x: Math.floor(slot / 4) * -6, y: 0, z: slot % 4 * 12, yaw: 0 }
     const { gridStart } = track
-    if (!surface || !gridStart) throw new Error('Для сетевого заезда нужна стартовая решётка')
-    if (surface.multiLevel && slot === 1) return gridStart
-    const first = surface.multiLevel ? track.start : gridStart
-    if (!slot) return first
+    if (!circuit || !gridStart) throw new Error('Для сетевого заезда нужна стартовая решётка')
+    const { surface, course } = circuit
+    const bridge = surface.multiLevel
+    const first = bridge && slot % 2 === 0 ? track.start : gridStart
+    const index = bridge ? Math.floor(slot / 2) : slot
+    if (!largeGrid && !index) return first
 
     const { yaw } = first
-    const behind = surface.multiLevel ? 12 : slot * 12
-    const x = first.x + behind * Math.sin(yaw)
-    const z = first.z + behind * Math.cos(yaw)
+    const center = largeGrid && !bridge ? gridCenter(first, course.corridor) : 0
+    const side = largeGrid ? center + (index % 2 ? 2 : -2) : 0
+    const behind = largeGrid ? Math.floor(index / 2) * 8 + index % 2 * 3 : index * 12
+    const x = first.x + behind * Math.sin(yaw) + side * Math.cos(yaw)
+    const z = first.z + behind * Math.cos(yaw) - side * Math.sin(yaw)
     const y = surface.heightAt(x, z, first.y)
     if (!Number.isFinite(y)) throw new Error('Под машиной нет покрытия трассы')
     return { x, y, z, yaw }
@@ -188,7 +210,8 @@ export class Simulation {
         if (multiplayer) {
             if (!network) throw new Error('Не подготовлен сетевой заезд')
             const slot = 'slot' in multiplayer ? multiplayer.slot : multiplayer.role === 'host' ? 0 : 1
-            start = multiplayerStart(track, this.surface, slot)
+            const largeGrid = 'slot' in multiplayer && (multiplayer.limit ?? 3) > 3
+            start = multiplayerStart(track, circuit, slot, largeGrid)
         }
         this.car = new Dynamics(roll, start?.y ?? lift, run instanceof Trial ? 0 : undefined, friction,
             environment(this.surface, mode), setup)

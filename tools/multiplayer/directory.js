@@ -104,14 +104,18 @@ export function validRoomName(name) {
         && name === name.trim() && !/[\x00-\x1f\x7f-\x9f]/.test(name)
 }
 
+export function validRoomLimit(limit) {
+    return Number.isInteger(limit) && limit >= 2 && limit <= 16
+}
+
 function validDrive(data) {
     const { name, track, slots, occupancy, limit, host, configuration, trackVersion, physics, protocol, car } = data
-    return validRoomName(name) && [2, 3].includes(limit)
+    return validRoomName(name) && validRoomLimit(limit)
         && Number.isInteger(host) && host >= 0 && host < limit
         && Array.isArray(slots) && slots.length === occupancy && new Set(slots).size === occupancy
         && slots.every(slot => Number.isInteger(slot) && slot >= 0 && slot < limit)
         && (!occupancy || slots.includes(host))
-        && protocol === 2 && car === 'GR86' && typeof physics === 'string' && physics.length <= 48
+        && protocol === 3 && car === 'GR86' && typeof physics === 'string' && physics.length <= 48
         && typeof track === 'string' && /^[a-z0-9-]{1,64}$/.test(track)
         && typeof configuration === 'string' && /^[a-z0-9-]{1,64}$/.test(configuration)
         && typeof trackVersion === 'string'

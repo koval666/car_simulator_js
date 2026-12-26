@@ -1,20 +1,23 @@
 import { OpponentView } from './drivePose'
 import { addDelta, freshMs, motion, sample, shifted } from './grDriveContact'
-import { predictPose, type DriveSample } from './grPrediction'
+import { advance, predictPose, type DriveSample } from './grPrediction'
 import { bodyCenter, PairContact } from './grSpatial'
 import type { ContactBatch } from './groupContacts'
 import type { GroupDecision, GroupSlot, GroupSnapshot } from './groupTypes'
 import type { OpponentPose } from './types'
 
 export const recoveryMs = 100
+const handoverMs = 600
 
 export class GroupPeer {
     private readonly history: DriveSample[] = []
     private readonly view = new OpponentView()
     private stoppedGeneration = 0
+    private appearance = 0
     private freshSince = Infinity
     private targetOffset = 0
     private remote?: DriveSample
+    private retained?: { time: number, hz: number, generation: number, until: number }
     readonly pending: GroupDecision[] = []
     offset = 0
     connected = false
@@ -35,11 +38,18 @@ export class GroupPeer {
         this.targetOffset = offset
     }
 
-    clear() {
+    clear(hostChangedAt?: number) {
+        if (hostChangedAt !== undefined && this.connected && this.remote && this.latest && !this.latest.paused) {
+            const { time, hz, generation } = this.latest
+            this.retained = { time, hz, generation, until: hostChangedAt + handoverMs }
+        } else {
+            this.retained = undefined
+            this.remote = undefined
+        }
+
         this.history.length = 0
         this.pending.length = 0
         this.latest = undefined
-        this.remote = undefined
         this.freshSince = Infinity
         this.fresh = false
         this.view.reset()
@@ -47,7 +57,8 @@ export class GroupPeer {
 
     stop(generation: number) {
         this.stoppedGeneration = Math.max(this.stoppedGeneration, generation)
-        if (this.latest && this.latest.generation <= generation) this.clear()
+        const current = this.latest ?? this.retained
+        if (current && current.generation <= generation) this.clear()
     }
 
     receive(snapshot: GroupSnapshot) {
@@ -56,17 +67,25 @@ export class GroupPeer {
         if (latest && snapshot.generation < latest.generation) return
         const time = snapshot.time - this.offset
         if (latest && snapshot.generation === latest.generation
-            && (snapshot.sequence <= latest.sequence || time <= latest.time)) return
+            && (snapshot.sequence <= latest.sequence || snapshot.step <= latest.step || time <= latest.time)) return
 
-        const restart = !latest || snapshot.generation !== latest.generation || time - latest.time > freshMs
-        if (restart) this.clear()
+        const replaceRetained = !!this.retained && !snapshot.paused
+        const interval = 1000 / snapshot.hz
+        const restart = !latest || snapshot.generation !== latest.generation
+            || time - latest.time > Math.max(freshMs, interval + recoveryMs)
+        if (restart) {
+            this.appearance++
+            this.clear()
+        }
         if (snapshot.paused !== latest?.paused) {
             this.remote = undefined
             this.view.reset()
         }
         this.latest = { ...snapshot, time }
         while (this.pending.length && this.pending[0].decision <= snapshot.decision) this.pending.shift()
-        this.history.push(sample(this.latest))
+        const pose = sample(this.latest)
+        this.history.push(pose)
+        if (replaceRetained) this.remote = pose
         if (this.history.length > 20) this.history.shift()
         return restart ? 'restart' : 'continue'
     }
@@ -75,7 +94,7 @@ export class GroupPeer {
         this.offset += Math.max(-.02, Math.min(.02, this.targetOffset - this.offset))
         const prediction = predictPose(this.history, ms)
         const expired = this.pending.length && ms - this.pending[0].time > 2 * freshMs
-        if (!prediction?.reliable || expired) {
+        if (!prediction?.reliable || expired || this.latest?.hz === 2) {
             this.freshSince = Infinity
             this.pending.length = 0
         } else {
@@ -86,28 +105,39 @@ export class GroupPeer {
         if (!this.pending.length && !batch) return prediction.pose
 
         const delta = motion()
-        for (const event of this.pending) addDelta(delta, event.changes[this.slot], ms - event.time)
+        for (const event of this.pending) addDelta(delta, event.change, ms - event.time)
         if (batch) addDelta(delta, batch.changes[this.slot], ms - batch.time)
         return shifted(prediction.pose, delta)
     }
 
     show(own: DriveSample, pose: DriveSample) {
-        if (!this.latest?.paused) this.remote = this.view.visible(own, pose, this.fresh)
+        const latest = this.latest
+        if (!latest || latest.paused) return
+        if (latest.hz === 2) {
+            const age = Math.max(0, own.ms - latest.time)
+            this.remote = advance(this.history[this.history.length - 1], Math.min(age, 1000 / latest.hz + recoveryMs))
+        } else {
+            this.remote = this.view.visible(own, pose, this.fresh)
+        }
     }
 
     display(own: DriveSample, ghost: boolean) {
-        const ageMs = this.latest ? Math.max(0, own.ms - this.latest.time) : null
-        const opacity = Math.min(1, Math.max(0, (800 - (ageMs ?? 0)) / 100))
+        const source = this.latest ?? this.retained
+        const ageMs = source ? Math.max(0, own.ms - source.time) : null
+        const interval = 1000 / (source?.hz ?? 60)
+        const hideAfter = Math.max(800, 2 * interval + 200)
+        const remaining = Math.min(hideAfter - (ageMs ?? 0), (this.retained?.until ?? Infinity) - own.ms)
+        const opacity = Math.min(1, Math.max(0, remaining / 100))
         const pose = this.remote
         let remote: OpponentPose | null = null
         let gap: number | null = null
-        if (pose && this.latest && opacity > 0) {
+        if (pose && source && opacity > 0) {
             const { x, z } = bodyCenter(pose)
             const { y, pitch, roll } = pose.elevation
             remote = {
                 x, y, z, pitch, roll, yaw: pose.yaw, speed: pose.speed,
                 steer: pose.steering, brake: !!pose.brake,
-                ghost, generation: this.latest.generation, alpha: (ghost ? .46 : 1) * opacity,
+                ghost, generation: this.appearance, alpha: (ghost ? .46 : 1) * opacity,
             }
             gap = new PairContact(own, pose).gap
         }

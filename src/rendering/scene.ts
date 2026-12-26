@@ -5,7 +5,6 @@ import type { Run } from '../simulation/recording'
 import type { Pose } from './poses'
 import type { Multiplayer } from '../simulation/simulationProtocol'
 import type { OpponentPose } from '../multiplayer/types'
-import { slots } from '../multiplayer/groupTypes'
 
 import { createShowroom } from './vehicle/showroom'
 import { buildBody } from './vehicle/body'
@@ -336,7 +335,10 @@ export function createStand(canvas: HTMLCanvasElement) {
 
     let exterior: Exterior | undefined
     let bodyColor: number | undefined
-    const opponents: ReturnType<typeof createOpponent>[] = []
+    const opponents: (ReturnType<typeof createOpponent> | undefined)[] = []
+    const opponentColors: (number | undefined)[] = []
+    let distantModel: T.Object3D | undefined
+    let loadingDistant = false
     let clippedWheelsPrepared = false
     let interior: Awaited<ReturnType<Exterior['loadInterior']>> | undefined
 
@@ -548,29 +550,46 @@ export function createStand(canvas: HTMLCanvasElement) {
         points.needsUpdate = true
     }
 
+    function addOpponent(index: number) {
+        const copy = wheels.map(wheel => wheel.copyWheel())
+        const opponent = createOpponent(exterior?.body ?? body, exterior?.low.cabin, copy)
+        if (distantModel) opponent.addDistantModel(distantModel)
+        opponent.setPaint(opponentColors[index])
+        scene.add(opponent.car)
+        opponents[index] = opponent
+        return opponent
+    }
+
+    async function loadDistantModel() {
+        if (!exterior || distantModel || loadingDistant) return
+        loadingDistant = true
+        try {
+            distantModel = await exterior.loadDistant()
+            for (const opponent of opponents) opponent?.addDistantModel(distantModel)
+        } catch (error) {
+            console.warn('Для дальних машин сохранена подробная модель GR86.', error)
+        } finally {
+            loadingDistant = false
+        }
+    }
+
     function prepareOpponents(multiplayer?: Multiplayer) {
-        for (const opponent of opponents) opponent.car.visible = false
+        for (const opponent of opponents) opponent?.update(undefined, 0)
         if (!multiplayer) return
 
-        const count = 'slot' in multiplayer ? (multiplayer.limit ?? slots.length) - 1 : 1
-        for (let i = 0; i < count; i++) {
-            if (!opponents[i]) {
-                const copy = wheels.map(wheel => wheel.copyWheel())
-                const opponent = createOpponent(exterior?.body ?? body, exterior?.low.cabin, copy)
-                scene.add(opponent.car)
-                opponents.push(opponent)
-            }
-            opponents[i].prepare(renderer, chase, scene)
-        }
+        const sample = opponents[0] ?? addOpponent(0)
+        void loadDistantModel()
+        sample.prepare(renderer, chase, scene)
         if (renderer.localClippingEnabled && !clippedWheelsPrepared) {
-            opponents[0].prepareClippedWheels(renderer, scene)
+            sample.prepareClippedWheels(renderer, scene)
             clippedWheelsPrepared = true
             firstFrame = true
         }
     }
 
     function setOpponentColor(index: number, color?: number) {
-        opponents[index].setPaint(color)
+        opponentColors[index] = color
+        opponents[index]?.setPaint(color)
     }
 
     function draw(pose: Pose,
@@ -579,7 +598,12 @@ export function createStand(canvas: HTMLCanvasElement) {
         remotes: (OpponentPose | undefined)[] = [],
         time = 0) {
 
-        for (let i = 0; i < opponents.length; i++) opponents[i].update(remotes[i], time)
+        const count = Math.max(remotes.length, opponents.length)
+        for (let i = 0; i < count; i++) {
+            const remote = remotes[i]
+            const opponent = opponents[i] ?? (remote && addOpponent(i))
+            opponent?.update(remote, time)
+        }
         car.position.copy(pose.position)
         car.quaternion.copy(pose.orientation)
         grid.position.set(Math.round(car.position.x / 10) * 10, 0, Math.round(car.position.z / 10) * 10)
@@ -625,6 +649,7 @@ export function createStand(canvas: HTMLCanvasElement) {
             controls.target.copy(target)
             active = camera
         }
+        for (const opponent of opponents) opponent?.selectDetail(active)
         showGhost(active.position, reference)
         if (!fixed && view === 'side') renderSideView()
         else renderer.render(scene, active)

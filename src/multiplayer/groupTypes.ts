@@ -1,17 +1,19 @@
 import type { DriveSnapshot, OpponentPose, PairStats, PairTrack, ProfileChannel, Response } from './types'
 
-export const slots = [0, 1, 2] as const
+export const trioSlots = [0, 1, 2] as const
+export const slots = [...trioSlots, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const
+export const maxRoomSize = slots.length
 export type GroupSlot = typeof slots[number]
 export type GroupOptions = { slot: GroupSlot, room: string, track: PairTrack }
 export type GroupStats = PairStats & { host: GroupSlot, peers: number }
 
-export function pairBit(a: number, b: number) {
-    return 1 << (a + b - 1)
+export function pairIndex(a: number, b: number) {
+    const upper = Math.max(a, b)
+    return upper * (upper - 1) / 2 + Math.min(a, b)
 }
 
-export function involving(slot: GroupSlot) {
-    return [3, 5, 6][slot]
-}
+export const pairs = slots.flatMap(b => slots.slice(0, b).map(a => ({ a, b, index: pairIndex(a, b) })))
+export type GroupPair = typeof pairs[number]
 
 export type GroupCallbacks = GroupOptions & {
     peer: GroupSlot
@@ -34,6 +36,10 @@ export type GroupSnapshot = Omit<DriveSnapshot, 'peerGeneration'> & {
     slot: GroupSlot
     host: GroupSlot
     paused: boolean
+    forwarded: boolean
+    occupant: number
+    epoch: number
+    hz: number
     generations: number[]
     grants: number[]
 }
@@ -43,12 +49,17 @@ export type GroupDecision = {
     slot: GroupSlot
     time: number
     decision: number
-    generations: number[]
-    grants: number[]
-    pairs: number
-    started: number
-    changes: Response[]
-    singles: { pair: number, first: Response, second: Response }[]
+    recipient: GroupSlot
+    generation: number
+    hostGeneration: number
+    change: Response
+    contacts: {
+        peer: GroupSlot
+        generation: number
+        grant: number
+        started: boolean
+        single?: Response
+    }[]
 }
 
 export type GroupEvent = GroupDecision | { type: 'stop', slot: GroupSlot, generation: number }

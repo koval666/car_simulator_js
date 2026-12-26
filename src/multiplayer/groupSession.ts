@@ -1,7 +1,7 @@
 import type { DriverProfile } from '../profile'
 import { canStartPair } from './availability'
 import {
-    slots, type GroupCallbacks, type GroupChannel, type GroupInput, type GroupMessage,
+    trioSlots, type GroupCallbacks, type GroupChannel, type GroupInput, type GroupMessage,
     type GroupOptions, type GroupSlot, type GroupStats,
 } from './groupTypes'
 
@@ -46,7 +46,7 @@ export class GroupSession {
             const { startGroupChannel } = await modules['/tools/multiplayer/grGroupPacket.ts']()
             if (this.closed) return
 
-            for (const peer of slots) {
+            for (const peer of trioSlots) {
                 if (peer === this.options.slot) continue
                 const channel = startGroupChannel({
                     ...this.options, peer,
@@ -110,7 +110,8 @@ export class GroupSession {
     }
 
     send(message: GroupMessage) {
-        for (const channel of this.channels.values()) {
+        for (const [peer, channel] of this.channels) {
+            if (message.type === 'groupEvent' && message.event.type === 'impact' && message.event.recipient !== peer) continue
             if (message.type === 'groupEvent') channel.sendEvent(message.event)
             else channel.sendSnapshot(message.snapshot)
         }

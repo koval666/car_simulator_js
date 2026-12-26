@@ -8,46 +8,68 @@ export function createOpponent(body: T.Object3D,
     wheels: { carrier: T.Object3D, wheel: T.Object3D }[]) {
 
     const car = new T.Group()
+    const detail = new T.Group()
+    car.add(detail)
+    let distant: T.Object3D | undefined
     const shell = body.clone()
     shell.visible = true
-    car.add(shell)
+    detail.add(shell)
     if (cabin) {
         const seats = cabin.clone()
         seats.visible = true
-        car.add(seats)
+        detail.add(seats)
     }
     wheels.forEach(({ carrier }, i) => {
         carrier.position.fromArray(hubs[i])
-        car.add(carrier)
+        detail.add(carrier)
     })
 
     const materials = new Map<T.Material, T.Material>()
     const lights = new Set<T.MeshStandardMaterial>()
+    let opacity = 1
+    function applyOpacity(source: T.Material, material: T.Material) {
+        const transparent = source.transparent || opacity < 1
+        if (material.transparent !== transparent) {
+            material.transparent = transparent
+            material.depthWrite = opacity === 1 && source.depthWrite
+            material.needsUpdate = true
+        }
+        material.opacity = source.opacity * opacity
+    }
+
     function copy(source: T.Material) {
         const existing = materials.get(source)
         if (existing) return existing
         const material = source.clone()
+        applyOpacity(source, material)
         if (material instanceof T.MeshStandardMaterial && material.name === 'brake_lights') lights.add(material)
         materials.set(source, material)
         return material
     }
-    car.traverse(node => {
+    function copyMaterials(node: T.Object3D) {
         if (node instanceof T.Mesh) node.material = Array.isArray(node.material) ? node.material.map(copy) : copy(node.material)
-    })
+    }
+    detail.traverse(copyMaterials)
 
-    let opacity = 1
+    function addDistantModel(model: T.Object3D) {
+        distant = model.clone()
+        distant.visible = false
+        distant.traverse(copyMaterials)
+        car.add(distant)
+    }
+
+    function selectDetail(camera: T.Camera) {
+        if (!car.visible || !distant) return
+        const threshold = distant.visible ? 48 : 55
+        distant.visible = camera instanceof T.PerspectiveCamera &&
+            camera.position.distanceToSquared(car.position) > threshold ** 2
+        detail.visible = !distant.visible
+    }
+
     function setOpacity(alpha: number) {
         if (alpha === opacity) return
         opacity = alpha
-        for (const [source, material] of materials) {
-            const transparent = source.transparent || alpha < 1
-            if (material.transparent !== transparent) {
-                material.transparent = transparent
-                material.depthWrite = alpha === 1 && source.depthWrite
-                material.needsUpdate = true
-            }
-            material.opacity = source.opacity * alpha
-        }
+        for (const [source, material] of materials) applyOpacity(source, material)
     }
 
     let lastTime = 0
@@ -116,7 +138,7 @@ export function createOpponent(body: T.Object3D,
     }
 
     return {
-        car, update, prepare, prepareClippedWheels, setPaint: createBodyPaint(shell),
+        car, update, prepare, prepareClippedWheels, setPaint: createBodyPaint(shell), addDistantModel, selectDetail,
         get opacity() { return car.visible ? opacity : 0 }
     }
 }

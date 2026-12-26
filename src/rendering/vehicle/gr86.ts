@@ -216,6 +216,20 @@ export async function loadGR86(renderer: T.WebGLRenderer,
     const brakeLights = configureMaterials(exterior, reflections)
     if (!brakeLights.size) throw new ModelError('В модели отсутствуют стоп-сигналы.')
 
+    const materials = new Map<string, T.Material>()
+    forEachMaterial(exterior, material => materials.set(material.name, material))
+    async function loadDistant() {
+        const model = await loadPart('distant', () => {}, false)
+        const distant = requireNode(model, 'BODY')
+        distant.traverse(node => {
+            if (!(node instanceof T.Mesh)) return
+            const material = materials.get(node.material.name)
+            if (!material) throw new ModelError('Нет материала дальней GR86: ' + node.material.name)
+            node.material = material
+        })
+        return distant
+    }
+
     async function loadInterior(report: ModelProgress, refresh: boolean) {
         const interior = await loadPart('interior', report, refresh)
         const high = cockpit(interior, 'HR')
@@ -227,5 +241,5 @@ export async function loadGR86(renderer: T.WebGLRenderer,
         setBrakeLights(brakeLights, braking)
     }
 
-    return { body, low, wheels, setBraking, setPaint: createBodyPaint(body), loadInterior }
+    return { body, low, wheels, setBraking, setPaint: createBodyPaint(body), loadInterior, loadDistant }
 }

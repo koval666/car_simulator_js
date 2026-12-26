@@ -1,11 +1,16 @@
 import { driveRoute } from '../../src/multiplayer/availability'
 import type { DriverProfile } from '../../src/profile'
-import type { GroupCallbacks, GroupChannel, GroupSignal, GroupSnapshot } from '../../src/multiplayer/groupTypes'
+import {
+    pairIndex, slots, trioSlots, type GroupCallbacks, type GroupChannel,
+    type GroupSignal, type GroupSlot, type GroupSnapshot,
+} from '../../src/multiplayer/groupTypes'
 import type { Response } from '../../src/multiplayer/types'
 import { startChannel, type Endpoint } from './grChannel'
 import { readTrackPacket, trackProtocol } from './grChannelPacket'
 
-const snapshotBytes = 104
+const headerBytes = 94
+const forwardBytes = headerBytes + 4
+const frequencies = [2, 5, 15, 30, 60]
 
 function identifier(value: number) {
     return Number.isInteger(value) && value >= 0 && value <= 0xffffffff
@@ -20,73 +25,136 @@ function response(delta: Response) {
         && bounded(delta.vx, 200) && bounded(delta.vy, 200) && bounded(delta.vz, 200) && bounded(delta.spin, 200)
 }
 
-function triple<T>(values: T[], valid: (item: T) => boolean) {
-    return Array.isArray(values) && values.length === 3 && values.every(valid)
+function valid(snapshot: GroupSnapshot, limit: number) {
+    return snapshot.slot < limit && snapshot.host < limit && frequencies.includes(snapshot.hz)
+        && identifier(snapshot.occupant) && identifier(snapshot.epoch)
+        && identifier(snapshot.flags) && snapshot.flags < 2 ** limit
+        && (!snapshot.paused || (snapshot.slot === snapshot.host && !snapshot.flags))
+        && snapshot.generations.length === limit && snapshot.generation === snapshot.generations[snapshot.slot]
 }
 
-function valid(snapshot: GroupSnapshot) {
-    return snapshot.host <= 2 && snapshot.flags <= 15 && triple(snapshot.grants, identifier)
-        && (!snapshot.paused || (snapshot.slot === snapshot.host && !snapshot.flags))
-        && snapshot.generation === snapshot.generations[snapshot.slot] && triple(snapshot.generations, identifier)
+function writeGroupPacket(packet: DataView,
+    snapshot: GroupSnapshot,
+    recipient: GroupSlot,
+    seats: GroupSlot[]) {
+
+    if (!valid(snapshot, seats.length)) return false
+    if (!trackProtocol.writeSnapshot(packet, { ...snapshot, flags: 3, peerGeneration: snapshot.occupant })) return false
+    packet.setUint32(84, snapshot.epoch)
+    packet.setUint8(88, snapshot.slot)
+    packet.setUint8(89, snapshot.host)
+    packet.setUint8(90, snapshot.hz)
+    packet.setUint8(91, Number(snapshot.paused))
+    packet.setUint16(92, snapshot.flags)
+    if (packet.byteLength === forwardBytes) {
+        if (snapshot.slot === snapshot.host || !identifier(snapshot.generations[recipient])) return false
+        packet.setUint32(headerBytes, snapshot.generations[recipient])
+        return true
+    }
+
+    const row = snapshot.slot === snapshot.host ? recipient : snapshot.slot
+    let offset = headerBytes
+    for (const i of seats) {
+        if (i !== snapshot.slot) {
+            if (!identifier(snapshot.generations[i])) return false
+            packet.setUint32(offset, snapshot.generations[i])
+            offset += 4
+        }
+        if (i !== row) {
+            const grant = snapshot.grants[pairIndex(row, i)]
+            if (!identifier(grant)) return false
+            packet.setUint32(offset, grant)
+            offset += 4
+        }
+    }
+    return true
+}
+
+function readGroupPacket(packet: DataView, recipient: GroupSlot, seats: GroupSlot[]) {
+    const base = readTrackPacket(packet)
+    if (!base || base.flags !== 3 || packet.getUint8(91) > 1) return null
+    const slot = seats[packet.getUint8(88)]
+    const host = seats[packet.getUint8(89)]
+    if (slot === undefined || host === undefined || slot === recipient) return null
+    const forwarded = packet.byteLength === forwardBytes
+    if (forwarded && slot === host) return null
+    const generations = seats.map(() => 0)
+    const grants: number[] = []
+    generations[slot] = base.generation
+    if (forwarded) {
+        generations[recipient] = packet.getUint32(headerBytes)
+    } else {
+        const row = slot === host ? recipient : slot
+        let offset = headerBytes
+        for (const i of seats) {
+            if (i !== slot) {
+                generations[i] = packet.getUint32(offset)
+                offset += 4
+            }
+            if (i !== row) {
+                grants[pairIndex(row, i)] = packet.getUint32(offset)
+                offset += 4
+            }
+        }
+    }
+
+    const snapshot: GroupSnapshot = {
+        ...base, slot, host, generations, grants, forwarded,
+        epoch: packet.getUint32(84), occupant: base.peerGeneration, hz: packet.getUint8(90),
+        paused: !!packet.getUint8(91), flags: packet.getUint16(92),
+    }
+    return valid(snapshot, seats.length) ? snapshot : null
 }
 
 type RoomLink = {
+    limit?: number
+    relay?: boolean
     endpoint?: Endpoint
     onRoom?(message: unknown): void
     onProfile?(profile: DriverProfile): void
 }
-type Channel = GroupChannel & { sendRoom(payload: unknown): void }
+type Channel = GroupChannel & {
+    sendRoom(payload: unknown): void
+    sendSnapshots(snapshots: GroupSnapshot[]): void
+}
 
 export function startGroupChannel(options: GroupCallbacks & RoomLink): Channel {
-    const { slot, peer, room, track } = options
+    const { slot, peer, room, track, limit = trioSlots.length, relay = false } = options
     const role = slot < peer ? 'host' : 'guest'
-    const route = driveRoute(track, `${Math.min(slot, peer)}${Math.max(slot, peer)}:${room}`)
+    const route = driveRoute(track, `${Math.min(slot, peer)}-${Math.max(slot, peer)}:${room}`)
+    const seats = slots.slice(0, limit)
+    const snapshotBytes = headerBytes + 8 * (seats.length - 1)
 
     return startChannel<GroupSnapshot, GroupSignal>({ ...options, profiles: true, role, room: route }, {
-        invitation: 'gr86-group-v2:',
+        invitation: 'gr86-group-v3:',
         peerClock: true,
+        batch: relay,
+        forwardBytes: relay ? forwardBytes : undefined,
         snapshotBytes,
         writeSnapshot(packet, snapshot) {
-            if (snapshot.slot !== slot || !valid(snapshot)) return false
-            const peerGeneration = snapshot.generations[(slot + 1) % 3]
-            if (!trackProtocol.writeSnapshot(packet, { ...snapshot, peerGeneration })) return false
-            packet.setUint32(84, snapshot.generations[(slot + 2) % 3])
-            packet.setUint8(88, snapshot.host)
-            packet.setUint8(89, Number(snapshot.paused))
-            for (let i = 0; i < 3; i++) packet.setUint32(92 + 4 * i, snapshot.grants[i])
-            packet.setUint8(90, slot)
-            packet.setUint8(91, 2)
-            return true
+            if (!relay && snapshot.slot !== slot) return false
+            return writeGroupPacket(packet, snapshot, peer, seats)
         },
         readSnapshot(data) {
-            if (!(data instanceof ArrayBuffer) || data.byteLength !== snapshotBytes) return null
-            const packet = new DataView(data)
-            if (packet.getUint8(89) > 1 || packet.getUint8(90) !== peer || packet.getUint8(91) !== 2) return null
-            const base = readTrackPacket(packet)
-            if (!base) return null
-            const generations = [0, 0, 0]
-            generations[peer] = base.generation
-            generations[(peer + 1) % 3] = base.peerGeneration
-            generations[(peer + 2) % 3] = packet.getUint32(84)
-            const host = packet.getUint8(88)
-            if (host !== 0 && host !== 1 && host !== 2) return null
-            const grants = [packet.getUint32(92), packet.getUint32(96), packet.getUint32(100)]
-            const paused = !!packet.getUint8(89)
-            const snapshot: GroupSnapshot = { ...base, slot: peer, host, paused, grants, generations }
-            return valid(snapshot) ? snapshot : null
+            if (!(data instanceof ArrayBuffer)) return null
+            if (data.byteLength !== snapshotBytes && (!relay || data.byteLength !== forwardBytes)) return null
+            const snapshot = readGroupPacket(new DataView(data), slot, seats)
+            return relay || snapshot?.slot === peer ? snapshot : null
         },
         isDriveEvent(value): value is GroupSignal {
             const event = value as GroupSignal
-            if (!event || event.slot !== peer) return false
-            if (event.type === 'transfer') return peer !== 0
+            if (!event || !seats.includes(event.slot) || event.slot === slot) return false
+            if (!relay && event.slot !== peer) return false
+            if (event.type === 'transfer') return !relay && peer !== 0
             if (event.type === 'stop') return identifier(event.generation) && event.generation > 0
-            return event.type === 'impact' && identifier(event.decision) && event.decision > 0
-                && Number.isFinite(event.time) && triple(event.generations, identifier) && triple(event.grants, identifier)
-                && identifier(event.pairs) && event.pairs > 0 && event.pairs <= 7
-                && identifier(event.started) && (event.started & event.pairs) === event.started
-                && triple(event.changes, response) && Array.isArray(event.singles) && event.singles.length <= 3
-                && event.singles.every(hit => !!hit && [1, 2, 4].includes(hit.pair) && (hit.pair & event.pairs)
-                    && response(hit.first) && response(hit.second))
+            return event.type === 'impact' && event.slot === peer && event.recipient === slot
+                && identifier(event.decision) && event.decision > 0 && Number.isFinite(event.time)
+                && identifier(event.generation) && identifier(event.hostGeneration) && response(event.change)
+                && Array.isArray(event.contacts) && event.contacts.length > 0 && event.contacts.length < seats.length
+                && event.contacts.every(hit => !!hit && seats.includes(hit.peer) && hit.peer !== slot
+                    && identifier(hit.generation) && identifier(hit.grant) && hit.grant > 0
+                    && typeof hit.started === 'boolean' && (event.contacts.length === 1 || response(hit.single!)))
+                && new Set(event.contacts.map(hit => hit.peer)).size === event.contacts.length
         },
     })
 }

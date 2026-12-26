@@ -1,5 +1,5 @@
 import { networkTrack } from '../../src/multiplayer/availability'
-import { findRoom, refreshSeconds, roomTag, signListing, ttlSeconds, validRoomName } from './directory.js'
+import { findRoom, refreshSeconds, roomTag, signListing, ttlSeconds, validRoomLimit, validRoomName } from './directory.js'
 import { pairRoute } from './grChannelSignal'
 import { nowSeconds, openSignalPeer, readListings } from './nostr.js'
 
@@ -16,11 +16,11 @@ const unavailable = {
 export function driveSettings({ name, limit, track }) {
     const configuration = networkTrack(track)
     if (!configuration) throw new Error('Трасса недоступна')
-    if (![2, 3].includes(limit)) throw new Error('Выберите два или три места')
+    if (!validRoomLimit(limit)) throw new Error('Выберите от 2 до 16 мест')
     if (!validRoomName(name)) throw new Error('Укажите название комнаты от 1 до 40 символов')
     return {
         name, limit, track, ...configuration,
-        physics: import.meta.env.VITE_GAME_VERSION, protocol: 2, car: 'GR86',
+        physics: import.meta.env.VITE_GAME_VERSION, protocol: 3, car: 'GR86',
     }
 }
 
@@ -62,7 +62,7 @@ export async function lookupRoom(listing) {
 
 export async function openCatalog(signal, receive, status, refresh) {
     const { relay } = pairRoute()
-    let peer, retry, heartbeat
+    let peer, retry, heartbeat, pendingRefresh
     let updated = 0
     const lifetime = new AbortController()
 
@@ -70,6 +70,7 @@ export async function openCatalog(signal, receive, status, refresh) {
         lifetime.abort()
         clearTimeout(retry)
         clearInterval(heartbeat)
+        clearTimeout(pendingRefresh)
         signal.removeEventListener('abort', close)
     }
 
@@ -96,11 +97,15 @@ export async function openCatalog(signal, receive, status, refresh) {
 
     async function publish(room, slots, closing = false) {
         const now = nowSeconds()
-        if (updated >= now + 5) throw new Error('Слишком частое обновление комнаты')
+        clearTimeout(pendingRefresh)
+        if (!closing && updated >= now + 4) {
+            pendingRefresh = setTimeout(refresh, 1000)
+            return updated + ttlSeconds
+        }
         updated = Math.max(updated + 1, now)
         const event = signListing({
             ...room, host: peer.identity, drive: { ...room.drive, host: room.host, slots },
-        }, updated, [], slots.length)
+        }, updated, room.reserves, slots.length)
         if (closing) await peer.publishBeforeClose(event)
         else await peer.publish(event)
         return updated + ttlSeconds

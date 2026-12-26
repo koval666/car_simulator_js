@@ -129,7 +129,7 @@ function tangentSigns(indices, uv) {
     return signs
 }
 
-function merge(meshes, fromWorld, normalMap) {
+function merge(meshes, fromWorld, normalMap, scaleTires = false) {
     const count = meshes.reduce((sum, m) => sum + m.vertices.length / 3, 0)
     const positions = new Float32Array(count * 3)
     const normals = new Float32Array(count * 4)
@@ -141,7 +141,7 @@ function merge(meshes, fromWorld, normalMap) {
     let start = 0
     let index = 0
     for (const mesh of meshes) {
-        const local = mesh.material.name === 'ext_tyre' ? tireTransform(mesh, fromWorld) : fromWorld
+        const local = scaleTires && mesh.material.name === 'ext_tyre' ? tireTransform(mesh, fromWorld) : fromWorld
         const basis = local.clone().multiply(mesh.transform)
         const normalMatrix = new Matrix3().getNormalMatrix(basis)
         const signs = tangents && tangentSigns(mesh.indices, mesh.uv)
@@ -255,7 +255,7 @@ function exportModel({meshes, textures, transforms, thresholds}, interior) {
             if (index === materials.get(tachometerMaterial)) {
                 triangles += exportTachometer(glb, group, index, parts, thresholds)
             } else {
-                const merged = merge(parts, group.fromWorld, glb.materials[index].normalTexture)
+                const merged = merge(parts, group.fromWorld, glb.materials[index].normalTexture, true)
                 const geometry = optimize(merged, interior)
                 glb.addMesh(group.node, index, geometry)
                 triangles += geometry.indices.length / 3
@@ -268,7 +268,68 @@ function exportModel({meshes, textures, transforms, thresholds}, interior) {
     if (data.length > 50 * 1024 * 1024) throw new Error('Превышен лимит размера GLB')
     const name = interior ? 'interior.glb' : 'exterior.glb'
     console.log(name, {bytes: data.length, triangles, calls, materials: materials.size})
-    return {path: resolve(target, name), data}
+    return {path: resolve(target, name), data, materials: glb.materials}
+}
+
+function distantBatches(meshes) {
+    const batches = new Map()
+    function add(mesh, name = materialName(mesh.material, mesh.name)) {
+        if (!batches.has(name)) batches.set(name, [])
+        batches.get(name).push(mesh)
+    }
+
+    const original = new Set(['ext_glass_windows', 'ext_headlight_detail', 'ext_tail_glass_detail', 'ext_plate'])
+    for (const mesh of meshes) {
+        if (original.has(mesh.material.name)) add(mesh)
+    }
+
+    function readLod(level, select) {
+        const data = readFileSync(resolve(source, `toyota_gr86_premium_lod_${level}.kn5`))
+        readKn5(data, mesh => {
+            if (mesh.active && mesh.visible && mesh.renderable) select(mesh, mesh.material.name)
+        }, {details: true})
+    }
+
+    const exterior = new Set([
+        'black', 'mirror', 'ext_metal', 'ext_smooth_plastic', 'ext_plastic_gloss',
+        'ext_radiator', 'ext_gr_badge', 'ext_wiper_detail', 'ext_glass', 'ext_reverse_glass',
+        'ext_headlight_glass', 'ext_headlight_detail3', 'ext_headlight_detail_white',
+        'ext_tail_light_detail_middle', 'EXT_REFLECTOR_orange', 'EXT_REFLECTOR_red',
+        'ext_rim_black', 'ext_rim_chrome', 'disk',
+    ])
+    readLod('b', (mesh, name) => {
+        if (exterior.has(name) && groupName(mesh) !== 'STEER_LR') add(mesh)
+        if (name === 'ext_rim_toyota_logo') add(mesh, 'mirror')
+        if (name === 'caliper') add(mesh, 'ext_metal')
+    })
+
+    const cabin = new Set(['int_cushion', 'int_plastic_rough', 'int_leather_dash', 'int_smooth_plastic', 'int_carpet'])
+    readLod('c', (mesh, name) => {
+        if (name === 'ext_body' || name === 'ext_tyre' || name === 'ext_chrome') add(mesh)
+        if (cabin.has(name)) add(mesh, 'int_plastic_rough')
+    })
+    return batches
+}
+
+function exportDistant(meshes, exteriorMaterials) {
+    const glb = new Glb()
+    const body = glb.addNode('BODY')
+    const batches = distantBatches(meshes)
+    let triangles = 0
+    for (const [name, parts] of batches) {
+        const material = exteriorMaterials.find(m => m.name === name)
+        if (!material) throw new Error(`В основной модели GR86 нет материала ${name}`)
+        const index = glb.materials.push({name}) - 1
+        const geometry = optimize(merge(parts, toCar, material.normalTexture), false)
+        glb.addMesh(body, index, geometry)
+        triangles += geometry.indices.length / 3
+    }
+    for (const name of ['ext_body', 'ext_glass_windows', 'ext_tyre', 'ext_rim_black', 'ext_plate', 'brake_lights']) {
+        if (!batches.has(name)) throw new Error(`В дальней модели GR86 нет материала ${name}`)
+    }
+    const data = glb.serialize()
+    console.log('distant.glb', {bytes: data.length, triangles, calls: batches.size})
+    return {path: resolve(target, 'distant.glb'), data}
 }
 
 function save(models) {
@@ -299,4 +360,6 @@ function save(models) {
 
 await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready])
 const car = readCar()
-save([exportModel(car, false), exportModel(car, true)])
+const exterior = exportModel(car, false)
+const distant = exportDistant(car.meshes, exterior.materials)
+save(process.argv.includes('--distant') ? [distant] : [exterior, exportModel(car, true), distant])

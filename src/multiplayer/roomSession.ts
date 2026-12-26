@@ -5,7 +5,7 @@ import { canStartRooms } from './availability'
 import type { GroupInput, GroupMessage, GroupOptions, GroupSlot, GroupStats } from './groupTypes'
 import type { PairTrack } from './types'
 
-export type RoomSettings = { name: string, track: PairTrack, limit: 2 | 3 }
+export type RoomSettings = { name: string, track: PairTrack, limit: number }
 export type RoomListing = RoomSettings & { id: string, slots: GroupSlot[], host: GroupSlot, expires: number }
 
 export type RoomSession = {

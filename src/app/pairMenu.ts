@@ -182,8 +182,14 @@ export function setupMultiplayerMenu(client: SimulationClient,
                 lines.unshift(clock + room.slots.length + '/' + room.limit + ' · ' + room.name)
             }
             if (roomWarning) lines.push(roomWarning)
-            for (const item of frame.group.opponents) {
-                if (room && !room.slots.includes(item.slot)) continue
+            const opponents = room
+                ? frame.group.opponents.filter(item => room.slots.includes(item.slot))
+                : frame.group.opponents
+            if (opponents.length > 2) {
+                opponents.sort((a, b) => (a.gap ?? Infinity) - (b.gap ?? Infinity))
+                opponents.length = 2
+            }
+            for (const item of opponents) {
                 const nickname = client.opponentProfile(item.slot)?.nickname
                 const number = '№' + (item.slot + 1)
                 lines.push(number + (nickname ? ' ' + nickname : '') + ' · ' + opponentStatus(item))

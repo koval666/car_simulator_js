@@ -4,14 +4,13 @@ import { DriveSampler } from './drivePose'
 import { addDelta, correct, freshMs, motion, state } from './grDriveContact'
 import type { DriveSample } from './grPrediction'
 import { PairContact } from './grSpatial'
-import { ContactBatch, GroupContacts, nearby, pairs } from './groupContacts'
+import { ContactBatch, GroupContacts, nearby } from './groupContacts'
 import { GroupPeer, recoveryMs } from './groupPeer'
 import {
-    involving, pairBit, slots, type GroupDecision, type GroupDisplay, type GroupEvent,
+    pairIndex, pairs, slots, trioSlots, type GroupDisplay, type GroupEvent, type GroupPair,
     type GroupMessage, type GroupSlot, type GroupSnapshot,
 } from './groupTypes'
 
-const moving = 8
 const idleMs = 60_000
 const publishHz = 60
 const publishMs = 1000 / publishHz
@@ -19,9 +18,11 @@ const stepMs = 1000 / stepsPerSecond
 
 export class LiveGroup {
     private readonly sampler = new DriveSampler()
-    private readonly members = slots.map(slot => new GroupPeer(slot))
+    private readonly members: GroupPeer[]
+    private readonly pairs: GroupPair[]
+    private readonly localPairs: GroupPair[]
     private readonly peers: GroupPeer[]
-    private readonly since = [Infinity, Infinity, Infinity]
+    private readonly since: number[]
     private host: GroupSlot = 0
     private solver?: GroupContacts
     private batch?: ContactBatch
@@ -33,17 +34,22 @@ export class LiveGroup {
     private movedAt = -Infinity
     private sequence = 0
     private decision = 0
-    private readonly grants = [0, 0, 0]
-    private active = 0
+    private readonly grants: number[]
+    private readonly active = new Set<number>()
     private flags = 0
 
     constructor(private readonly slot: GroupSlot,
         private car: Dynamics,
         public generation: number,
         private readonly emit: (output: GroupMessage) => void,
-        limit: 2 | 3 = 3) {
+        limit: number = trioSlots.length) {
 
-        this.peers = this.members.filter(peer => peer.slot !== slot && peer.slot < limit)
+        this.members = slots.slice(0, limit).map(i => new GroupPeer(i))
+        this.peers = this.members.filter(peer => peer.slot !== slot)
+        this.pairs = pairs.filter(pair => pair.b < limit)
+        this.localPairs = this.pairs.filter(pair => pair.a === slot || pair.b === slot)
+        this.grants = this.pairs.map(() => 0)
+        this.since = this.members.map(() => Infinity)
     }
 
     link(slot: GroupSlot, connected: boolean, offsetMs: number, host: GroupSlot) {
@@ -56,7 +62,7 @@ export class LiveGroup {
             this.host = host
             if (this.stopped && this.slot === host) this.generation++
             this.decision = 0
-            this.clear()
+            this.clear(this.time)
         }
         if (joined && this.stopped && this.slot !== this.host) this.sendStop()
     }
@@ -78,7 +84,7 @@ export class LiveGroup {
         this.nextService = 0
         this.movedAt = -Infinity
         this.flags = 0
-        this.revokePairs(involving(this.slot))
+        this.revoke(this.slot)
     }
 
     resume() {
@@ -96,28 +102,26 @@ export class LiveGroup {
         this.clear()
     }
 
-    private clear() {
-        this.active = this.flags = 0
+    private clear(hostChangedAt?: number) {
+        this.active.clear()
+        this.flags = 0
         this.grants.fill(0)
         this.since.fill(Infinity)
         this.solver?.reset()
         this.batch = undefined
-        for (const peer of this.peers) peer.clear()
+        for (const peer of this.peers) peer.clear(hostChangedAt)
     }
 
     private revoke(slot: GroupSlot) {
-        this.revokePairs(slot === this.host ? 7 : involving(slot))
-    }
-
-    private revokePairs(mask: number) {
-        this.flags &= ~mask
-        for (const i of slots) {
-            if (mask & (1 << i)) this.grants[i] = 0
+        const lostHost = slot === this.host && slot !== this.slot
+        for (const { a, b, index } of this.pairs) {
+            if (!lostHost && a !== slot && b !== slot) continue
+            this.grants[index] = 0
+            this.active.delete(index)
+            if (a === this.slot) this.since[b] = Infinity
+            if (b === this.slot) this.since[a] = Infinity
         }
-        this.active &= ~mask
-        for (const peer of this.peers) {
-            if (mask & pairBit(this.slot, peer.slot)) this.since[peer.slot] = Infinity
-        }
+        this.flags &= ~(1 << slot)
     }
 
     receive(snapshot: GroupSnapshot) {
@@ -138,37 +142,28 @@ export class LiveGroup {
             return
         }
         if (event.slot !== this.host || event.decision <= this.decision) return
-        if (event.generations[this.host] !== peer.latest?.generation) return
+        if (event.recipient !== this.slot || event.hostGeneration !== peer.latest?.generation) return
 
         this.decision = event.decision
         const time = event.time - peer.offset
-        if (Math.abs(this.time - time) > freshMs || event.generations[this.slot] !== this.generation) return
+        if (Math.abs(this.time - time) > freshMs || event.generation !== this.generation) return
 
-        const involved = event.pairs & involving(this.slot)
-        let allowed = 0
-        for (const other of this.peers) {
-            const bit = pairBit(this.slot, other.slot)
-            if ((involved & this.active & bit) && time >= this.since[other.slot]
-                && event.grants[this.slot + other.slot - 1] === this.grants[this.slot + other.slot - 1]
-                && event.generations[other.slot] === other.latest?.generation) allowed |= bit
-        }
-        if (!allowed) return
-        let change = event.changes[this.slot]
-        if (allowed !== involved) {
-            const single = event.singles.find(item => item.pair === allowed)
-            if (!single) return
-            const first = pairs.find(([a, b]) => pairBit(a, b) === allowed)![0]
-            change = this.slot === first ? single.first : single.second
-        }
+        const allowed = event.contacts.filter(hit => {
+            const index = pairIndex(this.slot, hit.peer)
+            return this.active.has(index) && time >= this.since[hit.peer] && hit.grant === this.grants[index]
+                && hit.generation === this.members[hit.peer].latest?.generation
+        })
+        if (!allowed.length) return
+
         const delta = motion()
-        addDelta(delta, change, this.time - time)
+        if (allowed.length === event.contacts.length) {
+            addDelta(delta, event.change, this.time - time)
+        } else {
+            for (const hit of allowed) addDelta(delta, hit.single!, this.time - time)
+        }
         correct(this.car, delta)
-        this.count(event.started & allowed)
-    }
-
-    private count(started: number) {
-        for (const peer of this.peers) {
-            if (started & pairBit(this.slot, peer.slot)) peer.contacts++
+        for (const hit of allowed) {
+            if (hit.started) this.members[hit.peer].contacts++
         }
     }
 
@@ -177,50 +172,47 @@ export class LiveGroup {
     }
 
     private requests(a: GroupSlot, b: GroupSlot) {
-        const bit = pairBit(a, b)
-        if (a === this.slot) return !!(this.flags & bit)
+        if (a === this.slot) return !!(this.flags & (1 << b))
         const peer = this.members[a]
         const latest = peer.latest
         return peer.fresh && latest && latest.generations[b] === this.generationAt(b)
-            && !!(latest.flags & moving) && !!(latest.flags & bit)
+            && !!(latest.flags & (1 << a)) && !!(latest.flags & (1 << b))
     }
 
     private updateAdmission(poses: DriveSample[]) {
-        this.flags = !this.stopped && this.time - this.drivingSince >= recoveryMs
-            && this.time - this.movedAt < idleMs ? moving : 0
-        if (this.flags) {
+        const moving = !this.stopped && this.time - this.drivingSince >= recoveryMs
+            && this.time - this.movedAt < idleMs
+        this.flags = moving ? 1 << this.slot : 0
+        if (moving) {
             for (const peer of this.peers) {
-                if (!peer.fresh || !peer.latest || !(peer.latest.flags & moving)) continue
-                this.flags |= pairBit(this.slot, peer.slot)
+                const bit = 1 << peer.slot
+                if (peer.fresh && peer.latest && (peer.latest.flags & bit)) this.flags |= bit
             }
         }
 
-        let active = 0
-        for (const index of slots) {
-            const [a, b] = pairs[index]
-            const bit = pairBit(a, b)
-            const grant = this.grantFor(index, poses)
+        const coordinator = this.slot === this.host
+        for (const pair of coordinator ? this.pairs : this.localPairs) {
+            const { a, b, index } = pair
+            const grant = this.grantFor(pair, poses)
+            const admitted = !!grant && (!coordinator || this.confirmed(pair, grant))
+            if (a === this.slot || b === this.slot) {
+                const other = a === this.slot ? b : a
+                if (!admitted) this.since[other] = Infinity
+                else if (grant !== this.grants[index] || !this.active.has(index)) this.since[other] = this.time
+            }
             this.grants[index] = grant
-            if (!grant) continue
-            if (this.slot === this.host && !this.confirmed(index, grant)) continue
-            active |= bit
+            if (admitted) this.active.add(index)
+            else this.active.delete(index)
         }
-        for (const peer of this.peers) {
-            const bit = pairBit(this.slot, peer.slot)
-            if (!(active & bit)) this.since[peer.slot] = Infinity
-            else if (!(this.active & bit)) this.since[peer.slot] = this.time
-        }
-        this.active = active
     }
 
-    private confirmed(index: number, grant: number) {
-        const [a, b] = pairs[index]
+    private confirmed({ a, b, index }: GroupPair, grant: number) {
         return (a === this.slot || this.members[a].latest?.grants[index] === grant)
             && (b === this.slot || this.members[b].latest?.grants[index] === grant)
     }
 
-    private grantFor(index: number, poses: DriveSample[]) {
-        const [a, b] = pairs[index]
+    private grantFor(pair: GroupPair, poses: DriveSample[]) {
+        const { a, b, index } = pair
         if (!this.requests(a, b) || !this.requests(b, a)) return 0
 
         const coordinator = this.host === this.slot
@@ -230,9 +222,9 @@ export class LiveGroup {
             || host.latest.generations[b] !== this.generationAt(b))) return 0
 
         const previous = this.grants[index]
-        const grant = coordinator ? previous || this.sequence + 1 : host.latest!.grants[index]
-        const active = !!(this.active & pairBit(a, b))
-        if (active && coordinator && !this.confirmed(index, grant)) return 0
+        const grant = coordinator ? previous || this.groupStep : host.latest!.grants[index]
+        const active = this.active.has(index)
+        if (active && coordinator && !this.confirmed(pair, grant)) return 0
         if ((!active || grant !== previous) && nearby(poses[a], poses[b])
             && new PairContact(poses[a], poses[b]).gap <= .1) return 0
         return grant
@@ -258,7 +250,7 @@ export class LiveGroup {
         this.nextService += publishMs
         const own = this.sampler.capture(this.car, now, 0)
         own.vx = own.vz = own.yawRate = own.elevation.vy = own.speed = 0
-        if (this.active) {
+        if (this.active.size) {
             const start = Math.max(this.time, now - 2 * publishMs)
             for (let ms = start + stepMs; ms < now; ms += stepMs) {
                 this.updateGroup({ ...own, ms })
@@ -271,7 +263,7 @@ export class LiveGroup {
 
     private updateGroup(own: DriveSample) {
         this.time = own.ms
-        const poses = [own, own, own]
+        const poses = this.members.map(() => own)
         for (const peer of this.peers) {
             if (!peer.connected) continue
             const pose = peer.predict(own.ms, this.batch)
@@ -284,10 +276,10 @@ export class LiveGroup {
     }
 
     private sendSnapshot(own: DriveSample) {
-        const generations = slots.map(slot => this.generationAt(slot))
+        const generations = this.members.map(peer => this.generationAt(peer.slot))
         if (this.batch) this.flush(this.batch)
         const snapshot: GroupSnapshot = {
-            ...state(own), sequence: ++this.sequence,
+            ...state(own), sequence: ++this.sequence, occupant: 0, epoch: 0, hz: publishHz, forwarded: false,
             slot: this.slot, host: this.host, generation: this.generation, generations,
             step: this.groupStep, flags: this.flags, grants: this.grants.slice(), decision: this.decision,
             steer: own.steering, brake: own.brake > 0, paused: this.stopped,
@@ -296,42 +288,44 @@ export class LiveGroup {
     }
 
     private resolve(poses: DriveSample[]) {
-        if (!this.active) {
+        if (!this.active.size) {
             this.solver?.reset()
             return
         }
-        this.solver ??= new GroupContacts()
+        this.solver ??= new GroupContacts(this.members.length)
         const hit = this.solver.resolve(poses, this.active)
         if (!hit) return
 
-        this.batch ??= new ContactBatch(this.time, slots.map(slot => this.generationAt(slot)), this.grants.slice())
-        this.batch.append(hit)
-        if (hit.pairs & involving(this.slot)) {
-            correct(this.car, { ...hit.changes[this.slot], yaw: 0 })
-            this.count(hit.started)
+        this.batch ??= new ContactBatch(this.time, this.members.map(peer => this.generationAt(peer.slot)),
+            this.grants.slice())
+        this.batch.append(hit, this.time)
+        let involved = false
+        for (const { index, started } of hit.contacts) {
+            const { a, b } = pairs[index]
+            if (a !== this.slot && b !== this.slot) continue
+            involved = true
+            if (started) this.members[a === this.slot ? b : a].contacts++
         }
+        if (involved) correct(this.car, { ...hit.changes[this.slot], yaw: 0 })
     }
 
     private flush(batch: ContactBatch) {
-        const event: GroupDecision = {
-            type: 'impact', slot: this.slot, time: batch.time, decision: ++this.decision, generations: batch.generations,
-            grants: batch.grants, pairs: batch.pairs, started: batch.started, changes: batch.changes,
-            singles: batch.singles.length > 1 ? batch.singles : [],
-        }
         this.batch = undefined
+        this.decision++
         for (const peer of this.peers) {
-            if ((event.pairs & involving(peer.slot)) && event.generations[peer.slot] === peer.latest?.generation) {
-                peer.pending.push(event)
-            }
+            if (batch.generations[peer.slot] !== peer.latest?.generation) continue
+            const event = batch.decision(this.slot, peer.slot, this.decision)
+            if (!event) continue
+            peer.pending.push(event)
+            this.emit({ type: 'groupEvent', event })
         }
-        this.emit({ type: 'groupEvent', event })
     }
 
     display(): GroupDisplay {
         const own = this.sampler.capture(this.car, this.time, 0)
         return {
             host: this.host,
-            opponents: this.peers.map(peer => peer.display(own, !(this.active & pairBit(this.slot, peer.slot)))),
+            opponents: this.peers.map(peer => peer.display(own, !this.active.has(pairIndex(this.slot, peer.slot)))),
         }
     }
 }

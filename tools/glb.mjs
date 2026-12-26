@@ -102,7 +102,8 @@ export class Glb {
         const document = {
             asset: {version: '2.0'}, scene: 0, scenes: [this.#scene],
             nodes: this.#nodes, meshes: this.#meshes, materials: this.materials,
-            textures: this.#textures, images: this.#images,
+            textures: this.#textures.length ? this.#textures : undefined,
+            images: this.#images.length ? this.#images : undefined,
             accessors: this.#accessors, bufferViews: this.#views,
             buffers: [this.#binary, this.#decoded], extensionsRequired,
         }

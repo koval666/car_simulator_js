@@ -4,8 +4,8 @@ import { nowMs } from '../simulation/clock'
 import { PairSession } from '../multiplayer/session'
 import { GroupSession } from '../multiplayer/groupSession'
 import { isPaintId, validNickname, type DriverProfile } from '../profile'
-import type { GroupOptions, GroupSlot } from '../multiplayer/groupTypes'
-import type { PairOptions } from '../multiplayer/types'
+import type { GroupOptions, GroupSlot, GroupStats } from '../multiplayer/groupTypes'
+import type { PairOptions, PairStats } from '../multiplayer/types'
 import type { RoomSession } from '../multiplayer/roomSession'
 
 export class SimulationClient {
@@ -110,7 +110,7 @@ export class SimulationClient {
         return this.network?.opponentProfile(slot)
     }
 
-    networkStats() {
+    networkStats(): PairStats | GroupStats | undefined {
         return this.network?.stats()
     }
 

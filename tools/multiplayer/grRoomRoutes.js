@@ -1,3 +1,6 @@
+const firstAttemptMs = 5000
+const maxAttemptMs = 30000
+
 function pairId(a, b) {
     return Math.min(a, b) * 16 + Math.max(a, b)
 }
@@ -26,7 +29,9 @@ export class RoomRoutes {
                 if (b === a) continue
                 const id = pairId(a, b)
                 needed.add(id)
-                if (!this.#pairs.has(id)) this.#pairs.set(id, { a, b, ready: new Set(), retry: 0 })
+                if (!this.#pairs.has(id)) {
+                    this.#pairs.set(id, { a, b, ready: new Set(), retryAt: 0, timeoutMs: firstAttemptMs })
+                }
             }
         }
         for (const id of this.#pairs.keys()) {
@@ -37,27 +42,43 @@ export class RoomRoutes {
     connect(links) {
         const now = performance.now()
         for (const pair of this.#pairs.values()) {
-            if (now < pair.retry) continue
+            if (pair.ready.size === 2 || now < pair.retryAt) continue
             const a = links.get(pair.a)
             const b = links.get(pair.b)
-            if (!a || !b) continue
+            if (a?.offset === undefined || b?.offset === undefined) continue
+            if (a.via === b.peer || b.via === a.peer) continue
+
             const ticket = crypto.randomUUID()
-            const replace = !!pair.ticket
+            const replace = pair.retryAt > 0
+            pair.ready.clear()
             pair.ticket = ticket
-            pair.retry = Infinity
+            pair.retryAt = now + pair.timeoutMs
+            pair.timeoutMs = Math.min(pair.timeoutMs * 2, maxAttemptMs)
             a.channel.sendRoom({ type: 'connect', peer: b.peer, key: b.key, ticket, replace })
             b.channel.sendRoom({ type: 'connect', peer: a.peer, key: a.key, ticket, replace })
         }
     }
 
+    #pairForTicket(a, b, ticket) {
+        if (!ticket || !Number.isInteger(a) || a < 0 || a > 15
+            || !Number.isInteger(b) || b < 0 || b > 15) return
+        const pair = this.#pairs.get(pairId(a, b))
+        if (pair?.ticket === ticket) return pair
+    }
+
+    hasTicket(a, b, ticket) {
+        return !!this.#pairForTicket(a, b, ticket)
+    }
+
     report(sender, { peer, ticket, connected }) {
-        if (!Number.isInteger(peer) || peer < 0 || peer > 15) return
-        const pair = this.#pairs.get(pairId(sender, peer))
-        if (!pair || !ticket || pair.ticket !== ticket) return
+        const pair = this.#pairForTicket(sender, peer, ticket)
+        if (!pair) return
         if (connected === true) pair.ready.add(sender)
         else {
             pair.ready.clear()
-            pair.retry = performance.now() + 3000
+            pair.ticket = undefined
+            pair.retryAt = performance.now() + 3000
+            pair.timeoutMs = firstAttemptMs
         }
     }
 
@@ -66,7 +87,7 @@ export class RoomRoutes {
     successor(slots, host, links) {
         for (const peer of this.reserves) {
             const link = links.get(peer)
-            if (!link?.synced || link.offset === undefined) continue
+            if (!link?.synced || link.offset === undefined || link.via !== undefined) continue
             if (slots.every(other => other === host || other === peer || this.connected(peer, other))) return link
         }
     }

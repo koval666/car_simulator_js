@@ -21,12 +21,21 @@ type Protocol<S, E> = {
 
 export type Endpoint = ReturnType<typeof createEndpoint>
 
+export type Tunnel = {
+    sendMessage(data: string): void
+    sendPacket(data: Uint8Array<ArrayBuffer> | ArrayBuffer): boolean
+    onMessage?(data: string): void
+    onPacket?(data: ArrayBuffer): void
+}
+
 type SnapshotHeader = Pick<DriveSnapshot, 'generation' | 'sequence' | 'step'>
 type ChannelOptions<S, E> = Omit<PairCallbacks, 'track' | 'onSnapshot' | 'onEvent'> & {
     onSnapshot(snapshot: S): void
     onEvent(event: E): void
     onRoom?(message: unknown): void
     onProfile?(profile: DriverProfile): void
+    onTransit?(data: ArrayBuffer): void
+    tunnel?: Tunnel
     endpoint?: Endpoint
     profiles?: boolean
 }
@@ -57,7 +66,8 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     protocol: Protocol<S, E>) {
 
     const { snapshotBytes, writeSnapshot, readSnapshot, isDriveEvent } = protocol
-    const { pc, events, snapshots } = options.endpoint ?? createEndpoint()
+    const { tunnel } = options
+    const endpoint = tunnel ? undefined : options.endpoint ?? createEndpoint()
     const signaling = new AbortController()
     const packet = new DataView(new ArrayBuffer(snapshotBytes))
     const forwardBytes = protocol.forwardBytes ?? snapshotBytes
@@ -67,9 +77,10 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     const blocks = Array.from({ length: capacity }, (_, index) =>
         new DataView(buffer, index * forwardBytes, forwardBytes))
     const packets = blocks.map((_, index) => new Uint8Array(buffer, 0, (index + 1) * forwardBytes))
-    const eventLimit = protocol.batch ? 8192 : 4096
+    const eventLimit = protocol.batch ? options.onTransit ? 24576 : 8192 : 4096
     const samples: { rtt: number, offset: number }[] = []
     const allowSnapshot = receiveLimit(protocol.batch ? 180 * (1 + Math.ceil(14 / capacity)) : 180)
+    const allowTransit = receiveLimit(540)
     const allowEvent = receiveLimit(180)
     const encoder = new TextEncoder()
     let closed = false
@@ -100,6 +111,9 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         clearTimeout(timeout)
         clearInterval(heartbeat)
         signaling.abort()
+        if (tunnel) tunnel.onMessage = tunnel.onPacket = undefined
+        if (!endpoint) return
+        const { pc, events, snapshots } = endpoint
         pc.onconnectionstatechange = events.onmessage = snapshots.onmessage = null
         for (const channel of [events, snapshots]) {
             channel.onopen = channel.onclose = channel.onerror = null
@@ -127,17 +141,24 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     }
 
     function recordQueue() {
-        queueBytes = Math.max(queueBytes, snapshots.bufferedAmount + events.bufferedAmount)
+        if (endpoint) queueBytes = Math.max(queueBytes, endpoint.snapshots.bufferedAmount + endpoint.events.bufferedAmount)
     }
 
     function trySendPacket(packet: Uint8Array<ArrayBuffer> | ArrayBuffer) {
         try {
-            snapshots.send(packet)
+            if (tunnel) return tunnel.sendPacket(packet)
+            endpoint!.snapshots.send(packet)
         } catch {
             return false
         }
         recordQueue()
         return true
+    }
+
+    function sendTransit(packet: Uint8Array<ArrayBuffer>) {
+        if (!connected || !endpoint || !options.onTransit) return false
+        return endpoint.snapshots.bufferedAmount + packet.byteLength <= 2 * queueLimit + 128
+            && trySendPacket(packet)
     }
 
     function sendSnapshot(snapshot: S) {
@@ -147,7 +168,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             return false
         }
 
-        if (snapshots.bufferedAmount + snapshotBytes <= queueLimit && trySendPacket(packet.buffer)) {
+        if ((endpoint?.snapshots.bufferedAmount ?? 0) + snapshotBytes <= queueLimit && trySendPacket(packet.buffer)) {
             sent++
             return true
         }
@@ -162,7 +183,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         }
         if (!states.length) return 0
 
-        const available = Math.floor((queueLimit - snapshots.bufferedAmount) / forwardBytes)
+        const available = Math.floor((queueLimit - (endpoint?.snapshots.bufferedAmount ?? 0)) / forwardBytes)
         const limit = Math.min(states.length, available)
         let accepted = 0
         while (accepted < limit) {
@@ -181,7 +202,11 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         return accepted
     }
 
-    snapshots.onmessage = ({ data }) => {
+    function receivePacket(data: unknown) {
+        if (connected && options.onTransit && data instanceof ArrayBuffer && data.byteLength % 2) {
+            if (data.byteLength <= 1120 && allowTransit()) options.onTransit(data)
+            return
+        }
         if (!connected || !allowSnapshot()) return
         if (protocol.batch) {
             if (!(data instanceof ArrayBuffer) || !data.byteLength) return fail('Неверный размер пакета снимков')
@@ -212,9 +237,10 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     function send(message: object) {
         const data = JSON.stringify(message)
         const size = encoder.encode(data).length
-        if (size > eventLimit || events.bufferedAmount + size > eventLimit * 4) return fail('Переполнена очередь событий')
+        if (size > eventLimit || (endpoint?.events.bufferedAmount ?? 0) + size > eventLimit * 4) return fail('Переполнена очередь событий')
         try {
-            events.send(data)
+            if (tunnel) tunnel.sendMessage(data)
+            else endpoint!.events.send(data)
             recordQueue()
         } catch {
             fail('Не удалось отправить событие WebRTC')
@@ -238,7 +264,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
 
     function ping() {
         if (pingAt !== null) {
-            if (nowMs() - pingAt >= 15000) fail('Нет ответа по WebRTC 15 с')
+            if (nowMs() - pingAt >= (tunnel ? 2000 : 15000)) fail('Нет ответа по WebRTC')
             return
         }
         pingAt = nowMs()
@@ -267,13 +293,14 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     }
 
     function handshake() {
-        if (heartbeat !== undefined || events.readyState !== 'open' || snapshots.readyState !== 'open') return
+        if (heartbeat !== undefined || closed) return
+        if (endpoint && (endpoint.events.readyState !== 'open' || endpoint.snapshots.readyState !== 'open')) return
         heartbeat = window.setInterval(ping, 1000)
         ping()
         if (pendingPing !== null) send({ type: 'pong', time: pendingPing, remote: nowMs() })
     }
 
-    events.onmessage = ({ data }) => {
+    function receiveMessage(data: unknown) {
         const arrival = nowMs()
         if (!allowEvent() || typeof data !== 'string' || data.length > eventLimit) return fail('Неверный поток событий')
         let message
@@ -301,23 +328,32 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         }
     }
 
-    for (const channel of [events, snapshots]) {
-        channel.onopen = handshake
-        channel.onclose = () => fail('Канал WebRTC закрыт')
-        channel.onerror = () => fail('Связь по WebRTC прервана')
+    if (tunnel) {
+        tunnel.onMessage = receiveMessage
+        tunnel.onPacket = receivePacket
+        queueMicrotask(handshake)
+    } else if (endpoint) {
+        const { pc, events, snapshots } = endpoint
+        events.onmessage = event => receiveMessage(event.data)
+        snapshots.onmessage = event => receivePacket(event.data)
+        for (const channel of [events, snapshots]) {
+            channel.onopen = handshake
+            channel.onclose = () => fail('Канал WebRTC закрыт')
+            channel.onerror = () => fail('Связь по WebRTC прервана')
+        }
+        pc.onconnectionstatechange = () => {
+            if (pc.connectionState === 'failed') fail('Нет прямого соединения WebRTC')
+        }
+        connectGrPair(pc, options, protocol.invitation, signaling.signal, fail).catch(error => {
+            if (!signaling.signal.aborted) fail(error.message)
+        })
     }
-    pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'failed') fail('Нет прямого соединения WebRTC')
-    }
-    connectGrPair(pc, options, protocol.invitation, signaling.signal, fail).catch(error => {
-        if (!signaling.signal.aborted) fail(error.message)
-    })
     function sendRoom(payload: unknown) {
         if (connected && options.onRoom) send({ type: 'room', payload })
     }
 
     return {
-        close, sendSnapshot, sendSnapshots, sendEvent, sendRoom, stats, setDriverProfile,
+        close, sendSnapshot, sendSnapshots, sendEvent, sendRoom, sendTransit, stats, setDriverProfile,
         get opponentProfile() { return opponentProfile },
     }
 }

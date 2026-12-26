@@ -175,7 +175,13 @@ export function setupMultiplayerMenu(client: SimulationClient,
             hud.textContent = (nickname ? nickname + ' · ' : '') + opponentStatus(frame.pair) + ping
         } else if (frame.group && session.multiplayer && 'slot' in session.multiplayer) {
             const local = 'Вы №' + (session.multiplayer.slot + 1) + ' · Хост №' + ((room?.host ?? frame.group.host) + 1)
-            const lines = [local + ping]
+            let path = ''
+            if (room && 'host' in stats && stats.host !== session.multiplayer.slot) {
+                if (stats.recovering) path = ' · Ищем связь…'
+                else if (stats.via !== undefined) path = ' · Через №' + (stats.via + 1)
+                else if (stats.connected) path = ' · Напрямую'
+            }
+            const lines = [local + path + ping]
             if (room) {
                 const view = session.timedTrack && client.trackDay()
                 const clock = view ? trackDay.update(view) + ' · ' : ''

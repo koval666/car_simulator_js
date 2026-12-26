@@ -5,7 +5,7 @@ import {
     type GroupSignal, type GroupSlot, type GroupSnapshot,
 } from '../../src/multiplayer/groupTypes'
 import type { Response } from '../../src/multiplayer/types'
-import { startChannel, type Endpoint } from './grChannel'
+import { startChannel, type Endpoint, type Tunnel } from './grChannel'
 import { readTrackPacket, trackProtocol } from './grChannelPacket'
 
 const headerBytes = 94
@@ -110,11 +110,14 @@ type RoomLink = {
     limit?: number
     relay?: boolean
     endpoint?: Endpoint
+    tunnel?: Tunnel
+    onTransit?(data: ArrayBuffer): void
     onRoom?(message: unknown): void
     onProfile?(profile: DriverProfile): void
 }
 type Channel = GroupChannel & {
     sendRoom(payload: unknown): void
+    sendTransit(packet: Uint8Array<ArrayBuffer>): boolean
     sendSnapshots(host: GroupSnapshot, snapshots: GroupSnapshot[]): number
 }
 

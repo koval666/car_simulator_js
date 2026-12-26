@@ -32,6 +32,7 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
     let generation = 0
     let current = []
     let pending
+    let needsRegistration = false
     let retry
     let startedAt = slot === room.host ? nowMs() : undefined
     let origin
@@ -104,9 +105,18 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
     }
 
     function resume() {
+        needsRegistration = true
+        resendCrossings()
+    }
+
+    function resendCrossings() {
         if (!timed || !generation || disconnected) return
-        if (slot === room.host) register(slot, { generation, secret })
-        else send(room.host, { kind: 'register', generation, secret })
+        if (needsRegistration) {
+            if (slot === room.host) register(slot, { generation, secret })
+            else if (channels.has(room.host)) send(room.host, { kind: 'register', generation, secret })
+            else return
+            needsRegistration = false
+        }
         if (pending) pending.forEach(submit)
         current.forEach(submit)
     }
@@ -210,5 +220,5 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
         return { elapsedMs, entries, ...result }
     }
 
-    return { begin, record, view, receive, sync, followClock, transfer, depart, updateProfile, close: forgetPending }
+    return { begin, record, view, receive, sync, followClock, transfer, depart, resendCrossings, updateProfile, close: forgetPending }
 }

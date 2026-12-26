@@ -149,7 +149,7 @@
     background: var(--accent); border-color: var(--accent); color: var(--ink);
 }
 #home-card :is(#rooms-open,#start):hover { background: #96fff9 }
-#home-card #rooms-open :is(small,svg) { color: var(--ink) }
+#home-card #rooms-open svg { color: var(--ink) }
 #home-card #modes-back { flex: 0 0 18%; font-size: clamp(15px,2vw,24px) }
 #home-card #tracks { flex: 2; font-size: clamp(17px,2.2vw,28px) }
 #home-card #tracks svg { width: min(10vw,17dvh); height: calc(var(--bar) * .72) }

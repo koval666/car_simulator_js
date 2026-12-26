@@ -1,5 +1,6 @@
 import { isPaintId, validNickname } from '../../src/profile'
 import { RoomFeed } from './grRoomFeed.js'
+import { LinkQuality } from './grRoomQuality.js'
 import { createTunnel, readRelayMessage } from './grRoomRelay.js'
 import { reserveCount, RoomRoutes } from './grRoomRoutes.js'
 import { groupStats } from '../../src/multiplayer/groupSession'
@@ -47,6 +48,7 @@ export async function openRoom(settings, signal, listing) {
     const feed = new RoomFeed(drive.limit)
     let occupants = seats.map(() => 0)
     let reserves = []
+    let probe, reviewTimer
     const attempt = crypto.randomUUID()
     let receive, notify, entry, transferReply, closing
     let driverProfile
@@ -113,13 +115,46 @@ export async function openRoom(settings, signal, listing) {
 
     function roster() {
         info.slots = seats.filter(peer => occupants[peer])
-        routes.update(room.host, info.slots)
+        announceRoutes()
+        return refresh()
+    }
+
+    function announceRoutes() {
+        routes.update(room.host, info.slots, links)
         reserves = routes.reserves
+        probe = routes.probe
         room.reserves = reserves.map(peer => links.get(peer).key)
-        const message = { type: 'roster', slots: info.slots, reserves, occupants }
+        const message = { type: 'roster', slots: info.slots, reserves, probe, occupants }
         for (const channel of channels.values()) channel.sendRoom(message)
         routes.connect(links)
-        return refresh()
+    }
+
+    function reviewRoutes() {
+        if (closing || info.slots.length < 3) return
+        if (slot !== room.host) {
+            if (!reserves.includes(slot) && slot !== probe) return
+            const host = channels.get(room.host)
+            if (!host || links.get(room.host).via !== undefined) return
+
+            const samples = []
+            const now = performance.now()
+            for (const link of links.values()) {
+                if (link.peer === room.host || link.offset === undefined) continue
+                const quality = link.quality.read(now)
+                if (quality) samples.push([link.peer, link.ticket, quality])
+            }
+            if (samples.length) host.sendRoom({ type: 'quality', samples })
+            return
+        }
+
+        if (!routes.review(room.host, info.slots, links)) return
+        const replaced = reserves.some(peer => !routes.reserves.includes(peer))
+        announceRoutes()
+        if (probe !== undefined) {
+            links.get(probe).synced = false
+            trackDay.sync(probe)
+        }
+        if (replaced) void refresh()
     }
 
     function report(link, connected) {
@@ -242,9 +277,10 @@ export async function openRoom(settings, signal, listing) {
 
         if (link.via === undefined) occupants[link.peer] = newOccupant()
         dispatch(link.peer, true)
+        link.synced = false
         trackDay.sync(link.peer)
         if (link.via === undefined) void roster()
-        else link.channel.sendRoom({ type: 'roster', slots: info.slots, reserves, occupants })
+        else link.channel.sendRoom({ type: 'roster', slots: info.slots, reserves, probe, occupants })
         for (const [peer, profile] of profiles) {
             if (peer !== slot) link.channel.sendRoom({ type: 'driver', peer, profile })
         }
@@ -259,8 +295,18 @@ export async function openRoom(settings, signal, listing) {
         }
     }
 
+    function activeRoute(peer) {
+        return slot === room.host || peer === room.host || reserves.includes(slot) || reserves.includes(peer)
+    }
+
+    function* activeChannels() {
+        for (const [peer, channel] of channels) {
+            if (activeRoute(peer)) yield channel
+        }
+    }
+
     function fromOwner(link, state) {
-        return !closing && link.offset !== undefined && state.slot !== slot
+        return !closing && link.offset !== undefined && state.slot !== slot && activeRoute(link.peer)
             && (link.peer === state.slot || link.peer === room.host)
             && occupants[state.slot] && state.occupant === occupants[state.slot] && state.epoch === room.chain.length
     }
@@ -311,7 +357,7 @@ export async function openRoom(settings, signal, listing) {
 
     function connect(peer, key, ticket) {
         if (links.has(peer)) disconnect(links.get(peer), 'Заезд участника завершён')
-        const link = { peer, key, ticket }
+        const link = { peer, key, ticket, quality: new LinkQuality() }
         links.set(peer, link)
         startChannel(link)
         link.timer = setTimeout(() => disconnect(link, 'Участник не ответил'), linkTimeout)
@@ -326,12 +372,16 @@ export async function openRoom(settings, signal, listing) {
             slot, peer, room: ticket, track: drive.track, endpoint, tunnel, relay: true, limit: room.limit,
             onTransit: tunnel ? undefined : data => {
                 const packet = new Uint8Array(data)
-                transit(link, packet[0], undefined, packet)
+                if (!link.quality.receive(link.channel, packet)) transit(link, packet[0], undefined, packet)
             },
             onStatus() {},
             onReady: offset => ready(link, offset),
-            onClock: offset => {
+            onClock: (offset, rtt) => {
                 link.offset = offset
+                if (!tunnel && info.slots.length >= 3 && (slot === room.host
+                    || peer !== room.host && (reserves.includes(slot) || slot === probe))) {
+                    link.quality.sample(link.channel, rtt)
+                }
                 trackDay.followClock(peer, offset)
                 if (slot === room.host) routes.connect(links)
             },
@@ -379,7 +429,11 @@ export async function openRoom(settings, signal, listing) {
         connect(room.host, sender, message.ticket)
     }
 
-    function acceptRoster({ slots, occupants: next, reserves: backups }) {
+    function needsRoute(peer) {
+        return activeRoute(peer) || probe === slot || probe === peer
+    }
+
+    function acceptRoster({ slots, occupants: next, reserves: backups, probe: candidate }) {
         if (!Array.isArray(slots) || slots.length > room.limit || !slots.includes(slot)
             || !slots.includes(room.host) || new Set(slots).size !== slots.length
             || !slots.every(peer => seats.includes(peer))
@@ -388,17 +442,20 @@ export async function openRoom(settings, signal, listing) {
                 && !!value === slots.includes(i))
             || !Array.isArray(backups) || backups.length > reserveCount(slots.length)
             || !backups.every(peer => slots.includes(peer) && peer !== room.host)
-            || new Set(backups).size !== backups.length) return
+            || new Set(backups).size !== backups.length
+            || candidate !== undefined && (!slots.includes(candidate) || candidate === room.host
+                || backups.includes(candidate))) return
 
         info.slots = slots
         reserves = backups
+        probe = candidate
         for (const peer of seats) {
             if (occupants[peer] && occupants[peer] !== next[peer]) forget(peer)
         }
         occupants = next
         for (const link of links.values()) {
             if (link.peer === room.host) continue
-            if (!slots.includes(link.peer) || !reserves.includes(slot) && !reserves.includes(link.peer)) {
+            if (!slots.includes(link.peer) || !needsRoute(link.peer)) {
                 disconnect(link, 'Изменился состав комнаты')
             }
         }
@@ -408,7 +465,7 @@ export async function openRoom(settings, signal, listing) {
 
     function connectReserve({ peer, key, ticket, replace }) {
         if (!info.slots.includes(peer) || peer === slot || peer === room.host
-            || !reserves.includes(slot) && !reserves.includes(peer)
+            || !needsRoute(peer)
             || !keyPattern.test(key) || !ticketPattern.test(ticket)) return
         const link = links.get(peer)
         if (!replace && link?.key === key && link.offset !== undefined) {
@@ -441,6 +498,7 @@ export async function openRoom(settings, signal, listing) {
                     && routes.hasTicket(link.peer, message.peer, message.ticket)) recover(guest)
                 routes.report(link.peer, message)
             }
+            if (message.type === 'quality') routes.reportQuality(link.peer, message.samples)
             if (message.type === 'synced' && message.epoch === room.chain.length) link.synced = true
             return
         }
@@ -464,6 +522,7 @@ export async function openRoom(settings, signal, listing) {
         info.host = room.host = successor
         info.slots = info.slots.filter(peer => peer !== former.peer)
         reserves = reserves.filter(peer => peer !== successor)
+        probe = undefined
         channels.delete(former.peer)
         former.offset = undefined
         forget(former.peer)
@@ -510,6 +569,7 @@ export async function openRoom(settings, signal, listing) {
 
     function dispose() {
         window.removeEventListener('pagehide', close)
+        clearInterval(reviewTimer)
         trackDay?.close()
         catalog.close()
         firstEndpoint?.events.close()
@@ -564,6 +624,7 @@ export async function openRoom(settings, signal, listing) {
         throw error
     }
 
+    reviewTimer = setInterval(reviewRoutes, 1000)
     window.addEventListener('pagehide', close)
     return {
         room: info, trackDay,
@@ -586,7 +647,8 @@ export async function openRoom(settings, signal, listing) {
         stats() {
             const link = links.get(room.host)
             const stats = groupStats(room.host,
-                slot === room.host || channels.has(room.host) ? info.slots.length - 1 : 0, channels.values())
+                slot === room.host || channels.has(room.host) ? info.slots.length - 1 : 0,
+                probe === undefined ? channels.values() : activeChannels())
             if (slot !== room.host) {
                 stats.recovering = !!link?.recovering
                 stats.via = stats.recovering ? undefined : link?.via

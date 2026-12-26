@@ -1,3 +1,5 @@
+import { compareQuality, reserveQuality, routeQuality, validQuality } from './grRoomQuality.js'
+
 const firstAttemptMs = 5000
 const maxAttemptMs = 30000
 
@@ -12,19 +14,38 @@ export function reserveCount(size) {
 
 export class RoomRoutes {
     #pairs = new Map()
+    #pending
+    #retryAt = 0
+    #deadline
+    #probeReady
+    #tried = new Set()
+    #guests = []
     reserves = []
+    probe
 
-    update(host, slots) {
+    update(host, slots, links) {
         const count = reserveCount(slots.length)
         const guests = slots.filter(peer => peer !== host)
-        this.reserves = this.reserves.filter(peer => guests.includes(peer)).slice(0, count)
+        if (guests.length !== this.#guests.length || guests.some((peer, i) => this.#guests[i] !== peer)) {
+            this.#finishProbe(performance.now())
+            this.#guests = guests
+            this.#tried.clear()
+        }
+
+        this.reserves = this.reserves.filter(peer => guests.includes(peer))
+        if (this.reserves.length > count) {
+            const relays = new Set(guests.map(peer => links.get(peer).via))
+            this.reserves.sort((a, b) => Number(relays.has(b)) - Number(relays.has(a)))
+            this.reserves.length = count
+        }
         for (const peer of guests) {
             if (this.reserves.length === count) break
             if (!this.reserves.includes(peer)) this.reserves.push(peer)
         }
 
         const needed = new Set()
-        for (const a of this.reserves) {
+        const targets = this.probe === undefined ? this.reserves : [...this.reserves, this.probe]
+        for (const a of targets) {
             for (const b of guests) {
                 if (b === a) continue
                 const id = pairId(a, b)
@@ -51,6 +72,7 @@ export class RoomRoutes {
             const ticket = crypto.randomUUID()
             const replace = pair.retryAt > 0
             pair.ready.clear()
+            pair.quality = undefined
             pair.ticket = ticket
             pair.retryAt = now + pair.timeoutMs
             pair.timeoutMs = Math.min(pair.timeoutMs * 2, maxAttemptMs)
@@ -84,11 +106,128 @@ export class RoomRoutes {
 
     connected = (a, b) => this.#pairs.get(pairId(a, b))?.ready.size === 2
 
-    successor(slots, host, links) {
-        for (const peer of this.reserves) {
-            const link = links.get(peer)
-            if (!link?.synced || link.offset === undefined || link.via !== undefined) continue
-            if (slots.every(other => other === host || other === peer || this.connected(peer, other))) return link
+    reportQuality(sender, samples) {
+        if (!this.reserves.includes(sender) && sender !== this.probe) return
+        if (!Array.isArray(samples) || samples.length > 14) return
+        const now = performance.now()
+        for (const sample of samples) {
+            if (!Array.isArray(sample) || sample.length !== 3) continue
+            const [peer, ticket, data] = sample
+            const pair = this.#pairForTicket(sender, peer, ticket)
+            if (pair?.ready.size !== 2 || !validQuality(data)) continue
+            pair.quality = data
+            pair.measuredAt = now
         }
+    }
+
+    #quality(peer, guests, links, now) {
+        const direct = links.get(peer)
+        if (!direct?.synced || direct.via !== undefined || direct.offset === undefined) return
+        const hostQuality = direct.quality.read(now)
+        if (!hostQuality) return
+
+        let missing = 0
+        const routes = [hostQuality]
+        for (const other of guests) {
+            if (peer === other) continue
+            const pair = this.#pairs.get(pairId(peer, other))
+            if (!pair && !this.reserves.includes(peer) && peer !== this.probe) continue
+            if (pair?.ready.size !== 2) {
+                missing++
+                continue
+            }
+            const data = routeQuality(pair, now)
+            if (!data) return
+            routes.push(data)
+        }
+        return reserveQuality(routes, missing)
+    }
+
+    #finishProbe(now) {
+        this.#pending = undefined
+        if (this.probe === undefined) return false
+        if (this.reserves.includes(this.probe)) this.#tried.clear()
+        else this.#tried.add(this.probe)
+        this.probe = undefined
+        this.#retryAt = now + 20000
+        return true
+    }
+
+    #ready(peer, guests, links) {
+        const link = links.get(peer)
+        return link?.synced && link.offset !== undefined && link.via === undefined
+            && guests.every(other => other === peer || this.connected(peer, other))
+    }
+
+    review(host, slots, links) {
+        const now = performance.now()
+        if (now < this.#retryAt) return false
+        const guests = slots.filter(peer => peer !== host)
+        if (guests.length <= this.reserves.length
+            || guests.some(peer => links.get(peer).recovering || links.get(peer).via !== undefined)
+            || this.probe !== undefined && now >= this.#deadline) return this.#finishProbe(now)
+
+        if (this.probe !== undefined && !this.#probeReady && this.#ready(this.probe, guests, links)) {
+            this.#probeReady = true
+            this.#deadline = Math.max(this.#deadline, now + 11000)
+        }
+
+        let weakest
+        for (const peer of this.reserves) {
+            const quality = this.#quality(peer, guests, links, now)
+            if (!quality) {
+                this.#pending = undefined
+                return false
+            }
+            if (!weakest || compareQuality(quality, weakest.quality) > 0) weakest = { peer, quality }
+        }
+
+        let best
+        for (const peer of guests) {
+            if (this.reserves.includes(peer) || this.probe !== undefined && this.probe !== peer) continue
+            const quality = this.#quality(peer, guests, links, now)
+            if (!quality || quality.missing || compareQuality(quality, weakest.quality) >= 0) continue
+            const tried = this.#tried.has(peer)
+            if (!best || !tried && best.tried || tried === best.tried && compareQuality(quality, best.quality) < 0) {
+                best = { peer, quality, tried }
+            }
+        }
+        if (!best) {
+            this.#pending = undefined
+            return false
+        }
+
+        if (this.#pending?.peer !== best.peer || this.#pending.replace !== weakest.peer) {
+            this.#pending = { peer: best.peer, replace: weakest.peer, rounds: 1 }
+            return false
+        }
+        const requiredRounds = this.probe === undefined ? 7 : 3
+        if (++this.#pending.rounds < requiredRounds) return false
+
+        if (this.probe === undefined) {
+            if (best.tried) this.#tried.clear()
+            this.probe = best.peer
+            this.#probeReady = false
+            this.#deadline = now + 15000
+            this.#pending = undefined
+            return true
+        }
+        this.reserves = this.reserves.map(peer => peer === weakest.peer ? best.peer : peer)
+        return this.#finishProbe(now)
+    }
+
+    successor(slots, host, links) {
+        const guests = slots.filter(peer => peer !== host)
+        const now = performance.now()
+        let best, bestQuality
+        for (const peer of this.reserves) {
+            if (!this.#ready(peer, guests, links)) continue
+            const quality = this.#quality(peer, guests, links, now)
+            if (!best || quality && (!bestQuality || compareQuality(quality, bestQuality) < 0)) {
+                best = links.get(peer)
+                bestQuality = quality
+            }
+        }
+        return best
     }
 }

@@ -29,7 +29,8 @@ export type Tunnel = {
 }
 
 type SnapshotHeader = Pick<DriveSnapshot, 'generation' | 'sequence' | 'step'>
-type ChannelOptions<S, E> = Omit<PairCallbacks, 'track' | 'onSnapshot' | 'onEvent'> & {
+type ChannelOptions<S, E> = Omit<PairCallbacks, 'track' | 'onSnapshot' | 'onEvent' | 'onClock'> & {
+    onClock(offsetMs: number, rttMs: number): void
     onSnapshot(snapshot: S): void
     onEvent(event: E): void
     onRoom?(message: unknown): void
@@ -280,7 +281,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         const best = samples.reduce((a, b) => a.rtt <= b.rtt ? a : b)
         const offsetMs = options.role === 'host' && !protocol.peerClock ? 0 : best.offset
         if (connected) {
-            options.onClock(offsetMs)
+            options.onClock(offsetMs, rttMs)
         } else {
             clearTimeout(timeout)
             signaling.abort()

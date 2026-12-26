@@ -119,8 +119,12 @@ const maxSeparation = .4
 export function trackVisiblePose(own: Pose, raw: Pose, change: Pose, verticalGap = -Infinity) {
     const { depth, normal } = grSeparation(own, raw)
     const separation = Math.max(0, Math.min(maxSeparation, depth, -verticalGap))
-    const dx = normal.x * separation - change.x
-    const dz = normal.z * separation - change.z
+    return smoothPoseChange(change, normal.x * separation, normal.z * separation)
+}
+
+export function smoothPoseChange(change: Pose, targetX = 0, targetZ = 0) {
+    const dx = targetX - change.x
+    const dz = targetZ - change.z
     const gain = Math.min(trackingGain, maxCorrectionStep / Math.hypot(dx, dz))
     const turn = Math.max(-maxTurnStep, Math.min(maxTurnStep, change.yaw * trackingGain))
     return { x: change.x + dx * gain, z: change.z + dz * gain, yaw: change.yaw - turn }

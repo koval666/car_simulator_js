@@ -30,7 +30,6 @@ export class LivePair {
     private movedAt = -Infinity
     private freshSince = Infinity
     private roomMs = 0
-    private remote?: DriveSample
     private readonly sampler = new DriveSampler()
     private readonly view = new OpponentView()
 
@@ -92,7 +91,6 @@ export class LivePair {
         this.disable()
         this.history.length = 0
         this.latest = undefined
-        this.remote = undefined
         this.view.reset()
     }
 
@@ -177,14 +175,14 @@ export class LivePair {
 
         const other = this.contacts.project(predicted)
         if (active) this.contacts.step(own, other, this.car, this.generation, latest)
-        this.remote = this.view.visible(own, other, reliable)
+        this.view.update(own, other, reliable, active)
     }
 
     display() {
         const ageMs = this.latest ? Math.max(0, this.roomMs - this.latest.time) : null
         const opacity = Math.min(1, Math.max(0, (2000 - (ageMs ?? 0)) / 1000))
         const ghost = !this.active
-        const pose = this.remote
+        const pose = this.view.visible(this.active)
         let remote: OpponentPose | null = null
         let gap: number | null = null
         if (pose && opacity > 0) {

@@ -269,9 +269,15 @@ export class LiveGroup {
             const pose = peer.predict(own.ms, this.batch)
             if (!pose) continue
             poses[peer.slot] = pose
-            if (!this.stopped) peer.show(own, pose)
         }
+
         this.updateAdmission(poses)
+        if (!this.stopped) {
+            for (const peer of this.peers) {
+                const pose = poses[peer.slot]
+                if (pose !== own) peer.show(own, pose, this.canContact(peer))
+            }
+        }
         if (this.host === this.slot) this.resolve(poses)
     }
 
@@ -321,11 +327,15 @@ export class LiveGroup {
         }
     }
 
+    private canContact(peer: GroupPeer) {
+        return this.active.has(pairIndex(this.slot, peer.slot))
+    }
+
     display(): GroupDisplay {
         const own = this.sampler.capture(this.car, this.time, 0)
         return {
             host: this.host,
-            opponents: this.peers.map(peer => peer.display(own, !this.active.has(pairIndex(this.slot, peer.slot)))),
+            opponents: this.peers.map(peer => peer.display(own, this.canContact(peer))),
         }
     }
 }

@@ -16,7 +16,6 @@ export class GroupPeer {
     private appearance = 0
     private freshSince = Infinity
     private targetOffset = 0
-    private remote?: DriveSample
     private retained?: { time: number, hz: number, generation: number, until: number }
     readonly pending: GroupDecision[] = []
     offset = 0
@@ -39,12 +38,12 @@ export class GroupPeer {
     }
 
     clear(hostChangedAt?: number) {
-        if (hostChangedAt !== undefined && this.connected && this.remote && this.latest && !this.latest.paused) {
+        const retainedPose = hostChangedAt !== undefined && this.connected ? this.view.visible(false) : undefined
+        if (hostChangedAt !== undefined && retainedPose && this.latest && !this.latest.paused) {
             const { time, hz, generation } = this.latest
             this.retained = { time, hz, generation, until: hostChangedAt + handoverMs }
         } else {
             this.retained = undefined
-            this.remote = undefined
         }
 
         this.history.length = 0
@@ -52,7 +51,7 @@ export class GroupPeer {
         this.latest = undefined
         this.freshSince = Infinity
         this.fresh = false
-        this.view.reset()
+        this.view.reset(this.retained ? retainedPose : undefined)
     }
 
     stop(generation: number) {
@@ -78,14 +77,13 @@ export class GroupPeer {
             this.clear()
         }
         if (snapshot.paused !== latest?.paused) {
-            this.remote = undefined
             this.view.reset()
         }
         this.latest = { ...snapshot, time }
         while (this.pending.length && this.pending[0].decision <= snapshot.decision) this.pending.shift()
         const pose = sample(this.latest)
         this.history.push(pose)
-        if (replaceRetained) this.remote = pose
+        if (replaceRetained) this.view.reset(pose)
         if (this.history.length > 20) this.history.shift()
         return restart ? 'restart' : 'continue'
     }
@@ -110,25 +108,27 @@ export class GroupPeer {
         return shifted(prediction.pose, delta)
     }
 
-    show(own: DriveSample, pose: DriveSample) {
+    show(own: DriveSample, pose: DriveSample, active: boolean) {
         const latest = this.latest
         if (!latest || latest.paused) return
         if (latest.hz === 2) {
             const age = Math.max(0, own.ms - latest.time)
-            this.remote = advance(this.history[this.history.length - 1], Math.min(age, 1000 / latest.hz + recoveryMs))
+            const latestPose = this.history[this.history.length - 1]
+            this.view.reset(advance(latestPose, Math.min(age, 1000 / latest.hz + recoveryMs)))
         } else {
-            this.remote = this.view.visible(own, pose, this.fresh)
+            this.view.update(own, pose, this.fresh, active)
         }
     }
 
-    display(own: DriveSample, ghost: boolean) {
+    display(own: DriveSample, active: boolean) {
+        const ghost = !active
         const source = this.latest ?? this.retained
         const ageMs = source ? Math.max(0, own.ms - source.time) : null
         const interval = 1000 / (source?.hz ?? 60)
         const hideAfter = Math.max(800, 2 * interval + 200)
         const remaining = Math.min(hideAfter - (ageMs ?? 0), (this.retained?.until ?? Infinity) - own.ms)
         const opacity = Math.min(1, Math.max(0, remaining / 100))
-        const pose = this.remote
+        const pose = this.view.visible(active)
         let remote: OpponentPose | null = null
         let gap: number | null = null
         if (pose && source && opacity > 0) {

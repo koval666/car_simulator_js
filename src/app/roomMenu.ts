@@ -49,11 +49,7 @@ export function setupRoomMenu(client: SimulationClient,
     const form = document.querySelector<HTMLFormElement>('#room-form')!
     const name = document.querySelector<HTMLInputElement>('#room-name')!
     const route = document.querySelector<HTMLSelectElement>('#room-track')!
-    const capacity = document.querySelector<HTMLSelectElement>('#room-limit')!
-    for (let size = 2; size <= maxRoomSize; size++) {
-        const label = size + (size < 5 ? ' водителя' : ' водителей')
-        capacity.add(new Option(label, String(size), size === 3, size === 3))
-    }
+
     addTrackOptions(filter)
     addTrackOptions(route, 'kazan')
 
@@ -184,11 +180,10 @@ export function setupRoomMenu(client: SimulationClient,
             return
         }
         const track = route.value
-        const limit = Number(capacity.value)
         void enter(track, async signal => {
             const { createRoom } = await import('../multiplayer/roomSession')
             signal.throwIfAborted()
-            return createRoom({ name: title, track, limit }, signal)
+            return createRoom({ name: title, track, limit: maxRoomSize }, signal)
         })
     }
 

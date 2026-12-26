@@ -2,7 +2,7 @@ import { Euler, Vector3 } from 'three'
 import type { Dynamics } from '../physics/dynamics'
 import { coupe } from '../vehicle/coupe'
 import { grPose } from './grContact'
-import { predictPose, trackVisiblePose, type DriveSample } from './grPrediction'
+import { predictPose, smoothPoseChange, trackVisiblePose, type DriveSample } from './grPrediction'
 
 const zero = { x: 0, z: 0, yaw: 0 }
 
@@ -28,31 +28,49 @@ export class DriveSampler {
 }
 
 export class OpponentView {
+    private raw?: DriveSample
     private previous?: DriveSample
     private correction = zero
+    private contactCorrection?: typeof zero
 
-    reset() {
+    reset(raw?: DriveSample) {
+        this.raw = raw
         this.previous = undefined
         this.correction = zero
+        this.contactCorrection = undefined
     }
 
-    visible(own: DriveSample, raw: DriveSample, reliable: boolean) {
+    update(own: DriveSample, raw: DriveSample, reliable: boolean, active: boolean) {
         const expected = reliable && this.previous && predictPose([this.previous], own.ms)?.pose
-        this.previous = reliable ? { ...raw, ms: own.ms } : undefined
         const previous = this.correction
-        this.correction = zero
-        if (!expected) return raw
+        const contact = this.contactCorrection ?? previous
+        this.reset(raw)
+        if (!reliable) return
+        this.previous = { ...raw, ms: own.ms }
+        if (!expected) return
+
         const dx = expected.x - raw.x
         const dz = expected.z - raw.z
         const angle = expected.yaw - raw.yaw
         const yaw = Math.atan2(Math.sin(angle), Math.cos(angle))
-        if (Math.hypot(dx, dz) > coupe.width / 2 || Math.abs(yaw) > Math.PI / 4) return raw
-        const change = { x: previous.x + dx, z: previous.z + dz, yaw: previous.yaw + yaw }
+        if (Math.hypot(dx, dz) > coupe.width / 2 || Math.abs(yaw) > Math.PI / 4) return
+
+        this.correction = smoothPoseChange({ x: previous.x + dx, z: previous.z + dz, yaw: previous.yaw + yaw })
+        if (!active) return
+
+        const change = { x: contact.x + dx, z: contact.z + dz, yaw: contact.yaw + yaw }
         const vertical = Math.abs(own.elevation.y - raw.elevation.y) - coupe.height
-        this.correction = trackVisiblePose(own, raw, change, vertical)
+        this.contactCorrection = trackVisiblePose(own, raw, change, vertical)
+    }
+
+    visible(active: boolean) {
+        const raw = this.raw
+        if (!raw) return
+        const correction = active && this.contactCorrection || this.correction
+        if (correction === zero) return raw
         return {
-            ...raw, x: raw.x + this.correction.x, z: raw.z + this.correction.z,
-            yaw: raw.yaw + this.correction.yaw,
+            ...raw, x: raw.x + correction.x, z: raw.z + correction.z,
+            yaw: raw.yaw + correction.yaw,
         }
     }
 }

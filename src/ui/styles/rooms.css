@@ -61,6 +61,6 @@
     #rooms-menu fieldset { grid-template-columns: minmax(0, 1fr) 268px; gap: 12px }
     #room-form { gap: 5px; padding-left: 12px }
     #room-form label { display: flex; align-items: center; justify-content: space-between }
-    #room-form :is(#room-name, #room-track, #room-limit) { width: 70%; font-size: 14px }
+    #room-form :is(#room-name, #room-track) { width: 70%; font-size: 14px }
     .rooms-notice { margin: 5px 0; font-size: 12px }
 }

@@ -186,7 +186,7 @@ export async function convertSmp(profile, slug) {
         output.textures.collect(info.textureData)
     }
     const grid = start(transforms, 'AC_START_0', points)
-    const box = start(transforms, 'AC_PIT_0', pit)
+    start(transforms, 'AC_PIT_0', pit)
     profile.prepareSections?.(points, output.walls)
     profile.sealRoad?.(output.surface, materials)
     measureLimits(points, output.surface)
@@ -194,7 +194,7 @@ export async function convertSmp(profile, slug) {
     console.log('Треугольников окружения', (output.textures.vertices.length + output.blended.length) / 18)
     const left = points.flatMap(p => [p.x + p.dz * p.left, p.z - p.dx * p.left])
     const right = points.flatMap(p => [p.x - p.dz * p.right, p.z + p.dx * p.right])
-    const result = prepareLap(output, points, transforms, grid, box, pit, left, right)
+    const result = prepareLap(output, points, transforms, grid, pit, Number(track.pitboxes), left, right)
     result.course.validSurfaces = validSurfaces
     console.log(result.lap, result.start)
     if (!(Math.abs(result.lap.meters - meters) < 10 && track.run === direction && output.walls.length)) {

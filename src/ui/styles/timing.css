@@ -5,6 +5,9 @@
 #circuit-map svg { display: block; width: 100%; fill: #82eef3; stroke: #081421; stroke-width: 6px }
 #map-route { fill: none; stroke-linejoin: round; stroke: inherit; vector-effect: non-scaling-stroke }
 #circuit-map use { stroke: #d7e5ef; stroke-width: 3px }
+#map-gates line { stroke: #32dfda; stroke-width: 2px; vector-effect: non-scaling-stroke }
+#map-gates line:first-child { stroke: #ff4149; stroke-width: 3px }
+#map-opponents circle { fill: #ffc65c; stroke-width: 1.3px; vector-effect: non-scaling-stroke }
 #map-car { stroke-width: 2px; stroke-linejoin: round; vector-effect: non-scaling-stroke; fill: #55fff5 }
 .ghost-option { display: flex; align-items: center; gap: 8px; padding: 12px 0 0; cursor: pointer }
 #lap-ghost { accent-color: #65f1fa; width: 18px; height: 18px }

@@ -11,6 +11,7 @@ import type { OpponentPose } from '../multiplayer/types'
 import { restorePose } from '../simulation/telemetry'
 import { showCockpit } from '../ui/instruments'
 import { createDriverNames } from '../ui/driverNames'
+import { createCircuitMap } from '../ui/circuitMap'
 import { paintHex, type DriverProfile } from '../profile'
 import type { GroupSlot } from '../multiplayer/groupTypes'
 
@@ -47,9 +48,16 @@ export function createRenderLoop(session: Session,
     const opponents: (OpponentPose | undefined)[] = []
     const profiles: (DriverProfile | undefined)[] = []
     const updateNames = createDriverNames()
+    const circuitMap = createCircuitMap()
     let fps = 0
     let frames = 0
     let fpsStart = performance.now()
+
+    function resetMap() {
+        const timed = session.timedTrack
+        const course = session.multiplayer ? session.track?.geometry.course ?? 'parking' : timed?.geometry.course
+        circuitMap.start(course, !!timed)
+    }
 
     function resetTiming() {
         snapshots.keepLatest()
@@ -105,11 +113,12 @@ export function createRenderLoop(session: Session,
             profiles[i] = profile
         }
         profiles.length = histories.length
+        circuitMap.update(displayPose, opponents, time)
         const { camera, inside, fixed } = stand.draw(displayPose, stepsAgo, ghost, opponents, step * dt)
         updateNames(camera, opponents, profiles, frame.group)
         showCockpit(inside)
         sound.view(camera, inside, fixed)
     }
 
-    return { measure, resetTiming, accept, draw, get fps() { return fps } }
+    return { measure, resetTiming, resetMap, accept, draw, get fps() { return fps } }
 }

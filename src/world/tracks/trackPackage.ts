@@ -32,6 +32,7 @@ interface Manifest {
     physicsVersion: string
     start: StartPose
     gridStart: StartPose
+    pitStarts: StartPose[]
     materials: { key: string, friction: number }[]
     files: Record<Part, TrackFile>
 }
@@ -88,6 +89,7 @@ function validate(manifest: Manifest, expectedId: string) {
         manifest.course.corridor.length % 4 || !manifest.course.corridor.every(Number.isFinite) ||
         typeof manifest.physicsVersion !== 'string' || !manifest.physicsVersion ||
         !validPose(manifest.start) || !validPose(manifest.gridStart) ||
+        !Array.isArray(manifest.pitStarts) || !manifest.pitStarts.length || !manifest.pitStarts.every(validPose) ||
         !Array.isArray(manifest.materials) || !manifest.materials.length ||
         !manifest.materials.every(m => typeof m?.key === 'string' && Number.isFinite(m.friction))) {
         throw new Error('Несовместимая версия или идентификатор трассы. Обновите страницу.')

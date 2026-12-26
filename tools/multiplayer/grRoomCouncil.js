@@ -1,4 +1,5 @@
 import { readMandate, readSuccessionVote, reserveMandate, signSuccession, stateDigest } from './directory.js'
+import { validPits } from './grRoomPits.js'
 
 const leaseMs = 800
 const electionMs = 1200
@@ -35,7 +36,7 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
             || !occupants.every((value, i) => Number.isInteger(value) && value >= 0 && value <= 0xffffffff
                 && (value ? keyPattern.test(keys[i]) : keys[i] === null))) return false
         const size = occupants.filter(Boolean).length
-        if (!size || new Set(keys.filter(Boolean)).size !== size
+        if (!size || new Set(keys.filter(Boolean)).size !== size || !validPits(current, record, room.pitCount)
             || !Array.isArray(coordinators) || coordinators[0] !== host
             || !coordinators.every(peer => Number.isInteger(peer) && occupants[peer])
             || new Set(coordinators).size !== coordinators.length
@@ -90,9 +91,8 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
         }
     }
 
-    function agree(occupants, keys, coordinators) {
-        const revision = room.revision + 1
-        const record = { revision, occupants, keys, coordinators }
+    function agree(record) {
+        const { revision, keys, coordinators } = record
         if (coordinators.length === 3) {
             const backups = coordinators.slice(1).map(peer => keys[peer])
             record.mandate = reserveMandate(identity, room.id, room.chain.length + 1, backups, revision)

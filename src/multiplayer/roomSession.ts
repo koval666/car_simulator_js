@@ -9,7 +9,7 @@ export type RoomSettings = { name: string, track: PairTrack, limit: number }
 export type RoomListing = RoomSettings & { id: string, slots: GroupSlot[], host: GroupSlot, expires: number }
 
 export type RoomSession = {
-    readonly options: GroupOptions
+    readonly options: GroupOptions & { pit: number }
     readonly room: RoomListing & { readonly joinHint: string }
     readonly trackDay: {
         begin(generation: number): void
@@ -27,7 +27,7 @@ export type RoomSession = {
 
 type Transport = {
     listRooms(): Promise<RoomListing[]>
-    openRoom(settings: RoomSettings, signal: AbortSignal, listing?: RoomListing): Promise<RoomSession>
+    openRoom(settings: RoomSettings & { pitCount?: number }, signal: AbortSignal, listing?: RoomListing): Promise<RoomSession>
 }
 
 async function transport() {
@@ -40,10 +40,10 @@ export async function listRooms() {
     return (await transport()).listRooms()
 }
 
-export async function createRoom(settings: RoomSettings, signal: AbortSignal) {
-    return (await transport()).openRoom(settings, signal)
+export async function createRoom(settings: RoomSettings, signal: AbortSignal, pitCount?: number) {
+    return (await transport()).openRoom({ ...settings, pitCount }, signal)
 }
 
-export async function joinRoom(room: RoomListing, signal: AbortSignal) {
-    return (await transport()).openRoom(room, signal, room)
+export async function joinRoom(room: RoomListing, signal: AbortSignal, pitCount?: number) {
+    return (await transport()).openRoom({ ...room, pitCount }, signal, room)
 }

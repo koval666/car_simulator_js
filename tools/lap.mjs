@@ -111,13 +111,24 @@ function startPose({world}, height) {
     return {x, y: height(x, z), z, yaw: Math.atan2(-world[8], -world[10])}
 }
 
-export function prepareLap(output, points, transforms, grid, pitBox, pit, left, right, paintGrid) {
+export function pitStarts(transforms, count, height) {
+    const boxes = transforms.filter(t => t.active && /^AC_PIT_\d+$/.test(t.name))
+    const starts = new Map(boxes.map(t => [t.name, t]))
+    if (!count || boxes.length !== count) throw new Error('Количество AC_PIT не соответствует ui_track.json')
+    return Array.from({length: count}, (_, index) => {
+        const box = starts.get('AC_PIT_' + index)
+        if (!box) throw new Error('Нет AC_PIT_' + index)
+        return startPose(box, height)
+    })
+}
+
+export function prepareLap(output, points, transforms, grid, pit, pitCount, left, right, paintGrid) {
     const audit = {coincident: 0, minGap: Infinity, close: 0, overlaps: 0, examples: [], materials: {}}
     const height = heightSampler(new Float32Array(output.surface), audit)
     const lap = {...measureLap(points, height), audit}
     for (const {x, z} of pit) height(x, z)
     lap.pitSamples = pit.length
-    const start = startPose(pitBox, height)
+    const starts = pitStarts(transforms, pitCount, height)
     const gridStart = startPose(grid, height)
     for (const side of [left, right]) {
         for (let i = 0; i < side.length; i += 2) height(side[i], side[i + 1])
@@ -125,5 +136,5 @@ export function prepareLap(output, points, transforms, grid, pitBox, pit, left, 
     lap.boundarySamples = (left.length + right.length) / 2
     const course = {...timingCourse(points, transforms), left, right}
     paintGrid?.(output.scene, transforms, height, course.gates)
-    return {start, gridStart, lap, course}
+    return {start: starts[0], gridStart, pitStarts: starts, lap, course}
 }

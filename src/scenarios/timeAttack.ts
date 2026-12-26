@@ -1,6 +1,4 @@
 import { readText, trySaveText } from '../storage/preferences'
-import { Vector3 } from 'three'
-import { courseMap } from '../timing/courseMap'
 import { LapComparison, TrackDayComparison } from '../timing/lapComparison'
 import { displayDelta } from '../ui/lapPanel'
 import { LapRecord } from '../timing/lapRecord'
@@ -8,28 +6,12 @@ import type { Course } from '../world/tracks/course'
 import type { Pose } from '../rendering/poses'
 import type { Display, TrackStart } from '../simulation/simulationProtocol'
 
-const map = document.getElementById('circuit-map')!
-const arrow = document.getElementById('map-car')!
 const enabled = document.querySelector<HTMLInputElement>('#lap-ghost')!
-const direction = new Vector3()
 const preference = 'timeAttack.ghost'
 
 enabled.checked = readText(preference) !== 'off'
 enabled.onchange = () => {
     trySaveText(preference, enabled.checked ? 'on' : 'off')
-}
-
-function drawMap(course: Course) {
-    const { scale, viewBox, path } = courseMap(course)
-    map.querySelector('svg')!.setAttribute('viewBox', viewBox)
-    document.getElementById('map-route')!.setAttribute('d', path)
-    const marks = map.querySelectorAll('circle')
-    course.gates.forEach(([x, z, u, v], i) => {
-        marks[i].setAttribute('cx', String((x + u) / 2))
-        marks[i].setAttribute('cy', String((z + v) / 2))
-        marks[i].setAttribute('r', String(scale * (i ? 3.6 : 5)))
-    })
-    return scale
 }
 
 export class TimeAttack {
@@ -38,19 +20,16 @@ export class TimeAttack {
     private course?: Course
     private comparison?: LapComparison
     private trackDay?: TrackDayComparison
-    private scale = 1
 
     start(track?: { start: TrackStart, geometry: { course: Course } },
         mode: 'solo' | 'trackDay' | 'resetTrackDay' = 'solo') {
 
-        map.hidden = !track
         this.comparison = undefined
         this.deltaMs = undefined
         this.record = undefined
         this.course = track?.geometry.course
         if (mode !== 'resetTrackDay') this.trackDay = undefined
         if (!track) return
-        this.scale = drawMap(track.geometry.course)
         if (mode !== 'solo') {
             this.trackDay ??= new TrackDayComparison(track.geometry.course)
             this.trackDay.reset()
@@ -85,11 +64,6 @@ export class TimeAttack {
         interpolationDelay: number) {
 
         if (!timing) return
-        const { x, z } = pose.position
-        direction.set(0, 0, -1).applyQuaternion(pose.orientation)
-        const angle = Math.atan2(direction.x, -direction.z) * 180 / Math.PI
-        arrow.setAttribute('transform', `translate(${x} ${z}) rotate(${angle}) scale(${this.scale})`)
-
         const time = timing.current - interpolationDelay
         const reference = timing.canCompare && time >= 0 ? this.trackDay ?? this.comparison : undefined
         const difference = reference?.delta(time, pose, velocity, timing.sectors.length === 2)

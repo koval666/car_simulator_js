@@ -1,5 +1,6 @@
 import { isPaintId, validNickname } from '../../src/profile'
 import { createCouncil } from './grRoomCouncil.js'
+import { assignPits } from './grRoomPits.js'
 import { RoomFeed } from './grRoomFeed.js'
 import { LinkQuality } from './grRoomQuality.js'
 import { createTunnel, readRelayMessage } from './grRoomRelay.js'
@@ -43,6 +44,8 @@ function waitForEntry(signal) {
 
 export async function openRoom(settings, signal, listing) {
     const drive = driveSettings(settings)
+    const pitCount = settings.pitCount ?? drive.limit
+    if (!Number.isSafeInteger(pitCount) || pitCount < 1) throw new Error('Для комнаты нужны места в питах')
     const previous = listing && await lookupRoom(listing)
     const seats = Array.from({ length: drive.limit }, (_, i) => i)
     const links = new Map()
@@ -71,7 +74,7 @@ export async function openRoom(settings, signal, listing) {
     const identity = catalog.identity
     const id = listing?.id ?? identity.publicKey
     const room = {
-        id, drive, limit: drive.limit, chain: previous?.data.chain ?? [], host: previous?.data.host ?? 0,
+        id, drive, pitCount, limit: drive.limit, chain: previous?.data.chain ?? [], host: previous?.data.host ?? 0,
     }
     if (!previous) occupants[slot] = newOccupant()
     const info = {
@@ -83,11 +86,18 @@ export async function openRoom(settings, signal, listing) {
         },
     }
 
+    function rosterRecord(occupants, keys, coordinators) {
+        const previous = council.current
+        const revision = previous ? previous.revision + 1 : 0
+        const pits = assignPits(previous, occupants, room.pitCount)
+        return { revision, occupants, keys, coordinators, pits }
+    }
+
     function startTiming() {
         council = createCouncil(room, identity, slot, channels, readiness, elect)
         if (!previous) {
             const keys = seats.map(peer => peer === slot ? identity.publicKey : null)
-            council.adopt({ occupants, keys, coordinators: [slot], revision: 0 })
+            council.adopt(rosterRecord(occupants, keys, [slot]))
             describeCouncil()
         }
         return createTrackDay(room, slot, channels,
@@ -211,7 +221,7 @@ export async function openRoom(settings, signal, listing) {
         if (next.every((value, peer) => value === occupants[peer])
             && coordinators.length === room.coordinators.length
             && coordinators.every((peer, i) => peer === room.coordinators[i])) return
-        void council.agree(next, keys, coordinators).then(roster)
+        void council.agree(rosterRecord(next, keys, coordinators)).then(roster)
     }
 
     function roster(record) {
@@ -549,6 +559,10 @@ export async function openRoom(settings, signal, listing) {
             }
             if (attempts.size >= 64 || attempts.has(envelope.attempt)) return
             attempts.set(envelope.attempt, now + 30)
+            if (message.pitCount !== room.pitCount) {
+                catalog.send(sender, id, envelope.attempt, { type: 'incompatible' }).catch(() => {})
+                return
+            }
             if (!council.hasQuorum()) {
                 catalog.send(sender, id, envelope.attempt, { type: 'recovering' }).catch(() => {})
                 return
@@ -568,6 +582,7 @@ export async function openRoom(settings, signal, listing) {
         }
 
         if (!entry || slot !== undefined || sender !== previous.host || envelope.attempt !== attempt) return
+        if (message.type === 'incompatible') entry.reject(new Error('Число мест в питах не совпадает с трассой хоста'))
         if (message.type === 'recovering') entry.reject(new Error('В комнате восстанавливается связь. Повторите вход позже'))
         if (message.type === 'full') entry.reject(new Error('Комната заполнена'))
         if (message.type !== 'seat' || !seats.includes(message.slot) || message.slot === room.host
@@ -721,7 +736,7 @@ export async function openRoom(settings, signal, listing) {
             if (reserve === undefined) return
             coordinators.push(reserve)
         }
-        return { occupants: next, keys, coordinators, revision: room.revision + 1 }
+        return rosterRecord(next, keys, coordinators)
     }
 
     function elect(state, proof) {
@@ -804,7 +819,7 @@ export async function openRoom(settings, signal, listing) {
         const next = succession(successor.peer)
         if (!next) throw new Error('Нет готового резерва')
         const record = await Promise.race([
-            council.agree(next.occupants, next.keys, next.coordinators),
+            council.agree(next),
             new Promise(resolve => setTimeout(resolve, 2000)),
         ])
         if (!record) throw new Error('Смена состава не подтверждена')
@@ -878,6 +893,7 @@ export async function openRoom(settings, signal, listing) {
             entry = waitForEntry(signal)
             catalog.send(previous.host, id, attempt, {
                 type: 'enter', generation: room.chain.length, physics: drive.physics, trackVersion: drive.trackVersion,
+                pitCount: room.pitCount,
             }).catch(entry.reject)
             await entry.promise
             established = true
@@ -897,7 +913,7 @@ export async function openRoom(settings, signal, listing) {
     window.addEventListener('pagehide', close)
     return {
         room: info, trackDay,
-        options: { slot, track: drive.track, room: id },
+        options: { slot, track: drive.track, room: id, pit: council.current.pits.find(([peer]) => peer === slot)[1] },
         bind(onInput, onStatus) {
             receive = onInput
             notify = onStatus

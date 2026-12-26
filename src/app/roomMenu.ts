@@ -7,7 +7,7 @@ import type { PairTrack } from '../multiplayer/types'
 import type { Session } from './session'
 import type { SimulationClient } from './simulationClient'
 
-type Admission = (signal: AbortSignal) => Promise<RoomSession>
+type Admission = (signal: AbortSignal, pitCount?: number) => Promise<RoomSession>
 
 function roomRow(room: RoomListing,
     current: boolean,
@@ -35,7 +35,7 @@ function roomRow(room: RoomListing,
 
 export function setupRoomMenu(client: SimulationClient,
     session: Session,
-    launch: (track: PairTrack, enter: () => Promise<RoomSession>) => Promise<void>) {
+    launch: (track: PairTrack, enter: (pitCount?: number) => Promise<RoomSession>) => Promise<void>) {
     setupDriverButton('rooms-driver')
     const open = document.querySelector<HTMLButtonElement>('#rooms-open')!
     const menu = document.querySelector<HTMLDialogElement>('#rooms-menu')!
@@ -77,10 +77,10 @@ export function setupRoomMenu(client: SimulationClient,
             const current = room.id === client.room?.id
             const ping = current ? client.networkStats()?.rttMs : undefined
             const row = roomRow(room, current, ping, () => {
-                void enter(room.track, room.name, 'Подключаемся к комнате…', async signal => {
+                void enter(room.track, room.name, 'Подключаемся к комнате…', async (signal, pitCount) => {
                     const { joinRoom } = await import('../multiplayer/roomSession')
                     signal.throwIfAborted()
-                    return joinRoom(room, signal)
+                    return joinRoom(room, signal, pitCount)
                 })
             })
             list.append(row)
@@ -144,13 +144,13 @@ export function setupRoomMenu(client: SimulationClient,
         creation.close()
         const signal = begin('enter')
         try {
-            await launch(track, async () => {
+            await launch(track, async pitCount => {
                 signal.throwIfAborted()
                 status.textContent = ''
                 stage.textContent = message
                 details.textContent = title + ' · ' + locationName(trackPosition(track))
                 loading.showModal()
-                const room = await admit(signal)
+                const room = await admit(signal, pitCount)
                 if (signal.aborted) {
                     await room.close()
                     signal.throwIfAborted()
@@ -223,10 +223,10 @@ export function setupRoomMenu(client: SimulationClient,
             return
         }
         const track = route.value
-        void enter(track, title, 'Создаём комнату…', async signal => {
+        void enter(track, title, 'Создаём комнату…', async (signal, pitCount) => {
             const { createRoom } = await import('../multiplayer/roomSession')
             signal.throwIfAborted()
-            return createRoom({ name: title, track, limit: maxRoomSize }, signal)
+            return createRoom({ name: title, track, limit: maxRoomSize }, signal, pitCount)
         })
     }
 

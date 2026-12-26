@@ -5,7 +5,7 @@ import { bounds, parkingSurface, storeBox } from '../world/parking/parking'
 import { Dynamics } from '../physics/dynamics'
 import { LivePair } from '../multiplayer/livePair'
 import { LiveGroup } from '../multiplayer/liveGroup'
-import type { GroupMessage, GroupSlot } from '../multiplayer/groupTypes'
+import type { GroupMessage } from '../multiplayer/groupTypes'
 import { DriverAssists, Keyboard } from './driver'
 import { SteeringAssist } from '../assists/steeringAssist'
 import { SteeringGyro } from '../assists/steeringGyro'
@@ -21,43 +21,28 @@ import { supportsLapTiming, type Course } from '../world/tracks/course'
 import { LapTimer, type LapEvent } from '../timing/lapTimer'
 import type { TrackSurface } from '../world/tracks/trackSurface'
 import type {
-    ChaseStep, Display, Input, PairMessage, Selection, Snapshot, ToSimulation, TrackDayMessage, TrackStart
+    ChaseStep, Display, Input, Multiplayer, PairMessage, Selection, Snapshot, ToSimulation, TrackDayMessage, TrackStart
 } from './simulationProtocol'
 
-function gridCenter(grid: NonNullable<TrackStart['gridStart']>, corridor: number[]) {
-    let nearest = Infinity
-    let offset = 0
-    for (let i = 0; i < corridor.length; i += 4) {
-        const x = (corridor[i] + corridor[i + 2]) / 2 - grid.x
-        const z = (corridor[i + 1] + corridor[i + 3]) / 2 - grid.z
-        const distance = x * x + z * z
-        if (distance >= nearest) continue
-        nearest = distance
-        offset = x * Math.cos(grid.yaw) - z * Math.sin(grid.yaw)
-    }
-    return offset
-}
-
 function multiplayerStart(track: TrackStart | undefined,
-    circuit: { surface: TrackSurface, course: Course } | undefined,
-    slot: GroupSlot,
-    largeGrid: boolean) {
+    surface: TrackSurface | undefined,
+    multiplayer: Multiplayer) {
 
-    if (!track) return { x: Math.floor(slot / 4) * -6, y: 0, z: slot % 4 * 12, yaw: 0 }
-    const { gridStart } = track
-    if (!circuit || !gridStart) throw new Error('Для сетевого заезда нужна стартовая решётка')
-    const { surface, course } = circuit
-    const bridge = surface.multiLevel
-    const first = bridge && slot % 2 === 0 ? track.start : gridStart
-    const index = bridge ? Math.floor(slot / 2) : slot
-    if (!largeGrid && !index) return first
+    const slot = 'slot' in multiplayer ? multiplayer.slot : multiplayer.role === 'host' ? 0 : 1
+    if (!track) {
+        const index = 'pit' in multiplayer ? multiplayer.pit : slot
+        return { x: Math.floor(index / 4) * -6, y: 0, z: index % 4 * 12, yaw: 0 }
+    }
+    if (!surface) throw new Error('Для сетевого заезда нужна поверхность трассы')
+    if ('pit' in multiplayer) return track.pitStarts[multiplayer.pit]
+
+    const first = surface.multiLevel && slot % 2 === 0 ? track.start : track.gridStart
+    const index = surface.multiLevel ? Math.floor(slot / 2) : slot
+    if (!index) return first
 
     const { yaw } = first
-    const center = largeGrid && !bridge ? gridCenter(first, course.corridor) : 0
-    const side = largeGrid ? center + (index % 2 ? 2 : -2) : 0
-    const behind = largeGrid ? Math.floor(index / 2) * 8 + index % 2 * 3 : index * 12
-    const x = first.x + behind * Math.sin(yaw) + side * Math.cos(yaw)
-    const z = first.z + behind * Math.cos(yaw) - side * Math.sin(yaw)
+    const x = first.x + index * 12 * Math.sin(yaw)
+    const z = first.z + index * 12 * Math.cos(yaw)
     const y = surface.heightAt(x, z, first.y)
     if (!Number.isFinite(y)) throw new Error('Под машиной нет покрытия трассы')
     return { x, y, z, yaw }
@@ -230,9 +215,7 @@ export class Simulation {
         let start = track?.start
         if (multiplayer) {
             if (!network) throw new Error('Не подготовлен сетевой заезд')
-            const slot = 'slot' in multiplayer ? multiplayer.slot : multiplayer.role === 'host' ? 0 : 1
-            const largeGrid = 'slot' in multiplayer && (multiplayer.limit ?? 3) > 3
-            start = multiplayerStart(track, circuit, slot, largeGrid)
+            start = multiplayerStart(track, this.surface, multiplayer)
         }
         this.car = new Dynamics(roll, start?.y ?? lift, run instanceof Trial ? 0 : undefined, friction,
             environment(this.surface, mode), setup)

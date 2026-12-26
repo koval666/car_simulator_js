@@ -298,9 +298,8 @@ function convert() {
     const summary = models.map(model => convertModel(model, materials, output))
     const transforms = summary.flatMap(model => model.transforms)
     const grid = transforms.find(t => t.name === 'AC_START_0')
-    const pitBox = transforms.find(t => t.name === 'AC_PIT_0')
-    if (!grid || !pitBox || !output.walls.length || !output.surface.length || !output.scene.length) {
-        throw new Error('Отсутствует AC_START_0, AC_PIT_0, покрытие, ограждения или сцена')
+    if (!grid || !output.walls.length || !output.surface.length || !output.scene.length) {
+        throw new Error('Отсутствует AC_START_0, покрытие, ограждения или сцена')
     }
     const forward = new Vector3().fromArray(grid.world, 8)
     const direction = new Vector3(line.points[1].x - line.points[0].x, 0, line.points[1].z - line.points[0].z).normalize()
@@ -312,14 +311,11 @@ function convert() {
     }))
     const left = readLimit('l')
     const right = readLimit('r')
-    const pitStart = {world: pitBox.world.slice()}
-    const sign32X = -37.715
-    const sign31X = -42.215
-    pitStart.world[12] = (sign32X + sign31X) / 2
-    const {start, gridStart, lap, course} = prepareLap(output, line.points, transforms, grid, pitStart, pit, left, right, paintGrid)
+    const {start, gridStart, pitStarts, lap, course} = prepareLap(output, line.points, transforms, grid,
+        pit, Number(track.pitboxes), left, right, paintGrid)
     removeDuplicateFaces(output.scene, output.textures)
     if (!output.kerbStrips) throw new Error('Нет видимой сетки поребриков Tsukuba')
-    const files = writePackage(target, entry.id, output, materials, {start, gridStart, course, kerbs: output.kerbStrips})
+    const files = writePackage(target, entry.id, output, materials, {start, gridStart, pitStarts, course, kerbs: output.kerbStrips})
     const hairpin = measureHairpin(target, output.surface, materials, line.points, title)
     writeJson('report.json', {track, aiLengthXZ: line.meters, forward, direction, hairpin, lap, gridStart, layers: output.textures.layers.size,
         kerbs: output.kerbs.measure(target, materials, course, files.surface.sha256), clippedSceneryFaces: output.faces.clipped, summary})

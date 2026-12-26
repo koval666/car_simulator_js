@@ -51,13 +51,20 @@ export function createBridgeTrack() {
         if (i === 0 || i === 171 || i === 341) course.gates.push([left[0], left[2], right[0], right[2]])
     }
 
+    const pitStarts = Array.from({ length: 16 }, (_, slot) => {
+        const crossing = slot % 2 ? count / 2 : count
+        const index = crossing - 12 - Math.floor(slot / 2) * 6
+        if (slot < 2) return startBeforeCrossing(sections[index])
+        const [x, y, z] = sections[index].center
+        const [nextX, , nextZ] = sections[index + 1].center
+        return { x, y, z, yaw: Math.atan2(x - nextX, z - nextZ) }
+    })
     const materials = [{ key: 'ROAD', friction: 1 }]
     return {
         sections,
         start: {
             id: 'bridge', physicsVersion: 'bridge-1',
-            start: startBeforeCrossing(sections[count - 12]),
-            gridStart: startBeforeCrossing(sections[count / 2 - 12])
+            start: pitStarts[0], gridStart: pitStarts[1], pitStarts
         },
         geometry: { surface, walls, course, materials, multiLevel: true }
     }

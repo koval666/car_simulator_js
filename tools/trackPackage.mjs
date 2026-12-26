@@ -22,7 +22,7 @@ function writeBinary(target, path, numbers) {
     return {path, bytes: data.byteLength, sha256: createHash('sha256').update(data).digest('hex')}
 }
 
-export function writePackage(target, id, output, materials, {start, gridStart, course, kerbs}) {
+export function writePackage(target, id, output, materials, {start, gridStart, pitStarts, course, kerbs}) {
     if ((output.textures.vertices.length + output.blended.length) / 6 > 3000000) {
         throw new Error('Упростите окружение до миллиона текстурированных треугольников')
     }
@@ -53,12 +53,16 @@ export function writePackage(target, id, output, materials, {start, gridStart, c
     const formatVersion = kerbs?.length ? 9 : 8
     if (formatVersion === 9) physics.push({formatVersion, kerbs})
     const physicsVersion = createHash('sha256').update(JSON.stringify(physics)).digest('hex')
-    const manifest = {id, formatVersion, foliageStart, blendedVertices, physicsVersion, start, gridStart, materials, files, course}
+    const manifest = {id, formatVersion, foliageStart, blendedVertices, physicsVersion, start, gridStart, pitStarts, materials, files, course}
     if (formatVersion === 9) manifest.kerbs = kerbs
+    writeManifest(target, manifest)
+    return files
+}
+
+export function writeManifest(target, manifest) {
     const json = JSON.stringify(manifest, null, 2).replace(/"(corridor|left|right)": \[[^\]]*\]/g,
-        (_, key) => '"' + key + '": ' + JSON.stringify(course[key]))
+        (_, key) => '"' + key + '": ' + JSON.stringify(manifest.course[key]))
         .replace(/"sections": (\[\s*(?:\[[^\]]+\],?\s*)+\])/g,
             (_, sections) => '"sections": ' + JSON.stringify(JSON.parse(sections)))
     writeFileSync(join(target, 'manifest.json'), json + '\n')
-    return files
 }

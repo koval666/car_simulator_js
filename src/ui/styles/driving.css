@@ -226,7 +226,7 @@ main:not(.clean) #playback #play-hide { display: none }
         max-width: calc(100cqw - var(--left) - var(--right)); transform: none;
     }
 }
-#key-hint .keys span:nth-child(n+6):not(:nth-child(9)) { display: none }
+#key-hint .keys span:nth-child(n+7):not(:nth-child(9)) { display: none }
 @container (width < 600px) {
-    #key-hint .keys span:nth-child(n+4) { display: none }
+    #key-hint .keys span:nth-child(n+4):not(:nth-child(6)) { display: none }
 }

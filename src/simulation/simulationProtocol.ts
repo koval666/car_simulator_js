@@ -8,13 +8,13 @@ import type { TrialReport } from '../scenarios/trials'
 import type { TorqueRequest, TorqueResponse } from '../ffb/torqueWorker'
 import type { PoseData, Instruments, captureForceContact } from './telemetry'
 import type { DriveEvent, DriveSnapshot, OpponentPose, PairOptions } from '../multiplayer/types'
-import type { GroupDisplay, GroupInput, GroupMessage, GroupOptions } from '../multiplayer/groupTypes'
+import type { GroupDisplay, GroupInput, GroupMessage, GroupSlot } from '../multiplayer/groupTypes'
 
 export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials' | 'course' | 'kerbs'> & { multiLevel?: boolean }
-export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start'> & {
-    gridStart?: TrackPackage['manifest']['gridStart']
-}
-export type Multiplayer = Pick<PairOptions, 'role'> | (Pick<GroupOptions, 'slot'> & { limit?: number })
+export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start' | 'gridStart' | 'pitStarts'>
+export type Multiplayer = Pick<PairOptions, 'role'>
+    | { slot: GroupSlot, limit?: never }
+    | { slot: GroupSlot, limit: number, pit: number }
 
 export type Mode =
     | { kind: 'drive', roll?: number, lift?: number, multiplayer?: Multiplayer }

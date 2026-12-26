@@ -119,7 +119,7 @@ export function createDriveController(session: Session,
     async function launch(next: Mode,
         title: string,
         position = choice.position,
-        enterRoom?: () => Promise<RoomSession>) {
+        enterRoom?: (pitCount?: number) => Promise<RoomSession>) {
 
         if (next.kind === 'drive' ? !mainMenu.open : !actions.diagnostics) return
         if (!session.canLaunch) return
@@ -134,8 +134,9 @@ export function createDriveController(session: Session,
             location = next.kind === 'drive' ? await prepareArea({ position, quality: choice.quality }, stand.renderer, session.area.track) : session.area
             if (!location || session.failed) return
             if (enterRoom) {
-                room = await enterRoom()
-                next = { kind: 'drive', multiplayer: { slot: room.options.slot, limit: room.room.limit } }
+                room = await enterRoom(location.track?.start.pitStarts.length)
+                const { slot, pit } = room.options
+                next = { kind: 'drive', multiplayer: { slot, pit, limit: room.room.limit } }
             }
         } finally {
             session.endSelection(selection)

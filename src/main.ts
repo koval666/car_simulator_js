@@ -167,6 +167,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     if (session.mode.kind === 'drive') void recordFirstTrackLoad(track?.entry.slug ?? 'parking')
     const parking = session.parking
     drive.applySetup(message.setup)
+    renderLoop.resetMap()
     if (session.inRoom) timeAttack.start(session.timedTrack, fromMenu ? 'trackDay' : 'resetTrackDay')
     else timeAttack.start(session.multiplayer ? undefined : session.timedTrack)
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
@@ -255,6 +256,7 @@ const { leaveMenu, describeSettings, showHome } = navigation
 function endMultiplayerDrive() {
     const oldView = session.stop()
     frame = undefined
+    renderLoop.resetMap()
     timeAttack.start()
     stand.setArea('parking')
     stand.prepareOpponents()

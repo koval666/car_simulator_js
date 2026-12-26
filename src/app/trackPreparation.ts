@@ -44,9 +44,9 @@ export async function prepareTrack(entry: Configuration,
         view.dispose()
         throw error
     }
-    const { id, physicsVersion, start, gridStart } = data.manifest
+    const { id, physicsVersion, start, gridStart, pitStarts } = data.manifest
     const geometry = { surface: data.surface, walls: data.walls, materials, course, kerbs }
-    return { entry, url, start: { id, physicsVersion, start, gridStart }, geometry, view, manifest: data.manifest }
+    return { entry, url, start: { id, physicsVersion, start, gridStart, pitStarts }, geometry, view, manifest: data.manifest }
 }
 
 export async function replaceScenery(current: Prepared,

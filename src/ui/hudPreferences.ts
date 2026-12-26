@@ -18,7 +18,7 @@ export function setupHudPreferences(scene: HTMLElement) {
         for (const row of rows) {
             const name = row.dataset.hud!
             const value = overrides[name]
-            if (name !== 'keys' && name !== 'network') scene.classList.toggle('hide-' + name, value === false)
+            if (name !== 'keys') scene.classList.toggle('hide-' + name, value === false)
             const state = value === undefined ? row.dataset.default ?? 'auto' : value ? 'on' : 'off'
             row.querySelector<HTMLInputElement>('input[value=' + state + ']')!.checked = true
         }

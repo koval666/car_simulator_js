@@ -1,4 +1,5 @@
 import type { Session } from './session'
+import { engineeringAvailable } from './engineering'
 import type { createStand } from '../rendering/scene'
 import { changeQuality, type Choice } from './trackLoader'
 import { displayTrackButton, locationName, requestTrackChoice, saveQuality, showPersonalRecords } from '../ui/tracks/trackMenu'
@@ -54,7 +55,7 @@ export function createNavigation(session: Session,
     }
 
     setupSettingsNavigation(settings, actions.monitor, () => {
-        element('engineering-tab').hidden = !mainMenu.open
+        element('engineering-tab').hidden = !engineeringAvailable || !mainMenu.open
         describeSettings()
     })
     element('assist-panel').onchange = describeSettings

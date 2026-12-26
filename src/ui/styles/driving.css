@@ -18,7 +18,9 @@ main.clean { display: block; min-height: 0; height: 100dvh; padding: 0 }
     display: flex; align-items: center; gap: 5px;
 }
 #multiplayer-summary svg { width: 17px; fill: var(--accent) }
-#network-status { margin-left: 5px }
+#network-status { margin-left: 5px; white-space: nowrap }
+.touch-mode .track-day #multiplayer-summary.host { font-size: 12px; padding-inline: 5px }
+.touch-mode .track-day #multiplayer-summary.host #network-status { margin-left: 0 }
 section:has(#cameras[open]) #multiplayer-summary { visibility: hidden }
 .touch-mode section:has(#multiplayer-summary:not([hidden])) .touch-actions {
     top: calc(var(--top) + 80px); left: auto; right: var(--right); transform: none;
@@ -55,6 +57,8 @@ body:has(#garage[open], #start-screen[open]) #driver-names { display: none }
 @container (max-width: 600px) {
     .touch-mode .track-day #circuit-map { width: 54px }
     #multiplayer-summary { font-size: 12px; padding: 3px 6px }
+    .touch-mode .track-day #multiplayer-summary.host { font-size: 11px }
+    #multiplayer-summary.host #network-status svg { display: none }
 }
 #driver-names { position: absolute; inset: 0; overflow: hidden; pointer-events: none }
 #driver-names span {

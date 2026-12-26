@@ -73,7 +73,6 @@ export function setupMultiplayerMenu(client: SimulationClient,
     const hud = document.getElementById('pair-status')!
     const summary = document.getElementById('multiplayer-summary')!
     const participants = document.getElementById('participant-count')!
-    const network = document.getElementById('network-status')!
     const latency = document.getElementById('network-latency')!
     const joinHint = document.getElementById('room-join-hint')!
     const trackDay = createTrackDayPanel()
@@ -205,7 +204,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
         })
     }
 
-    function update(time: number, frame: Display, showNetwork: boolean, engineering: boolean) {
+    function update(time: number, frame: Display, engineering: boolean) {
         if (!session.multiplayer || time < nextUpdate) return
         nextUpdate = time + 250
         const stats = client.networkStats()
@@ -220,9 +219,11 @@ export function setupMultiplayerMenu(client: SimulationClient,
 
         const count = room?.slots.length ?? ('peers' in stats ? stats.peers + 1 : 2)
         if (participants.textContent !== String(count)) participants.textContent = String(count)
-        network.hidden = !(showNetwork || engineering)
         const ping = stats.rttMs === null ? '—' : Math.round(stats.rttMs) + ' мс'
-        if (latency.textContent !== ping) latency.textContent = ping
+        const isHost = !!room && 'slot' in session.multiplayer && room.host === session.multiplayer.slot
+        summary.classList.toggle('host', isHost)
+        const label = isHost ? (stats.rttMs === null ? 'Хост · —' : 'Хост · макс. ' + ping) : ping
+        if (latency.textContent !== label) latency.textContent = label
         const view = room && session.timedTrack && client.trackDay()
         const clock = view ? trackDay.update(view) + ' · ' : ''
         if (!engineering) return

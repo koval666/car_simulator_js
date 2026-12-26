@@ -7,6 +7,8 @@ import { restorePose } from '../simulation/telemetry'
 
 const element = (id: string) => document.getElementById(id)!
 
+export const engineeringAvailable = import.meta.env.DEV
+
 type EngineeringActions = {
     ffbRestriction(): string | undefined
     pause(): void
@@ -58,7 +60,7 @@ export function createEngineering(session: Session,
     }
 
     async function toggleDiagnostics() {
-        if (openingPanels || session.failed) return
+        if (!engineeringAvailable || openingPanels || session.failed) return
         if (!panels) {
             openingPanels = true
             const generation = session.generation
@@ -85,9 +87,12 @@ export function createEngineering(session: Session,
         element('home-engineering').classList.toggle('active', diagnostics)
         actions.refresh(diagnostics)
     }
-    element('home-engineering').onclick = toggleDiagnostics
-    element('diagnostics').onclick = toggleDiagnostics
-    element('leave-diagnostics').onclick = toggleDiagnostics
+    if (engineeringAvailable) {
+        element('diagnostics').hidden = false
+        element('home-engineering').onclick = toggleDiagnostics
+        element('diagnostics').onclick = toggleDiagnostics
+        element('leave-diagnostics').onclick = toggleDiagnostics
+    }
 
     function frame(time: number) {
         if (panels && report && !document.querySelector('dialog[open]')) {

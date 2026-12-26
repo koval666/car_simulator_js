@@ -1,4 +1,5 @@
 import type { Session } from './session'
+import { engineeringAvailable } from './engineering'
 
 type Shortcuts = {
     toggleDiagnostics(): void
@@ -27,6 +28,7 @@ export function setupKeyboardShortcuts(session: Session, actions: Shortcuts) {
         togglePause, requestEngineStart, reset, button } = actions
 
     window.addEventListener('keydown', event => {
+        if (event.code === 'F3' && !engineeringAvailable) return
         if (event.code === 'F3' && mainMenu.open && !document.querySelector('dialog[open]:not(#start-screen,#settings)')) {
             event.preventDefault()
             if (!event.repeat) toggleDiagnostics()

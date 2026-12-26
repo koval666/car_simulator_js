@@ -177,13 +177,14 @@ export function createTouch(press: (code: string) => void, requestCalibration: (
 
     function updateButtons(autoShift: boolean,
         autoClutch: boolean,
-        directionAvailable: boolean,
+        selector: { visible: boolean, reverse: boolean, forward: boolean },
         stalled: boolean) {
 
         clutch.button.hidden = autoClutch && !extra.has('clutch')
         up.hidden = down.hidden = autoShift && !extra.has('shift')
-        direction.hidden = !directionAvailable && !extra.has('direction')
-        reverse.disabled = forward.disabled = autoShift && !directionAvailable
+        direction.hidden = !selector.visible && !extra.has('direction')
+        reverse.disabled = !selector.reverse
+        forward.disabled = !selector.forward
         const label = autoShift ? 'D' : '1'
         if (forward.textContent !== label) forward.textContent = label
         starter.hidden = stalled || !extra.has('starter')

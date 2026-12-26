@@ -18,8 +18,12 @@ export function requestedGear(key: string | undefined, gear: number) {
     return undefined
 }
 
-export function canSelectDirection(autoShift: boolean, speed: number, horizontalSpeed: number) {
-    return autoShift ? Math.max(Math.abs(speed), horizontalSpeed) <= directionSpeedLimit : Math.abs(speed) <= .5
+export function canSelectDirection(speed: number, horizontalSpeed: number) {
+    return Math.max(Math.abs(speed), horizontalSpeed) <= directionSpeedLimit
+}
+
+export function canSelectManualReverse(speed: number) {
+    return Math.abs(speed) <= .5
 }
 
 function keyboardSteering(current: number, turn: number, speed: number, dt: number) {
@@ -152,21 +156,24 @@ export class DriverAssists {
     private trySelectGear(requested: ReturnType<typeof requestedGear>, car: Dynamics, axle: AxleSpeed) {
         if (requested === undefined || requested === 0) return requested
         const gear = requested === 'drive' ? 1 : requested
-        const direction = requested === 'drive' || gear < 0 || car.drive.gear <= 0
-        if (this.autoShift && direction) {
-            if (!canSelectDirection(true, car.speed, axle.speed)) return undefined
-            if (Math.abs(coupledRpm(gear, axle.omega)) >= revLimit - 650) return undefined
-            return gear
-        }
-        if (gear < 0) return canSelectDirection(false, car.speed, axle.speed) ? gear : undefined
-        return car.speed >= -.5 ? gear : undefined
+        if (gear < 0 && !this.autoShift) return canSelectManualReverse(car.speed) ? gear : undefined
+
+        const selector = this.autoShift && (requested === 'drive' || gear < 0 || car.drive.gear <= 0)
+        if (!selector && car.speed >= 0) return gear
+        if (!canSelectDirection(car.speed, axle.speed)) return undefined
+        if (Math.abs(coupledRpm(gear, axle.omega)) >= revLimit - 650) return undefined
+        return gear
     }
 
     private sportGear(car: Dynamics, input: Pedals, axle: AxleSpeed) {
         const { gear, shifting } = car.drive
         const { throttle, brake, handbrake } = input
-        if (gear < 0 || car.speed < -directionSpeedLimit || shifting || this.shift) return gear
-        if (!gear) return throttle > 0 && car.speed >= -.5 ? 1 : 0
+        if (gear < 0 || shifting || this.shift) return gear
+        if (car.speed < 0 && !canSelectDirection(car.speed, axle.speed)) return gear
+        if (!gear) {
+            if (!throttle) return 0
+            return car.speed < 0 ? this.trySelectGear('drive', car, axle) ?? 0 : 1
+        }
         if (handbrake || !axle.grounded) return gear
 
         const rpm = coupledRpm(gear, axle.omega)
@@ -178,14 +185,13 @@ export class DriverAssists {
         if (gear < 6 && throttle > .08 && !brake && (nearLimit || ready)) return gear + 1
         if (gear === 1 || this.hold) return gear
 
-        const reliable = axle.reliable && car.speed >= -.5
         const lowerRpm = coupledRpm(gear - 1, axle.projected)
         if (lowerRpm >= revLimit - 650) return gear
-        if (!brake && (throttle >= .85 || (reliable && this.demand >= .12))) {
+        if (!brake && (throttle >= .85 || (axle.reliable && this.demand >= .12))) {
             const best = kickdown(gear, axle, throttle, upshiftRpm)
             if (best !== gear) return best
         }
-        if (!reliable) return gear
+        if (!axle.reliable) return gear
         if (rpm < 1550) return gear - 1
         if (brake > .08) {
             const limit = gear === 2 ? 3300 : 5500

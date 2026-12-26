@@ -138,7 +138,8 @@ export class Powertrain {
     begin(dt: number, input: DriveInput, speed: number, throttle: number) {
         const requested = input.gear
         const reverseAllowed = requested !== -1 || Math.abs(speed) <= directionSpeedLimit
-        const forwardAllowed = requested <= 0 || speed >= -directionSpeedLimit
+        const downshift = requested > 0 && requested < this.gear
+        const forwardAllowed = requested <= 0 || downshift || speed >= -directionSpeedLimit
         const validGear = Number.isInteger(requested) && requested >= -1 && requested <= topGear
         this.shifted = requested !== this.gear && validGear && reverseAllowed && forwardAllowed
         if (this.shifted) {

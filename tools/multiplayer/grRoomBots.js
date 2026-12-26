@@ -1,7 +1,7 @@
 export const botProfiles = [
-    { nickname: 'AI · Mira', color: 'neptune' },
-    { nickname: 'AI · Lev', color: 'trackRed' },
-    { nickname: 'AI · Nika', color: 'haloWhite' },
+    { nickname: 'AI · Igor', color: 'neptune' },
+    { nickname: 'AI · Slava', color: 'trackRed' },
+    { nickname: 'AI · Nikita', color: 'haloWhite' },
 ]
 
 function count(occupants) {

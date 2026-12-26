@@ -12,14 +12,26 @@ import { recordGameEvent } from './analytics'
 type Admission = (signal: AbortSignal, pitCount?: number) => Promise<RoomSession>
 type PreparedRoom = { room: RoomSession, botLine?: Float32Array }
 
-const rotationMs = 30 * 60 * 1000
+const rotationMs = 5 * 60 * 1000
+
+function rotationIndex(interval: number, count: number) {
+    const seed = Math.imul(interval ^ interval >>> 16, 0x45d9f3b)
+    return ((seed ^ seed >>> 16) >>> 0) % count
+}
 
 function featuredRoom(now: number): RoomSettings | undefined {
     const tracks = botTracks.filter(slug => networkTrack(slug))
     if (!tracks.length) return
     const interval = Math.floor(now / rotationMs)
-    const seed = Math.imul(interval ^ interval >>> 16, 0x45d9f3b)
-    const track = tracks[((seed ^ seed >>> 16) >>> 0) % tracks.length]
+    const count = tracks.length
+    let index = count <= 2 ? interval % count : rotationIndex(interval, count)
+    if (count > 2 && interval % 2) {
+        // Корректируем только нечётные интервалы, чтобы исключить повторы с обеих сторон без истории на клиенте.
+        const before = rotationIndex(interval - 1, count)
+        const after = rotationIndex(interval + 1, count)
+        while (index === before || index === after) index = (index + 1) % count
+    }
+    const track = tracks[index]
     return { name: venueName(trackPosition(track)) + ' · Track Day', track, limit: maxRoomSize, bots: true }
 }
 

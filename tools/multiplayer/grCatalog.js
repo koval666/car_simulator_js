@@ -1,3 +1,4 @@
+import { botTracks } from '../../src/multiplayer/botLine'
 import { networkTrack } from '../../src/multiplayer/availability'
 import { findRoom, refreshSeconds, roomProtocol, roomTag, signListing, ttlSeconds, validRoomLimit, validRoomName } from './directory.js'
 import { pairRoute } from './grChannelSignal'
@@ -13,20 +14,21 @@ const unavailable = {
     empty: 'Комната больше не найдена',
 }
 
-export function driveSettings({ name, limit, track }) {
+export function driveSettings({ name, limit, track, bots }) {
     const configuration = networkTrack(track)
-    if (!configuration) throw new Error('Трасса недоступна')
+    if (!configuration || bots && !botTracks.includes(track)) throw new Error('Трасса недоступна')
+    if (bots && limit !== 16) throw new Error('Комната с AI рассчитана на 16 мест')
     if (!validRoomLimit(limit)) throw new Error('Выберите от 2 до 16 мест')
     if (!validRoomName(name)) throw new Error('Укажите название комнаты от 1 до 40 символов')
     return {
-        name, limit, track, ...configuration,
+        name, limit, track, bots, ...configuration,
         physics: import.meta.env.VITE_GAME_VERSION, protocol: roomProtocol, car: 'GR86',
     }
 }
 
 function compatible(data) {
     const track = networkTrack(data.track)
-    return track && data.configuration === track.configuration && data.trackVersion === track.trackVersion
+    return track && (!data.bots || botTracks.includes(data.track)) && data.configuration === track.configuration && data.trackVersion === track.trackVersion
         && data.physics === import.meta.env.VITE_GAME_VERSION
 }
 
@@ -44,9 +46,9 @@ export async function listRooms() {
     for (const [id, records] of groups) {
         const { room } = findRoom(records, id, now, undefined, true)
         if (!room || !compatible(room.data)) continue
-        const { name, track, limit, slots, host, generation } = room.data
+        const { name, track, limit, slots, host, generation, bots } = room.data
         const { updated, expires, authors } = room
-        listings.push({ id, name, track, limit, slots, host, generation, updated, expires, authors })
+        listings.push({ id, name, track, limit, slots, host, generation, bots, updated, expires, authors })
     }
     return listings.sort((a, b) => b.updated - a.updated || a.id.localeCompare(b.id))
 }
@@ -56,7 +58,7 @@ export async function lookupRoom(listing) {
     const { room, status } = findRoom(records, listing.id, nowSeconds(), listing, true)
     if (status !== 'open') throw new Error(unavailable[status])
     if (!compatible(room.data) || room.data.track !== listing.track || room.data.limit !== listing.limit
-        || room.data.name !== listing.name) throw new Error(unavailable.incompatible)
+        || room.data.name !== listing.name || !!room.data.bots !== !!listing.bots) throw new Error(unavailable.incompatible)
     return room
 }
 

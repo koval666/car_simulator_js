@@ -14,7 +14,7 @@ export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<Track
 export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start' | 'gridStart' | 'pitStarts'>
 export type Multiplayer = Pick<PairOptions, 'role'>
     | { slot: GroupSlot, limit?: never }
-    | { slot: GroupSlot, limit: number, pit: number }
+    | { slot: GroupSlot, limit: number, pit: number, botLine?: Float32Array }
 
 export type Mode =
     | { kind: 'drive', roll?: number, lift?: number, multiplayer?: Multiplayer }

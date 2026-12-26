@@ -3,7 +3,7 @@ import { addDelta, freshMs, motion, sample, shifted } from './grDriveContact'
 import { advance, nextClockOffsetMs, predictPose, type DriveSample } from './grPrediction'
 import { bodyCenter, PairContact } from './grSpatial'
 import type { ContactBatch } from './groupContacts'
-import type { GroupDecision, GroupSlot, GroupSnapshot } from './groupTypes'
+import { botFadeMs, type GroupDecision, type GroupSlot, type GroupSnapshot } from './groupTypes'
 import type { OpponentPose } from './types'
 import { decodeWheelMotion, forwardSpeed } from './wheelMotion'
 
@@ -13,6 +13,7 @@ const handoverMs = 600
 export class GroupPeer {
     private readonly history: DriveSample[] = []
     private readonly view = new OpponentView()
+    private bot = false
     private stoppedGeneration = 0
     private appearance = 0
     private freshSince = Infinity
@@ -27,22 +28,24 @@ export class GroupPeer {
 
     constructor(readonly slot: GroupSlot) {}
 
-    link(connected: boolean, offset: number) {
-        if (this.connected !== connected) {
+    link(connected: boolean, offset: number, bot: boolean, time: number) {
+        if (this.connected !== connected || this.bot !== bot) {
+            const retiring = this.bot && !bot && !connected
+            this.clear(retiring ? time : undefined, retiring ? botFadeMs : handoverMs)
+            this.bot = bot
             this.connected = connected
             this.stoppedGeneration = 0
             this.contacts = 0
             this.offset = offset
-            this.clear()
         }
         this.targetOffset = offset
     }
 
-    clear(hostChangedAt?: number) {
-        const retainedPose = hostChangedAt !== undefined && this.connected ? this.view.visible(false) : undefined
-        if (hostChangedAt !== undefined && retainedPose && this.latest && !this.latest.paused) {
+    clear(retainFrom?: number, duration = handoverMs) {
+        const retainedPose = retainFrom !== undefined && this.connected ? this.view.visible(false) : undefined
+        if (retainFrom !== undefined && retainedPose && this.latest && !this.latest.paused) {
             const { time, hz, generation } = this.latest
-            this.retained = { time, hz, generation, until: hostChangedAt + handoverMs }
+            this.retained = { time, hz, generation, until: retainFrom + duration }
         } else {
             this.retained = undefined
         }
@@ -129,7 +132,7 @@ export class GroupPeer {
         const interval = 1000 / (source?.hz ?? 60)
         const hideAfter = Math.max(800, 2 * interval + 200)
         const remaining = Math.min(hideAfter - (ageMs ?? 0), (this.retained?.until ?? Infinity) - own.ms)
-        const opacity = Math.min(1, Math.max(0, remaining / 100))
+        const opacity = Math.min(1, Math.max(0, remaining / (this.connected ? 100 : botFadeMs)))
         const pose = this.view.visible(active)
         let remote: OpponentPose | null = null
         let gap: number | null = null

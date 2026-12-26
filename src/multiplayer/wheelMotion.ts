@@ -31,6 +31,15 @@ export function encodeWheelMotion(wheels: Dynamics['wheels'], motion: Motion) {
     return packed
 }
 
+export function rollingWheelMotion(smoke: number) {
+    let packed = 0
+    for (let i = 0; i < hubs.length; i++) {
+        packed |= 16 << (5 * i)
+        packed |= smoke << (20 + 2 * i)
+    }
+    return packed
+}
+
 export function decodeWheelMotion(packed: number, motion: Motion): OpponentWheel[] {
     const rolling = forwardSpeed(motion) / coupe.radius
     return hubs.map((_, i) => {

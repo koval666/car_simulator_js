@@ -1,8 +1,11 @@
+import type { CompletedLap } from '../timing/lapTimer'
+import type { BotState } from './botDrive'
 import type { DriveSnapshot, OpponentPose, PairCallbacks, PairStats, PairTrack, ProfileChannel, Response } from './types'
 
 export const trioSlots = [0, 1, 2] as const
 export const slots = [...trioSlots, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const
 export const maxRoomSize = slots.length
+export const botFadeMs = 400
 export type GroupSlot = typeof slots[number]
 export type GroupOptions = { slot: GroupSlot, room: string, track: PairTrack }
 export type GroupStats = PairStats & {
@@ -73,11 +76,13 @@ export type GroupDecision = {
 
 export type GroupEvent = GroupDecision | { type: 'stop', slot: GroupSlot, generation: number }
 export type GroupSignal = GroupEvent | { type: 'transfer', slot: GroupSlot }
+export type BotLink = { index: number, saved?: BotState }
+export type BotFrame = { snapshot: GroupSnapshot, saved: BotState, lap?: CompletedLap }
 export type GroupMessage =
-    | { type: 'groupSnapshot', snapshot: GroupSnapshot }
+    | { type: 'groupSnapshot', snapshot: GroupSnapshot, bots?: BotFrame[] }
     | { type: 'groupEvent', event: GroupEvent }
 export type GroupInput = GroupMessage
-    | { type: 'groupLink', peer: GroupSlot, connected: boolean, offsetMs: number, host: GroupSlot }
+    | { type: 'groupLink', peer: GroupSlot, connected: boolean, offsetMs: number, host: GroupSlot, bot?: BotLink }
 
 export type GroupDisplay = {
     host: GroupSlot

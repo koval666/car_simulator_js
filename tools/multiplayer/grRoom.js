@@ -1,10 +1,13 @@
 import { isPaintId, validNickname } from '../../src/profile'
+import { validBotState } from '../../src/multiplayer/botDrive'
+import { assignBots, botProfiles } from './grRoomBots.js'
 import { createCouncil } from './grRoomCouncil.js'
 import { assignPits } from './grRoomPits.js'
 import { RoomFeed } from './grRoomFeed.js'
 import { LinkQuality } from './grRoomQuality.js'
 import { createTunnel, readRelayMessage } from './grRoomRelay.js'
 import { reserveCount, RoomRoutes } from './grRoomRoutes.js'
+import { botFadeMs } from '../../src/multiplayer/groupTypes'
 import { groupStats } from '../../src/multiplayer/groupSession'
 import { readSuccessor, stateDigest, transferRoom } from './directory.js'
 import { driveSettings, lookupRoom, openCatalog } from './grCatalog.js'
@@ -56,6 +59,9 @@ export async function openRoom(settings, signal, listing) {
     const routes = new RoomRoutes()
     const feed = new RoomFeed(drive.limit)
     let occupants = seats.map(() => 0)
+    let bots = []
+    let botStates = []
+    const retiringBots = new Map()
     let reserves = []
     let probe, reviewTimer, councilTimer, council, lastTransfer
     let decision = 0
@@ -78,7 +84,7 @@ export async function openRoom(settings, signal, listing) {
     }
     if (!previous) occupants[slot] = newOccupant()
     const info = {
-        id, name: drive.name, track: drive.track, limit: room.limit, host: room.host,
+        id, name: drive.name, track: drive.track, bots: drive.bots, limit: room.limit, host: room.host,
         slots: previous?.data.slots ?? [0], expires: previous?.expires ?? 0,
         get joinHint() {
             if (performance.now() >= joinHintUntil) return ''
@@ -90,7 +96,8 @@ export async function openRoom(settings, signal, listing) {
         const previous = council.current
         const revision = previous ? previous.revision + 1 : 0
         const pits = assignPits(previous, occupants, room.pitCount)
-        return { revision, occupants, keys, coordinators, pits }
+        const bots = drive.bots ? assignBots(previous, occupants) : undefined
+        return { revision, occupants, keys, coordinators, pits, bots }
     }
 
     function startTiming() {
@@ -116,14 +123,31 @@ export async function openRoom(settings, signal, listing) {
         return crypto.getRandomValues(new Uint32Array(1))[0] || 1
     }
 
-    function dispatch(peer, connected) {
-        receive?.({ type: 'groupLink', peer, connected, offsetMs: 0, host: room.host })
+    function dispatch(peer, connected, bot) {
+        receive?.({ type: 'groupLink', peer, connected, offsetMs: 0, host: room.host, bot })
+    }
+
+    function updateBots() {
+        const next = council.current.bots
+        if (bots === next) return
+        bots.forEach((peer, index) => {
+            if (next.includes(peer)) return
+            feed.forget(peer)
+            retiringBots.set(peer, { profile: botProfiles[index], until: performance.now() + botFadeMs })
+        })
+        bots = next
+        botStates.length = next.length
+        trackDay.setBots(next)
     }
 
     function attach() {
         const online = !closing && !retired && !recovering && (slot === room.host || channels.has(room.host))
+        if (drive.bots && council?.current) updateBots()
         for (const peer of seats) {
-            if (peer !== slot) dispatch(peer, online && !!occupants[peer])
+            if (peer === slot) continue
+            const index = bots.indexOf(peer)
+            const bot = index < 0 ? undefined : { index, saved: botStates[index] }
+            dispatch(peer, online && (!!occupants[peer] || !!bot), bot)
         }
     }
 
@@ -455,7 +479,10 @@ export async function openRoom(settings, signal, listing) {
     function fromOwner(link, state) {
         return !closing && !retired && council.hasQuorum() && link.offset !== undefined && state.slot !== slot && activeRoute(link.peer)
             && (link.peer === state.slot || link.peer === room.host)
-            && occupants[state.slot] && state.occupant === occupants[state.slot] && state.epoch === room.chain.length
+            && state.epoch === room.chain.length
+            && (bots.includes(state.slot)
+                ? link.peer === room.host && state.occupant === room.revision + 1
+                : occupants[state.slot] && state.occupant === occupants[state.slot])
     }
 
     function snapshotFrom(link, snapshot) {
@@ -498,6 +525,14 @@ export async function openRoom(settings, signal, listing) {
         const snapshot = { ...message.snapshot, epoch, occupant, hz: 60 }
         if (slot === room.host) {
             decision = Math.max(decision, snapshot.decision)
+            for (const frame of message.bots ?? []) {
+                const peer = frame.snapshot.slot
+                const index = bots.indexOf(peer)
+                if (index < 0) continue
+                botStates[index] = frame.saved
+                feed.accept({ ...frame.snapshot, epoch, occupant: room.revision + 1 })
+                if (frame.lap) trackDay.recordBot(peer, frame.lap)
+            }
             feed.publish(snapshot, channels, reserves, routes.connected)
         }
         else {
@@ -568,8 +603,9 @@ export async function openRoom(settings, signal, listing) {
                 return
             }
             if ([...links.values()].some(link => link.key === sender)) return
-            const peer = seats.find(seat => seat !== slot && !occupants[seat]
+            const available = seats.filter(seat => seat !== slot && !occupants[seat]
                 && (!links.has(seat) || links.get(seat).former))
+            const peer = available.find(seat => !bots.includes(seat)) ?? available[0]
             if (peer === undefined) {
                 catalog.send(sender, id, envelope.attempt, { type: 'full' }).catch(() => {})
                 return
@@ -792,6 +828,13 @@ export async function openRoom(settings, signal, listing) {
         }
         status(recovering ? recoveryStatus() : '')
         trackDay.transfer(former)
+        for (const peer of bots) feed.forget(peer)
+        if (drive.bots && successor === slot) {
+            botStates = bots.map((_, index) => {
+                const saved = message.botStates?.[index]
+                return validBotState(saved) ? saved : undefined
+            })
+        }
         attach()
         if (successor === slot) {
             routes.reserves = reserves
@@ -827,7 +870,7 @@ export async function openRoom(settings, signal, listing) {
             { publicKey: successor.key }, nowSeconds())
         const message = {
             type: 'handover', successor: successor.peer, proof: transferred.chain.at(-1),
-            epoch: room.chain.length, record,
+            epoch: room.chain.length, record, botStates: drive.bots ? botStates : undefined,
         }
         const guests = new Set(channels.keys())
         guests.delete(successor.peer)
@@ -927,7 +970,9 @@ export async function openRoom(settings, signal, listing) {
             for (const link of links.values()) link.channel.setDriverProfile(profile)
         },
         opponentProfile(peer) {
-            return profiles.get(peer)
+            const retiring = retiringBots.get(peer)
+            if (!occupants[peer] && retiring && retiring.until > performance.now()) return retiring.profile
+            return botProfiles[bots.indexOf(peer)] ?? profiles.get(peer)
         },
         stats() {
             const now = performance.now()

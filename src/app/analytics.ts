@@ -112,8 +112,8 @@ class RoomStats {
         }
     }
 
-    firstOpponent(group: GroupDisplay) {
-        if (this.shared || !group.opponents.some(peer => peer.remote)) return false
+    firstOpponent(group: GroupDisplay, slots: readonly number[]) {
+        if (this.shared || !group.opponents.some(peer => peer.remote && slots.includes(peer.slot))) return false
         this.shared = true
         return true
     }
@@ -163,6 +163,7 @@ class DriveStats {
             this.room = new RoomStats(room.host, room.slots.length, options.slot)
             this.initial.role = room.host === options.slot ? 'host' : 'guest'
             this.initial.players = room.slots.length
+            this.initial.bots = Number(!!room.bots)
         }
         recordGameEvent(this.room ? 'room_start' : 'solo_start', {
             ...this.initial, shift: shift ? 'auto' : 'manual', clutch: clutch ? 'auto' : 'manual',
@@ -170,10 +171,11 @@ class DriveStats {
         })
     }
 
-    observeRoom(players: number, stats: GroupStats, group: GroupDisplay) {
+    observeRoom(slots: readonly number[], stats: GroupStats, group: GroupDisplay) {
         if (!this.room) return
+        const players = slots.length
         this.room.observe(players, stats)
-        if (this.room.firstOpponent(group)) {
+        if (this.room.firstOpponent(group, slots)) {
             recordGameEvent('room_shared', { ...this.initial, players, seconds: this.elapsed() })
         }
     }

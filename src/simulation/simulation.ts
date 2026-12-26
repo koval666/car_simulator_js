@@ -4,6 +4,7 @@ import { BoxContacts, WallContacts } from '../physics/collision'
 import { bounds, parkingSurface, storeBox } from '../world/parking/parking'
 import { Dynamics } from '../physics/dynamics'
 import { LivePair } from '../multiplayer/livePair'
+import { BotLine } from '../multiplayer/botLine'
 import { LiveGroup } from '../multiplayer/liveGroup'
 import type { GroupMessage } from '../multiplayer/groupTypes'
 import { DriverAssists, Keyboard } from './driver'
@@ -222,7 +223,10 @@ export class Simulation {
         if (start) this.car.startRolling(start.x, start.z, start.yaw, 0)
         if (multiplayer && network) {
             if ('slot' in multiplayer) {
-                this.group = new LiveGroup(multiplayer.slot, this.car, network.generation, network.send, multiplayer.limit)
+                const line = 'botLine' in multiplayer && multiplayer.botLine && circuit
+                    ? new BotLine(multiplayer.botLine, circuit.course, circuit.surface) : undefined
+                this.group = new LiveGroup(multiplayer.slot, this.car, network.generation, network.send,
+                    multiplayer.limit, line)
             } else {
                 this.pair = new LivePair(multiplayer.role === 'host', this.car, network.generation, network.send)
             }

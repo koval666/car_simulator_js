@@ -1,5 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
+import { botProfiles } from './grRoomBots.js'
 import { TrackDayTable, validStanding } from '../../src/multiplayer/trackDay'
 import { nowMs } from '../../src/simulation/clock'
 import { supportsLapTiming } from '../../src/world/tracks/course'
@@ -246,6 +247,19 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
         if (pending.length === 1) sendNext()
     }
 
+    function setBots(seats) {
+        botProfiles.forEach((profile, index) => {
+            const id = driverId(room.id, 'bot-' + index)
+            const peer = seats[index]
+            if (peer === undefined) table.remove(id)
+            else table.register(peer, id, 1, profile)
+        })
+    }
+
+    function recordBot(peer, lap) {
+        processResult(peer, { generation: 1, ...lap })
+    }
+
     function depart(peer) {
         waiting.delete(peer)
         if (slot === room.host && proposed?.row.slot === peer) proposed.departed = true
@@ -299,7 +313,7 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
     }
 
     return {
-        begin, record, view, receive, sync, followClock, transfer, depart, resume, updateProfile, close,
+        begin, record, recordBot, setBots, view, receive, sync, followClock, transfer, depart, resume, updateProfile, close,
         version: () => proposed?.version ?? confirmed,
         settled: () => !proposed,
     }

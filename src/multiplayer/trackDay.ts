@@ -98,6 +98,14 @@ export class TrackDayTable {
         return row
     }
 
+    remove(id: string) {
+        const row = this.rows.get(id)
+        if (!row) return
+        if (row.slot !== null) this.active.delete(row.slot)
+        this.rows.delete(id)
+        this.entries = undefined
+    }
+
     depart(slot: GroupSlot) {
         const row = this.active.get(slot)
         if (!row) return

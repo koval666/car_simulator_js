@@ -1,34 +1,91 @@
-import { canStartRooms } from '../multiplayer/availability'
+import { canStartRooms, networkTrack } from '../multiplayer/availability'
+import { botTracks, loadBotLine } from '../multiplayer/botLine'
 import { maxRoomSize } from '../multiplayer/groupTypes'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
 import { addTrackOptions, createRouteMap, locationName, trackPosition, venueName } from '../ui/tracks/trackMenu'
-import type { RoomListing, RoomSession } from '../multiplayer/roomSession'
+import type { RoomListing, RoomSession, RoomSettings } from '../multiplayer/roomSession'
 import type { PairTrack } from '../multiplayer/types'
 import type { Session } from './session'
 import type { SimulationClient } from './simulationClient'
 import { recordGameEvent } from './analytics'
 
 type Admission = (signal: AbortSignal, pitCount?: number) => Promise<RoomSession>
+type PreparedRoom = { room: RoomSession, botLine?: Float32Array }
 
-function roomRow(room: RoomListing,
-    current: boolean,
-    ping: number | null | undefined,
-    join: () => void) {
+const rotationMs = 30 * 60 * 1000
+
+function featuredRoom(now: number): RoomSettings | undefined {
+    const tracks = botTracks.filter(slug => networkTrack(slug))
+    if (!tracks.length) return
+    const interval = Math.floor(now / rotationMs)
+    const seed = Math.imul(interval ^ interval >>> 16, 0x45d9f3b)
+    const track = tracks[((seed ^ seed >>> 16) >>> 0) % tracks.length]
+    return { name: venueName(trackPosition(track)) + ' · Track Day', track, limit: maxRoomSize, bots: true }
+}
+
+function watchOnline(open: HTMLButtonElement, menu: HTMLDialogElement) {
+    const label = document.getElementById('rooms-online')!
+    let visible = false
+    let timer: number | undefined
+    let revision = 0
+
+    async function refresh() {
+        clearTimeout(timer)
+        const request = ++revision
+        if (!visible || document.hidden || menu.open) {
+            label.hidden = true
+            return
+        }
+        let count = 0
+        const now = Date.now()
+        let next = now + 15000
+        try {
+            const { listRooms } = await import('../multiplayer/roomSession')
+            const rooms = await listRooms()
+            for (const room of rooms) {
+                if (room.expires * 1000 <= Date.now()) continue
+                count += room.slots.length
+                next = Math.min(next, room.expires * 1000)
+            }
+        } catch {
+            count = 0
+        }
+        if (request !== revision) return
+        label.hidden = !count
+        label.textContent = count ? 'Онлайн · ' + count : ''
+        timer = window.setTimeout(refresh, Math.max(1000, next - Date.now()))
+    }
+
+    new IntersectionObserver(([entry]) => {
+        visible = entry.isIntersecting
+        void refresh()
+    }).observe(open)
+    document.addEventListener('visibilitychange', refresh)
+    menu.addEventListener('toggle', refresh)
+}
+
+function roomRow(room: RoomListing | RoomSettings,
+    join: () => void,
+    current = false,
+    ping?: number | null) {
 
     const row = document.createElement('li')
     const summary = document.createElement('div')
     const name = document.createElement('b')
-    name.textContent = room.name
+    name.textContent = room.name + (room.bots ? ' · AI' : '')
     const position = trackPosition(room.track)
-    const seats = room.slots.length + '/' + room.limit
-    const drivers = room.slots.map(slot => '№' + (slot + 1) + (slot === room.host ? ' (хост)' : ''))
-    const latency = ping == null ? '' : ' · ' + Math.round(ping) + ' мс'
-    summary.append(name, locationName(position) + ' · ' + seats + latency, document.createElement('br'), drivers.join(', '))
-
-    const full = room.slots.length >= room.limit
+    summary.append(name, locationName(position))
+    if ('slots' in room) {
+        const drivers = room.slots.map(slot => '№' + (slot + 1) + (slot === room.host ? ' (хост)' : ''))
+        const latency = ping == null ? '' : ' · ' + Math.round(ping) + ' мс'
+        summary.append(' · ' + room.slots.length + '/' + room.limit + latency, document.createElement('br'), drivers.join(', '))
+    } else {
+        summary.append(document.createElement('br'), 'Начните с тремя ботами. Другие игроки смогут присоединиться.')
+    }
+    const full = 'slots' in room && room.slots.length >= room.limit
     const button = document.createElement('button')
     button.disabled = current || full
-    button.textContent = current ? 'Вы здесь' : full ? 'Нет мест' : 'Войти'
+    button.textContent = current ? 'Вы здесь' : full ? 'Нет мест' : 'slots' in room ? 'Войти' : 'Начать'
     button.onclick = join
     row.append(createRouteMap(position), summary, button)
     return row
@@ -36,10 +93,11 @@ function roomRow(room: RoomListing,
 
 export function setupRoomMenu(client: SimulationClient,
     session: Session,
-    launch: (track: PairTrack, enter: (pitCount?: number) => Promise<RoomSession>) => Promise<void>) {
+    launch: (track: PairTrack, enter: (pitCount?: number) => Promise<PreparedRoom>) => Promise<void>) {
     setupDriverButton('rooms-driver')
     const open = document.querySelector<HTMLButtonElement>('#rooms-open')!
     const menu = document.querySelector<HTMLDialogElement>('#rooms-menu')!
+    if (import.meta.env.DEV && canStartRooms()) watchOnline(open, menu)
     document.getElementById('rooms-capacity')!.textContent = 'до ' + maxRoomSize + ' игроков'
     const back = document.querySelector<HTMLButtonElement>('#rooms-back')!
     const controls = menu.querySelector('fieldset')!
@@ -77,21 +135,30 @@ export function setupRoomMenu(client: SimulationClient,
             if (available.checked && room.slots.length >= room.limit) continue
             const current = room.id === client.room?.id
             const ping = current ? client.networkStats()?.rttMs : undefined
-            const row = roomRow(room, current, ping, () => {
-                void enter(room.track, room.name, 'join', async (signal, pitCount) => {
+            const row = roomRow(room, () => {
+                void enter(room, 'join', async (signal, pitCount) => {
                     const { joinRoom } = await import('../multiplayer/roomSession')
                     signal.throwIfAborted()
                     return joinRoom(room, signal, pitCount)
                 })
-            })
+            }, current, ping)
             list.append(row)
+        }
+        const offer = !entries.length && featuredRoom(now)
+        if (offer) {
+            expires = now + rotationMs - now % rotationMs
+            if (filter.value === 'all' || filter.value === offer.track) {
+                list.append(roomRow(offer, () => create(offer)))
+            }
         }
         if (!list.children.length) {
             const empty = document.createElement('li')
-            empty.textContent = entries.length ? 'Нет комнат с этими условиями.' : 'Нет открытых комнат. Создайте свою или обновите список.'
+            empty.textContent = entries.length || offer ? 'Нет комнат с этими условиями.' : 'Нет открытых комнат. Создайте свою или обновите список.'
             list.append(empty)
         }
-        if (entries.length) expiry = window.setTimeout(showRooms, expires - now)
+        if (Number.isFinite(expires)) expiry = window.setTimeout(() => {
+            if (menu.open && !attempt) void search()
+        }, expires - now)
     }
 
     function begin(action: 'search' | 'enter') {
@@ -145,12 +212,31 @@ export function setupRoomMenu(client: SimulationClient,
         }
     }
 
-    async function enter(track: PairTrack,
-        title: string,
+    function create(settings: RoomSettings) {
+        void enter(settings, 'create', async (signal, pitCount) => {
+            const { createRoom, listRooms } = await import('../multiplayer/roomSession')
+            signal.throwIfAborted()
+            if (settings.bots) {
+                const rooms = await listRooms().catch(() => {
+                    throw new Error('Не удалось проверить список комнат. Обновите его и попробуйте ещё раз.')
+                })
+                signal.throwIfAborted()
+                entries = rooms
+                showRooms()
+                if (rooms.length || featuredRoom(Date.now())?.track !== settings.track) {
+                    throw new Error('Список комнат изменился. Выберите заезд.')
+                }
+            }
+            return createRoom(settings, signal, pitCount)
+        })
+    }
+
+    async function enter(settings: RoomSettings,
         action: 'create' | 'join',
         admit: Admission) {
 
         if (!import.meta.env.DEV || attempt?.action === 'enter' || !session.canLaunch) return
+        const { track, name } = settings
         creation.close()
         const signal = begin('enter')
         const start = performance.now()
@@ -159,17 +245,19 @@ export function setupRoomMenu(client: SimulationClient,
         try {
             await launch(track, async pitCount => {
                 signal.throwIfAborted()
+                const botLine = settings.bots ? await loadBotLine(track) : undefined
+                signal.throwIfAborted()
                 phase = 'connection'
                 status.textContent = ''
                 stage.textContent = action === 'create' ? 'Создаём комнату…' : 'Подключаемся к комнате…'
-                details.textContent = title + ' · ' + locationName(trackPosition(track))
+                details.textContent = name + ' · ' + locationName(trackPosition(track))
                 loading.showModal()
                 const room = await admit(signal, pitCount)
                 if (signal.aborted) {
                     await room.close()
                     signal.throwIfAborted()
                 }
-                return room
+                return { room, botLine }
             })
             if (signal.aborted) return
             result = session.pending ? 'admitted' : 'not_started'
@@ -242,12 +330,7 @@ export function setupRoomMenu(client: SimulationClient,
             name.reportValidity()
             return
         }
-        const track = route.value
-        void enter(track, title, 'create', async (signal, pitCount) => {
-            const { createRoom } = await import('../multiplayer/roomSession')
-            signal.throwIfAborted()
-            return createRoom({ name: title, track, limit: maxRoomSize }, signal, pitCount)
-        })
+        create({ name: title, track: route.value, limit: maxRoomSize })
     }
 
     function enable() {

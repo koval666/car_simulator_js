@@ -269,7 +269,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             break
         case 'groupLink':
             if (run.clock.paused) run.group?.stop()
-            run.group?.link(message.peer, message.connected, message.offsetMs, message.host)
+            run.group?.link(message.peer, message.connected, message.offsetMs, message.host, message.bot)
             break
         case 'groupSnapshot':
             run.group?.receive(message.snapshot)

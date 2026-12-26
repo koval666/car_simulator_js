@@ -5,7 +5,7 @@ import type { TrackSurface } from '../world/tracks/trackSurface'
 
 type Point = { x: number, z: number }
 
-function crossing([x, z, endX, endZ]: Gate, a: Point, b: Point) {
+export function crossing([x, z, endX, endZ]: Gate, a: Point, b: Point) {
     const dx = endX - x
     const dz = endZ - z
     const before = (a.x - x) * dz - (a.z - z) * dx
@@ -19,7 +19,7 @@ function crossing([x, z, endX, endZ]: Gate, a: Point, b: Point) {
 
 type Edge = { x: number, z: number, endX: number, endZ: number }
 
-class TrackLimits {
+export class TrackLimits {
     private readonly rows = new Map<number, Edge[]>()
 
     constructor(course: Course) {

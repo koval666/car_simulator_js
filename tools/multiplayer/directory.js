@@ -182,6 +182,7 @@ export function validRoomLimit(limit) {
 function validDrive(data) {
     const { name, track, slots, occupancy, limit, host, configuration, trackVersion, physics, protocol, car } = data
     return validRoomName(name) && validRoomLimit(limit)
+        && (data.bots === undefined || typeof data.bots === 'boolean' && (!data.bots || limit === 16))
         && Number.isInteger(host) && host >= 0 && host < limit
         && Array.isArray(slots) && slots.length === occupancy && new Set(slots).size === occupancy
         && slots.every(slot => Number.isInteger(slot) && slot >= 0 && slot < limit)

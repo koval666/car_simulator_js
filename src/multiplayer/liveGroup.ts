@@ -1,5 +1,7 @@
 import type { Dynamics } from '../physics/dynamics'
 import { stepsPerSecond } from '../simulation/clock'
+import { BotDrive } from './botDrive'
+import type { BotLine } from './botLine'
 import { DriveSampler } from './drivePose'
 import { addDelta, correct, freshMs, motion, state } from './grDriveContact'
 import type { DriveSample } from './grPrediction'
@@ -8,7 +10,7 @@ import { ContactBatch, GroupContacts, nearby } from './groupContacts'
 import { GroupPeer, recoveryMs } from './groupPeer'
 import { encodeWheelMotion } from './wheelMotion'
 import {
-    pairIndex, pairs, slots, trioSlots, type GroupDisplay, type GroupEvent, type GroupPair,
+    pairIndex, pairs, slots, trioSlots, type BotFrame, type BotLink, type GroupDisplay, type GroupEvent, type GroupPair,
     type GroupMessage, type GroupSlot, type GroupSnapshot,
 } from './groupTypes'
 
@@ -19,6 +21,8 @@ const stepMs = 1000 / stepsPerSecond
 
 export class LiveGroup {
     private readonly sampler = new DriveSampler()
+    private readonly bots = new Map<GroupSlot, BotDrive>()
+    private botTime = 0
     private readonly members: GroupPeer[]
     private readonly pairs: GroupPair[]
     private readonly localPairs: GroupPair[]
@@ -43,7 +47,8 @@ export class LiveGroup {
         private car: Dynamics,
         public generation: number,
         private readonly emit: (output: GroupMessage) => void,
-        limit: number = trioSlots.length) {
+        limit: number = trioSlots.length,
+        private readonly line?: BotLine) {
 
         this.members = slots.slice(0, limit).map(i => new GroupPeer(i))
         this.peers = this.members.filter(peer => peer.slot !== slot)
@@ -53,11 +58,16 @@ export class LiveGroup {
         this.since = this.members.map(() => Infinity)
     }
 
-    link(slot: GroupSlot, connected: boolean, offsetMs: number, host: GroupSlot) {
+    link(slot: GroupSlot, connected: boolean, offsetMs: number, host: GroupSlot, bot?: BotLink) {
         if (slot === this.slot) return
         const peer = this.members[slot]
         const joined = connected && !peer.connected
-        peer.link(connected, offsetMs)
+        if (connected && bot && host === this.slot && this.line) {
+            if (!this.bots.has(slot)) this.bots.set(slot, new BotDrive(this.line, bot.index, bot.saved))
+        } else {
+            this.bots.delete(slot)
+        }
+        peer.link(connected, offsetMs, !!bot, this.time)
         if (!connected) this.revoke(slot)
         if (host !== this.host) {
             this.host = host
@@ -213,12 +223,13 @@ export class LiveGroup {
     }
 
     private confirmed({ a, b, index }: GroupPair, grant: number) {
-        return (a === this.slot || this.members[a].latest?.grants[index] === grant)
-            && (b === this.slot || this.members[b].latest?.grants[index] === grant)
+        return (a === this.slot || this.bots.has(a) || this.members[a].latest?.grants[index] === grant)
+            && (b === this.slot || this.bots.has(b) || this.members[b].latest?.grants[index] === grant)
     }
 
     private grantFor(pair: GroupPair, poses: DriveSample[]) {
         const { a, b, index } = pair
+        if (this.bots.has(a) && this.bots.has(b)) return 0
         if (!this.requests(a, b) || !this.requests(b, a)) return 0
 
         const coordinator = this.host === this.slot
@@ -299,7 +310,31 @@ export class LiveGroup {
             steer: own.steering, brake: own.brake > 0, paused: this.stopped,
             wheelMotion: this.stopped ? 0 : encodeWheelMotion(this.car.wheels, own),
         }
-        this.emit({ type: 'groupSnapshot', snapshot })
+        const bots = this.bots.size ? this.stepBots(snapshot) : undefined
+        this.emit({ type: 'groupSnapshot', snapshot, bots })
+    }
+
+    private stepBots(host: GroupSnapshot) {
+        const frames: BotFrame[] = []
+        if (!this.stopped || host.time - this.botTime > freshMs) this.botTime = host.time - publishMs
+        const steps = Math.max(1, Math.round((host.time - this.botTime) / publishMs))
+        this.botTime += steps * publishMs
+
+        for (const [slot, drive] of this.bots) {
+            let lap: BotFrame['lap']
+            for (let i = 0; i < steps; i++) lap = drive.step() ?? lap
+            const pose = drive.pose(host.time)
+            const generation = host.generation + drive.resets
+            host.generations[slot] = generation
+            const snapshot: GroupSnapshot = {
+                ...host, ...state(pose), slot, generation, paused: false,
+                steer: pose.steering, brake: pose.brake > 0, wheelMotion: drive.wheelMotion,
+                flags: drive.ghost ? 0 : (1 << this.members.length) - 1,
+            }
+            this.receive(snapshot)
+            frames.push({ snapshot, lap, saved: drive.save() })
+        }
+        return frames
     }
 
     private resolve(poses: DriveSample[]) {
@@ -322,13 +357,17 @@ export class LiveGroup {
             if (started) this.members[a === this.slot ? b : a].contacts++
         }
         if (involved) correct(this.car, { ...hit.changes[this.slot], yaw: 0 })
+        for (const [slot, drive] of this.bots) {
+            const change = hit.changes[slot]
+            if (change.vx || change.vz || change.spin || change.x || change.z) drive.impact(change)
+        }
     }
 
     private flush(batch: ContactBatch) {
         this.batch = undefined
         this.decision++
         for (const peer of this.peers) {
-            if (batch.generations[peer.slot] !== peer.latest?.generation) continue
+            if (this.bots.has(peer.slot) || batch.generations[peer.slot] !== peer.latest?.generation) continue
             const event = batch.decision(this.slot, peer.slot, this.decision)
             if (!event) continue
             peer.pending.push(event)

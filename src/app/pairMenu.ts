@@ -220,7 +220,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
         if (!connected) return
 
         const count = room?.slots.length ?? ('peers' in stats ? stats.peers + 1 : 2)
-        if (room && frame.group && 'host' in stats) currentDrive?.observeRoom(count, stats, frame.group)
+        if (room && frame.group && 'host' in stats) currentDrive?.observeRoom(room.slots, stats, frame.group)
         if (participants.textContent !== String(count)) participants.textContent = String(count)
         const ping = stats.rttMs === null ? '—' : Math.round(stats.rttMs) + ' мс'
         const isHost = !!room && 'slot' in session.multiplayer && room.host === session.multiplayer.slot

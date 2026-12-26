@@ -40,7 +40,7 @@ function validReason(value: string) {
     return typeof value === 'string' && value.length <= 80
 }
 
-function validStanding(row: Standing) {
+export function validStanding(row: Standing) {
     return !!row && typeof row.id === 'string' && /^[a-f0-9]{64}$/.test(row.id)
         && validNickname(row.nickname) && isPaintId(row.color)
         && (row.slot === null || slots.includes(row.slot)) && duration(row.best)
@@ -125,9 +125,11 @@ export class TrackDayTable {
         return retired
     }
 
-    record(slot: GroupSlot, generation: number, event: LapEvent) {
-        const row = this.active.get(slot)
-        if (!row || row.generation !== generation || !event || !counter(event.lap)) return
+    evaluate(slot: GroupSlot, generation: number, event: LapEvent) {
+        const active = this.active.get(slot)
+        if (!active || active.generation !== generation || !event || !counter(event.lap)) return
+
+        const row = { ...active, crossings: [...active.crossings] }
         if ('gate' in event && event.gate === 3 && row.last?.lap === event.lap) {
             return { receipt: row.last }
         }
@@ -154,9 +156,7 @@ export class TrackDayTable {
         }
         if (gate !== 3) return { changed: row }
 
-        const previous = row.best
         row.last = finish(row)
-        if (row.best !== previous) this.entries = undefined
         return { changed: row, receipt: row.last }
     }
 }

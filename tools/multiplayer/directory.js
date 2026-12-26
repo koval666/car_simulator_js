@@ -1,7 +1,7 @@
-import { finalizeEvent, verifyEvent } from 'nostr-tools/pure'
+import { finalizeEvent, getEventHash, verifyEvent } from 'nostr-tools/pure'
 import { hmac } from '@noble/hashes/hmac.js'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
+import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js'
 
 const game = 'yaGonka-Lab'
 const handoverKind = 21376
@@ -88,8 +88,78 @@ export function signListing(room, now, reserves = [], occupancy = 1) {
     }, room.host.secretKey)
 }
 
+export function stateDigest(state) {
+    return bytesToHex(sha256(utf8ToBytes(JSON.stringify(state))))
+}
+
+function authorityEvent(fields) {
+    return { kind: handoverKind, created_at: 0, tags: [], content: JSON.stringify([game, ...fields]) }
+}
+
+// В объявление реле должны помещаться до 32 передач с тремя подписями в каждой.
+function signAuthority(identity, fields) {
+    const { sig } = finalizeEvent(authorityEvent(fields), identity.secretKey)
+    return btoa(String.fromCharCode(...hexToBytes(sig)))
+}
+
+function signedBy(pubkey, fields, signature) {
+    if (typeof signature !== 'string' || !/^[A-Za-z0-9+/]{85}[AQgw]==$/.test(signature)) return false
+
+    const event = { ...authorityEvent(fields), pubkey }
+    const sig = bytesToHex(Uint8Array.from(atob(signature), char => char.charCodeAt(0)))
+    return verifyEvent({ ...event, id: getEventHash(event), sig })
+}
+
+function mandateFields(roomId, generation, revision, keys) {
+    return ['reserves', roomId, generation, revision, keys]
+}
+
+export function reserveMandate(identity, roomId, generation, keys, revision) {
+    const sig = signAuthority(identity, mandateFields(roomId, generation, revision, keys))
+    return { keys, revision, sig }
+}
+
+export function readMandate(mandate, author, roomId, generation, revision) {
+    if (!mandate || Object.keys(mandate).length !== 3 || !Number.isSafeInteger(mandate.revision)
+        || mandate.revision < 1 || revision !== undefined && mandate.revision !== revision) return
+    const { keys, sig } = mandate
+    if (!Array.isArray(keys) || keys.length !== 2 || keys[0] === keys[1]
+        || keys.some(key => typeof key !== 'string' || !keyPattern.test(key) || key === author)) return
+
+    if (signedBy(author, mandateFields(roomId, generation, mandate.revision, keys), sig)) return keys
+}
+
+function successionFields(mandate, next, digest) {
+    return ['succession', mandate.sig, next, digest]
+}
+
+export function signSuccession(identity, mandate, next, digest) {
+    const index = mandate.keys.indexOf(identity.publicKey)
+    if (index < 0 || !mandate.keys.includes(next)) throw new Error('Нет права на передачу комнаты')
+
+    return { index, sig: signAuthority(identity, successionFields(mandate, next, digest)) }
+}
+
+export function readSuccessionVote(vote, mandate, next, digest) {
+    if (!vote || Object.keys(vote).length !== 2 || vote.index !== 0 && vote.index !== 1
+        || !mandate.keys.includes(next) || typeof digest !== 'string' || !keyPattern.test(digest)) return
+
+    const key = mandate.keys[vote.index]
+    if (signedBy(key, successionFields(mandate, next, digest), vote.sig)) return key
+}
+
+function readEmergencySuccessor(proof, author, roomId, generation) {
+    const { mandate, next, digest, votes } = proof
+    if (Object.keys(proof).length !== 4 || !Array.isArray(votes) || votes.length !== 2
+        || votes[0]?.index === votes[1]?.index || !readMandate(mandate, author, roomId, generation)) return
+
+    if (votes.every(vote => readSuccessionVote(vote, mandate, next, digest))) return next
+}
+
 export function readSuccessor(proof, author, roomId, generation) {
-    if (generation > maximumTransfers || proof?.kind !== handoverKind || proof.pubkey !== author
+    if (!proof || generation > maximumTransfers) return
+    if (proof.mandate) return readEmergencySuccessor(proof, author, roomId, generation)
+    if (proof.kind !== handoverKind || proof.pubkey !== author
         || Object.keys(proof).length !== 7 || !Number.isSafeInteger(proof.created_at)
         || !Array.isArray(proof.tags) || proof.tags.length || typeof proof.content !== 'string'
         || proof.content.length > 192 || !verifyEvent(proof)) return

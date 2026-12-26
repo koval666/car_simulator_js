@@ -1,6 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
-import { TrackDayTable } from '../../src/multiplayer/trackDay'
+import { TrackDayTable, validStanding } from '../../src/multiplayer/trackDay'
 import { nowMs } from '../../src/simulation/clock'
 import { supportsLapTiming } from '../../src/world/tracks/course'
 
@@ -26,6 +26,10 @@ function driverId(roomId, secret) {
 
 export function createTrackDay(room, slot, channels, profile, interrupt) {
     const table = new TrackDayTable()
+    const waiting = new Map()
+    let confirmed = 0
+    let proposed
+    let repeatProposal
     const timed = supportsLapTiming(room.drive.configuration)
     let secret = driverTicket(room.id)
     let mine = driverId(room.id, secret)
@@ -46,12 +50,12 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
 
     function broadcast(row) {
         if (!row) return
-        for (const peer of channels.keys()) send(peer, { kind: 'standing', row })
+        for (const peer of channels.keys()) send(peer, { kind: 'standing', version: confirmed, row })
     }
 
     function sync(peer, offset = 0) {
         if (slot !== room.host || !Number.isSafeInteger(offset) || offset < 0) return
-        send(peer, { kind: 'page', startedAt, ...table.page(offset) })
+        send(peer, { kind: 'page', version: confirmed, startedAt, ...table.page(offset) })
     }
 
     function followClock(peer, offset) {
@@ -76,27 +80,99 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
             status: reply.reason ? 'invalid' : 'confirmed', lap: reply.lap,
             lastTime: reply.time, reason: reply.reason,
         }
+        current.forEach(submit)
     }
 
     function register(peer, data) {
         const driver = profile(peer)
         if (!driver || typeof data.secret !== 'string' || !ticket.test(data.secret)) return
+        if (proposed?.row.slot === peer) {
+            if (data.generation > proposed.row.generation) proposed.restart = true
+            return
+        }
         const id = driverId(room.id, data.secret)
         if (table.occupied(id, peer)) {
             send(peer, { kind: 'occupied', id })
             return
         }
-        broadcast(table.register(peer, id, data.generation, driver))
+        const row = table.register(peer, id, data.generation, driver)
+        if (row && waiting.get(peer)?.run < row.generation) waiting.delete(peer)
+        broadcast(row)
+    }
+
+    function replyToDriver(peer, run, receipt) {
+        const reply = { kind: 'receipt', generation: run, ...receipt }
+        if (peer === slot) acceptReceipt(reply)
+        else send(peer, reply)
+    }
+
+    function confirmFinish(row) {
+        clearTimeout(repeatProposal)
+        proposed = undefined
+        confirmed++
+        table.restore(row)
+        broadcast(row)
+        replyToDriver(row.slot, row.generation, row.last)
+    }
+
+    function requestSave() {
+        if (!proposed) return
+        repeatProposal = setTimeout(requestSave, retryMs)
+        if (!room.canServe()) return
+        for (const peer of room.coordinators) {
+            if (peer !== slot) send(peer, proposed)
+        }
+    }
+
+    function saveFinish(message) {
+        const { revision, version, row } = message
+        if (revision !== room.revision || version !== confirmed + 1 || !room.canServe()
+            || !room.coordinators.includes(slot) || !validStanding(row) || row.slot === null
+            || row.last?.lap !== row.lap) return
+
+        proposed = { version, revision, row }
+        send(room.host, { kind: 'saved', version, revision })
+    }
+
+    function acceptSave(peer, { revision, version }) {
+        if (!proposed || proposed.version !== version || proposed.revision !== revision
+            || revision !== room.revision || !room.coordinators.includes(peer) || !room.canServe()) return
+
+        const { row, departed, restart } = proposed
+        confirmFinish(row)
+        if (departed) broadcast(table.depart(row.slot))
+        else if (restart) {
+            if (row.slot === slot) resume()
+            else send(row.slot, { kind: 'takeover' })
+        }
+
+        for (const [driver, { run, event }] of waiting) {
+            waiting.delete(driver)
+            processEvent(driver, run, event)
+            if (proposed) break
+        }
     }
 
     function processEvent(peer, run, event) {
-        const response = table.record(peer, run, event)
+        if (proposed?.row.slot === peer) return
+        const response = table.evaluate(peer, run, event)
         if (!response) return
-        broadcast(response.changed)
-        if (!response.receipt) return
-        const reply = { kind: 'receipt', generation: run, ...response.receipt }
-        if (peer === slot) acceptReceipt(reply)
-        else send(peer, reply)
+        const { changed, receipt } = response
+        if (!receipt) {
+            table.restore(changed)
+            broadcast(changed)
+            return
+        }
+        if (!changed) return replyToDriver(peer, run, receipt)
+        if (!room.canServe()) return
+        if (proposed) {
+            waiting.set(peer, { run, event })
+            return
+        }
+        if (room.coordinators.length === 1) return confirmFinish(changed)
+
+        proposed = { kind: 'finish', version: confirmed + 1, revision: room.revision, row: changed }
+        requestSave()
     }
 
     function submit(event) {
@@ -118,19 +194,27 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
             needsRegistration = false
         }
         if (pending) pending.forEach(submit)
-        current.forEach(submit)
+        else current.forEach(submit)
+    }
+
+    function confirmVersion(version) {
+        if (!Number.isSafeInteger(version) || version <= confirmed) return
+        confirmed = version
+        proposed = undefined
     }
 
     function receive(peer, message, offset) {
         if (message.epoch !== room.chain.length || disconnected) return
         if (slot === room.host) {
             if (!timed) return
+            if (message.kind === 'saved') acceptSave(peer, message)
             if (message.kind === 'register') register(peer, message)
             if (message.kind === 'crossing') processEvent(peer, message.generation, message.event)
             if (message.kind === 'more') sync(peer, message.offset)
             return
         }
         if (peer !== room.host) return
+        if (message.kind === 'finish') return saveFinish(message)
         if (message.kind === 'page') {
             if (!Array.isArray(message.rows) || message.rows.length > 5 || !Number.isFinite(message.startedAt)) return
             origin = message.startedAt
@@ -139,10 +223,12 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
             if (Number.isSafeInteger(message.next) && message.next > 0) {
                 send(peer, { kind: 'more', offset: message.next })
             } else {
+                confirmVersion(message.version)
                 channels.get(peer)?.sendRoom({ type: 'synced', epoch: room.chain.length })
             }
         } else if (message.kind === 'standing') {
             table.restore(message.row)
+            confirmVersion(message.version)
         } else if (message.kind === 'receipt') {
             acceptReceipt(message)
         } else if (message.kind === 'occupied' && message.id === mine) {
@@ -186,11 +272,13 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
             result = { status: 'pending', lap: event.lap, reason: '', lastTime: null }
             retry = setTimeout(retryFinish, retryMs)
         }
-        submit(event)
+        if (!pending || event.gate === 3) submit(event)
     }
 
     function depart(peer) {
-        if (slot === room.host) broadcast(table.depart(peer))
+        waiting.delete(peer)
+        if (slot === room.host && proposed?.row.slot === peer) proposed.departed = true
+        else if (slot === room.host) broadcast(table.depart(peer))
         else if (peer === room.host) {
             disconnected = true
             forgetPending()
@@ -200,6 +288,14 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
 
     function transfer(former) {
         origin = undefined
+        disconnected = false
+        waiting.clear()
+        clearTimeout(repeatProposal)
+        if (slot === room.host && proposed) {
+            confirmed = proposed.version
+            table.restore(proposed.row)
+        }
+        proposed = undefined
         table.depart(former)
         if (slot === room.host) {
             for (const peer of channels.keys()) send(peer, { kind: 'takeover' })
@@ -208,7 +304,12 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
     }
 
     function updateProfile(peer, driver) {
-        if (slot === room.host) broadcast(table.updateProfile(peer, driver))
+        if (slot !== room.host) return
+        if (proposed?.row.slot === peer) {
+            proposed.row.nickname = driver.nickname
+            proposed.row.color = driver.color
+        }
+        broadcast(table.updateProfile(peer, driver))
     }
 
     function view() {
@@ -220,5 +321,14 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
         return { elapsedMs, entries, ...result }
     }
 
-    return { begin, record, view, receive, sync, followClock, transfer, depart, resendCrossings, updateProfile, close: forgetPending }
+    function close() {
+        clearTimeout(repeatProposal)
+        forgetPending()
+    }
+
+    return {
+        begin, record, view, receive, sync, followClock, transfer, depart, resendCrossings, resume, updateProfile, close,
+        version: () => proposed?.version ?? confirmed,
+        settled: () => !proposed,
+    }
 }

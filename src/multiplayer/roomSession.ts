@@ -23,6 +23,7 @@ export type RoomSession = {
     attach(): void
     send(message: GroupMessage | HostReleased): void
     adjustBots(delta: -1 | 1): void
+    clearCurrentPerformance(): void
     reportPerformance(sample: RoomPerformance): void
     setDriverProfile(profile: DriverProfile): void
     opponentProfile(slot: GroupSlot): DriverProfile | undefined

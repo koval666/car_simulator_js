@@ -179,9 +179,10 @@ export async function openRoom(settings, signal, listing) {
         info.generation = room.chain.length
     }
 
-    function readiness() {
-        const ready = !closing && info.slots.every(peer => peer === room.host || peer === slot
-            || channels.has(peer) && links.get(peer).via === undefined)
+    function readiness(forRotation = false) {
+        const ready = !closing && (!forRotation || performanceHistory.isActive(performance.now()))
+            && info.slots.every(peer => peer === room.host || peer === slot
+                || channels.has(peer) && links.get(peer).via === undefined)
         return { ready, version: trackDay.version(), decision }
     }
 
@@ -335,7 +336,7 @@ export async function openRoom(settings, signal, listing) {
         const pressure = traffic.takePressure()
         if (closing || retired || !room.canServe() || info.slots.length < 2) return
         const now = performance.now()
-        const sample = performanceHistory.read(now, pressure)
+        const sample = performanceHistory.read(now, pressure, slot === room.host)
         if (slot !== room.host) return reportQuality(now, sample)
         if (info.slots.some(peer => peer !== slot && !links.has(peer))) return
 
@@ -902,6 +903,7 @@ export async function openRoom(settings, signal, listing) {
         const retained = !!record.occupants[former]
         if (retained && stateDigest(record) !== stateDigest(rotationRecord(successor))) return
 
+        performanceHistory.clearCurrent()
         room.chain.push(proof)
         info.host = room.host = successor
         reserves = reserves.filter(peer => peer !== successor)
@@ -1087,6 +1089,10 @@ export async function openRoom(settings, signal, listing) {
             attach()
         },
         attach, close, send, adjustBots,
+        clearCurrentPerformance() {
+            performanceHistory.clearCurrent()
+            cancelRotation()
+        },
         reportPerformance(sample) {
             performanceHistory.report(sample)
         },

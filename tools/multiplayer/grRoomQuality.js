@@ -70,17 +70,28 @@ export function routeQuality(pair, now) {
 export class RoomPerformance {
     #worker
     #measuredAt
+    #stoppedByLag = false
     #stops = []
+
+    clearCurrent() {
+        this.#worker = undefined
+        this.#stoppedByLag = false
+    }
 
     report({ load, lagMs, stops }) {
         this.#measuredAt = performance.now()
+        this.#stoppedByLag = stops === 1
         this.#stops.push(stops)
         if (this.#stops.length > 30) this.#stops.shift()
         this.#worker = { load, lagMs, stops: this.#stops.reduce((a, b) => a + b, 0) }
     }
 
-    read(now, pressure) {
-        if (!this.#worker || now - this.#measuredAt >= maxAgeMs || !pressure) return
+    isActive(now) {
+        return !!this.#worker && !this.#stoppedByLag && now - this.#measuredAt < maxAgeMs
+    }
+
+    read(now, pressure, host) {
+        if (!pressure || !this.isActive(now) && !(host && this.#stoppedByLag)) return
         return { ...this.#worker, ...pressure }
     }
 }

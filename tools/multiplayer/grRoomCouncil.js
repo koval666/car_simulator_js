@@ -124,7 +124,7 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
             || !valid(record, next[0], room.chain.length)
             || record.occupants[slot] && record.keys[slot] !== identity.publicKey) return
         if (next[0] !== room.host && record.occupants[room.host]) {
-            const local = readiness()
+            const local = readiness(true)
             if (slot !== next[0] || !local.ready || version !== local.version || !hasQuorum()) return
         }
         locked = digest

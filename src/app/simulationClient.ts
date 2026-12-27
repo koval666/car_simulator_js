@@ -50,6 +50,10 @@ export class SimulationClient {
             }
             const previous = this.network
             if (data.type === 'ready') this.generation = data.generation
+            if ((data.type === 'ready' || data.type === 'state' && data.interruption?.cause !== 'lag')
+                && data.generation === this.generation && previous && 'room' in previous) {
+                previous.clearCurrentPerformance()
+            }
             receive(data)
             if (data.type === 'ready') {
                 if (this.network === previous) previous?.attach()

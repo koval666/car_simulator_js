@@ -43,7 +43,7 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
             || !coordinators.every(peer => Number.isInteger(peer) && occupants[peer])
             || new Set(coordinators).size !== coordinators.length
             || (size <= 2 ? coordinators.length !== 1
-                : coordinators.length < 2 || coordinators.length > (size < 5 ? 2 : 3))) return false
+                : coordinators.length < 2 || coordinators.length > 3)) return false
         if (coordinators.length < 3) return !mandate
         const reserves = readMandate(mandate, keys[host], room.id, epoch + 1, record.revision)
         return reserves?.[0] === keys[coordinators[1]] && reserves[1] === keys[coordinators[2]]

@@ -9,7 +9,7 @@ function pairId(a, b) {
 
 export function reserveCount(size) {
     if (size < 2) return 0
-    return size < 5 ? 1 : 2
+    return size === 2 ? 1 : 2
 }
 
 export class RoomRoutes {
@@ -52,6 +52,7 @@ export class RoomRoutes {
             if (!this.reserves.includes(peer)) this.reserves.push(peer)
         }
 
+        if (this.reserves.includes(this.probe)) this.#finishProbe(performance.now())
         const needed = new Set()
         const targets = this.probe === undefined ? this.reserves : [...this.reserves, this.probe]
         for (const a of targets) {

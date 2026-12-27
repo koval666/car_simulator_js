@@ -284,6 +284,7 @@ export async function openRoom(settings, signal, listing) {
         }
         occupants = record.occupants
         info.slots = seats.filter(peer => occupants[peer])
+        if (record.coordinators.length === 3) routes.reserves = record.coordinators.slice(1)
         joinHintUntil = 0
         attach()
         announceRoutes()

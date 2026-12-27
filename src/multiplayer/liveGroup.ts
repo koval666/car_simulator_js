@@ -1,5 +1,5 @@
 import type { Dynamics } from '../physics/dynamics'
-import { stepsPerSecond } from '../simulation/clock'
+import { dt, stepsPerSecond } from '../simulation/clock'
 import { BotDrive } from './botDrive'
 import type { BotLine } from './botLine'
 import { DriveSampler } from './drivePose'
@@ -8,6 +8,7 @@ import type { DriveSample } from './grPrediction'
 import { PairContact } from './grSpatial'
 import { ContactBatch, GroupContacts, nearby } from './groupContacts'
 import { GroupPeer, recoveryMs } from './groupPeer'
+import { Slipstream } from './slipstream'
 import { encodeWheelMotion } from './wheelMotion'
 import {
     pairIndex, pairs, slots, trioSlots, type BotFrame, type BotLink, type GroupDisplay, type GroupEvent, type GroupPair,
@@ -15,11 +16,13 @@ import {
 } from './groupTypes'
 
 const idleMs = 60_000
+const wakeHz = 60
 const publishHz = 60
 const publishMs = 1000 / publishHz
 const stepMs = 1000 / stepsPerSecond
 
 export class LiveGroup {
+    private readonly slipstream?: Slipstream
     private readonly sampler = new DriveSampler()
     private readonly bots = new Map<GroupSlot, BotDrive>()
     private botTime = 0
@@ -47,16 +50,19 @@ export class LiveGroup {
         private car: Dynamics,
         public generation: number,
         private readonly emit: (output: GroupMessage) => void,
-        limit: number = trioSlots.length,
+        limit?: number,
         private readonly line?: BotLine) {
 
-        this.members = slots.slice(0, limit).map(i => new GroupPeer(i))
+        if (limit !== undefined) this.slipstream = new Slipstream()
+        this.members = slots.slice(0, limit ?? trioSlots.length).map(i => new GroupPeer(i))
         this.peers = this.members.filter(peer => peer.slot !== slot)
-        this.pairs = pairs.filter(pair => pair.b < limit)
+        this.pairs = pairs.filter(pair => pair.b < this.members.length)
         this.localPairs = this.pairs.filter(pair => pair.a === slot || pair.b === slot)
         this.grants = this.pairs.map(() => 0)
         this.since = this.members.map(() => Infinity)
     }
+
+    get dragReduction() { return this.slipstream?.reduction ?? 0 }
 
     get hostsBots() {
         return !!this.line && this.slot === this.host
@@ -95,6 +101,7 @@ export class LiveGroup {
     stop() {
         if (this.stopped) return
         this.stopped = true
+        this.slipstream?.reset()
         if (this.slot !== this.host) {
             this.clear()
             this.sendStop()
@@ -121,6 +128,7 @@ export class LiveGroup {
     }
 
     reset(car: Dynamics) {
+        this.slipstream?.reset()
         this.car = car
         this.generation++
         this.sequence = 0
@@ -264,14 +272,19 @@ export class LiveGroup {
     }
 
     step(step: number, dueMs: number, brake: number, driving = true) {
-        if (this.stopped || this.advanceTimeIfAlone(dueMs)) return
+        if (this.stopped) return
+        if (this.advanceTimeIfAlone(dueMs)) {
+            this.slipstream?.step(dt, true)
+            return
+        }
         this.groupStep = Math.max(step, this.groupStep + 1)
         const own = this.sampler.capture(this.car, dueMs, brake)
         if (driving) {
             this.drivingSince = Math.min(dueMs, this.drivingSince)
             if (own.speed > .25) this.movedAt = dueMs
         }
-        this.updateGroup(own)
+        this.updateGroup(own, step * wakeHz % stepsPerSecond < wakeHz)
+        this.slipstream?.step(dt)
         if (step * publishHz % stepsPerSecond < publishHz) {
             this.sendSnapshot(this.sampler.capture(this.car, dueMs, brake))
         }
@@ -291,12 +304,12 @@ export class LiveGroup {
                 this.updateGroup({ ...own, ms })
             }
         }
-        this.updateGroup(own)
+        this.updateGroup(own, true)
         this.groupStep++
         this.sendSnapshot(own)
     }
 
-    private updateGroup(own: DriveSample) {
+    private updateGroup(own: DriveSample, sampleWake = false) {
         this.time = own.ms
         const poses = this.members.map(() => own)
         for (const peer of this.peers) {
@@ -307,6 +320,10 @@ export class LiveGroup {
         }
 
         this.updateAdmission(poses)
+        if (sampleWake && this.slipstream) {
+            this.slipstream.sample(this.slot, poses, this.active)
+            for (const [slot, bot] of this.bots) bot.slipstream.sample(slot, poses, this.active)
+        }
         if (!this.stopped) {
             for (const peer of this.peers) {
                 const pose = poses[peer.slot]

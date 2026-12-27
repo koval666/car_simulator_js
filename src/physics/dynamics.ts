@@ -1,5 +1,6 @@
 import { defaultSetup, type VehicleSetup } from '../vehicle/setup'
 import { measureSuspension } from './suspension'
+import { addAirDrag } from './aerodynamics'
 import { SlipControl } from '../assists/slipControl'
 import { type BarrierContacts, GroundContacts } from './collision'
 import type { Surface, SurfaceFriction } from '../world/surface'
@@ -89,7 +90,7 @@ export class Dynamics {
         }
     }
 
-    private predict(dt: number, force?: Vector3, arm?: Vector3) {
+    private predict(dt: number, dragReduction: number, force?: Vector3, arm?: Vector3) {
         this.inertia.reset()
         this.forces.fill(0)
         const omega = this.angular
@@ -99,6 +100,7 @@ export class Dynamics {
             if (arm) torque.add(this.axis.crossVectors(arm, force))
         }
         torque.toArray(this.forces, 3)
+        addAirDrag(this.forces, this.velocity, coupe.dragArea, dragReduction)
         for (const w of this.wheels) {
             const bias = this.scratch.crossVectors(omega, w.arm)
             bias.y += 2 * w.speed
@@ -158,7 +160,7 @@ export class Dynamics {
         }
     }
 
-    step(dt: number, input = neutral, bodyForce?: Vector3, bodyArm?: Vector3) {
+    step(dt: number, input = neutral, dragReduction = 0, bodyForce?: Vector3, bodyArm?: Vector3) {
         for (const w of this.wheels) {
             const steer = steeringAngle(input.steering, w.index)
             w.steeringRate = (steer - w.steer) / dt
@@ -167,7 +169,7 @@ export class Dynamics {
         this.refresh()
         const throttle = this.slipControl.update(input, this.setup, this.wheels, this.speed, dt)
         this.drive.begin(dt, input, this.speed, throttle)
-        this.predict(dt, bodyForce, bodyArm)
+        this.predict(dt, dragReduction, bodyForce, bodyArm)
         this.solveContacts(dt, input)
         this.steeringTorque = captureSteeringTorque(this.wheels)
         this.integrate(dt)

@@ -20,6 +20,7 @@ export const coupe = Object.freeze({
     tireRate: 220000,
     tireDamping: 240,
     rollingResistance: 0.012,
+    dragArea: 0.56,
     bump: 0.08,
     droop: 0.09,
     front: Object.freeze({ rate: 32000, damping: 2600 }),

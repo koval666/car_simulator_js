@@ -1,9 +1,11 @@
+import { airDrag } from '../physics/aerodynamics'
 import { botDrivers } from '../profile'
 import { crossing, type CompletedLap } from '../timing/lapTimer'
 import { coupe } from '../vehicle/coupe'
 import type { BotLine } from './botLine'
 import { boxOffset } from './grContact'
 import type { DriveSample } from './grPrediction'
+import { Slipstream } from './slipstream'
 import type { Response } from './types'
 import { rollingWheelMotion } from './wheelMotion'
 
@@ -36,6 +38,7 @@ function wrap(angle: number) {
 type Position = { x: number, z: number, outside: boolean, sample: DriveSample }
 
 export class BotDrive {
+    readonly slipstream = new Slipstream()
     private readonly state: BotState
     private readonly pace: number
     private readonly spawn: { distance: number, position: Position }
@@ -96,7 +99,10 @@ export class BotDrive {
         const s = this.state
         const target = this.line.sample(s.distance).speed * this.pace
         const loss = Math.min(10, Math.abs(s.angle) * 5 + Math.abs(s.drift) * .65)
-        const acceleration = Math.max(-8, Math.min(4.6 - .065 * s.speed, (target - s.speed) / dt)) - loss
+        this.slipstream.step(dt)
+        const savedDrag = this.slipstream.reduction * airDrag(s.speed, coupe.dragArea)
+        const available = 4.6 - .065 * s.speed + savedDrag / coupe.mass
+        const acceleration = Math.max(-8, Math.min(available, (target - s.speed) / dt)) - loss
         s.speed = Math.max(0, s.speed + acceleration * dt)
         s.distance = (s.distance + s.speed * dt + this.line.length) % this.line.length
         s.drift -= clamp(4 * s.offset + 3.5 * s.drift, 8) * dt
@@ -140,6 +146,7 @@ export class BotDrive {
     }
 
     private recover() {
+        this.slipstream.reset()
         const s = this.state
         s.gate = -1
         s.resets++

@@ -273,7 +273,7 @@ export class Simulation {
         this.handbrake = command.handbrake
         this.acceleration.copy(car.linear)
         const { x, z } = car.center
-        car.step(dt, command)
+        car.step(dt, command, this.group?.dragReduction)
         this.multiplayer?.step(clock.steps + 1, dueMs, command.brake, !this.controls.inMenu)
         this.distance += Math.hypot(car.center.x - x, car.center.z - z)
         const finish = this.timer?.step(car, clock.steps * dt, dt)

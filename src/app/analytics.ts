@@ -37,7 +37,8 @@ async function send(name?: string, data?: Properties) {
     try {
         const client = await tracker
         if (!client) return
-        await client.track(name, data)
+        if (name === undefined) await client.track()
+        else await client.track(name, { ...data, version: __GAME_VERSION__ })
         return true
     } catch {}
 }
@@ -70,7 +71,7 @@ function observeRelay({ relay, operation, result, ms, missingListings, comparedL
 
 function flushRelayStats() {
     for (const [relay, totals] of relayTotals) {
-        void send('relay_health', { version: __GAME_VERSION__, relay, ...totals })
+        void send('relay_health', { relay, ...totals })
     }
     relayTotals.clear()
 }
@@ -83,8 +84,7 @@ if (tracker) {
 }
 
 export function recordGameEvent(name: GameEvent, data: Properties) {
-    const beforeDrive = name === 'room_search' || name === 'room_entry'
-    void send(name, beforeDrive ? { ...data, version: __GAME_VERSION__ } : data)
+    void send(name, data)
 }
 
 const loadedTracks = new Set<string>()
@@ -217,7 +217,7 @@ class DriveStats {
     constructor(settings: DriveSettings, admission?: RoomSession) {
         const { track, input, quality, shift, clutch, setup } = settings
         const key = (admission ? 'room:' : 'solo:') + track
-        this.initial = { track, input, quality, version: __GAME_VERSION__, repeat: Number(started.has(key)) }
+        this.initial = { track, input, quality, repeat: Number(started.has(key)) }
         started.add(key)
         if (admission) {
             const { room, options } = admission

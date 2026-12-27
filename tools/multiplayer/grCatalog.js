@@ -2,7 +2,7 @@ import { validBotRoster } from './grRoomBots.js'
 import { botTracks } from '../../src/multiplayer/botLine'
 import { networkTrack } from '../../src/multiplayer/availability'
 import { findRoom, refreshSeconds, roomProtocol, roomTag, signListing, ttlSeconds, validRoomLimit, validRoomName } from './directory.js'
-import { pairRoute } from './grChannelSignal'
+import { pairRoute, publicRelays } from './grChannelSignal'
 import { nowSeconds, openSignalPeer, readListings } from './nostr.js'
 
 const unavailable = {
@@ -34,8 +34,28 @@ function compatible(data) {
         && data.physics === import.meta.env.VITE_GAME_VERSION
 }
 
-export async function listRooms() {
-    const events = await readListings(pairRoute().relay, undefined, undefined, roomTag)
+export function relayReporter(observer, signal) {
+    if (!observer) return
+    return ({ url, operation, result, ms }, comparison) => {
+        if (signal?.aborted || operation === 'disconnect') return
+        const relay = Object.keys(publicRelays).find(name => publicRelays[name] === url)
+        if (!relay) return
+        try {
+            observer({ relay, operation: operation === 'listing' ? 'publish' : operation, result, ms, ...comparison })
+        } catch {
+            // Ошибка наблюдателя не должна менять результат обращения к реле.
+        }
+    }
+}
+
+export async function listRooms(observer) {
+    const report = relayReporter(observer)
+    const responses = []
+    const onRelay = report && (sample => {
+        if (sample.ok) responses.push({ sample, missingListings: 0 })
+        else report(sample)
+    })
+    const events = await readListings(pairRoute().relay, undefined, onRelay, roomTag)
     const groups = new Map()
     for (const event of events) {
         const id = event.tags[0]?.[1]
@@ -48,15 +68,21 @@ export async function listRooms() {
     for (const [id, records] of groups) {
         const { room } = findRoom(records, id, now, undefined, true)
         if (!room || !compatible(room.data)) continue
+        for (const response of responses) {
+            if (!response.sample.eventIds.has(room.eventId)) response.missingListings++
+        }
         const { name, track, limit, slots, host, generation, botRoster, botCount } = room.data
         const { updated, expires, authors } = room
         listings.push({ id, name, track, limit, slots, host, generation, botRoster, botCount, updated, expires, authors })
     }
+    for (const { sample, missingListings } of responses) {
+        report(sample, responses.length === 2 ? { comparedListings: listings.length, missingListings } : undefined)
+    }
     return listings.sort((a, b) => b.updated - a.updated || a.id.localeCompare(b.id))
 }
 
-export async function lookupRoom(listing) {
-    const records = await readListings(pairRoute().relay, listing.id)
+export async function lookupRoom(listing, onRelay) {
+    const records = await readListings(pairRoute().relay, listing.id, onRelay)
     const { room, status } = findRoom(records, listing.id, nowSeconds(), listing, true)
     if (status !== 'open') throw new Error(unavailable[status])
     if (!compatible(room.data) || room.data.track !== listing.track || room.data.limit !== listing.limit
@@ -66,7 +92,7 @@ export async function lookupRoom(listing) {
     return room
 }
 
-export async function openCatalog(signal, receive, status, refresh) {
+export async function openCatalog(signal, receive, status, refresh, onRelay) {
     const { relay } = pairRoute()
     let peer, retry, heartbeat, pendingRefresh
     let updated = 0
@@ -97,11 +123,12 @@ export async function openCatalog(signal, receive, status, refresh) {
 
     function connect(identity) {
         return openSignalPeer(relay, () => {}, {
-            identity, onRoom: receive, signal: lifetime.signal, onDisconnect: reconnect,
+            identity, onRoom: receive, signal: lifetime.signal, onDisconnect: reconnect, onRelay,
         })
     }
 
-    async function publish(room, slots, closing = false) {
+    async function publish(room, slots, operation = 'publish') {
+        const closing = operation === 'close'
         const now = nowSeconds()
         clearTimeout(pendingRefresh)
         if (!closing && updated >= now + 4) {
@@ -113,7 +140,7 @@ export async function openCatalog(signal, receive, status, refresh) {
             ...room, host: peer.identity, drive: { ...room.drive, host: room.host, slots, botCount: closing ? 0 : room.drive.botCount },
         }, updated, room.reserves, slots.length)
         if (closing) await peer.publishBeforeClose(event)
-        else await peer.publish(event)
+        else await peer.publish(event, operation)
         return updated + ttlSeconds
     }
 

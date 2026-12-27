@@ -31,9 +31,28 @@ export type RoomSession = {
     close(): Promise<void>
 }
 
+export type RelaySample = {
+    relay: 'primal' | 'nostr'
+    operation: 'search' | 'subscribe' | 'publish' | 'refresh' | 'signal'
+    result: 'ok' | 'blocked' | 'restricted' | 'rate-limited' | 'timeout' | 'error'
+    ms: number
+    comparedListings?: number
+    missingListings?: number
+}
+
+type RelayObserver = (sample: RelaySample) => void
+let relayObserver: RelayObserver | undefined
+
+export function setRelayObserver(observer: RelayObserver) {
+    if (import.meta.env.PROD) relayObserver = observer
+}
+
 type Transport = {
-    listRooms(): Promise<RoomListing[]>
-    openRoom(settings: RoomSettings & { pitCount?: number }, signal: AbortSignal, listing?: RoomListing): Promise<RoomSession>
+    listRooms(observer?: RelayObserver): Promise<RoomListing[]>
+    openRoom(settings: RoomSettings & { pitCount?: number },
+        signal: AbortSignal,
+        listing?: RoomListing,
+        observer?: RelayObserver): Promise<RoomSession>
 }
 
 async function transport() {
@@ -43,13 +62,13 @@ async function transport() {
 }
 
 export async function listRooms() {
-    return (await transport()).listRooms()
+    return (await transport()).listRooms(relayObserver)
 }
 
 export async function createRoom(settings: RoomSettings, signal: AbortSignal, pitCount?: number) {
-    return (await transport()).openRoom({ ...settings, pitCount }, signal)
+    return (await transport()).openRoom({ ...settings, pitCount }, signal, undefined, relayObserver)
 }
 
 export async function joinRoom(room: RoomListing, signal: AbortSignal, pitCount?: number) {
-    return (await transport()).openRoom({ ...room, pitCount }, signal, room)
+    return (await transport()).openRoom({ ...room, pitCount }, signal, room, relayObserver)
 }

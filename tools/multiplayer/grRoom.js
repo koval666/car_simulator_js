@@ -10,7 +10,7 @@ import { reserveCount, RoomRoutes } from './grRoomRoutes.js'
 import { botFadeMs } from '../../src/multiplayer/groupTypes'
 import { groupStats } from '../../src/multiplayer/groupSession'
 import { maximumTransfers, readSuccessor, stateDigest, transferRoom } from './directory.js'
-import { driveSettings, lookupRoom, openCatalog } from './grCatalog.js'
+import { driveSettings, lookupRoom, openCatalog, relayReporter } from './grCatalog.js'
 import { ChannelTraffic } from './grChannel'
 import { startGroupChannel } from './grGroupPacket'
 import { nowSeconds } from './nostr.js'
@@ -45,11 +45,12 @@ function waitForEntry(signal) {
     }
 }
 
-export async function openRoom(settings, signal, listing) {
+export async function openRoom(settings, signal, listing, observer) {
     const drive = driveSettings(settings)
     const pitCount = settings.pitCount ?? drive.limit
     if (!Number.isSafeInteger(pitCount) || pitCount < 1) throw new Error('Для комнаты нужны места в питах')
-    const previous = listing && await lookupRoom(listing)
+    const onRelay = relayReporter(observer, signal)
+    const previous = listing && await lookupRoom(listing, onRelay)
     const seats = Array.from({ length: drive.limit }, (_, i) => i)
     const links = new Map()
     const channels = new Map()
@@ -78,7 +79,7 @@ export async function openRoom(settings, signal, listing) {
     let warning = ''
     let joinHintUntil = 0
     let slot = previous ? undefined : 0
-    const catalog = await openCatalog(signal, invitation, status, refresh)
+    const catalog = await openCatalog(signal, invitation, status, refresh, onRelay)
     const identity = catalog.identity
     const id = listing?.id ?? identity.publicKey
     const room = {
@@ -166,7 +167,7 @@ export async function openRoom(settings, signal, listing) {
     async function refresh() {
         if (closing || retired || slot !== room.host || !room.canServe()) return
         try {
-            info.expires = await catalog.publish(room, info.slots)
+            info.expires = await catalog.publish(room, info.slots, 'refresh')
             status('')
         } catch {
             status('Не удалось обновить объявление')
@@ -1041,7 +1042,7 @@ export async function openRoom(settings, signal, listing) {
             if (!channels.has(room.host)) return
             return transferTo(new Set([room.host]), { type: 'leave' }, 2000)
         }
-        if (info.slots.length === 1 && room.canServe()) return catalog.publish(room, [], true)
+        if (info.slots.length === 1 && room.canServe()) return catalog.publish(room, [], 'close')
         const deadline = performance.now() + 2000
         do {
             const successor = routes.successor(info.slots, room.host, links)

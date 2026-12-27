@@ -17,6 +17,11 @@ type InvitationOptions = {
     onStatus(message: string): void
 }
 
+export const publicRelays = {
+    primal: 'wss://relay.primal.net/',
+    nostr: 'wss://relay.nostr.net/',
+}
+
 function externalRoute(urls: string[]) {
     const relay = urls.map(externalRelay)
     const stun = stunServers.find(server => server.name === 'Cloudflare')!
@@ -24,7 +29,7 @@ function externalRoute(urls: string[]) {
 }
 
 export function pairRoute() {
-    if (import.meta.env.PROD) return externalRoute(['wss://relay.primal.net', 'wss://relay.nostr.net'])
+    if (import.meta.env.PROD) return externalRoute(Object.values(publicRelays))
 
     const base = import.meta.env.VITE_MULTIPLAYER_RELAY
     if (base && location.hostname === '127.0.0.1') {

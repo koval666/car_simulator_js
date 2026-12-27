@@ -1,7 +1,7 @@
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import { decrypt, encrypt, getConversationKey } from 'nostr-tools/nip44'
 import { AbstractRelay } from 'nostr-tools/relay'
-import { collectListings, openRelayPool } from './relayPool.js'
+import { collectListings, openRelayPool, relayFailure } from './relayPool.js'
 import { findRoom, listingKind, pairTag, refreshSeconds, signalKind, signalSeconds, signListing, transferRoom, ttlSeconds } from './directory.js'
 
 export const candidateLimit = 12
@@ -118,7 +118,9 @@ async function connect(address, signal, relayTimeoutMs) {
         return relay
     } catch {
         relay.close()
-        throw new Error('Не удалось подключиться к реле Nostr')
+        const error = new Error('Не удалось подключиться к реле Nostr')
+        if (pending.signal.aborted && !signal?.aborted) error.relayResult = 'timeout'
+        throw error
     } finally {
         clearTimeout(timer)
     }
@@ -129,13 +131,15 @@ async function subscribe(relay, filter, onevent, onDisconnect) {
     try {
         await new Promise((resolve, reject) => {
             // Библиотека вызывает oneose и при тайм-ауте, поэтому ограничиваем ожидание раньше.
-            timer = setTimeout(() => reject(new Error('Нет ответа на запрос Nostr')), relay.publishTimeout)
+            timer = setTimeout(() => {
+                reject(Object.assign(new Error('Нет ответа на запрос Nostr'), { relayResult: 'timeout' }))
+            }, relay.publishTimeout)
             const subscription = relay.subscribe([filter], {
                 onevent,
                 oneose: resolve,
                 eoseTimeout: relay.publishTimeout * 2,
-                onclose() {
-                    reject(new Error('Поиск Nostr недоступен'))
+                onclose(reason) {
+                    reject(Object.assign(new Error('Поиск Nostr недоступен'), { relayResult: relayFailure(reason) }))
                     subscription.receivedEose()
                     onDisconnect?.()
                 }
@@ -259,8 +263,8 @@ export async function openSignalPeer(relayUrl, onMessage, options) {
 
     const pool = await openRelayPool(relayAddresses(relayUrl), start, settings)
 
-    async function publish(event, waitForAll = false) {
-        return pool.publish(event, 'listing', waitForAll).catch(() => {
+    async function publish(event, operation = 'listing', waitForAll = false) {
+        return pool.publish(event, operation, waitForAll).catch(() => {
             throw new Error('Реле не подтвердило запись объявления')
         })
     }
@@ -285,7 +289,7 @@ export async function openSignalPeer(relayUrl, onMessage, options) {
         get connected() { return pool.connected },
         send,
         publish,
-        publishBeforeClose: event => publish(event, true),
+        publishBeforeClose: event => publish(event, 'listing', true),
         waitForHost: invitation => waitForHost(pool.first, invitation),
         close: pool.close
     }

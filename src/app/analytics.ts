@@ -1,5 +1,5 @@
 import type { GroupDisplay, GroupStats } from '../multiplayer/groupTypes'
-import type { RoomSession } from '../multiplayer/roomSession'
+import type { RelaySample, RoomSession } from '../multiplayer/roomSession'
 import type { Display, Interruption } from '../simulation/simulationProtocol'
 import type { VehicleSetup } from '../vehicle/setup'
 
@@ -43,6 +43,44 @@ async function send(name?: string, data?: Properties) {
 }
 
 void send()
+
+const relayTotals = new Map<RelaySample['relay'], Record<string, number>>()
+
+function observeRelay({ relay, operation, result, ms, missingListings, comparedListings }: RelaySample) {
+    let totals = relayTotals.get(relay)
+    if (!totals) {
+        totals = {}
+        relayTotals.set(relay, totals)
+    }
+    const outcome = operation + '_' + result
+    totals[operation] = (totals[operation] ?? 0) + 1
+    totals[outcome] = (totals[outcome] ?? 0) + 1
+    if (operation === 'search' && result === 'ok') {
+        const duration = Math.round(ms)
+        totals.searchTotalMs = (totals.searchTotalMs ?? 0) + duration
+        totals.searchMaxMs = Math.max(totals.searchMaxMs ?? 0, duration)
+    }
+    if (comparedListings && missingListings !== undefined) {
+        totals.comparisons = (totals.comparisons ?? 0) + 1
+        totals.comparedListings = (totals.comparedListings ?? 0) + comparedListings
+        totals.missingListings = (totals.missingListings ?? 0) + missingListings
+        if (missingListings > 0) totals.mismatches = (totals.mismatches ?? 0) + 1
+    }
+}
+
+function flushRelayStats() {
+    for (const [relay, totals] of relayTotals) {
+        void send('relay_health', { version: __GAME_VERSION__, relay, ...totals })
+    }
+    relayTotals.clear()
+}
+
+if (tracker) {
+    void import('../multiplayer/roomSession').then(({ setRelayObserver }) => {
+        setRelayObserver(observeRelay)
+        window.setInterval(flushRelayStats, 5 * 60_000)
+    }).catch(() => {})
+}
 
 export function recordGameEvent(name: GameEvent, data: Properties) {
     const beforeDrive = name === 'room_search' || name === 'room_entry'
@@ -272,6 +310,7 @@ export function startDriveStats(settings: DriveSettings, room?: RoomSession) {
 export function endDriveStats(reason: 'leave' | 'pagehide' | 'worker_error' | 'replace' | 'replay' | 'trial') {
     currentDrive?.finish(reason)
     currentDrive = undefined
+    if (reason === 'leave' || reason === 'pagehide' || reason === 'worker_error') flushRelayStats()
 }
 
 if (tracker) window.addEventListener('pagehide', () => endDriveStats('pagehide'))

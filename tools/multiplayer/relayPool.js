@@ -1,11 +1,24 @@
+export function relayFailure(reason) {
+    if (typeof reason !== 'string') return 'error'
+    if (reason === 'publish timed out') return 'timeout'
+    return /^(blocked|restricted|rate-limited):/.exec(reason)?.[1] ?? 'error'
+}
+
 async function reportResult(address, operation, onRelay, run) {
     const url = address.url ?? address
+    const started = performance.now()
     try {
-        const result = await run()
-        onRelay?.({ url, operation, ok: true })
-        return result
+        const value = await run()
+        const ms = Math.round(performance.now() - started)
+        onRelay?.({
+            url, operation, ok: true, result: 'ok', ms,
+            eventIds: operation === 'search' ? new Set(value.map(event => event.id)) : undefined,
+        })
+        return value
     } catch (error) {
-        onRelay?.({ url, operation, ok: false })
+        const ms = Math.round(performance.now() - started)
+        const result = error?.relayResult ?? relayFailure(error?.message)
+        onRelay?.({ url, operation, ok: false, result, ms })
         throw error
     }
 }
@@ -66,12 +79,11 @@ export async function openRelayPool(addresses, start, { signal, onRelay, onDisco
     const subscriptions = addresses.map(address => reportResult(address, 'subscribe', report, () => open(address)))
 
     async function publish(event, operation, waitForAll) {
-        const attempts = subscriptions.map((subscription, index) =>
-            reportResult(addresses[index], operation, report, async () => {
-                const relay = await subscription
-                if (!active.has(relay)) throw new Error('Подписка Nostr прервана')
-                return relay.publish(event)
-            }))
+        const attempts = subscriptions.map(async (subscription, index) => {
+            const relay = await subscription
+            if (!active.has(relay)) throw new Error('Подписка Nostr прервана')
+            return reportResult(addresses[index], operation, report, () => relay.publish(event))
+        })
         if (waitForAll) await Promise.allSettled(attempts)
         return firstSuccess(attempts)
     }

@@ -37,7 +37,7 @@ type Transport = {
 }
 
 async function transport() {
-    if (!import.meta.env.DEV || !canStartRooms()) throw new Error('Каталог недоступен на этом стенде')
+    if (!canStartRooms()) throw new Error('Каталог комнат недоступен')
     const modules = import.meta.glob<Transport>('/tools/multiplayer/grRoom.js')
     return modules['/tools/multiplayer/grRoom.js']()
 }

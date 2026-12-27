@@ -17,7 +17,15 @@ type InvitationOptions = {
     onStatus(message: string): void
 }
 
+function externalRoute(urls: string[]) {
+    const relay = urls.map(externalRelay)
+    const stun = stunServers.find(server => server.name === 'Cloudflare')!
+    return { relay, iceServers: pairIceServers(relay, stun.url), refreshMs: refreshSeconds * 1000, timeoutMs: 15000 }
+}
+
 export function pairRoute() {
+    if (import.meta.env.PROD) return externalRoute(['wss://relay.primal.net', 'wss://relay.nostr.net'])
+
     const base = import.meta.env.VITE_MULTIPLAYER_RELAY
     if (base && location.hostname === '127.0.0.1') {
         return { relay: [base + '/a', base + '/b'], iceServers: [], refreshMs: 2000, timeoutMs: 3000 }
@@ -27,9 +35,7 @@ export function pairRoute() {
     if (location.protocol !== 'https:' || url !== `wss://${location.host}/__multiplayer/relay`) {
         throw new Error('Откройте заезд через HTTPS на стенде с реле или запустите локальный стенд мультиплеера')
     }
-    const relay = externalRelay(url)
-    const stun = stunServers.find(server => server.name === 'Cloudflare')!
-    return { relay, iceServers: pairIceServers(relay, stun.url), refreshMs: refreshSeconds * 1000, timeoutMs: 15000 }
+    return externalRoute([url])
 }
 
 export async function connectGrPair(pc: RTCPeerConnection,

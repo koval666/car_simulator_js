@@ -132,7 +132,7 @@ export function setupRoomMenu(client: SimulationClient,
     setupDriverButton('rooms-driver')
     const open = document.querySelector<HTMLButtonElement>('#rooms-open')!
     const menu = document.querySelector<HTMLDialogElement>('#rooms-menu')!
-    if (import.meta.env.DEV && canStartRooms()) watchOnline(open, menu)
+    if (canStartRooms()) watchOnline(open, menu)
     document.getElementById('rooms-capacity')!.textContent = 'до ' + maxRoomSize + ' игроков'
     const back = document.querySelector<HTMLButtonElement>('#rooms-back')!
     const controls = menu.querySelector('fieldset')!
@@ -220,7 +220,7 @@ export function setupRoomMenu(client: SimulationClient,
     }
 
     async function search() {
-        if (!import.meta.env.DEV || attempt) return
+        if (!canStartRooms() || attempt) return
         const signal = begin('search')
         const start = performance.now()
         let result = 'error'
@@ -270,7 +270,7 @@ export function setupRoomMenu(client: SimulationClient,
         action: 'create' | 'join',
         admit: Admission) {
 
-        if (!import.meta.env.DEV || attempt?.action === 'enter' || !session.canLaunch) return
+        if (!canStartRooms() || attempt?.action === 'enter' || !session.canLaunch) return
         const { track, name } = settings
         creation.close()
         const signal = begin('enter')

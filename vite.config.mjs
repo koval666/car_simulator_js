@@ -135,7 +135,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
         define: {
             __GR86_PATH__: JSON.stringify(model.directory),
             'import.meta.env.VITE_GAME_VERSION': JSON.stringify(version),
-            'import.meta.env.VITE_ROOM_TRACKS': JSON.stringify(command === 'serve' ? multiplayerTracks() : {}),
+            'import.meta.env.VITE_ROOM_TRACKS': JSON.stringify(multiplayerTracks()),
             'import.meta.env.VITE_PHONE_RELAY': JSON.stringify(phoneRelay ? `wss://${host}${phoneRelayPath}` : ''),
             'import.meta.env.VITE_PHONE_STUN': JSON.stringify(phoneRelay ? 'stun:stun.l.google.com:19302' : ''),
             __GAME_VERSION__: JSON.stringify(version + ' (' + revision + ')')

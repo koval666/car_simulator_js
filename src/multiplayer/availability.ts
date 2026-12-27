@@ -24,7 +24,9 @@ export function canStartPair() {
         && import.meta.env.VITE_PHONE_RELAY === `wss://${location.host}/__multiplayer/relay`
 }
 
-export const canStartRooms = canStartPair
+export function canStartRooms() {
+    return import.meta.env.PROD ? window.isSecureContext : canStartPair()
+}
 
 export function createPairInvitation(track: PairTrack) {
     const room = crypto.randomUUID()

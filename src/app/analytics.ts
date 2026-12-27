@@ -45,7 +45,8 @@ async function send(name?: string, data?: Properties) {
 void send()
 
 export function recordGameEvent(name: GameEvent, data: Properties) {
-    void send(name, data)
+    const beforeDrive = name === 'room_search' || name === 'room_entry'
+    void send(name, beforeDrive ? { ...data, version: __GAME_VERSION__ } : data)
 }
 
 const loadedTracks = new Set<string>()
@@ -84,7 +85,8 @@ class RoomStats {
     private shared = false
     private peakPlayers: number
     private hostChanges = 0
-    private recovering = false
+    private recoveryStart?: number
+    private longestRecoveryMs = 0
     private recoveries = 0
     private viaBackup = false
     private pings = 0
@@ -109,14 +111,24 @@ class RoomStats {
             this.host = stats.host
             this.hostChanges++
         }
-        if (stats.recovering && !this.recovering) this.recoveries++
-        this.recovering = !!stats.recovering
+        if (stats.recovering && this.recoveryStart === undefined) {
+            this.recoveryStart = performance.now()
+            this.recoveries++
+        } else if (!stats.recovering && this.recoveryStart !== undefined) {
+            this.longestRecoveryMs = this.maxRecoveryMs()
+            this.recoveryStart = undefined
+        }
         if (stats.via !== undefined) this.viaBackup = true
-        if (players > 1 && stats.rttMs !== null && !this.recovering) {
+        if (players > 1 && stats.rttMs !== null && !stats.recovering) {
             this.pings++
             this.pingSum += stats.rttMs
             this.maxPingMs = Math.max(this.maxPingMs, stats.rttMs)
         }
+    }
+
+    private maxRecoveryMs() {
+        if (this.recoveryStart === undefined) return this.longestRecoveryMs
+        return Math.max(this.longestRecoveryMs, Math.round(performance.now() - this.recoveryStart))
     }
 
     firstOpponent(group: GroupDisplay, slots: readonly number[]) {
@@ -130,6 +142,10 @@ class RoomStats {
             peakPlayers: this.peakPlayers, shared: Number(this.shared),
             hostChanges: this.hostChanges, recoveries: this.recoveries, viaBackup: Number(this.viaBackup),
             endRole: this.host === this.slot ? 'host' : 'guest'
+        }
+        if (this.recoveries) {
+            data.maxRecoveryMs = this.maxRecoveryMs()
+            data.recovering = Number(this.recoveryStart !== undefined)
         }
         if (this.pings) {
             data.avgPingMs = Math.round(this.pingSum / this.pings)

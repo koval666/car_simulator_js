@@ -14,7 +14,7 @@ export function reserveCount(size) {
 
 export class RoomRoutes {
     #pairs = new Map()
-    #leading
+    #leading = new Map()
     #nextTransfer = 0
     #pending
     #retryAt = 0
@@ -34,7 +34,7 @@ export class RoomRoutes {
         const guests = slots.filter(peer => peer !== host)
         if (guests.length !== this.#guests.length || guests.some((peer, i) => this.#guests[i] !== peer)) {
             this.#finishProbe(performance.now())
-            this.#leading = undefined
+            this.#leading.clear()
             this.#guests = guests
             this.#tried.clear()
         }
@@ -176,10 +176,9 @@ export class RoomRoutes {
         const now = performance.now()
         const guests = slots.filter(peer => peer !== room.host)
         const host = this.#incumbent(guests, links, now, sample)
-        if (!host?.measured || now < this.#nextTransfer) {
-            this.#leading = undefined
-            return
-        }
+        const previous = this.#leading
+        this.#leading = new Map()
+        if (!host?.measured || now < this.#nextTransfer) return
 
         let best
         for (const peer of this.reserves) {
@@ -188,18 +187,16 @@ export class RoomRoutes {
             if (link.version !== version || link.revision !== room.revision || !this.#ready(peer, guests, links)) continue
             const quality = this.#quality(peer, guests, links, now, host.worst)
             if (!quality?.ready || host.cost - quality.cost < 50) continue
+
+            const streak = previous.get(peer)
+            const rounds = streak && now - streak.last <= 2000 ? streak.rounds + 1 : 1
+            this.#leading.set(peer, { rounds, last: now })
+            if (rounds < 10) continue
             if (!best || quality.cost < best.cost) best = { peer, cost: quality.cost }
         }
-        if (!best) {
-            this.#leading = undefined
-            return
-        }
-        if (this.#leading?.peer !== best.peer || now - this.#leading.last > 2000) {
-            this.#leading = { peer: best.peer, rounds: 0 }
-        }
-        this.#leading.last = now
-        if (++this.#leading.rounds < 10) return
-        this.#leading = undefined
+        if (!best) return
+
+        this.#leading.clear()
         return links.get(best.peer)
     }
 

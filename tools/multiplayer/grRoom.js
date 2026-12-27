@@ -165,11 +165,15 @@ export async function openRoom(settings, signal, listing, observer) {
     }
 
     async function refresh() {
-        if (closing || retired || slot !== room.host || !room.canServe()) return
+        if (disposed || closing || retired || slot !== room.host || !room.canServe()) return
+        const generation = room.chain.length
         try {
-            info.expires = await catalog.publish(room, info.slots, 'refresh')
+            const expires = await catalog.publish(room, info.slots, 'refresh')
+            if (expires === undefined || disposed || closing || generation !== room.chain.length) return
+            info.expires = Math.max(info.expires, expires)
             status('')
         } catch {
+            if (disposed || closing || generation !== room.chain.length) return
             status('Не удалось обновить объявление')
         }
     }
@@ -905,6 +909,7 @@ export async function openRoom(settings, signal, listing, observer) {
         const retained = !!record.occupants[former]
         if (retained && stateDigest(record) !== stateDigest(rotationRecord(successor))) return
 
+        catalog.stopRefresh()
         performanceHistory.clearCurrent()
         room.chain.push(proof)
         info.host = room.host = successor
@@ -1036,6 +1041,7 @@ export async function openRoom(settings, signal, listing, observer) {
     }
 
     async function leave() {
+        catalog.stopRefresh()
         if (retired || !established) return
         cancelRotation()
         if (slot !== room.host) {

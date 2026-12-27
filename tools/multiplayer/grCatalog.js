@@ -5,6 +5,8 @@ import { findRoom, refreshSeconds, roomProtocol, roomTag, signListing, ttlSecond
 import { pairRoute, publicRelays } from './grChannelSignal'
 import { nowSeconds, openSignalPeer, readListings } from './nostr.js'
 
+const minimumRefreshMs = 5000
+
 const unavailable = {
     closed: 'Комната закрыта',
     full: 'Комната заполнена',
@@ -95,14 +97,20 @@ export async function lookupRoom(listing, onRelay) {
 export async function openCatalog(signal, receive, status, refresh, onRelay) {
     const { relay } = pairRoute()
     let peer, retry, heartbeat, pendingRefresh
+    let nextRefreshAt = 0
     let updated = 0
     const lifetime = new AbortController()
+
+    function stopRefresh() {
+        clearInterval(heartbeat)
+        clearTimeout(pendingRefresh)
+        nextRefreshAt = 0
+    }
 
     function close() {
         lifetime.abort()
         clearTimeout(retry)
-        clearInterval(heartbeat)
-        clearTimeout(pendingRefresh)
+        stopRefresh()
         signal.removeEventListener('abort', close)
     }
 
@@ -131,26 +139,32 @@ export async function openCatalog(signal, receive, status, refresh, onRelay) {
         const closing = operation === 'close'
         const now = nowSeconds()
         clearTimeout(pendingRefresh)
-        if (!closing && updated >= now + 4) {
-            pendingRefresh = setTimeout(refresh, 1000)
-            return updated + ttlSeconds
+        if (!closing) {
+            const delay = Math.max(nextRefreshAt - performance.now(), updated >= now + 4 ? 1000 : 0)
+            if (delay > 0) {
+                pendingRefresh = setTimeout(refresh, Math.ceil(delay))
+                return
+            }
+            nextRefreshAt = performance.now() + minimumRefreshMs
+            clearInterval(heartbeat)
+            heartbeat = setInterval(refresh, refreshSeconds * 1000)
         }
+
         updated = Math.max(updated + 1, now)
         const event = signListing({
             ...room, host: peer.identity, drive: { ...room.drive, host: room.host, slots, botCount: closing ? 0 : room.drive.botCount },
         }, updated, room.reserves, slots.length)
         if (closing) await peer.publishBeforeClose(event)
         else await peer.publish(event, operation)
-        return updated + ttlSeconds
+        return event.created_at + ttlSeconds
     }
 
     signal.throwIfAborted()
     signal.addEventListener('abort', close, { once: true })
     peer = await connect()
     signal.removeEventListener('abort', close)
-    heartbeat = setInterval(refresh, refreshSeconds * 1000)
     return {
-        identity: peer.identity, publish, close,
+        identity: peer.identity, publish, stopRefresh, close,
         send: (recipient, roomId, attempt, room) => peer.send(recipient, { roomId, attempt, room }),
     }
 }

@@ -344,7 +344,7 @@ export async function openRoom(settings, signal, listing) {
             void rotateHost(successor).catch(() => status('Не удалось передать роль хоста'))
             return
         }
-        if (!routes.review(room.host, info.slots, links)) return
+        if (!routes.review(room.host, info.slots, links, sample)) return
         const replaced = reserves.some(peer => !routes.reserves.includes(peer))
         announceRoutes()
         if (probe !== undefined) {
@@ -905,7 +905,7 @@ export async function openRoom(settings, signal, listing) {
         room.chain.push(proof)
         info.host = room.host = successor
         reserves = reserves.filter(peer => peer !== successor)
-        routes = new RoomRoutes(true)
+        routes = new RoomRoutes(true, retained ? current.keys[former] : undefined)
         probe = undefined
         decision = 0
         lastTransfer = message

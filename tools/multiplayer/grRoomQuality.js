@@ -93,32 +93,50 @@ export function validPerformance(sample) {
         && Number.isInteger(stops) && stops >= 0 && stops <= 30
 }
 
-export function hostQuality(routes, missing, performance, { incumbent = false, hostWorst = 0 } = {}) {
+function withinLimit(value, limit, current = 0) {
+    return value <= limit || value <= limit * 2 && value <= current
+}
+
+function suitableForHosting(quality, host) {
+    const { worst, jitter, losses, maxLosses, projected, worker, lagMs, stops, queue, missed } = quality
+    const rttLimit = host ? host.worst + 20 : 180
+    if (worst > rttLimit) return false
+    if (maxLosses > 2 || losses > (host?.losses ?? 0) || !withinLimit(jitter, 40, host?.jitter)) return false
+
+    if (projected > .9 || lagMs > 40 || stops > 1) return false
+    if ((projected > .8 || lagMs > 20) && (!host?.measured || worker >= host.worker)) return false
+    if (stops && (!host?.measured || host.stops < 2)) return false
+    return withinLimit(queue, .2, host?.queue) && withinLimit(missed, .02, host?.missed)
+}
+
+export function hostQuality(routes, missing, performance, { incumbent = false, host } = {}) {
     let jitter = 0
     let losses = 0
+    let maxLosses = 0
     let worst = 0
     let total = 0
     for (const [spread, lost, rtt] of routes) {
         jitter = Math.max(jitter, spread)
+        maxLosses = Math.max(maxLosses, lost)
         if (lost > 1) losses += lost
         worst = Math.max(worst, rtt)
         total += rtt
     }
     const network = (worst + total / routes.length) / 2 + 2 * jitter + 25 * losses
-    if (!performance) return { missing, worst, cost: network, measured: false, ready: false }
+    const connection = { missing, worst, jitter, losses, maxLosses }
+    if (!performance) return { ...connection, cost: network, measured: false, suitable: false }
 
     const { load, lagMs, stops, queue, missed } = performance
     const projected = load + (incumbent ? 0 : .15)
     const worker = Math.max(0, 200 * (projected - .6), lagMs - 10, stops >= 2 ? 100 : 0)
     const cost = network + worker + 100 * queue + 300 * missed
-    const ready = !missing && !losses && jitter <= 40 && (worst <= 180 || hostWorst - worst >= 100)
-        && projected <= .8 && lagMs <= 20 && !stops && queue <= .2 && missed <= .02
-    return { missing, worst, cost, measured: true, ready }
+    const quality = { ...connection, projected, worker, lagMs, stops, queue, missed }
+    return { ...quality, cost, measured: true, suitable: !missing && suitableForHosting(quality, host) }
 }
 
 export function compareQuality(a, b) {
     if (a.missing !== b.missing) return a.missing - b.missing
     if (a.measured !== b.measured) return a.measured ? -1 : 1
-    if (a.ready !== b.ready) return a.ready ? -1 : 1
+    if (a.suitable !== b.suitable) return a.suitable ? -1 : 1
     return Math.abs(a.cost - b.cost) >= 20 ? a.cost - b.cost : 0
 }

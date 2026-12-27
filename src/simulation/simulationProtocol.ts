@@ -8,6 +8,7 @@ import type { TrialReport } from '../scenarios/trials'
 import type { TorqueRequest, TorqueResponse } from '../ffb/torqueWorker'
 import type { PoseData, Instruments, captureForceContact } from './telemetry'
 import type { DriveEvent, DriveSnapshot, OpponentPose, PairOptions } from '../multiplayer/types'
+import type { HostReleased, RoomPerformance } from '../multiplayer/roomSession'
 import type { GroupDisplay, GroupInput, GroupMessage, GroupSlot } from '../multiplayer/groupTypes'
 
 export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials' | 'course' | 'kerbs'> & { multiLevel?: boolean }
@@ -113,9 +114,11 @@ export type Interruption = {
 
 export type Response =
     | GroupMessage
+    | HostReleased
     | PairMessage
     | TrackDayMessage
     | { type: 'adjustBots', delta: -1 | 1 }
+    | { type: 'roomPerformance', sample: RoomPerformance }
     | { type: 'maneuvers', names: string[] }
     | { type: 'prepared' }
     | { type: 'ready', title: string, setup: VehicleSetup, surface?: 'split' | 'slippery', data: Display }

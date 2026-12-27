@@ -172,6 +172,7 @@ export class Simulation {
     readonly car: Dynamics
     readonly pair?: LivePair
     readonly group?: LiveGroup
+    readonly inRoom: boolean
     get multiplayer() { return this.group ?? this.pair }
     readonly recording: Recording
     readonly replay?: Replay
@@ -202,8 +203,8 @@ export class Simulation {
             : mode.kind === 'maneuver' ? maneuvers[mode.index]
             : mode.kind === 'trial' ? new Trial(mode.lane, mode.speed) : undefined
         const multiplayer = mode.kind === 'drive' ? mode.multiplayer : undefined
-        const inRoom = multiplayer && 'limit' in multiplayer
-        this.title = inRoom ? 'Заезд в комнате'
+        this.inRoom = !!multiplayer && 'limit' in multiplayer
+        this.title = this.inRoom ? 'Заезд в комнате'
             : multiplayer ? ('slot' in multiplayer ? 'Заезд втроём' : 'Заезд вдвоём')
             : mode.kind === 'maneuver' ? maneuvers[mode.index].name
             : run instanceof Trial ? run.title : run ? 'Повтор' : 'Свободный заезд'
@@ -232,8 +233,8 @@ export class Simulation {
             }
         }
 
-        if (circuit && track && supportsLapTiming(track.id) && (!multiplayer || inRoom)) {
-            const report = inRoom && network ? (event: LapEvent) => network.send({ type: 'trackDay', event }) : undefined
+        if (circuit && track && supportsLapTiming(track.id) && (!multiplayer || this.inRoom)) {
+            const report = this.inRoom && network ? (event: LapEvent) => network.send({ type: 'trackDay', event }) : undefined
             this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center, report)
             if (!this.replay) this.trace = new LapTrace()
         }

@@ -121,7 +121,7 @@ type RoomLink = {
     onProfile?(profile: DriverProfile): void
 }
 type Channel = GroupChannel & {
-    sendRoom(payload: unknown): void
+    sendRoom(payload: unknown): boolean
     sendTransit(packet: Uint8Array<ArrayBuffer>): boolean
     sendSnapshots(host: GroupSnapshot, snapshots: GroupSnapshot[]): number
 }

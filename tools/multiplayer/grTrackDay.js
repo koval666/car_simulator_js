@@ -282,7 +282,7 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
             table.restore(proposed.row)
         }
         proposed = undefined
-        table.depart(former)
+        if (former !== undefined) table.depart(former)
         if (slot === room.host) {
             for (const peer of channels.keys()) send(peer, { kind: 'takeover' })
         }

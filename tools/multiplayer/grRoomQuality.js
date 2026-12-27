@@ -67,7 +67,33 @@ export function routeQuality(pair, now) {
     if (pair.quality && now - pair.measuredAt < maxAgeMs) return pair.quality
 }
 
-export function reserveQuality(routes, missing) {
+export class RoomPerformance {
+    #worker
+    #measuredAt
+    #stops = []
+
+    report({ load, lagMs, stops }) {
+        this.#measuredAt = performance.now()
+        this.#stops.push(stops)
+        if (this.#stops.length > 30) this.#stops.shift()
+        this.#worker = { load, lagMs, stops: this.#stops.reduce((a, b) => a + b, 0) }
+    }
+
+    read(now, pressure) {
+        if (!this.#worker || now - this.#measuredAt >= maxAgeMs || !pressure) return
+        return { ...this.#worker, ...pressure }
+    }
+}
+
+export function validPerformance(sample) {
+    if (!sample) return false
+    const { load, lagMs, stops, queue, missed } = sample
+    return [load, queue, missed].every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+        && Number.isFinite(lagMs) && lagMs >= 0
+        && Number.isInteger(stops) && stops >= 0 && stops <= 30
+}
+
+export function hostQuality(routes, missing, performance, incumbent = false) {
     let jitter = 0
     let losses = 0
     let worst = 0
@@ -78,14 +104,21 @@ export function reserveQuality(routes, missing) {
         worst = Math.max(worst, rtt)
         total += rtt
     }
-    return { missing, jitter, losses, worst, mean: total / routes.length }
+    const network = (worst + total / routes.length) / 2 + 2 * jitter + 25 * losses
+    if (!performance) return { missing, cost: network, measured: false, ready: false }
+
+    const { load, lagMs, stops, queue, missed } = performance
+    const projected = load + (incumbent ? 0 : .15)
+    const worker = Math.max(0, 200 * (projected - .6), lagMs - 10, stops >= 2 ? 100 : 0)
+    const cost = network + worker + 100 * queue + 300 * missed
+    const ready = !missing && !losses && jitter <= 40 && worst <= 180
+        && projected <= .8 && lagMs <= 20 && !stops && queue <= .2 && missed <= .02
+    return { missing, cost, measured: true, ready }
 }
 
 export function compareQuality(a, b) {
     if (a.missing !== b.missing) return a.missing - b.missing
-    if (Math.abs(a.jitter - b.jitter) >= 15) return a.jitter - b.jitter
-    if (a.losses !== b.losses) return a.losses - b.losses
-    if (Math.abs(a.worst - b.worst) >= 20) return a.worst - b.worst
-    if (Math.abs(a.mean - b.mean) >= 20) return a.mean - b.mean
-    return 0
+    if (a.measured !== b.measured) return a.measured ? -1 : 1
+    if (a.ready !== b.ready) return a.ready ? -1 : 1
+    return Math.abs(a.cost - b.cost) >= 20 ? a.cost - b.cost : 0
 }

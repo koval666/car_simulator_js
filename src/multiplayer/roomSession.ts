@@ -8,6 +8,9 @@ import type { PairTrack } from './types'
 export type RoomSettings = { name: string, track: PairTrack, limit: number, botRoster?: number[] }
 export type RoomListing = RoomSettings & { id: string, slots: GroupSlot[], host: GroupSlot, expires: number, botCount: number }
 
+export type RoomPerformance = { load: number, lagMs: number, stops: 0 | 1 }
+export type HostReleased = { type: 'hostReleased', release: string }
+
 export type RoomSession = {
     readonly options: GroupOptions & { pit: number }
     readonly room: RoomListing & { readonly joinHint: string }
@@ -18,8 +21,9 @@ export type RoomSession = {
     }
     bind(receive: (input: GroupInput | { type: 'lapInterrupted' }) => void, status: (text: string) => void): void
     attach(): void
-    send(message: GroupMessage): void
+    send(message: GroupMessage | HostReleased): void
     adjustBots(delta: -1 | 1): void
+    reportPerformance(sample: RoomPerformance): void
     setDriverProfile(profile: DriverProfile): void
     opponentProfile(slot: GroupSlot): DriverProfile | undefined
     stats(): GroupStats

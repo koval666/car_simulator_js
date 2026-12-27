@@ -63,7 +63,12 @@ export class LiveGroup {
     }
 
     link(slot: GroupSlot, connected: boolean, offsetMs: number, host: GroupSlot, bot?: BotLink) {
-        if (slot === this.slot) return
+        if (slot === this.slot) return false
+        const hostChanged = host !== this.host
+        if (hostChanged && this.host === this.slot) {
+            if (this.batch) this.flush(this.batch)
+            this.bots.clear()
+        }
         const peer = this.members[slot]
         const joined = connected && !peer.connected
         if (connected && bot && host === this.slot && this.line) {
@@ -73,13 +78,14 @@ export class LiveGroup {
         }
         peer.link(connected, offsetMs, !!bot, this.time)
         if (!connected) this.revoke(slot)
-        if (host !== this.host) {
+        if (hostChanged) {
             this.host = host
             if (this.stopped && this.slot === host) this.generation++
             this.decision = 0
             this.clear(this.time)
         }
         if (joined && this.stopped && this.slot !== this.host) this.sendStop()
+        return hostChanged
     }
 
     private sendStop() {

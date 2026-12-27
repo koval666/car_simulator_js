@@ -4,12 +4,12 @@ import { assignBots } from './grRoomBots.js'
 import { createCouncil } from './grRoomCouncil.js'
 import { assignPits } from './grRoomPits.js'
 import { RoomFeed } from './grRoomFeed.js'
-import { LinkQuality } from './grRoomQuality.js'
+import { LinkQuality, RoomPerformance, validPerformance } from './grRoomQuality.js'
 import { createTunnel, readRelayMessage } from './grRoomRelay.js'
 import { reserveCount, RoomRoutes } from './grRoomRoutes.js'
 import { botFadeMs } from '../../src/multiplayer/groupTypes'
 import { groupStats } from '../../src/multiplayer/groupSession'
-import { readSuccessor, stateDigest, transferRoom } from './directory.js'
+import { maximumTransfers, readSuccessor, stateDigest, transferRoom } from './directory.js'
 import { driveSettings, lookupRoom, openCatalog } from './grCatalog.js'
 import { ChannelTraffic } from './grChannel'
 import { startGroupChannel } from './grGroupPacket'
@@ -56,7 +56,8 @@ export async function openRoom(settings, signal, listing) {
     const attempts = new Map()
     const profiles = new Map()
     const traffic = new ChannelTraffic()
-    const routes = new RoomRoutes()
+    const performanceHistory = new RoomPerformance()
+    let routes = new RoomRoutes()
     const feed = new RoomFeed(drive.limit)
     let occupants = seats.map(() => 0)
     let botLimit = drive.botRoster?.length ?? 0
@@ -70,7 +71,7 @@ export async function openRoom(settings, signal, listing) {
     let retired = false
     let disposed = false
     const attempt = crypto.randomUUID()
-    let receive, notify, entry, transferReply, closing
+    let receive, notify, entry, transferReply, releaseReply, closing
     let driverProfile
     let firstEndpoint
     let established = !previous
@@ -144,6 +145,7 @@ export async function openRoom(settings, signal, listing) {
     }
 
     function attach() {
+        if (releaseReply) cancelRotation()
         const online = !closing && !retired && !recovering && (slot === room.host || channels.has(room.host))
         if (drive.botRoster && council?.current) updateBots()
         for (const peer of seats) {
@@ -178,7 +180,7 @@ export async function openRoom(settings, signal, listing) {
     }
 
     function readiness() {
-        const ready = info.slots.every(peer => peer === room.host || peer === slot
+        const ready = !closing && info.slots.every(peer => peer === room.host || peer === slot
             || channels.has(peer) && links.get(peer).via === undefined)
         return { ready, version: trackDay.version(), decision }
     }
@@ -229,6 +231,7 @@ export async function openRoom(settings, signal, listing) {
 
     function adjustBots(delta) {
         if (slot !== room.host || !drive.botRoster || closing || retired || disposed) return
+        cancelRotation()
         const limit = delta < 0 ? Math.max(0, council.current.bots.length - 1)
             : Math.min(drive.botRoster.length, botLimit + 1)
         if (limit === botLimit) return
@@ -300,25 +303,47 @@ export async function openRoom(settings, signal, listing) {
         routes.connect(links)
     }
 
-    function reviewRoutes() {
-        if (closing || retired || !room.canServe() || info.slots.length < 3) return
-        if (slot === room.host && info.slots.some(peer => peer !== slot && !links.has(peer))) return
-        if (slot !== room.host) {
-            if (!reserves.includes(slot) && slot !== probe) return
-            const host = channels.get(room.host)
-            if (!host || links.get(room.host).via !== undefined) return
-
-            const samples = []
-            const now = performance.now()
+    function reportQuality(now, sample) {
+        const host = channels.get(room.host)
+        if (!host || links.get(room.host).via !== undefined) return
+        const samples = []
+        if (reserves.includes(slot) || slot === probe) {
             for (const link of links.values()) {
                 if (link.peer === room.host || link.offset === undefined) continue
                 const quality = link.quality.read(now)
                 if (quality) samples.push([link.peer, link.ticket, quality])
             }
-            if (samples.length) host.sendRoom({ type: 'quality', samples })
+        }
+        host.sendRoom({
+            type: 'quality', epoch: room.chain.length, revision: room.revision,
+            version: trackDay.version(), samples, performance: sample,
+        })
+    }
+
+    function stableRoom() {
+        if (closing || disposed || retired || slot !== room.host || !council.hasQuorum()
+            || room.chain.length >= maximumTransfers - 2 || !trackDay.settled()
+            || links.size !== info.slots.length - 1 || bots.some((_, i) => !validBotState(botStates[i]))) return false
+        return info.slots.every(peer => {
+            if (peer === slot) return true
+            const link = links.get(peer)
+            return link?.synced && !link.departing && link.via === undefined && channels.has(peer)
+        })
+    }
+
+    function reviewRoutes() {
+        const pressure = traffic.takePressure()
+        if (closing || retired || !room.canServe() || info.slots.length < 2) return
+        const now = performance.now()
+        const sample = performanceHistory.read(now, pressure)
+        if (slot !== room.host) return reportQuality(now, sample)
+        if (info.slots.some(peer => peer !== slot && !links.has(peer))) return
+
+        const successor = routes.preferredHost(room, info.slots, links, stableRoom() ? sample : undefined, trackDay.version())
+        if (successor) {
+            void rotateHost(successor).catch(() => status('Не удалось передать роль хоста'))
             return
         }
-
         if (!routes.review(room.host, info.slots, links)) return
         const replaced = reserves.some(peer => !routes.reserves.includes(peer))
         announceRoutes()
@@ -481,7 +506,7 @@ export async function openRoom(settings, signal, listing) {
     }
 
     function controlLossPct(now) {
-        if (slot !== room.host || info.slots.length < 3) return null
+        if (slot !== room.host || info.slots.length < 2) return null
         const totals = { sent: 0, lost: 0 }
         for (const peer of channels.keys()) {
             const link = links.get(peer)
@@ -525,6 +550,10 @@ export async function openRoom(settings, signal, listing) {
     }
 
     function send(message) {
+        if (message.type === 'hostReleased') {
+            releaseReply?.(message.release)
+            return
+        }
         if (closing || retired || !occupants[slot] || !council.hasQuorum()) return
         const epoch = room.chain.length
         const occupant = occupants[slot]
@@ -545,7 +574,10 @@ export async function openRoom(settings, signal, listing) {
                 if (index < 0) continue
                 botStates[index] = frame.saved
                 feed.accept({ ...frame.snapshot, epoch, occupant: room.revision + 1 })
-                if (frame.lap) trackDay.recordBot(peer, frame.lap)
+                if (frame.lap) {
+                    cancelRotation()
+                    trackDay.recordBot(peer, frame.lap)
+                }
             }
             feed.publish(snapshot, channels, reserves, routes.connected)
         }
@@ -579,7 +611,7 @@ export async function openRoom(settings, signal, listing) {
             onClock: (offset, rtt) => {
                 if (link.former) return
                 link.offset = offset
-                if (!tunnel && info.slots.length >= 3 && (slot === room.host
+                if (!tunnel && info.slots.length >= 2 && (slot === room.host
                     || peer !== room.host && (reserves.includes(slot) || slot === probe))) {
                     link.quality.sample(link.channel, rtt)
                 }
@@ -734,7 +766,7 @@ export async function openRoom(settings, signal, listing) {
             transferReply?.(link)
             return
         }
-        if (['pulse', 'echo', 'prepare', 'approved', 'available', 'elect'].includes(message.type)) {
+        if (['pulse', 'echo', 'prepare', 'approved', 'cancelTransfer', 'available', 'elect'].includes(message.type)) {
             if (link.offset !== undefined && !retired) council.receive(link.peer, message)
             return
         }
@@ -757,7 +789,13 @@ export async function openRoom(settings, signal, listing) {
                     && routes.hasTicket(link.peer, message.peer, message.ticket)) recover(guest)
                 routes.report(link.peer, message)
             }
-            if (message.type === 'quality') routes.reportQuality(link.peer, message.samples)
+            if (message.type === 'quality' && message.epoch === room.chain.length && message.revision === room.revision) {
+                routes.reportQuality(link.peer, message.samples)
+                link.performance = validPerformance(message.performance) ? message.performance : undefined
+                link.reportedAt = performance.now()
+                link.version = message.version
+                link.revision = message.revision
+            }
             if (message.type === 'synced' && message.epoch === room.chain.length) {
                 link.synced = true
                 reconcile()
@@ -797,6 +835,54 @@ export async function openRoom(settings, signal, listing) {
         void acceptHost(undefined, message).catch(() => status('Не удалось принять комнату'))
     }
 
+    function rotationRecord(successor) {
+        const coordinators = info.slots.length > 2 ? [successor, room.host] : [successor]
+        return { ...council.current, revision: room.revision + 1, coordinators, mandate: undefined }
+    }
+
+    function cancelRotation() {
+        council.cancelTransfer()
+        releaseReply?.()
+        releaseReply = undefined
+    }
+
+    function releaseHost(successor) {
+        const release = crypto.randomUUID()
+        return new Promise(resolve => {
+            releaseReply = token => {
+                if (token === undefined || token === release) resolve(token === release)
+            }
+            receive({ type: 'groupLink', peer: successor, connected: true, offsetMs: 0, host: successor, release })
+        })
+    }
+
+    async function rotateHost(successor) {
+        if (!receive) return
+        const version = trackDay.version()
+        const timer = setTimeout(cancelRotation, 700)
+        let releasing = false
+        try {
+            const record = await council.agree(rotationRecord(successor.peer), version)
+            if (!record) return
+            releasing = true
+            const released = await releaseHost(successor.peer)
+            releaseReply = undefined
+            if (!released || !stableRoom() || version !== trackDay.version() || links.get(successor.peer) !== successor
+                || !info.slots.every(peer => peer === slot || peer === successor.peer || routes.connected(peer, successor.peer))) return
+
+            const message = handoverMessage(successor, record)
+            if (!successor.channel.sendRoom(message)) return
+            for (const [peer, channel] of channels) {
+                if (peer !== successor.peer) channel.sendRoom(message)
+            }
+            await acceptHost(undefined, message)
+        } finally {
+            clearTimeout(timer)
+            cancelRotation()
+            if (releasing && slot === room.host && !closing && !disposed) attach()
+        }
+    }
+
     async function acceptHost(sender, message) {
         const { successor, state, proof, epoch } = message
         if (epoch !== room.chain.length || !council.current || !reserves.includes(successor)) return
@@ -807,22 +893,25 @@ export async function openRoom(settings, signal, listing) {
             if (sender && (sender.peer !== successor || sender.key !== key) || !sender && slot !== successor
                 || state.revision !== room.revision || state.successor !== successor
                 || proof?.mandate?.sig !== current.mandate?.sig || proof?.digest !== stateDigest(state)) return
-        } else if (sender?.peer !== former && sender?.peer !== successor || proof?.mandate) return
+        } else if (sender && sender.peer !== former && sender.peer !== successor
+            || !sender && slot !== former || proof?.mandate) return
         if (readSuccessor(proof, current.keys[former], id, epoch + 1) !== key) return
         const record = state ? succession(successor) : message.record
         if (!council.valid(record, successor, epoch + 1) || record.revision !== room.revision + 1
-            || record.occupants[former] || record.keys[successor] !== key) return
+            || record.keys[successor] !== key) return
+        const retained = !!record.occupants[former]
+        if (retained && stateDigest(record) !== stateDigest(rotationRecord(successor))) return
 
         room.chain.push(proof)
         info.host = room.host = successor
-        info.slots = info.slots.filter(peer => peer !== former)
         reserves = reserves.filter(peer => peer !== successor)
+        routes = new RoomRoutes(true)
         probe = undefined
         decision = 0
         lastTransfer = message
-        retired = slot === former
+        retired = !retained && slot === former
         const previous = links.get(former)
-        if (previous) {
+        if (!retained && previous) {
             clearTimeout(previous.retry)
             clearTimeout(previous.timer)
             previous.former = true
@@ -830,9 +919,13 @@ export async function openRoom(settings, signal, listing) {
             channels.delete(former)
             previous.timer = setTimeout(() => disconnect(previous, 'Хост сменился'), recoveryTimeout)
         }
-        forget(former)
+        if (retained) reserves.unshift(former)
+        else {
+            info.slots = info.slots.filter(peer => peer !== former)
+            forget(former)
+        }
         occupants = record.occupants
-        council.adopt(record)
+        council.adopt(record, retained && slot === successor)
         botLimit = record.botLimit
         describeCouncil()
         recovering = !council.hasQuorum()
@@ -842,8 +935,13 @@ export async function openRoom(settings, signal, listing) {
             dispose()
             return
         }
+        if (retained && successor === slot) {
+            for (const [peer, channel] of channels) {
+                if (peer !== former) channel.sendRoom(message)
+            }
+        }
         status(recovering ? recoveryStatus() : '')
-        trackDay.transfer(former)
+        trackDay.transfer(retained ? undefined : former)
         for (const peer of bots) feed.forget(peer)
         if (drive.botRoster && successor === slot) {
             botStates = bots.map((_, index) => {
@@ -854,11 +952,15 @@ export async function openRoom(settings, signal, listing) {
         attach()
         if (successor === slot) {
             routes.reserves = reserves
-            for (const peer of channels.keys()) trackDay.sync(peer)
+            for (const peer of channels.keys()) {
+                links.get(peer).synced = false
+                trackDay.sync(peer)
+            }
             announceRoutes()
+            council.tick()
             await refresh()
         }
-        if (!state) sender.channel.sendRoom({ type: 'accepted' })
+        if (!state && !retained) sender.channel.sendRoom({ type: 'accepted' })
     }
 
     function transferTo(recipients, message, timeout) {
@@ -874,6 +976,15 @@ export async function openRoom(settings, signal, listing) {
         })
     }
 
+    function handoverMessage(successor, record) {
+        const transferred = transferRoom({ id, host: identity, chain: room.chain },
+            { publicKey: successor.key }, nowSeconds())
+        return {
+            type: 'handover', successor: successor.peer, proof: transferred.chain.at(-1),
+            epoch: room.chain.length, record, botStates: drive.botRoster ? botStates : undefined,
+        }
+    }
+
     async function handover(successor) {
         const next = succession(successor.peer)
         if (!next) throw new Error('Нет готового резерва')
@@ -882,12 +993,7 @@ export async function openRoom(settings, signal, listing) {
             new Promise(resolve => setTimeout(resolve, 2000)),
         ])
         if (!record) throw new Error('Смена состава не подтверждена')
-        const transferred = transferRoom({ id, host: identity, chain: room.chain },
-            { publicKey: successor.key }, nowSeconds())
-        const message = {
-            type: 'handover', successor: successor.peer, proof: transferred.chain.at(-1),
-            epoch: room.chain.length, record, botStates: drive.botRoster ? botStates : undefined,
-        }
+        const message = handoverMessage(successor, record)
         const guests = new Set(channels.keys())
         guests.delete(successor.peer)
         const relayed = new Set()
@@ -927,6 +1033,7 @@ export async function openRoom(settings, signal, listing) {
 
     async function leave() {
         if (retired || !established) return
+        cancelRotation()
         if (slot !== room.host) {
             if (!channels.has(room.host)) return
             return transferTo(new Set([room.host]), { type: 'leave' }, 2000)
@@ -980,6 +1087,9 @@ export async function openRoom(settings, signal, listing) {
             attach()
         },
         attach, close, send, adjustBots,
+        reportPerformance(sample) {
+            performanceHistory.report(sample)
+        },
         setDriverProfile(profile) {
             driverProfile = profile
             updateProfile(slot, profile)

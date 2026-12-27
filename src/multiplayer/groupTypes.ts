@@ -83,7 +83,7 @@ export type GroupMessage =
     | { type: 'groupSnapshot', snapshot: GroupSnapshot, bots?: BotFrame[] }
     | { type: 'groupEvent', event: GroupEvent }
 export type GroupInput = GroupMessage
-    | { type: 'groupLink', peer: GroupSlot, connected: boolean, offsetMs: number, host: GroupSlot, bot?: BotLink }
+    | { type: 'groupLink', peer: GroupSlot, connected: boolean, offsetMs: number, host: GroupSlot, bot?: BotLink, release?: string }
 
 export type GroupDisplay = {
     host: GroupSlot

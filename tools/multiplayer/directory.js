@@ -7,7 +7,7 @@ import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js'
 const game = 'yaGonka-Lab'
 const handoverKind = 21376
 const maximumClockLead = 5
-const maximumTransfers = 32
+export const maximumTransfers = 32
 const keyPattern = /^[a-f0-9]{64}$/
 const compatibility = {
     protocol: 1,
@@ -21,7 +21,7 @@ export const signalKind = 21375
 export const signalSeconds = 30
 export const listingKind = 31376
 export const pairTag = 'yagonka-lab-pair'
-export const roomProtocol = 7
+export const roomProtocol = 8
 export const roomTag = 'yagonka-gr86-room-v1'
 export const refreshSeconds = 15
 export const ttlSeconds = 45

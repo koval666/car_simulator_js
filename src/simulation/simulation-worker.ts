@@ -32,6 +32,9 @@ let simulation: Simulation | undefined
 let lastInputMs = 0
 const stepDurations = new Float64Array(stepsPerSecond)
 let recordedSteps = 0
+let roomSteps = 0
+let roomBusyMs = 0
+let roomLagMs = 0
 let botHostLoad: BotHostLoad | undefined
 let diagnostics = false
 let requestContacts = false
@@ -117,16 +120,31 @@ function pause(run: Simulation, cause?: Interruption | 'menu') {
     if (adjustment) send({ type: 'adjustBots', delta: adjustment })
 }
 
+function resetRoomPerformance() {
+    roomSteps = roomBusyMs = roomLagMs = 0
+}
+
+function reportRoomPerformance(stopLagMs?: number) {
+    const budgetMs = roomSteps * 1000 / stepsPerSecond
+    const load = budgetMs ? Math.min(1, roomBusyMs / budgetMs) : 1
+    const lagMs = stopLagMs ?? roomLagMs / roomSteps
+    send({ type: 'roomPerformance', sample: { load, lagMs, stops: stopLagMs === undefined ? 0 : 1 } })
+    resetRoomPerformance()
+}
+
 function interrupt(run: Simulation, cause: Interruption['cause'], detectedMs: number) {
     const stepCount = Math.min(recordedSteps, stepDurations.length)
     let totalMs = 0
     for (let i = 0; i < stepCount; i++) totalMs += stepDurations[i]
 
+    const lagMs = run.clock.lag(detectedMs)
+    if (run.inRoom && !run.driverPaused && cause === 'lag') reportRoomPerformance(lagMs)
+
     pause(run, {
         cause, reason: cause === 'lag' ? 'Симуляция не успевает за временем' : 'Прервано обновление ввода',
         stepCount, avgStepMs: stepCount ? totalMs / stepCount : undefined,
         detectedMs, lastInputMs, inputAgeMs: detectedMs - lastInputMs,
-        lagMs: run.clock.lag(detectedMs), thresholdMs: maxInterruptionMs,
+        lagMs, thresholdMs: maxInterruptionMs,
         wheels: run.countOutsideWheels()
     })
 }
@@ -144,6 +162,12 @@ function step(run: Simulation, dueMs: number, first: boolean) {
         step: clock.steps, dueMs, startedMs, completedMs,
         inputMs: run.replay ? lastInputMs : controls.timeMs, lagMs, first
     })
+
+    if (run.inRoom && !run.driverPaused) {
+        roomBusyMs += clock.stepMs
+        roomLagMs += lagMs
+        if (++roomSteps === stepsPerSecond) reportRoomPerformance()
+    }
 
     if (run.group?.hostsBots && !run.driverPaused) {
         botHostLoad ??= new BotHostLoad()
@@ -263,6 +287,7 @@ function commit(target: number) {
     lastCompletedMs = 0
     lastInputMs = 0
     recordedSteps = 0
+    resetRoomPerformance()
     botHostLoad = undefined
     send({
         type: 'ready', title: run.title, setup: run.car.setup, surface: run.replay?.run.surface,
@@ -298,7 +323,10 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             break
         case 'groupLink':
             if (run.clock.paused) run.group?.stop()
-            run.group?.link(message.peer, message.connected, message.offsetMs, message.host, message.bot)
+            if (run.group?.link(message.peer, message.connected, message.offsetMs, message.host, message.bot)) {
+                resetRoomPerformance()
+                if (message.release) send({ type: 'hostReleased', release: message.release })
+            }
             if (!run.group?.hostsBots) botHostLoad = undefined
             break
         case 'groupSnapshot':
@@ -357,6 +385,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
         case 'resume':
             if (run.finished || !run.driverPaused) return
             recordedSteps = 0
+            resetRoomPerformance()
             if (run.controls.inMenu) run.controls.clear()
             run.multiplayer?.resume()
             if (!run.replay) run.controls.queue.push(message)

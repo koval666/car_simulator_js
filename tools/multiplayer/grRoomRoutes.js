@@ -1,4 +1,4 @@
-import { compareQuality, reserveQuality, routeQuality, validQuality } from './grRoomQuality.js'
+import { compareQuality, hostQuality, routeQuality, validQuality } from './grRoomQuality.js'
 
 const firstAttemptMs = 5000
 const maxAttemptMs = 30000
@@ -14,6 +14,8 @@ export function reserveCount(size) {
 
 export class RoomRoutes {
     #pairs = new Map()
+    #leading
+    #nextTransfer = 0
     #pending
     #retryAt = 0
     #deadline
@@ -23,11 +25,16 @@ export class RoomRoutes {
     reserves = []
     probe
 
+    constructor(afterTransfer = false) {
+        if (afterTransfer) this.#nextTransfer = performance.now() + 60000
+    }
+
     update(host, slots, links) {
         const count = reserveCount(slots.length)
         const guests = slots.filter(peer => peer !== host)
         if (guests.length !== this.#guests.length || guests.some((peer, i) => this.#guests[i] !== peer)) {
             this.#finishProbe(performance.now())
+            this.#leading = undefined
             this.#guests = guests
             this.#tried.clear()
         }
@@ -123,11 +130,11 @@ export class RoomRoutes {
     #quality(peer, guests, links, now) {
         const direct = links.get(peer)
         if (!direct?.synced || direct.via !== undefined || direct.offset === undefined) return
-        const hostQuality = direct.quality.read(now)
-        if (!hostQuality) return
+        const toHost = direct.quality.read(now)
+        if (!toHost) return
 
         let missing = 0
-        const routes = [hostQuality]
+        const routes = [toHost]
         for (const other of guests) {
             if (peer === other) continue
             const pair = this.#pairs.get(pairId(peer, other))
@@ -140,7 +147,8 @@ export class RoomRoutes {
             if (!data) return
             routes.push(data)
         }
-        return reserveQuality(routes, missing)
+        const sample = now - direct.reportedAt < 3000 ? direct.performance : undefined
+        return hostQuality(routes, missing, sample)
     }
 
     #finishProbe(now) {
@@ -157,6 +165,38 @@ export class RoomRoutes {
         const link = links.get(peer)
         return link?.synced && link.offset !== undefined && link.via === undefined
             && guests.every(other => other === peer || this.connected(peer, other))
+    }
+
+    preferredHost(room, slots, links, sample, version) {
+        const now = performance.now()
+        const guests = slots.filter(peer => peer !== room.host)
+        const direct = guests.map(peer => links.get(peer).quality.read(now))
+        if (!sample || now < this.#nextTransfer || direct.some(data => !data)) {
+            this.#leading = undefined
+            return
+        }
+
+        const host = hostQuality(direct, 0, sample, true)
+        let best
+        for (const peer of this.reserves) {
+            if (slots.length > 2 && !room.coordinators.includes(peer)) continue
+            const link = links.get(peer)
+            if (link.version !== version || link.revision !== room.revision || !this.#ready(peer, guests, links)) continue
+            const quality = this.#quality(peer, guests, links, now)
+            if (!quality?.ready || host.cost - quality.cost < 50) continue
+            if (!best || quality.cost < best.cost) best = { peer, cost: quality.cost }
+        }
+        if (!best) {
+            this.#leading = undefined
+            return
+        }
+        if (this.#leading?.peer !== best.peer || now - this.#leading.last > 2000) {
+            this.#leading = { peer: best.peer, rounds: 0 }
+        }
+        this.#leading.last = now
+        if (++this.#leading.rounds < 10) return
+        this.#leading = undefined
+        return links.get(best.peer)
     }
 
     review(host, slots, links) {

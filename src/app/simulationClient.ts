@@ -36,9 +36,11 @@ export class SimulationClient {
                 }
                 return
             }
-            if (data.type === 'adjustBots') {
+            if (data.type === 'adjustBots' || data.type === 'roomPerformance' || data.type === 'hostReleased') {
                 if (data.generation === this.generation && this.network && 'room' in this.network) {
-                    this.network.adjustBots(data.delta)
+                    if (data.type === 'adjustBots') this.network.adjustBots(data.delta)
+                    else if (data.type === 'roomPerformance') this.network.reportPerformance(data.sample)
+                    else this.network.send(data)
                 }
                 return
             }

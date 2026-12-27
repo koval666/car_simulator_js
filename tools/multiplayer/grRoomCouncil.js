@@ -49,7 +49,7 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
         return reserves?.[0] === keys[coordinators[1]] && reserves[1] === keys[coordinators[2]]
     }
 
-    function adopt(record) {
+    function adopt(record, transferred = false) {
         if (current && record.revision <= current.revision) return
         const wasHost = current?.coordinators[0] === slot
         const started = ballot?.started
@@ -60,7 +60,7 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
         requests.clear()
         heardAt = performance.now()
         granted = true
-        expires = wasHost && started !== undefined ? started + leaseMs : -Infinity
+        expires = transferred ? heardAt + leaseMs : wasHost && started !== undefined ? started + leaseMs : -Infinity
     }
 
     function pulse() {
@@ -86,27 +86,36 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
     }
 
     function requestVotes() {
-        const { record, votes, digest } = ballot
-        const voters = new Set([...room.coordinators, ...record.coordinators])
+        const { record, votes, digest, version } = ballot
+        const voters = version === undefined ? new Set([...room.coordinators, ...record.coordinators])
+            : [record.coordinators[0]]
         for (const peer of voters) {
-            if (!votes.has(peer)) send(peer, { type: 'prepare', epoch: room.chain.length, record, digest })
+            if (!votes.has(peer)) send(peer, { type: 'prepare', epoch: room.chain.length, record, digest, version })
         }
     }
 
-    function agree(record) {
+    function agree(record, version) {
         const { revision, keys, coordinators } = record
         if (coordinators.length === 3) {
             const backups = coordinators.slice(1).map(peer => keys[peer])
             record.mandate = reserveMandate(identity, room.id, room.chain.length + 1, backups, revision)
         }
         return new Promise(resolve => {
-            ballot = { record, digest: stateDigest(record), started: performance.now(), votes: new Set([slot]), resolve }
+            ballot = { record, version, digest: stateDigest(record), started: performance.now(), votes: new Set([slot]), resolve }
             requestVotes()
             checkVotes()
         })
     }
 
-    function prepare(peer, { record, digest }) {
+    function cancelTransfer() {
+        if (ballot?.version === undefined) return
+        const { record, digest, resolve } = ballot
+        ballot = undefined
+        send(record.coordinators[0], { type: 'cancelTransfer', epoch: room.chain.length, digest })
+        resolve()
+    }
+
+    function prepare(peer, { record, digest, version }) {
         if (peer !== room.host || election || !current || record?.revision !== room.revision + 1
             || locked && locked !== digest || stateDigest(record) !== digest) return
         const next = record.coordinators
@@ -114,6 +123,10 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
             || next[0] !== room.host && next.length > 2
             || !valid(record, next[0], room.chain.length)
             || record.occupants[slot] && record.keys[slot] !== identity.publicKey) return
+        if (next[0] !== room.host && record.occupants[room.host]) {
+            const local = readiness()
+            if (slot !== next[0] || !local.ready || version !== local.version || !hasQuorum()) return
+        }
         locked = digest
         send(peer, { type: 'approved', epoch: room.chain.length, digest })
     }
@@ -170,6 +183,10 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
     function receive(peer, message) {
         if (message.epoch !== room.chain.length || !current) return
         if (message.type === 'prepare') return prepare(peer, message)
+        if (message.type === 'cancelTransfer' && peer === room.host && locked === message.digest) {
+            locked = undefined
+            return
+        }
         if (message.type === 'approved' && ballot && message.digest === ballot.digest) {
             ballot.votes.add(peer)
             checkVotes()
@@ -197,5 +214,5 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
         } else campaign()
     }
 
-    return { agree, adopt, valid, hasQuorum, receive, tick, get current() { return current } }
+    return { agree, cancelTransfer, adopt, valid, hasQuorum, receive, tick, get current() { return current } }
 }

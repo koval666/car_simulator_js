@@ -45,9 +45,27 @@ type ChannelOptions<S, E> = Omit<PairCallbacks, 'track' | 'onSnapshot' | 'onEven
 export class ChannelTraffic {
     sentBytes = 0
     receivedBytes = 0
+    private queue = 0
+    private batches = 0
+    private requested = 0
+    private missed = 0
     private sampleAt = performance.now()
     private txBytesPerSecond: number | null = null
     private rxBytesPerSecond: number | null = null
+
+    recordBatch(queue: number, requested: number, sent: number) {
+        this.queue += Math.min(1, queue)
+        this.batches++
+        this.requested += requested
+        this.missed += requested - sent
+    }
+
+    takePressure() {
+        if (!this.batches) return
+        const pressure = { queue: this.queue / this.batches, missed: this.missed / this.requested }
+        this.queue = this.batches = this.requested = this.missed = 0
+        return pressure
+    }
 
     stats(now: number) {
         const elapsed = now - this.sampleAt
@@ -184,7 +202,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             && trySendPacket(packet)
     }
 
-    function sendSnapshot(snapshot: S) {
+    function trySendSnapshot(snapshot: S) {
         if (!connected) return false
         if (!writeSnapshot(packet, snapshot)) {
             fail('Состояние машины вне диапазона снимка')
@@ -199,12 +217,20 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         return false
     }
 
+    function sendSnapshot(snapshot: S) {
+        const queued = endpoint?.snapshots.bufferedAmount ?? 0
+        const ok = trySendSnapshot(snapshot)
+        traffic?.recordBatch(queued / queueLimit, 1, Number(ok))
+        return ok
+    }
+
     function sendSnapshots(host: S, states: S[]) {
-        if (!sendSnapshot(host)) {
+        const queued = endpoint?.snapshots.bufferedAmount ?? 0
+        if (!trySendSnapshot(host)) {
             dropped += states.length
+            traffic?.recordBatch(queued / queueLimit, states.length + 1, 0)
             return 0
         }
-        if (!states.length) return 0
 
         const available = Math.floor((queueLimit - (endpoint?.snapshots.bufferedAmount ?? 0)) / forwardBytes)
         const limit = Math.min(states.length, available)
@@ -222,6 +248,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         }
         sent += accepted
         dropped += states.length - accepted
+        traffic?.recordBatch(queued / queueLimit, states.length + 1, accepted + 1)
         return accepted
     }
 
@@ -261,14 +288,19 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     function send(message: object) {
         const data = JSON.stringify(message)
         const size = encoder.encode(data).length
-        if (size > eventLimit || (endpoint?.events.bufferedAmount ?? 0) + size > eventLimit * 4) return fail('Переполнена очередь событий')
+        if (size > eventLimit || (endpoint?.events.bufferedAmount ?? 0) + size > eventLimit * 4) {
+            fail('Переполнена очередь событий')
+            return false
+        }
         try {
             if (tunnel) tunnel.sendMessage(data)
             else endpoint!.events.send(data)
             if (traffic) traffic.sentBytes += size
             recordQueue()
+            return true
         } catch {
             fail('Не удалось отправить событие WebRTC')
+            return false
         }
     }
 
@@ -377,7 +409,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         })
     }
     function sendRoom(payload: unknown) {
-        if (connected && options.onRoom) send({ type: 'room', payload })
+        return connected && !!options.onRoom && send({ type: 'room', payload })
     }
 
     return {

@@ -80,12 +80,12 @@ export function createWheelInput(onDevicesChanged: () => void) {
             const device = duplicate ? `temporary:${generation}:${pad.index}` : id
             const axisKeys = pad.axes.map((_, i) => {
                 const key = `${device}:${i}`
-                sources.set(key, `#${pad.index} · A${i} · ${pad.id}`)
+                sources.set(key, `#${pad.index}: A${i}: ${pad.id}`)
                 return key
             })
             const buttonKeys = pad.buttons.map((_, i) => {
                 const key = `${device}:B${i}`
-                buttons.set(key, `#${pad.index} · B${i} · ${pad.id}`)
+                buttons.set(key, `#${pad.index}: B${i}: ${pad.id}`)
                 return key
             })
             keys.set(pad.index, { axes: axisKeys, buttons: buttonKeys })

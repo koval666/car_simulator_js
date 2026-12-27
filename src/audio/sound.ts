@@ -269,7 +269,7 @@ export class Sound {
             this.initializeOutput()
         } catch (error) {
             const reason = error instanceof Error ? error.name : String(error)
-            this.startBuffered(context, 'Сбой загрузки AudioWorklet · ' + reason)
+            this.startBuffered(context, 'Сбой загрузки AudioWorklet: ' + reason)
         }
     }
 

@@ -58,7 +58,7 @@ function displayScenario({ points, assumptions, result, metrics }: VirtualWheelS
     const events = element('ffb-events')
     const buttons = points.map((point, index) => {
         const button = document.createElement('button')
-        button.textContent = point.timeMs + ' мс · ' + point.event
+        button.textContent = point.timeMs + ' мс: ' + point.event
         button.onclick = () => selectPoint(index)
         return button
     })
@@ -72,18 +72,18 @@ function displayScenario({ points, assumptions, result, metrics }: VirtualWheelS
         cursor.setAttribute('x2', left)
         const state = !point.connected ? 'Нет связи' : point.playing ? 'Эффект активен' : 'Эффект остановлен'
         element('ffb-reading').textContent =
-            `${point.timeMs} мс · ${state} · Задано ${point.magnitude} · Выход ${point.output}`
+            `${point.timeMs} мс: ${state}: Задано ${point.magnitude}: Выход ${point.output}`
     }
 
     events.replaceChildren(...buttons)
     selectPoint(points.length - 1)
     const time = (value: number | null) => value === null ? '—' : value + ' мс'
     element('ffb-times').textContent = [
-        'Потеря свежих данных · ' + time(metrics.t0),
-        'Последний пакет · ' + time(metrics.tUSB),
-        'Последняя принятая команда · ' + time(metrics.tA),
-        'Завершение эффекта · ' + time(metrics.tE),
-        'Момент на валу · нет измерения',
+        'Потеря свежих данных: ' + time(metrics.t0),
+        'Последний пакет: ' + time(metrics.tUSB),
+        'Последняя принятая команда: ' + time(metrics.tA),
+        'Завершение эффекта: ' + time(metrics.tE),
+        'Момент на валу: нет измерения',
     ].join('\n')
 }
 
@@ -131,15 +131,15 @@ function setupOutputPreview(readSignal: () => Signal | undefined) {
         clipping.classList.toggle('active', !!metrics?.clipped)
         if (!metrics?.samples) {
             peak.textContent = 'Начните заезд и снова откройте виртуальную базу.'
-            clipping.textContent = 'Клиппинг · нет данных'
+            clipping.textContent = 'Клиппинг: нет данных'
             return
         }
 
         const { samples, clipped, peakNm } = metrics
         const limit = simulationLimits.maxNm
         const limited = Math.max(-limit, Math.min(limit, peakNm))
-        peak.textContent = `Пик до ограничения · ${peakNm.toFixed(3)} Н·м · после · ${limited.toFixed(3)} Н·м`
-        clipping.textContent = `Клиппинг за пределами ±${limit} Н·м · ${(100 * clipped / samples).toFixed(2)}% (${clipped} из ${samples})`
+        peak.textContent = `Пик до ограничения: ${peakNm.toFixed(3)} Н·м: после: ${limited.toFixed(3)} Н·м`
+        clipping.textContent = `Клиппинг за пределами ±${limit} Н·м: ${(100 * clipped / samples).toFixed(2)}% (${clipped} из ${samples})`
     }
 
     element('ffb-settings').oninput = update

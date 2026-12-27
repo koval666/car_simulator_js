@@ -49,7 +49,7 @@ function createRow(result: LapResult) {
         cell.textContent = result.sectors[i]?.toFixed(3) ?? '—'
         summary.append(cell)
         const part = document.createElement('span')
-        part.textContent = 'S' + (i + 1) + ' · ' + cell.textContent
+        part.textContent = 'S' + (i + 1) + ': ' + cell.textContent
         breakdown.append(part)
     }
     summary.append(total)
@@ -58,7 +58,7 @@ function createRow(result: LapResult) {
 }
 
 function finishMessage(result: LapResult, replay: boolean, previous?: number, temporary?: boolean) {
-    if (result.time === undefined) return 'Круг ' + result.lap + ' · ' + result.invalid
+    if (result.time === undefined) return 'Круг ' + result.lap + ': ' + result.invalid
     let label = 'Круг ' + result.lap
     if (!replay) {
         if (previous === undefined) label = temporary ? 'Первый во вкладке' : 'Первый результат'
@@ -66,7 +66,7 @@ function finishMessage(result: LapResult, replay: boolean, previous?: number, te
         else if (result.improved) label = 'Лучший в заезде'
     }
     const difference = previous === undefined ? '' : '  ' + signed(Math.round((result.time - previous) * 1000))
-    return label + ' · ' + lapTime(result.time) + difference
+    return label + ': ' + lapTime(result.time) + difference
 }
 
 export class LapPanel {
@@ -91,7 +91,7 @@ export class LapPanel {
         element('room-best').hidden = !room
         element('room-best').textContent = ''
         open.disabled = true
-        open.textContent = 'Круги · Пока нет результатов'
+        open.textContent = 'Круги: Пока нет результатов'
         this.currentLap = this.splitCount = this.until = 0
         this.message = ''
         displayDelta()
@@ -106,7 +106,7 @@ export class LapPanel {
             this.splitCount = this.until = 0
         }
         if (this.room && record.personalBest !== previous && record.personalBest !== undefined) {
-            this.message = (record.temporary ? 'Рекорд вкладки' : 'Личный рекорд') + ' · ' + lapTime(record.personalBest)
+            this.message = (record.temporary ? 'Рекорд вкладки' : 'Личный рекорд') + ': ' + lapTime(record.personalBest)
             this.until = 4
         }
         if (data.results && !this.room) {
@@ -121,7 +121,7 @@ export class LapPanel {
             }
             this.until = 4
             open.disabled = false
-            open.textContent = 'Круги · ' + results.childElementCount + (best === undefined ? '' : '   /   ' + lapTime(best))
+            open.textContent = 'Круги: ' + results.childElementCount + (best === undefined ? '' : '   /   ' + lapTime(best))
             element('session-best').textContent = best === undefined ? '—' : lapTime(best)
             element('record-kind').textContent = record.temporary ? 'Лучший во вкладке' : 'Личный рекорд'
             element('personal-best').textContent = record.personalBest === undefined ? '—' : lapTime(record.personalBest)
@@ -129,7 +129,7 @@ export class LapPanel {
         if (timing.sectors.length > this.splitCount) {
             this.splitCount = timing.sectors.length
             if (current >= this.until) {
-                this.message = 'S' + this.splitCount + ' · ' + timing.sectors.at(-1)!.toFixed(3) + ' с'
+                this.message = 'S' + this.splitCount + ': ' + timing.sectors.at(-1)!.toFixed(3) + ' с'
                 this.until = current + 2
             }
         }

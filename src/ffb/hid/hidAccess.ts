@@ -24,10 +24,10 @@ type PoolRead = { state: 'pending' | 'cancelled' } |
 
 function describePool(result?: PoolRead) {
     if (!result) return ''
-    if (result.state === 'failed') return 'PID Pool · ' + result.reason
+    if (result.state === 'failed') return 'PID Pool: ' + result.reason
     if (result.state === 'received') {
         const { ramPoolBytes, maxSimultaneousEffects, deviceManaged } = result.pool
-        return `PID Pool · ${ramPoolBytes} байт · одновременно до ${maxSimultaneousEffects} эффектов · ` +
+        return `PID Pool: ${ramPoolBytes} байт: одновременно до ${maxSimultaneousEffects} эффектов: ` +
             (deviceManaged ? 'памятью управляет база' : 'памятью управляет компьютер')
     }
     return result.state === 'pending' ? 'Чтение PID Pool…' : 'Чтение PID Pool прервано.'
@@ -36,9 +36,9 @@ function describePool(result?: PoolRead) {
 function describeState(data: DataView) {
     const flags = data.getUint8(0)
     const effect = data.getUint8(1)
-    return `Input 2 · Пауза ${flags & 1} · Приводы ${flags >> 1 & 1} · Защита ${flags >> 2 & 1} · ` +
-        `Переключатель приводов ${flags >> 3 & 1} · Питание ${flags >> 4 & 1} · ` +
-        `Воспроизведение ${effect & 1} · Блок ${effect >> 1}`
+    return `Input 2: Пауза ${flags & 1}: Приводы ${flags >> 1 & 1}: Защита ${flags >> 2 & 1}: ` +
+        `Переключатель приводов ${flags >> 3 & 1}: Питание ${flags >> 4 & 1}: ` +
+        `Воспроизведение ${effect & 1}: Блок ${effect >> 1}`
 }
 
 export class HidAccess {
@@ -160,8 +160,8 @@ export class HidAccess {
                     'Запись недоступна. Проверьте формат отчётов, совпадение PID Pool и доступность Web Locks.'),
             this.disconnected && 'Выбранный интерфейс WebHID был отключён.',
             this.error,
-            this.openedAt && `Input 2 · ${this.input2Count} · Input 4 · ${this.input4Count}`,
-            this.invalidInputCount > 0 && `Некорректный размер · ${this.invalidInputCount}`,
+            this.openedAt && `Input 2: ${this.input2Count}: Input 4: ${this.input4Count}`,
+            this.invalidInputCount > 0 && `Некорректный размер: ${this.invalidInputCount}`,
             this.lastPidState && this.lastPidState + '. Эти флаги не подтверждают безопасность базы.',
             !this.active && this.phase !== 'closed' && (this.disconnected || this.requestedAt) &&
                 'Сохраните протокол. Для новой проверки повторите выбор базы.',

@@ -115,12 +115,12 @@ export function createMixer(sound: Sound) {
 
         const chrome = navigator.userAgent.match(/Chrome\/[\d.]+/)?.[0]
         diagnostics.textContent = [
-            [chrome, location.protocol.slice(0, -1).toUpperCase(), mode].filter(Boolean).join(' · '),
+            [chrome, location.protocol.slice(0, -1).toUpperCase(), mode].filter(Boolean).join(': '),
             workletError,
             state && `AudioContext ${initialState} → ${state}`,
-            'Вывод по умолчанию · Проверьте громкость медиа и Bluetooth.',
-            data && `Пик ${data.peak.toFixed(3)} · Моно ${data.monoPeak.toFixed(3)} · Ограничено ${data.limited}`,
-            data && `Буфер ${data.bufferedMs.toFixed(0)} мс · Опустошений ${data.underruns} · Пропусков ${data.skipped}`
+            'Вывод по умолчанию: Проверьте громкость медиа и Bluetooth.',
+            data && `Пик ${data.peak.toFixed(3)}: Моно ${data.monoPeak.toFixed(3)}: Ограничено ${data.limited}`,
+            data && `Буфер ${data.bufferedMs.toFixed(0)} мс: Опустошений ${data.underruns}: Пропусков ${data.skipped}`
         ].filter(Boolean).join('\n')
     }
 

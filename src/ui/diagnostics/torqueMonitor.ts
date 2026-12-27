@@ -21,7 +21,7 @@ function slider(name: string, max: number, initial: number, min = 0) {
 }
 
 function smoothingLabel(amount: number) {
-    return amount ? amount + '% · τ ' + responseMs(amount).toFixed(1) + ' мс' : 'выкл.'
+    return amount ? amount + '%: τ ' + responseMs(amount).toFixed(1) + ' мс' : 'выкл.'
 }
 
 function signalControls(target: 'preview' | 'simulation', defaults: TorqueSettings) {
@@ -44,8 +44,8 @@ function signalControls(target: 'preview' | 'simulation', defaults: TorqueSettin
 
     function labelSettings() {
         const { gainPercent, smoothingPercent } = settings()
-        gain.caption.textContent = 'Масштаб · ' + gainPercent + '%'
-        smoothing.caption.textContent = 'Сглаживание · ' + smoothingLabel(smoothingPercent)
+        gain.caption.textContent = 'Масштаб: ' + gainPercent + '%'
+        smoothing.caption.textContent = 'Сглаживание: ' + smoothingLabel(smoothingPercent)
     }
 
     function lock(active: boolean) {
@@ -65,7 +65,7 @@ function signalControls(target: 'preview' | 'simulation', defaults: TorqueSettin
 }
 
 function fullForceLabel(fullForceKmh: number) {
-    return fullForceKmh ? 'Полное усилие от ' + fullForceKmh + ' км/ч' : 'Полное усилие от 0 км/ч · ослабление выкл.'
+    return fullForceKmh ? 'Полное усилие от ' + fullForceKmh + ' км/ч' : 'Полное усилие от 0 км/ч: ослабление выкл.'
 }
 
 function createSimulationControls() {
@@ -85,7 +85,7 @@ function createSimulationControls() {
     }
 
     function labelSettings() {
-        parked.caption.textContent = 'Усилие на месте · ' + parked.input.valueAsNumber + '% от обычного'
+        parked.caption.textContent = 'Усилие на месте: ' + parked.input.valueAsNumber + '% от обычного'
         fullForce.caption.textContent = fullForceLabel(fullForce.input.valueAsNumber)
     }
 
@@ -108,13 +108,13 @@ function formatReport(source: string, summary: ReturnType<TorqueAnalysis['summar
     const nm = (value: number | null) => value?.toFixed(3) ?? '—'
     const row = (title: string, a: string | number, b: string | number) =>
         title.padEnd(10) + String(a).padStart(9) + String(b).padStart(10)
-    const lines = [source + ' · ' + summary.steps + ' шагов']
-    if (summary.invalidSteps) lines.push('Пропуски · ' + summary.invalidSteps)
+    const lines = [source + ': ' + summary.steps + ' шагов']
+    if (summary.invalidSteps) lines.push('Пропуски: ' + summary.invalidSteps)
     lines.push(
-        'Выбросы в 1 шаг · |М| > ' + spikes.thresholdNm + ' Н·м · ' + spikes.count,
-        'На первом шаге цикла · ' + spikes.firstInBatch,
-        'При изменении оси · ' + spikes.axisChanges,
-        'Смен знака выбросов · ' + spikes.signChanges,
+        'Выбросы в 1 шаг: |М| > ' + spikes.thresholdNm + ' Н·м: ' + spikes.count,
+        'На первом шаге цикла: ' + spikes.firstInBatch,
+        'При изменении оси: ' + spikes.axisChanges,
+        'Смен знака выбросов: ' + spikes.signChanges,
     )
     if (skippedSteps) {
         lines.push('Пик за заезд ' + nm(summary.raw.peakNm) + ' Н·м',
@@ -129,13 +129,13 @@ function formatReport(source: string, summary: ReturnType<TorqueAnalysis['summar
         row('Макс. |Δ|',nm(raw.maxJumpNm),nm(preview.maxJumpNm)),
         row('Время, с',seconds(raw.jumpStep),seconds(preview.jumpStep)),
         row('Смен знака',raw.signChanges,preview.signChanges),
-        'Макс. |Δ| за ' + summary.change.intervalMs + ' мс · ' + nm(summary.change.maxNm) + ' Н·м',
+        'Макс. |Δ| за ' + summary.change.intervalMs + ' мс: ' + nm(summary.change.maxNm) + ' Н·м',
         'Порог знака ±' + summary.signThresholdNm + ' Н·м',
     )
     if (clippedPercent !== null) {
         lines.push('Разный знак подряд до ' + longestOppositeMs.toFixed(1) + ' мс')
         if (longestOpposite) lines.push('Шаги ' + longestOpposite.startStep + '–' + longestOpposite.endStep)
-        lines.push('Обрезано по модулю · ' + clippedPercent.toFixed(1) + '% шагов')
+        lines.push('Обрезано по модулю: ' + clippedPercent.toFixed(1) + '% шагов')
     }
     lines.push('Без измерений на валу.')
     return lines.join('\n')
@@ -159,7 +159,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     commandLabel.style.color = '#ca9fff'
     const outputLabel = document.createElement('span')
     outputLabel.style.color = '#ff85a8'
-    label.append('Руль · ' + chartSeconds + ' с · ',scaleLabel,'\n',calculated,' · ',result,'\n',limitedLabel,' · ',commandLabel,'\n',outputLabel)
+    label.append('Руль: ' + chartSeconds + ' с: ',scaleLabel,'\n',calculated,': ',result,'\n',limitedLabel,': ',commandLabel,'\n',outputLabel)
     const chart = document.createElement('canvas')
     chart.width = 540
     chart.height = 130
@@ -202,7 +202,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
 
     function labelLimit() {
         const limit = peakLimit.input.valueAsNumber
-        peakLimit.caption.textContent = 'Предел предпросмотра · ' + (limit ? limit + ' Н·м' : 'выкл.')
+        peakLimit.caption.textContent = 'Предел предпросмотра: ' + (limit ? limit + ' Н·м' : 'выкл.')
     }
 
     function lockSettings(active: boolean) {
@@ -288,55 +288,55 @@ export function createTorqueMonitor(restriction: () => string | undefined,
         const opposite = m.outputOpposite
         const format = (value: number | null) => value === null ? '—' : value.toFixed(1)
         const formatLimits = (group: NonNullable<typeof limits>['bySpeed']['moving']) => [
-            'Модуль · ' + format(group.magnitude.commandPercent) + ' / ' + format(group.magnitude.timePercent),
-            'Скорость · ' + format(group.slew.commandPercent) + ' / ' + format(group.slew.timePercent),
+            'Модуль: ' + format(group.magnitude.commandPercent) + ' / ' + format(group.magnitude.timePercent),
+            'Скорость: ' + format(group.slew.commandPercent) + ' / ' + format(group.slew.timePercent),
         ]
         rates.textContent = [
-            'Физика ' + physicsHz + ' Гц · Опрос руля ' + pollingHz + ' Гц',
+            'Физика ' + physicsHz + ' Гц: Опрос руля ' + pollingHz + ' Гц',
             'Кадры ' + frameHz + ' Гц',
-            'Имитация · цель ' + simulationLimits.forceHz + ' Гц · последний сеанс',
+            'Имитация: цель ' + simulationLimits.forceHz + ' Гц: последний сеанс',
             ...(session ? [
-                'За сеанс · команды ' + format(session.commandHz) + ' Гц · пуски ' + format(session.startHz) + ' Гц',
-                'Физика ' + format(session.physicsHz) + ' Гц · опрос ' + format(session.pollingHz) + ' Гц',
+                'За сеанс: команды ' + format(session.commandHz) + ' Гц: пуски ' + format(session.startHz) + ' Гц',
+                'Физика ' + format(session.physicsHz) + ' Гц: опрос ' + format(session.pollingHz) + ' Гц',
                 'Кадры ' + format(session.frameHz) + ' Гц',
             ] : []),
-            'За последнюю секунду сеанса ' + m.sendHz + ' · всего ' + m.sent,
-            'Пусков ' + m.starts + ' · истечений ' + m.expirations,
-            'Разрывов ' + m.gaps + ' · всего ' + format(m.gapMs) + ' мс · макс. ' + format(m.maxGapMs) + ' мс',
+            'За последнюю секунду сеанса ' + m.sendHz + ': всего ' + m.sent,
+            'Пусков ' + m.starts + ': истечений ' + m.expirations,
+            'Разрывов ' + m.gaps + ': всего ' + format(m.gapMs) + ' мс: макс. ' + format(m.maxGapMs) + ' мс',
             'Модель базы ' + (m.outputNm === null ? '—' : m.outputNm.toFixed(3) + ' Н·м'),
-            'Интервалы, мс · медиана ' + format(m.medianMs),
-            'p95 ' + format(m.p95Ms) + ' · p99 ' + format(m.p99Ms) + ' · макс. ' + format(m.maxMs),
+            'Интервалы, мс: медиана ' + format(m.medianMs),
+            'p95 ' + format(m.p95Ms) + ': p99 ' + format(m.p99Ms) + ': макс. ' + format(m.maxMs),
             'Возраст при отправке ' + format(m.ageMs) + ' мс',
-            'Сред. ' + format(m.meanAgeMs) + ' · макс. ' + format(m.maxAgeMs) + ' мс',
-            'Пропуски ' + m.skipped + ' · Ошибки ' + m.errors,
-            m.settings && 'Настройки сеанса · ' + m.settings.gainPercent + '% · сглаживание ' +
+            'Сред. ' + format(m.meanAgeMs) + ': макс. ' + format(m.maxAgeMs) + ' мс',
+            'Пропуски ' + m.skipped + ': Ошибки ' + m.errors,
+            m.settings && 'Настройки сеанса: ' + m.settings.gainPercent + '%: сглаживание ' +
                 smoothingLabel(m.settings.smoothingPercent),
-            m.settings && 'На месте · ' + m.settings.parkedPercent + '% от обычного',
+            m.settings && 'На месте: ' + m.settings.parkedPercent + '% от обычного',
             m.settings && fullForceLabel(m.settings.fullForceKmh),
             ...(limits ? [
-                'Ограничения · % команд / % времени',
+                'Ограничения: % команд / % времени',
                 ...formatLimits(limits),
-                'Оба · ' + format(limits.both.commandPercent) + ' / ' + format(limits.both.timePercent),
-                'Хотя бы одно · ' + format(limits.either.commandPercent) + ' / ' + format(limits.either.timePercent),
-                'Стоянка < ' + limits.bySpeed.thresholdMps + ' м/с · команд ' + limits.bySpeed.stationary.freshCommands,
+                'Оба: ' + format(limits.both.commandPercent) + ' / ' + format(limits.both.timePercent),
+                'Хотя бы одно: ' + format(limits.either.commandPercent) + ' / ' + format(limits.either.timePercent),
+                'Стоянка < ' + limits.bySpeed.thresholdMps + ' м/с: команд ' + limits.bySpeed.stationary.freshCommands,
                 ...formatLimits(limits.bySpeed.stationary),
-                'Движение · команд ' + limits.bySpeed.moving.freshCommands,
+                'Движение: команд ' + limits.bySpeed.moving.freshCommands,
                 ...formatLimits(limits.bySpeed.moving),
-                'Начальный ноль · ' + format(limits.bySpeed.initial.elapsedMs) + ' мс',
+                'Начальный ноль: ' + format(limits.bySpeed.initial.elapsedMs) + ' мс',
             ] : []),
             ...(opposite ? [
-                'Разный знак · расчёт и выход модели',
+                'Разный знак: расчёт и выход модели',
                 'Всего / подряд, мс',
-                'От ' + opposite.signThresholdNm + ' Н·м · ' + opposite.totalMs + ' / ' + opposite.longestMs,
-                'Без порога · ' + opposite.strict.totalMs + ' / ' + opposite.strict.longestMs,
-                opposite.longest && 'С порогом · шаги ' + opposite.longest.startStep + '–' + opposite.longest.endStep,
+                'От ' + opposite.signThresholdNm + ' Н·м: ' + opposite.totalMs + ' / ' + opposite.longestMs,
+                'Без порога: ' + opposite.strict.totalMs + ' / ' + opposite.strict.longestMs,
+                opposite.longest && 'С порогом: шаги ' + opposite.longest.startStep + '–' + opposite.longest.endStep,
             ] : []),
         ].filter(Boolean).join('\n')
         status.textContent = [
             'Имитация не управляет рулём. Измерений на валу нет.',
-            'Имитация · ' + simulation.state,
+            'Имитация: ' + simulation.state,
             simulation.reason,
-            'Пределы · ±' + simulationLimits.maxNm + ' Н·м · ' + simulationLimits.slewNmPerSecond + ' Н·м/с',
+            'Пределы: ±' + simulationLimits.maxNm + ' Н·м: ' + simulationLimits.slewNmPerSecond + ' Н·м/с',
         ].filter(Boolean).join('\n')
         action.textContent = simulation.state === 'Готово' ? 'Запустить имитацию'
             : simulation.state === 'Включено' ? 'Остановить'
@@ -352,7 +352,7 @@ export function createTorqueMonitor(restriction: () => string | undefined,
     function display(simulation: TorqueFrame) {
         displayMetrics(simulation)
         const { source, summary, cursor, raw, preview, limited, sent, output } = simulation
-        heading.textContent = 'Сводка заезда · ' + summary.seconds.toFixed(2) + ' с'
+        heading.textContent = 'Сводка заезда: ' + summary.seconds.toFixed(2) + ' с'
         if (details.open) report.textContent = formatReport(source,summary)
         outputLabel.textContent = 'Выход модели ' + (simulation.metrics.outputNm?.toFixed(2) ?? '—')
         calculated.textContent = 'Расчёт ' + (summary.raw.lastNm?.toFixed(2) ?? '—')

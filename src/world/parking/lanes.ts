@@ -35,7 +35,7 @@ function lane(name: string,
     const endX = last.x + radius + Math.abs(skew) * last.halfWidth
     const labels = heightsMm.length === 1 ? [heightsMm[0] + ' мм']
         : [heightsMm[0] + '–' + heightsMm.at(-1) + ' мм', 'шаг ' + spacing.toLocaleString('ru') + ' м']
-    return { name: [name, ...labels].join(' · '), labels, curb, z,
+    return { name: [name, ...labels].join(': '), labels, curb, z,
         halfTop: halfTop * scale, ramp: ramp * scale, radius, obstacles, beginX, endX }
 }
 

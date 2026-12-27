@@ -16,7 +16,7 @@ export const botDrivers: readonly (DriverProfile & { pace: number })[] = [
     { nickname: 'Nikita', color: 'haloWhite', pace: .87 }
 ]
 
-export const botProfiles = botDrivers.map(({ nickname, color }) => ({ nickname: 'AI · ' + nickname, color }))
+export const botProfiles = botDrivers.map(({ nickname, color }) => ({ nickname: 'AI: ' + nickname, color }))
 
 export function paintHex(id: PaintId): number {
     return paints[id].hex

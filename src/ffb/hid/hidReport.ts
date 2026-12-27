@@ -125,8 +125,8 @@ export async function requestHidReport(hid: NonNullable<HidNavigator['hid']>) {
 
     const interfaces = devices.map(describeInterface)
     const summary = interfaces.map((entry, index) =>
-        `Интерфейс ${index + 1} · ${entry.productName} (VID ${entry.vendorId}, PID ${entry.productId}) · ` +
-        `выходных отчётов — ${entry.outputReportCount}, Feature — ${entry.featureReportCount} · ` +
+        `Интерфейс ${index + 1}: ${entry.productName} (VID ${entry.vendorId}, PID ${entry.productId}): ` +
+        `выходных отчётов — ${entry.outputReportCount}, Feature — ${entry.featureReportCount}: ` +
         `страница PID (0x0f) ${entry.hasPidUsage ? 'найдена' : 'не найдена'}`
     ).join('\n')
 

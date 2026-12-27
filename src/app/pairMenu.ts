@@ -19,7 +19,7 @@ function roomRoute(stats: GroupStats) {
 function roomDiagnostics(stats: GroupStats, isHost: boolean, hasWarning: boolean) {
     const { rxBytesPerSecond, txBytesPerSecond, controlLossPct, rttMs } = stats
     const route = isHost ? 'Хост' : stats.recovering && hasWarning ? 'Гость' : roomRoute(stats)
-    const ping = rttMs === null ? '' : (isHost ? ' · макс. ' : ' · ') + Math.round(rttMs) + ' мс'
+    const ping = rttMs === null ? '' : (isHost ? ': макс. ' : ': ') + Math.round(rttMs) + ' мс'
     const lines = [route + ping]
     if (rxBytesPerSecond != null && txBytesPerSecond != null) {
         const rate = (bytes: number) => (bytes * 8 / 1_000_000).toFixed(2)
@@ -56,8 +56,8 @@ function invitationRow(name: string) {
 function opponentStatus(pair: NonNullable<Display['pair']>) {
     const state = !pair.remote ? 'Ждём соперника' : pair.ghost ? 'Призрак' : 'В заезде'
     const gap = pair.gap?.toFixed(1)
-    const distance = gap === undefined ? '' : ' · ' + (gap === '-0.0' ? '0.0' : gap) + ' м'
-    const contacts = pair.contacts ? ' · Касания ' + pair.contacts : ''
+    const distance = gap === undefined ? '' : ': ' + (gap === '-0.0' ? '0.0' : gap) + ' м'
+    const contacts = pair.contacts ? ': Касания ' + pair.contacts : ''
     return state + distance + contacts
 }
 
@@ -225,19 +225,19 @@ export function setupMultiplayerMenu(client: SimulationClient,
         const ping = stats.rttMs === null ? '—' : Math.round(stats.rttMs) + ' мс'
         const isHost = !!room && 'slot' in session.multiplayer && room.host === session.multiplayer.slot
         summary.classList.toggle('host', isHost)
-        const label = isHost ? (stats.rttMs === null ? 'Хост · —' : 'Хост · макс. ' + ping) : ping
+        const label = isHost ? (stats.rttMs === null ? 'Хост: —' : 'Хост: макс. ' + ping) : ping
         if (latency.textContent !== label) latency.textContent = label
         const view = room && session.timedTrack && client.trackDay()
-        const clock = view ? trackDay.update(view) + ' · ' : ''
+        const clock = view ? trackDay.update(view) + ': ' : ''
         if (!engineering) return
 
         if (frame.pair) {
             const nickname = client.opponentProfile(session.pairOpponentSlot)?.nickname
-            hud.textContent = (nickname ? nickname + ' · ' : '') + opponentStatus(frame.pair) + ' · ' + ping
+            hud.textContent = (nickname ? nickname + ': ' : '') + opponentStatus(frame.pair) + ': ' + ping
         } else if (frame.group && 'slot' in session.multiplayer && 'host' in stats) {
-            const local = 'Вы №' + (session.multiplayer.slot + 1) + ' · Хост №' + ((room?.host ?? frame.group.host) + 1)
+            const local = 'Вы №' + (session.multiplayer.slot + 1) + ': Хост №' + ((room?.host ?? frame.group.host) + 1)
             const lines = [local, roomDiagnostics(stats, stats.host === session.multiplayer.slot, !!roomWarning)]
-            if (room) lines.unshift(clock + count + '/' + room.limit + ' · ' + room.name)
+            if (room) lines.unshift(clock + count + '/' + room.limit + ': ' + room.name)
             const opponents = room
                 ? frame.group.opponents.filter(item => room.slots.includes(item.slot))
                 : frame.group.opponents
@@ -248,7 +248,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
             for (const item of opponents) {
                 const nickname = client.opponentProfile(item.slot)?.nickname
                 const number = '№' + (item.slot + 1)
-                lines.push(number + (nickname ? ' ' + nickname : '') + ' · ' + opponentStatus(item))
+                lines.push(number + (nickname ? ' ' + nickname : '') + ': ' + opponentStatus(item))
             }
             hud.textContent = lines.join('\n')
         }

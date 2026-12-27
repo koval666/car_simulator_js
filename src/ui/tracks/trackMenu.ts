@@ -81,7 +81,7 @@ export function displayTrackButton(position: Position) {
     displayRoute(document.querySelector<SVGSVGElement>('#tracks svg')!, position)
     document.getElementById('venue-name')!.textContent = venueName(position)
     document.getElementById('configuration-name')!.textContent =
-        (parking ? '' : position.name + ' · ') + distanceLabel(position)
+        (parking ? '' : position.name + ': ') + distanceLabel(position)
 }
 
 function initialQuality(): Choice['quality'] {

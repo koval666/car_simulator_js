@@ -136,7 +136,7 @@ export async function runLiveForce(device: HidDevice,
         const units = driving ? limitRise(peakLimitedUnits, previous?.units ?? 0, risePercentPerSecond,
             previous ? sentMs - previous.sentMs : 1000 / forceHz) : peakLimitedUnits
         const levels = { scaledUnits, requestedUnits, peakLimitedUnits, units }
-        stage = 'Output 5 · ' + units
+        stage = 'Output 5: ' + units
         const frame = sample?.frame
         metrics.begin({
             ...frame?.forceTiming, publishedMs: sample?.publishedMs, receivedMs: sample?.receivedMs,
@@ -148,7 +148,7 @@ export async function runLiveForce(device: HidDevice,
         await effect.setMagnitude(units)
         metrics.magnitudeDone(nowMs())
         check()
-        stage = 'Output 10 · Start'
+        stage = 'Output 10: Start'
         metrics.starting(nowMs())
         await effect.start()
         const startMs = nowMs()
@@ -160,8 +160,8 @@ export async function runLiveForce(device: HidDevice,
         check()
         if (nowMs() - lastStatus > 150) {
             const rate = metrics.output.hz
-            show('Start × ' + starts + ' · команда ' + units + ' из ±' + hidFullScale +
-                (rate ? ' · ' + rate.toFixed(1) + ' Гц' : ''))
+            show('Start × ' + starts + ': команда ' + units + ' из ±' + hidFullScale +
+                (rate ? ': ' + rate.toFixed(1) + ' Гц' : ''))
             lastStatus = nowMs()
         }
     }
@@ -192,16 +192,16 @@ export async function runLiveForce(device: HidDevice,
     }
 
     async function useBlock() {
-        stage = 'Output 5 · ноль'
+        stage = 'Output 5: ноль'
         try {
             await effect.writeZero()
             check()
             if (!access.canProbe) throw new Error('Состояние PID изменилось')
-            stage = 'Output 1 · Constant Force'
+            stage = 'Output 1: Constant Force'
             await effect.configure(driving ? 50 : 100)
             check()
             if (!access.canProbe) throw new Error('Обнаружено воспроизведение или ошибка PID')
-            show('Блок настроен · ожидание Start')
+            show('Блок настроен: ожидание Start')
             if (driving) return await stream()
             deadline = nowMs() + 50
             const pulse = mode === 'positive' ? pulseUnits : -pulseUnits
@@ -213,7 +213,7 @@ export async function runLiveForce(device: HidDevice,
             throw error
         } finally {
             frames.stop()
-            show('Остановка · ноль, Stop и освобождение блока')
+            show('Остановка: ноль, Stop и освобождение блока')
             const errors: string[] = []
             for (const [name, send] of [
                 ['ноль', () => effect.setMagnitude(0)],
@@ -233,7 +233,7 @@ export async function runLiveForce(device: HidDevice,
             }
             if (errors.length) {
                 cleanupFailed = true
-                throw new Error('Torque Off! Ошибка остановки · ' + errors.join(', '))
+                throw new Error('Torque Off! Ошибка остановки: ' + errors.join(', '))
             }
         }
     }
@@ -262,13 +262,13 @@ export async function runLiveForce(device: HidDevice,
             try {
                 check()
                 if (!access.canReadPool) throw new Error(access.summary())
-                stage = 'Feature 7 · PID Pool'
+                stage = 'Feature 7: PID Pool'
                 await access.requestPool()
                 check()
                 if (!access.canProbe) throw new Error(access.summary())
-                stage = 'Feature 5 · выделение'
+                stage = 'Feature 5: выделение'
                 await effect.allocate()
-                stage = 'Feature 6 · ответ'
+                stage = 'Feature 6: ответ'
                 await effect.readBlock()
                 effect.acceptBlock()
                 await useBlock()
@@ -287,10 +287,10 @@ export async function runLiveForce(device: HidDevice,
             }
         })
         signal.throwIfAborted()
-        result = 'WebHID · Start, ноль, Stop и освобождение отправлены. Проверьте отклик.'
+        result = 'WebHID: Start, ноль, Stop и освобождение отправлены. Проверьте отклик.'
     } catch (error) {
-        result = stage + ' · ' + (error instanceof Error ? error.message : String(error)) +
-            ' · Start × ' + starts + ' · пик ' + peak
+        result = stage + ': ' + (error instanceof Error ? error.message : String(error)) +
+            ': Start × ' + starts + ': пик ' + peak
         show(result)
         return snapshot(false)
     }

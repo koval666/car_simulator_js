@@ -7,14 +7,14 @@ export const tracks = catalog.map(track => ({
         ...configuration,
         trackId: track.id,
         trackName: track.name,
-        title: track.name + ' · ' + configuration.name
+        title: track.name + ': ' + configuration.name
     }))
 }))
 
 export type Configuration = typeof tracks[number]['configurations'][number]
 export const bridge: Configuration = {
     id: 'bridge', slug: 'bridge', name: 'Мост', length: 610,
-    trackId: 'bridge', trackName: 'Восьмёрка', title: 'Восьмёрка · Мост'
+    trackId: 'bridge', trackName: 'Восьмёрка', title: 'Восьмёрка: Мост'
 }
 export type Position = 'parking' | Configuration
 

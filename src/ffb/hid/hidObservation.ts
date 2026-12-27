@@ -67,7 +67,7 @@ function describeInterval(interval?: Interval) {
 
     const axes = pads.flatMap(pad => pad.axes).filter(axis => axis.max - axis.min >= 0.01)
     const buttons = pads.reduce((sum, pad) => sum + pad.changedButtons.size, 0)
-    return `устройств ${pads.length} · изменилось осей ${axes.length}, кнопок ${buttons}`
+    return `устройств ${pads.length}: изменилось осей ${axes.length}, кнопок ${buttons}`
 }
 
 export function createHidObservation(profile: ProfileObservation) {
@@ -132,8 +132,8 @@ export function createHidObservation(profile: ProfileObservation) {
         if (reconnection) {
             const { indexBefore, indexAfter, sameDevices, profile } = reconnection
             return [
-                `Руль #${indexBefore} → #${indexAfter} · тот же состав устройств — ${describeComparison(sameDevices)}.`,
-                `Назначения и калибровка без изменений · в игре — ${describeComparison(profile.activeUnchanged)}, в хранилище — ${describeComparison(profile.savedUnchanged)}.`,
+                `Руль #${indexBefore} → #${indexAfter}: тот же состав устройств — ${describeComparison(sameDevices)}.`,
+                `Назначения и калибровка без изменений: в игре — ${describeComparison(profile.activeUnchanged)}, в хранилище — ${describeComparison(profile.savedUnchanged)}.`,
                 `Сохранённый профиль совпадает с действующим — ${describeComparison(profile.savedMatchesActive)}.`,
                 interruption || 'Повторите ручную проверку. Скачайте протокол до повторного подтверждения управления.',
             ].join('\n')
@@ -189,8 +189,8 @@ export function createHidObservation(profile: ProfileObservation) {
         const lines = Object.entries(phaseNames).map(([key, label]) => {
             const latest = intervals.filter(interval => interval.phase === key).at(-1)
             if (!latest && (key === 'disconnected' || key === 'reconnected')) return ''
-            const change = latest?.gamepadsChanged ? ' · список изменился' : ''
-            return `${label} · ${describeInterval(latest)}${change}`
+            const change = latest?.gamepadsChanged ? ': список изменился' : ''
+            return `${label}: ${describeInterval(latest)}${change}`
         })
         return [...lines, describeReconnection()].filter(Boolean).join('\n')
     }

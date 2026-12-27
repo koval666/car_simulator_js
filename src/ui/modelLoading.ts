@@ -25,7 +25,7 @@ export function createModelLoading() {
             const action = repeated ? 'Повторно загружаем' : 'Загружаем'
             const size = (received / 1e6).toFixed(1).replace('.', ',')
             const amount = total ? Math.floor(100 * received / total) + '%' : size + ' МБ'
-            status.textContent = received ? `${action} ${name} · ${amount}` : `${action} ${name}…`
+            status.textContent = received ? `${action} ${name}: ${amount}` : `${action} ${name}…`
             if (total) {
                 bar.max = total
                 bar.value = received

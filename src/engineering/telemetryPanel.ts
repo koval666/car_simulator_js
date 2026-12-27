@@ -31,11 +31,11 @@ function displayPatch(dots: HTMLElement[], wheel: NonNullable<Instruments['wheel
         const force = label + ' сейчас'
         let title = force
         if (part.appliedLoad > 0) {
-            title += '\nЗа шаг · нагрузка ' + Math.round(part.appliedLoad) + ' Н' +
-                '\nВперёд ' + decimal(part.fx) + ' Н · влево ' +
+            title += '\nЗа шаг: нагрузка ' + Math.round(part.appliedLoad) + ' Н' +
+                '\nВперёд ' + decimal(part.fx) + ' Н: влево ' +
                 decimal(part.fy) + ' Н' +
-                '\nПредел ' + decimal(part.capacity) + ' Н · скольжение ' +
-                decimal(part.slipRatio * 100) + '% · увод ' + decimal(part.slipAngle * 180 / Math.PI) + '°'
+                '\nПредел ' + decimal(part.capacity) + ' Н: скольжение ' +
+                decimal(part.slipRatio * 100) + '%: увод ' + decimal(part.slipAngle * 180 / Math.PI) + '°'
         }
         if (dot.title !== title) dot.title = title
         if (dot.dataset.load === label) continue
@@ -57,7 +57,7 @@ export function updateDiagnostics(car: Instruments, acceleration: number[], orie
     const degrees = 180 / Math.PI
     angles.setFromQuaternion(orientation, 'YXZ')
     display(bodyData, [
-        'Тангаж ' + decimal(angles.x * degrees) + '° · Рыскание ' + decimal(car.yawRate * degrees) + '°/с',
+        'Тангаж ' + decimal(angles.x * degrees) + '°: Рыскание ' + decimal(car.yawRate * degrees) + '°/с',
         'Вперёд / влево ' + decimal(-acceleration[2]) + ' / ' + decimal(-acceleration[0]) + ' м/с²',
         'Скольжение сцепления ' + Math.round(drive.clutchSlip * 30 / Math.PI) + ' об/мин'
     ].join('\n'))

@@ -63,7 +63,7 @@ function createProtocolDiagnostics(snapshot: () => object) {
         result.textContent = 'Чтение протокола…'
         try {
             const json = await selected.text()
-            if (revision === request) result.textContent = 'Из файла · ' + selected.name + '\n' + diagnoseProtocol(JSON.parse(json))
+            if (revision === request) result.textContent = 'Из файла: ' + selected.name + '\n' + diagnoseProtocol(JSON.parse(json))
         } catch {
             if (revision === request) result.textContent = 'Не удалось прочитать JSON. Выберите файл ffb-protocol.json.'
         }

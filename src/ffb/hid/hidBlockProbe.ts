@@ -37,7 +37,7 @@ export class HidBlockProbe {
         if (this.pending) return 'Проверяем обмен с базой…'
         if (this.state === 'completed') {
             const result = this.mode === 'allocationOnly' ? 'Величина не отправлялась.' : 'WebHID завершил запись нуля.'
-            return `Блок ${this.adapter?.snapshot().block} · ${result} Запрос освобождения отправлен. ` +
+            return `Блок ${this.adapter?.snapshot().block}: ${result} Запрос освобождения отправлен. ` +
                 'Освобождение блока не подтверждено. Запуска не было. Скачайте протокол.'
         }
         const warning = this.exchanges.length

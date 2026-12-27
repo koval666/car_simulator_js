@@ -15,7 +15,7 @@ export function createTrials() {
 
     function showProfile() {
         const { obstacles, curb } = lanes[Number(lane.value)]
-        profileTitle.textContent = (curb ? 'Поребрики' : 'Кочки') + ' · ' + obstacles.length + ' шт. · Высота в мм'
+        profileTitle.textContent = (curb ? 'Поребрики' : 'Кочки') + ': ' + obstacles.length + ' шт.: Высота в мм'
         bars.classList.toggle('curbs', curb)
         bars.replaceChildren()
         for (const obstacle of obstacles) {

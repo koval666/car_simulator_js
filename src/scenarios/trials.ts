@@ -18,7 +18,7 @@ export class Trial implements Run {
         ]
     }
 
-    get title() { return lanes[this.lane].name + ' · ' + this.speed + ' км/ч' }
+    get title() { return lanes[this.lane].name + ': ' + this.speed + ' км/ч' }
 }
 
 export class Measurement {

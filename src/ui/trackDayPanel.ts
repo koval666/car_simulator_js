@@ -30,8 +30,8 @@ function resultRow(entry: TrackDayEntry,
     const name = document.createElement('bdi')
     name.textContent = entry.nickname
     const mark = document.createElement('small')
-    const state = entry.slot === null ? 'Вышел · ' + entry.id.slice(0, 4) : '№' + (entry.slot + 1)
-    mark.textContent = entry.mine ? state + ' · Вы' : state
+    const state = entry.slot === null ? 'Вышел: ' + entry.id.slice(0, 4) : '№' + (entry.slot + 1)
+    mark.textContent = entry.mine ? state + ': Вы' : state
     driver.append(name, mark)
     row.insertCell().textContent = entry.best === null ? '—' : lapTime(entry.best)
     row.insertCell().textContent = place === 1 ? '—' : gapToLeader(entry.best, leader)
@@ -76,8 +76,8 @@ function showStandings(board: HTMLElement,
 
 function notice(view: TrackDayView) {
     switch (view.status) {
-        case 'pending': return 'Круг ' + view.lap + ' · Ждём подтверждения'
-        case 'confirmed': return 'Круг ' + view.lap + ' зачтён · ' + lapTime(view.lastTime ?? undefined)
+        case 'pending': return 'Круг ' + view.lap + ': Ждём подтверждения'
+        case 'confirmed': return 'Круг ' + view.lap + ' зачтён: ' + lapTime(view.lastTime ?? undefined)
         case 'invalid': return view.reason || 'Круг не зачтён'
         case 'disconnected': return 'Нет связи с хостом'
         case 'ready': return ''
@@ -131,7 +131,7 @@ export function createTrackDayPanel() {
             const leader = previous[0]?.best ?? null
             results.replaceChildren(...previous.map((entry, index) => resultRow(entry, index + 1, leader)))
             const personal = previous.find(entry => entry.mine)?.best
-            ownBest = personal == null ? 'Мой лучший · —' : 'Мой лучший · ' + lapTime(personal)
+            ownBest = personal == null ? 'Мой лучший: —' : 'Мой лучший: ' + lapTime(personal)
         }
         const text = notice(view)
         if (message.textContent !== text) {

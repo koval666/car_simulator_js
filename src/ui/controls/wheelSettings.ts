@@ -91,7 +91,7 @@ function createAxis(control: Control, axis: Binding, disarm: () => void, assign:
 function describe(pad: Gamepad) {
     const axes = pad.axes.map((v, i) => `A${i} ${v.toFixed(3)}`)
     const pressed = pad.buttons.flatMap((b, i) => b.value ? [`B${i} ${b.value.toFixed(2)}`] : [])
-    return `#${pad.index} ${pad.id}\n${axes.join(' · ')}\nКнопок ${pad.buttons.length} · нажаты ${pressed.join(' · ') || '—'}`
+    return `#${pad.index} ${pad.id}\n${axes.join(', ')}\nКнопок: ${pad.buttons.length}, нажаты: ${pressed.join(', ') || '—'}`
 }
 
 function createShiftControls(bindings: ShiftBindings, sources: Map<string, string>, disarm: () => void) {
@@ -109,7 +109,7 @@ function createShiftControls(bindings: ShiftBindings, sources: Map<string, strin
         const row = element('div', '', 'wheel-axis')
         const title = direction === 'up' ? 'Передача выше' : 'Передача ниже'
         const source = bindings[direction]
-        const label = source ? sources.get(source) ?? `${source.split(':').pop()} · нет устройства` : 'Не назначено'
+        const label = source ? sources.get(source) ?? `${source.split(':').pop()}: нет устройства` : 'Не назначено'
         const waiting = direction === listening
         const buttons = element('div', '', 'wheel-points')
         const listen = action(waiting ? 'Отмена' : source ? 'Изменить' : 'Назначить', () => {
@@ -249,7 +249,7 @@ export function createWheelSettings(onDevicesChanged: () => void) {
     }
 
     actions.append(confirm, action('Сбросить профиль', reset))
-    panel.append(element('p', 'Gamepad API · Только чтение. Выключите усилие на базе.'), devices,
+    panel.append(element('p', 'Gamepad API: Только чтение. Выключите усилие на базе.'), devices,
         element('p', 'Назначьте оси. Удерживая каждое положение, нажмите соответствующую кнопку. Показаны исходное значение и команда. Поворот влево положительный.'),
         grid, shifts.panel, actions, status)
     return { panel, input, poll, clear }

@@ -23,11 +23,11 @@ function count(value: unknown): value is number {
 }
 
 function reason(value: unknown) {
-    return typeof value === 'string' && value ? ' · ' + value.slice(0, 240).replace(/\s+/g, ' ') : ''
+    return typeof value === 'string' && value ? ': ' + value.slice(0, 240).replace(/\s+/g, ' ') : ''
 }
 
 function describeProbe(probe: unknown) {
-    if (!record(probe)) return 'Выделение блока · запрос не зафиксирован.'
+    if (!record(probe)) return 'Выделение блока: запрос не зафиксирован.'
 
     const allocationOnly = probe.mode === 'allocationOnly'
     if (!allocationOnly && probe.mode !== undefined && probe.mode !== 'writeZero') return 'Неизвестный режим проверки.'
@@ -57,10 +57,10 @@ function describeProbe(probe: unknown) {
     return [
         allocationOnly ? 'Только выделение блока' : 'Проверка записи нуля',
         typeof probe.torqueOffReportedPressed === 'boolean' &&
-            'Torque Off со слов пользователя · ' + (probe.torqueOffReportedPressed ? 'нажата' : 'отпущена'),
-        decoded?.status !== undefined && `PID Block Load · статус ${decoded.status}, доступно по отчёту ${decoded.availableBytes} байт.`,
+            'Torque Off со слов пользователя: ' + (probe.torqueOffReportedPressed ? 'нажата' : 'отпущена'),
+        decoded?.status !== undefined && `PID Block Load: статус ${decoded.status}, доступно по отчёту ${decoded.availableBytes} байт.`,
         decoded?.error !== probe.reason && decoded?.error,
-        complete ? `Блок ${block} · браузер завершил ${operation}.`
+        complete ? `Блок ${block}: браузер завершил ${operation}.`
             : 'Обмен не подтверждён' + reason(probe.state) + reason(probe.reason),
         !allocated && 'Нет корректного подтверждения выделения блока.',
         ...results,
@@ -79,19 +79,19 @@ function describeSession(session: Fields) {
     const closed = typeof session.closedAt === 'string' ? Date.parse(session.closedAt) : NaN
     return [
         phase === 'closed' && closeReason === 'user' && opened <= closed && !session.error
-            ? 'WebHID · закрыт пользователем.' : 'Штатное закрытие не подтверждено' + reason(phase) + reason(closeReason),
+            ? 'WebHID: закрыт пользователем.' : 'Штатное закрытие не подтверждено' + reason(phase) + reason(closeReason),
         session.error && 'Ошибка WebHID' + reason(session.error),
         session.disconnected && 'Зафиксировано отключение WebHID.',
-        `Input 2 · ${count(input2Count) ? input2Count : '?'} / Input 4 · ${count(input4Count) ? input4Count : '?'}`,
+        `Input 2: ${count(input2Count) ? input2Count : '?'} / Input 4: ${count(input4Count) ? input4Count : '?'}`,
         input2Count === 0 && 'Нет отчётов Input 2 для оценки состояния PID.',
         input4Count === 0 && 'Не зафиксированы отчёты Input 4.',
-        invalidInputCount !== 0 && 'Неверный размер отчётов · ' + (count(invalidInputCount) ? invalidInputCount : 'нет счётчика'),
+        invalidInputCount !== 0 && 'Неверный размер отчётов: ' + (count(invalidInputCount) ? invalidInputCount : 'нет счётчика'),
         session.playbackObserved === true && 'Зафиксировано воспроизведение эффекта!',
         session.playbackObserved !== true && session.playbackObserved !== false && 'Нет данных о воспроизведении.',
-        received ? `PID Pool · ${pool.ramPoolBytes} байт, до ${pool.maxSimultaneousEffects} эффектов.`
+        received ? `PID Pool: ${pool.ramPoolBytes} байт, до ${pool.maxSimultaneousEffects} эффектов.`
             : 'Чтение PID Pool не подтверждено' + (record(pidPool) ? reason(pidPool.state) + reason(pidPool.reason) : ''),
         received && !matchesPool && 'Параметры или формат PID Pool отличаются от записи 92b4ecc6fd23.',
-        received && `Номер отчёта · ${comparison(pool.includesReportId)}, управление базой · ${comparison(pool.deviceManaged)}, общие блоки · ${comparison(pool.sharedBlocks)}.`,
+        received && `Номер отчёта: ${comparison(pool.includesReportId)}, управление базой: ${comparison(pool.deviceManaged)}, общие блоки: ${comparison(pool.sharedBlocks)}.`,
         describeProbe(session.blockProbe),
     ].filter(Boolean).join('\n')
 }
@@ -118,7 +118,7 @@ function describeActivity(interval: Fields) {
             buttons++
         }
     }
-    return `${interval.samples} замеров · изменилось осей ${axes}, кнопок ${buttons}`
+    return `${interval.samples} замеров: изменилось осей ${axes}, кнопок ${buttons}`
 }
 
 function comparison(value: unknown) {
@@ -133,21 +133,21 @@ function describeObservation(observation: Fields) {
     const lines = labels.map((label, index) => {
         const group = intervals.filter((_, i) => order[i] === index)
         const last = group.at(-1)
-        if (!last) return label + ' · нет данных'
-        const changes = group.length > 1 ? ' · состав менялся, показан последний интервал'
-            : last.gamepadsChanged === true ? ' · список устройств изменился' : ''
-        return label + ' · ' + describeActivity(last) + changes
+        if (!last) return label + ': нет данных'
+        const changes = group.length > 1 ? ': состав менялся, показан последний интервал'
+            : last.gamepadsChanged === true ? ': список устройств изменился' : ''
+        return label + ': ' + describeActivity(last) + changes
     })
     if (order.some((phase, i) => phase < 0 || phase < order[i - 1])) lines.push('Нарушен порядок фаз Gamepad.')
-    if (omitted !== 0) lines.push('Полнота истории не подтверждена. Пропущено интервалов · ' + (count(omitted) ? omitted : '?'))
+    if (omitted !== 0) lines.push('Полнота истории не подтверждена. Пропущено интервалов: ' + (count(omitted) ? omitted : '?'))
     if (interruption) lines.push('Наблюдение прервано' + reason(interruption))
     if (record(reconnection) && count(reconnection.indexBefore) && count(reconnection.indexAfter)
         && order.includes(3) && order.lastIndexOf(4) > order.lastIndexOf(3)) {
         const profile = record(reconnection.profile) ? reconnection.profile : {}
         lines.push(
-            `Руль #${reconnection.indexBefore} → #${reconnection.indexAfter}. Тот же состав устройств · ${comparison(reconnection.sameDevices)}.`,
-            `Профиль без изменений в игре · ${comparison(profile.activeUnchanged)}, в хранилище · ${comparison(profile.savedUnchanged)}.`,
-            'Сохранённый профиль совпадает с действующим · ' + comparison(profile.savedMatchesActive),
+            `Руль #${reconnection.indexBefore} → #${reconnection.indexAfter}. Тот же состав устройств: ${comparison(reconnection.sameDevices)}.`,
+            `Профиль без изменений в игре: ${comparison(profile.activeUnchanged)}, в хранилище: ${comparison(profile.savedUnchanged)}.`,
+            'Сохранённый профиль совпадает с действующим: ' + comparison(profile.savedMatchesActive),
         )
     } else lines.push('Переподключение руля не подтверждено.')
     return lines.join('\n')

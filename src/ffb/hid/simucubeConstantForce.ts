@@ -11,8 +11,8 @@ export function describeBlockLoad(bytes: number[]) {
     }
     const [, index, status, low, high] = bytes
     const availableBytes = low + high * 256
-    const error = status === 2 ? 'Block Load Full · база отказала в выделении блока.'
-        : status === 3 ? 'Block Load Error · ошибка выделения блока.'
+    const error = status === 2 ? 'Block Load Full: база отказала в выделении блока.'
+        : status === 3 ? 'Block Load Error: ошибка выделения блока.'
         : status !== 1 ? 'Неизвестный статус PID Block Load.'
         : index < 1 || index > 40 ? 'Номер блока вне диапазона 1–40.' : undefined
     return { status, availableBytes, error, block: error ? undefined : index }

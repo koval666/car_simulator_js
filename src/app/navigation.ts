@@ -51,7 +51,7 @@ export function createNavigation(session: Session,
         actions.describeInput()
         element('graphics-menu').querySelector('small')!.textContent = quality.selectedOptions[0].text
         element('engineering-tab').querySelector('small')!.textContent = actions.diagnostics ? 'Включён' : 'Выключен'
-        element('home-engineering').textContent = actions.diagnostics ? 'Выключить · F3' : 'Включить · F3'
+        element('home-engineering').textContent = actions.diagnostics ? 'Выключить: F3' : 'Включить: F3'
     }
 
     setupSettingsNavigation(settings, actions.monitor, () => {

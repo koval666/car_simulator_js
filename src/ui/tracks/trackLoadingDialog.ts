@@ -32,7 +32,7 @@ function report(received: number, total: number) {
     stage.textContent = 'Скачиваем'
     bar.max = total
     bar.value = received
-    details.textContent = megabytes(received) + ' из ' + megabytes(total) + ' МБ · ' + Math.floor(received / total * 100) + '%'
+    details.textContent = megabytes(received) + ' из ' + megabytes(total) + ' МБ: ' + Math.floor(received / total * 100) + '%'
 }
 
 export function openTrackLoading(title: string, abort: () => void) {

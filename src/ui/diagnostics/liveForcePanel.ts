@@ -50,11 +50,11 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         limit.disabled = !!session
         const muted = limit.valueAsNumber === 0
         positive.disabled = negative.disabled = muted
-        level.textContent = percent + '% · ×' + (percent / 100).toFixed(2)
+        level.textContent = percent + '%: ×' + (percent / 100).toFixed(2)
         response.textContent = smoothing.valueAsNumber ? smoothing.value + ' мс' : 'выкл.'
         riseValue.textContent = rise.valueAsNumber ? rise.value + '% HID/с' : 'выкл.'
         warning.hidden = false
-        warning.textContent = muted ? 'Предел пика 0% · все команды усилия выключены.'
+        warning.textContent = muted ? 'Предел пика 0%: все команды усилия выключены.'
             : percent === 0 ? 'Выход в заезде выключен. Доступны только импульсы.'
             : 'Множитель не ограничивает пик. Возможен резкий поворот.'
         drive.disabled = muted || sign.disabled || !sign.value || percent === 0
@@ -74,7 +74,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     function stop(reason: string) {
         if (!session || session.signal.aborted) return
         session.abort(new Error(reason))
-        show(reason + ' · ожидаем остановку. Если усилие осталось, нажмите Torque Off.')
+        show(reason + ': ожидаем остановку. Если усилие осталось, нажмите Torque Off.')
     }
 
     select.onclick = async () => {
@@ -85,7 +85,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
         try {
             const result = await requestHidReport(hid)
             device = result?.matchedDevice
-            show(device ? 'Simucube 2 Pro · поставьте игру на паузу для импульсов.' : result?.summary ?? 'Выбор отменён')
+            show(device ? 'Simucube 2 Pro: поставьте игру на паузу для импульсов.' : result?.summary ?? 'Выбор отменён')
         } catch (error) {
             show(String(error))
         } finally {
@@ -146,18 +146,18 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
             const number = (value: number | null) => value === null ? '—' : value.toFixed(1)
             const times = (d: typeof inputAge) => [d.p50Ms, d.p95Ms, d.p99Ms, d.maxMs].map(number).join(' / ')
             summary.textContent = [
-                `Физика ${number(physicsHz)} · опрос ${number(polls.hz)} · Start ${number(output.hz)} Гц`,
+                `Физика ${number(physicsHz)}: опрос ${number(polls.hz)}: Start ${number(output.hz)} Гц`,
                 'Медиана / p95 / p99 / макс. в мс',
-                'Интервал Start · ' + times(output.intervals),
-                'Данные открыты · ' + times(log.metrics.visibleIntervals),
-                'Данные скрыты · ' + times(log.metrics.hiddenIntervals),
-                'Возраст расчёта · ' + times(log.metrics.stepAge),
-                'Возраст ввода · ' + times(inputAge),
-                'Запись величины · ' + times(log.metrics.magnitudeTime),
-                'Запуск эффекта · ' + times(log.metrics.startTime),
-                'Получено снимков · ' + number(log.metrics.snapshots.hz) + ' Гц · заменено до выдачи ' + log.metrics.superseded,
-                `Команд ${output.count} · отсечка пика ${clipped} · ограничение роста ${log.metrics.riseLimited}`,
-                `Пропущено периодов ${missedPeriods} · поздних ответов Start ${late}`,
+                'Интервал Start: ' + times(output.intervals),
+                'Данные открыты: ' + times(log.metrics.visibleIntervals),
+                'Данные скрыты: ' + times(log.metrics.hiddenIntervals),
+                'Возраст расчёта: ' + times(log.metrics.stepAge),
+                'Возраст ввода: ' + times(inputAge),
+                'Запись величины: ' + times(log.metrics.magnitudeTime),
+                'Запуск эффекта: ' + times(log.metrics.startTime),
+                'Получено снимков: ' + number(log.metrics.snapshots.hz) + ' Гц: заменено до выдачи ' + log.metrics.superseded,
+                `Команд ${output.count}: отсечка пика ${clipped}: ограничение роста ${log.metrics.riseLimited}`,
+                `Пропущено периодов ${missedPeriods}: поздних ответов Start ${late}`,
             ].join('\n')
             summary.hidden = false
         }
@@ -205,7 +205,7 @@ export function setupLiveForcePanel(restriction: (mode: ForceMode) => string | u
     })
     clear()
     chart.setScale(limit.valueAsNumber, driverMaximum())
-    if (select.disabled) show('Нужны WebHID и Web Locks · Chrome на HTTPS или localhost')
+    if (select.disabled) show('Нужны WebHID и Web Locks: Chrome на HTTPS или localhost')
     return {
         stop, redraw: chart.draw,
         get driving() { return !!activeFrames },

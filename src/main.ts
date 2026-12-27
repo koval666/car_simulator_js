@@ -77,7 +77,7 @@ const engineering = createEngineering(session, stand, {
     reset: () => drive.reset(), pauseForInterruption: () => drive.pauseForInterruption(),
     startTrial(next) {
         if (session.finished && session.mode.kind === 'trial' && !mainMenu.open) restart(next, session.area, true)
-        else void launch(next, 'Испытание · ' + next.speed + ' км/ч')
+        else void launch(next, 'Испытание: ' + next.speed + ' км/ч')
     },
     refresh(active) {
         restoreInterface()
@@ -224,7 +224,7 @@ function showError(reason: string,
     })
     replayError.querySelector('small')!.textContent = title
     replayError.querySelector('p')!.textContent = import.meta.env.DEV && interruption && session.multiplayer
-        ? `${reason}. Отставание физики ${Math.round(interruption.lagMs)} мс · Возраст ввода ${Math.round(interruption.inputAgeMs)} мс`
+        ? `${reason}. Отставание физики ${Math.round(interruption.lagMs)} мс: Возраст ввода ${Math.round(interruption.inputAgeMs)} мс`
         : reason
     if (!replayError.open) replayError.showModal()
 }

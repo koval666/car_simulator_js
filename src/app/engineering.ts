@@ -83,7 +83,7 @@ export function createEngineering(session: Session,
         document.querySelector('main')!.classList.toggle('clean', !diagnostics)
         element('diagnostics').classList.toggle('active', diagnostics)
         stand.setDiagnostics(diagnostics)
-        element('diagnostics').textContent = diagnostics ? 'Скрыть данные · F3' : 'Инженерный режим · F3'
+        element('diagnostics').textContent = diagnostics ? 'Скрыть данные: F3' : 'Инженерный режим: F3'
         element('home-engineering').classList.toggle('active', diagnostics)
         actions.refresh(diagnostics)
     }

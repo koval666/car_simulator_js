@@ -44,7 +44,7 @@ export function createPlayback(togglePause: () => void, setRate: (rate: number) 
 
     function display(steps: number, duration: number, paused: boolean, finished: boolean) {
         const position = playbackTime(steps)
-        const label = finished ? 'Ещё раз' : paused ? 'Продолжить · P' : 'Пауза · P'
+        const label = finished ? 'Ещё раз' : paused ? 'Продолжить: P' : 'Пауза: P'
         if (playToggle.title !== label) {
             playToggle.title = label
             playback.classList.toggle('stopped', paused)

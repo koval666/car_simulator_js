@@ -61,70 +61,38 @@ function featuredRoom(now: number): RoomSettings | undefined {
     return { name: roomName(track, 100 + rotationIndex(interval, 900)), track, limit: maxRoomSize, botRoster: featuredBots(interval) }
 }
 
-function watchOnline(open: HTMLButtonElement,
-    menu: HTMLDialogElement,
-    read: () => Promise<RoomListing[]>) {
-    const label = document.getElementById('rooms-online')!
-    let visible = false
-    let timer: number | undefined
-    let revision = 0
+const refreshMs = 15_000
+const searchError = 'Не удалось обновить список комнат. Нажмите «Обновить», чтобы повторить поиск.'
 
-    async function refresh() {
-        clearTimeout(timer)
-        const request = ++revision
-        if (!visible || document.hidden || menu.open) {
-            label.hidden = true
-            return
-        }
-        let count = 0
-        const now = Date.now()
-        let next = now + 15000
-        try {
-            const rooms = await read()
-            for (const room of rooms) {
-                if (room.expires * 1000 <= Date.now()) continue
-                count += room.slots.length
-                next = Math.min(next, room.expires * 1000)
-            }
-        } catch {
-            count = 0
-        }
-        if (request !== revision) return
-        label.hidden = !count
-        label.textContent = count ? 'Онлайн: ' + count : ''
-        timer = window.setTimeout(refresh, Math.max(1000, next - Date.now()))
-    }
-
-    new IntersectionObserver(([entry]) => {
-        visible = entry.isIntersecting
-        void refresh()
-    }).observe(open)
-    document.addEventListener('visibilitychange', refresh)
-    menu.addEventListener('toggle', refresh)
-}
-
-function roomRow(room: RoomListing | RoomSettings,
-    join: () => void,
-    current = false,
-    ping?: number | null) {
-
+function roomRow(track: PairTrack) {
     const row = document.createElement('li')
     const summary = document.createElement('div')
     const name = document.createElement('b')
-    name.textContent = room.name
-    const position = trackPosition(room.track)
-    const players = 'slots' in room ? room.slots.length : 0
-    const bots = 'slots' in room ? room.botCount : room.botRoster?.length ?? 0
-    const latency = ping == null ? '' : ': ' + Math.round(ping) + ' мс'
-    summary.append(name, locationName(position) + ': ' + (players + bots) + '/' + room.limit + latency)
-
-    const full = players >= room.limit
+    const details = document.createTextNode('')
     const button = document.createElement('button')
-    button.disabled = current || full
-    button.textContent = current ? 'Вы здесь' : full ? 'Нет мест' : 'Войти'
-    button.onclick = join
+    const position = trackPosition(track)
+    summary.append(name, details)
     row.append(createRouteMap(position), summary, button)
-    return row
+
+    function update(room: RoomListing | RoomSettings,
+        join: () => void,
+        current: boolean,
+        ping?: number | null) {
+
+        const players = 'slots' in room ? room.slots.length : 0
+        const bots = 'slots' in room ? room.botCount : room.botRoster?.length ?? 0
+        const latency = ping == null ? '' : ': ' + Math.round(ping) + ' мс'
+        const text = locationName(position) + ': ' + (players + bots) + '/' + room.limit + latency
+        const full = players >= room.limit
+        const action = current ? 'Вы здесь' : full ? 'Нет мест' : 'Войти'
+        if (name.textContent !== room.name) name.textContent = room.name
+        if (details.data !== text) details.data = text
+        if (button.disabled !== (current || full)) button.disabled = current || full
+        if (button.textContent !== action) button.textContent = action
+        button.onclick = join
+    }
+
+    return { row, update }
 }
 
 export function setupRoomMenu(client: SimulationClient,
@@ -155,62 +123,104 @@ export function setupRoomMenu(client: SimulationClient,
 
     let entries: RoomListing[] = []
     let confirmed = false
-    let pending: Promise<RoomListing[]> | undefined
+    const online = document.getElementById('rooms-online')!
+    let visible = false
+    let timer: number | undefined
     let expiry: number | undefined
+    let revision = 0
+    let pending: { promise: Promise<RoomListing[]>, started: number, stale: boolean } | undefined
     let attempt: { action: 'search' | 'enter', controller: AbortController } | undefined
 
     function readRooms() {
-        pending ??= import('../multiplayer/roomSession').then(module => module.listRooms())
-            .finally(() => { pending = undefined })
+        if (!pending) {
+            const promise = import('../multiplayer/roomSession').then(module => module.listRooms())
+                .finally(() => { pending = undefined })
+            pending = { promise, started: Date.now(), stale: false }
+        }
         return pending
     }
 
-    if (canStartRooms()) watchOnline(open, menu, async () => {
-        const rooms = await readRooms()
-        if (!menu.open && !session.inRoom) entries = rooms
-        return rooms
-    })
+    function pausePolling() {
+        clearTimeout(timer)
+        clearTimeout(expiry)
+        revision++
+        if (pending) pending.stale = true
+        if (attempt?.action === 'search') {
+            attempt.controller.abort()
+            finish()
+        }
+    }
+
+    function canPoll() {
+        return canStartRooms() && !document.hidden && !creation.open && !session.inRoom
+            && !attempt && (menu.open || visible && !session.pending)
+    }
+
+    function schedule(next: number) {
+        clearTimeout(timer)
+        if (canPoll()) timer = window.setTimeout(() => updateCatalog(), Math.max(0, next - Date.now()))
+    }
+
+    function resumeCatalog() {
+        if (!canPoll()) return
+        if (menu.open) showRooms()
+        void updateCatalog(menu.open && !confirmed)
+    }
+
+    let rows = new Map<string, ReturnType<typeof roomRow>>()
+    const empty = document.createElement('li')
 
     function showRooms() {
         clearTimeout(expiry)
-        list.replaceChildren()
-        if (!menu.open) return
+        if (!menu.open || document.hidden) return
         const now = Date.now()
         entries = entries.filter(room => room.expires * 1000 > now)
-        let expires = Infinity
+        const offer = confirmed && !entries.length && featuredRoom(now)
+        let expires = offer ? now + rotationMs - now % rotationMs : Infinity
+        const next = new Map<string, ReturnType<typeof roomRow>>()
+        const top = list.scrollTop
+        const menuTop = menu.scrollTop
+
+        function display(room: RoomListing | RoomSettings, join: () => void) {
+            if (filter.value !== 'all' && room.track !== filter.value) return
+            if ('slots' in room && available.checked && room.slots.length >= room.limit) return
+            const key = 'slots' in room ? room.id : 'offer:' + room.track
+            const item = rows.get(key) ?? roomRow(room.track)
+            const current = 'slots' in room && room.id === client.room?.id
+            item.update(room, join, current, current ? client.networkStats()?.rttMs : undefined)
+            next.set(key, item)
+        }
+
         for (const room of entries) {
             expires = Math.min(expires, room.expires * 1000)
-            if (filter.value !== 'all' && room.track !== filter.value) continue
-            if (available.checked && room.slots.length >= room.limit) continue
-            const current = room.id === client.room?.id
-            const ping = current ? client.networkStats()?.rttMs : undefined
-            const row = roomRow(room, () => {
+            display(room, () => {
                 void enter(room, 'join', async (signal, pitCount) => {
                     const { joinRoom } = await import('../multiplayer/roomSession')
                     signal.throwIfAborted()
                     return joinRoom(room, signal, pitCount)
                 })
-            }, current, ping)
-            list.append(row)
+            })
         }
-        const offer = confirmed && !entries.length && featuredRoom(now)
-        if (offer) {
-            expires = now + rotationMs - now % rotationMs
-            if (filter.value === 'all' || filter.value === offer.track) {
-                list.append(roomRow(offer, () => create(offer)))
-            }
+        if (offer) display(offer, () => create(offer))
+        for (const [key, item] of rows) {
+            if (!next.has(key)) item.row.remove()
         }
-        searching.hidden = attempt?.action !== 'search' || list.children.length > 0
-        if (confirmed && !list.children.length) {
-            const empty = document.createElement('li')
+        rows = next
+        searching.hidden = attempt?.action !== 'search' || rows.size > 0
+        if (confirmed && !rows.size) {
             empty.textContent = entries.length || offer ? 'Нет комнат с этими условиями.' : 'Нет открытых комнат. Создайте свою или обновите список.'
-            list.append(empty)
+            if (!empty.parentNode) list.append(empty)
+        } else {
+            empty.remove()
         }
-        if (Number.isFinite(expires)) expiry = window.setTimeout(() => {
-            if (!menu.open) return
-            if (attempt) showRooms()
-            else void search()
-        }, expires - now)
+        for (const { row } of rows.values()) {
+            if (!row.parentNode) list.append(row)
+        }
+        if (list.scrollTop !== top) list.scrollTop = top
+        if (menu.scrollTop !== menuTop) menu.scrollTop = menuTop
+        if (Number.isFinite(expires) && !creation.open && attempt?.action !== 'enter') {
+            expiry = window.setTimeout(showRooms, expires - now)
+        }
     }
 
     function begin(action: 'search' | 'enter') {
@@ -236,40 +246,64 @@ export function setupRoomMenu(client: SimulationClient,
         if (message) status.scrollIntoView({ block: 'nearest' })
     }
 
-    async function search() {
-        if (!canStartRooms() || attempt) return
-        const signal = begin('search')
+    async function updateCatalog(foreground = false) {
+        if (!canPoll()) return
+        clearTimeout(timer)
+        const request = ++revision
+        const signal = foreground ? begin('search') : undefined
         const start = performance.now()
-        let result = 'error'
-        confirmed = false
-        showRooms()
+        if (foreground) showRooms()
         const preview = list.children.length
+        let result = 'error'
+        let next = Date.now() + refreshMs
         try {
-            const rooms = await readRooms()
-            if (signal.aborted) return
-            entries = rooms
-            confirmed = true
+            if (pending?.stale) await pending.promise.catch(() => undefined)
+            if (request !== revision) return
+            const read = readRooms()
+            next = read.started + refreshMs
+            const rooms = await read.promise
+            if (request !== revision) return
+            const now = Date.now()
+            entries = rooms.filter(room => room.expires * 1000 > now)
             result = 'ok'
-            finish()
-            showRooms()
+            if (menu.open) {
+                confirmed = true
+                if (foreground) finish()
+                else if (status.textContent === searchError) status.textContent = ''
+                showRooms()
+            } else {
+                let count = 0
+                for (const room of entries) {
+                    count += room.slots.length
+                    next = Math.min(next, room.expires * 1000)
+                }
+                online.hidden = !count
+                online.textContent = count ? 'Онлайн: ' + count : ''
+            }
         } catch {
-            if (signal.aborted) return
-            finish('Не удалось обновить список комнат. Нажмите «Обновить», чтобы повторить поиск.')
+            if (request !== revision) return
+            if (foreground) finish(searchError)
+            if (!menu.open) online.hidden = true
         } finally {
-            const found = !signal.aborted && result === 'ok' ? entries : undefined
-            recordGameEvent('room_search', {
-                result: signal.aborted ? 'cancelled' : result, ms: Math.round(performance.now() - start),
-                preview, rooms: found?.length ?? 0, available: found?.filter(room => room.slots.length < room.limit).length ?? 0
-            })
+            if (request === revision) schedule(next)
+            if (signal) {
+                const found = !signal.aborted && result === 'ok' ? entries : undefined
+                recordGameEvent('room_search', {
+                    result: signal.aborted ? 'cancelled' : result, ms: Math.round(performance.now() - start),
+                    preview, rooms: found?.length ?? 0, available: found?.filter(room => room.slots.length < room.limit).length ?? 0
+                })
+            }
         }
     }
 
     function create(settings: RoomSettings) {
         void enter(settings, 'create', async (signal, pitCount) => {
-            const { createRoom, listRooms } = await import('../multiplayer/roomSession')
+            const { createRoom } = await import('../multiplayer/roomSession')
             signal.throwIfAborted()
             if (settings.botRoster) {
-                const rooms = await listRooms().catch(() => {
+                if (pending) await pending.promise.catch(() => undefined)
+                signal.throwIfAborted()
+                const rooms = await readRooms().promise.catch(() => {
                     throw new Error('Не удалось проверить список комнат. Обновите его и попробуйте ещё раз.')
                 })
                 signal.throwIfAborted()
@@ -290,6 +324,7 @@ export function setupRoomMenu(client: SimulationClient,
 
         if (!canStartRooms() || attempt?.action === 'enter' || !session.canLaunch) return
         const { track, name } = settings
+        pausePolling()
         creation.close()
         const signal = begin('enter')
         const start = performance.now()
@@ -317,13 +352,17 @@ export function setupRoomMenu(client: SimulationClient,
             finish()
             if (session.pending) {
                 entries = []
-                clearTimeout(expiry)
+                confirmed = false
                 menu.close()
             }
         } catch (error) {
             if (signal.aborted) return
             finish(error instanceof Error ? error.message : 'Не удалось подключиться. Обновите список комнат.')
         } finally {
+            if (!signal.aborted && menu.open) {
+                showRooms()
+                schedule(Date.now() + refreshMs)
+            }
             recordGameEvent('room_entry', {
                 action, track, stage: phase, result: signal.aborted ? 'cancelled' : result,
                 ms: Math.round(performance.now() - start)
@@ -332,21 +371,46 @@ export function setupRoomMenu(client: SimulationClient,
     }
 
     function cancel() {
+        pausePolling()
         attempt?.controller.abort()
         finish()
-        clearTimeout(expiry)
         menu.close()
     }
 
     function cancelAdmission() {
+        pausePolling()
         attempt?.controller.abort()
         finish()
-        if (!confirmed) void search()
+        resumeCatalog()
     }
 
     function suggestRoomName() {
         const number = Math.floor(100 + Math.random() * 900)
         name.placeholder = roomName(route.value, number)
+    }
+
+    if (canStartRooms()) {
+        new IntersectionObserver(([entry]) => {
+            visible = entry.isIntersecting
+            if (menu.open) return
+            if (visible) resumeCatalog()
+            else pausePolling()
+        }).observe(open)
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) pausePolling()
+            else resumeCatalog()
+        })
+        menu.onclose = () => {
+            if (menu.open) return
+            pausePolling()
+            confirmed = false
+            rows.clear()
+            list.replaceChildren()
+            resumeCatalog()
+        }
+        creation.onclose = () => {
+            if (menu.open) resumeCatalog()
+        }
     }
 
     open.onclick = () => {
@@ -355,7 +419,8 @@ export function setupRoomMenu(client: SimulationClient,
             if (!session.canLaunch || menu.open) return
             menu.showModal()
             menu.scrollTop = 0
-            void search()
+            online.hidden = true
+            void updateCatalog(true)
         })
     }
     menu.oncancel = event => {
@@ -368,10 +433,11 @@ export function setupRoomMenu(client: SimulationClient,
     }
     back.onclick = cancel
     document.getElementById('room-cancel')!.onclick = cancelAdmission
-    refresh.onclick = search
+    refresh.onclick = () => updateCatalog(true)
     filter.onchange = available.onchange = showRooms
     route.onchange = suggestRoomName
     document.getElementById('room-new')!.onclick = () => {
+        pausePolling()
         name.value = ''
         suggestRoomName()
         name.setCustomValidity('')

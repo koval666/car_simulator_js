@@ -93,7 +93,7 @@ export function validPerformance(sample) {
         && Number.isInteger(stops) && stops >= 0 && stops <= 30
 }
 
-export function hostQuality(routes, missing, performance, incumbent = false) {
+export function hostQuality(routes, missing, performance, { incumbent = false, hostWorst = 0 } = {}) {
     let jitter = 0
     let losses = 0
     let worst = 0
@@ -105,15 +105,15 @@ export function hostQuality(routes, missing, performance, incumbent = false) {
         total += rtt
     }
     const network = (worst + total / routes.length) / 2 + 2 * jitter + 25 * losses
-    if (!performance) return { missing, cost: network, measured: false, ready: false }
+    if (!performance) return { missing, worst, cost: network, measured: false, ready: false }
 
     const { load, lagMs, stops, queue, missed } = performance
     const projected = load + (incumbent ? 0 : .15)
     const worker = Math.max(0, 200 * (projected - .6), lagMs - 10, stops >= 2 ? 100 : 0)
     const cost = network + worker + 100 * queue + 300 * missed
-    const ready = !missing && !losses && jitter <= 40 && worst <= 180
+    const ready = !missing && !losses && jitter <= 40 && (worst <= 180 || hostWorst - worst >= 100)
         && projected <= .8 && lagMs <= 20 && !stops && queue <= .2 && missed <= .02
-    return { missing, cost, measured: true, ready }
+    return { missing, worst, cost, measured: true, ready }
 }
 
 export function compareQuality(a, b) {

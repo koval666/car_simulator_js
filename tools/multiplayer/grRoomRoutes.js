@@ -127,7 +127,12 @@ export class RoomRoutes {
         }
     }
 
-    #quality(peer, guests, links, now) {
+    #incumbent(guests, links, now, sample) {
+        const direct = guests.map(peer => links.get(peer).quality.read(now))
+        if (direct.every(Boolean)) return hostQuality(direct, 0, sample, { incumbent: true })
+    }
+
+    #quality(peer, guests, links, now, hostWorst) {
         const direct = links.get(peer)
         if (!direct?.synced || direct.via !== undefined || direct.offset === undefined) return
         const toHost = direct.quality.read(now)
@@ -148,7 +153,7 @@ export class RoomRoutes {
             routes.push(data)
         }
         const sample = now - direct.reportedAt < 3000 ? direct.performance : undefined
-        return hostQuality(routes, missing, sample)
+        return hostQuality(routes, missing, sample, { hostWorst })
     }
 
     #finishProbe(now) {
@@ -170,19 +175,18 @@ export class RoomRoutes {
     preferredHost(room, slots, links, sample, version) {
         const now = performance.now()
         const guests = slots.filter(peer => peer !== room.host)
-        const direct = guests.map(peer => links.get(peer).quality.read(now))
-        if (!sample || now < this.#nextTransfer || direct.some(data => !data)) {
+        const host = this.#incumbent(guests, links, now, sample)
+        if (!host?.measured || now < this.#nextTransfer) {
             this.#leading = undefined
             return
         }
 
-        const host = hostQuality(direct, 0, sample, true)
         let best
         for (const peer of this.reserves) {
             if (slots.length > 2 && !room.coordinators.includes(peer)) continue
             const link = links.get(peer)
             if (link.version !== version || link.revision !== room.revision || !this.#ready(peer, guests, links)) continue
-            const quality = this.#quality(peer, guests, links, now)
+            const quality = this.#quality(peer, guests, links, now, host.worst)
             if (!quality?.ready || host.cost - quality.cost < 50) continue
             if (!best || quality.cost < best.cost) best = { peer, cost: quality.cost }
         }
@@ -212,9 +216,10 @@ export class RoomRoutes {
             this.#deadline = Math.max(this.#deadline, now + 11000)
         }
 
+        const hostWorst = this.#incumbent(guests, links, now)?.worst
         let weakest
         for (const peer of this.reserves) {
-            const quality = this.#quality(peer, guests, links, now)
+            const quality = this.#quality(peer, guests, links, now, hostWorst)
             if (!quality) {
                 this.#pending = undefined
                 return false
@@ -225,7 +230,7 @@ export class RoomRoutes {
         let best
         for (const peer of guests) {
             if (this.reserves.includes(peer) || this.probe !== undefined && this.probe !== peer) continue
-            const quality = this.#quality(peer, guests, links, now)
+            const quality = this.#quality(peer, guests, links, now, hostWorst)
             if (!quality || quality.missing || compareQuality(quality, weakest.quality) >= 0) continue
             const tried = this.#tried.has(peer)
             if (!best || !tried && best.tried || tried === best.tried && compareQuality(quality, best.quality) < 0) {

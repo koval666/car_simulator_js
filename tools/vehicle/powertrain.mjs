@@ -72,18 +72,18 @@ function readDrive(ini) {
             frontShare: awd.number('FRONT_SHARE') / 100,
             frontDifferential: differential(awd, 'FRONT_DIFF_'),
             centerDifferential: differential(awd, 'CENTRE_DIFF_'),
-            rear: differential(awd, 'REAR_DIFF_')
+            adjustable: differential(awd, 'REAR_DIFF_')
         }
     }
 
     const diff = differential(ini.section('DIFFERENTIAL'))
-    if (type === 'RWD') return { frontShare: 0, rear: diff }
-    if (type === 'FWD') return { frontShare: 1, frontDifferential: diff, rear: { drive: 0, coast: 0, preload: 0 } }
+    if (type === 'RWD') return { frontShare: 0, adjustable: diff }
+    if (type === 'FWD') return { frontShare: 1, adjustable: diff }
     throw new Error('Неизвестный тип привода ' + type)
 }
 
-export function readTransmission(ini) {
-    const { rear, ...drive } = readDrive(ini)
+export function readTransmission(ini, engine) {
+    const { adjustable, ...drive } = readDrive(ini)
     const gears = ini.section('GEARS')
     const count = gears.number('COUNT')
     if (!Number.isSafeInteger(count) || count < 1 || count > gears.fields.size) {
@@ -91,7 +91,9 @@ export function readTransmission(ini) {
     }
     const gearbox = ini.section('GEARBOX')
     const shifter = ini.section('AUTO_SHIFTER')
-    const clutch = ini.optional('AUTOCLUTCH')?.text('DOWNSHIFT_PROFILE', 'NONE') ?? 'NONE'
+    const autoClutch = ini.optional('AUTOCLUTCH')
+    const blip = ini.optional('AUTOBLIP')
+    const clutch = autoClutch?.text('DOWNSHIFT_PROFILE', 'NONE') ?? 'NONE'
     const release = clutch === 'NONE' ? undefined : ini.section(clutch)
     const transmission = {
         ...drive,
@@ -107,11 +109,25 @@ export function readTransmission(ini) {
         cutoffTime: gearbox.number('AUTO_CUTOFF_TIME') / 1000,
         upshiftRpm: shifter.number('UP'),
         downshiftRpm: shifter.number('DOWN'),
+        automatic: {
+            minClutchRpm: autoClutch?.number('MIN_RPM') ?? engine.idleRpm,
+            maxClutchRpm: autoClutch?.number('MAX_RPM') ?? Math.min(engine.idleRpm * 2, engine.resumeRpm),
+            slipThreshold: shifter.number('SLIP_THRESHOLD', 1.1),
+            cutoffTime: shifter.number('GAS_CUTOFF_TIME', 0)
+        },
+        downshiftRelease: release && release.number('POINT_1') / 1000,
+        blip: blip?.flag('ELECTRONIC') ? {
+            rise: blip.number('POINT_0') / 1000,
+            hold: blip.number('POINT_1') / 1000,
+            end: blip.number('POINT_2') / 1000,
+            level: blip.number('LEVEL')
+        } : undefined,
+        lockBasis: 'difference',
         torsenBiasRatio: 1
     }
     const setup = {
-        differential: rear.drive || rear.coast || rear.preload ? 'lsd' : 'open',
-        lsdDrive: rear.drive, lsdCoast: rear.coast, lsdPreload: rear.preload
+        differential: adjustable.drive || adjustable.coast || adjustable.preload ? 'lsd' : 'open',
+        lsdDrive: adjustable.drive, lsdCoast: adjustable.coast, lsdPreload: adjustable.preload
     }
     return { transmission, setup }
 }

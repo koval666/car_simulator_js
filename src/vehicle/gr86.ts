@@ -56,7 +56,7 @@ export const gr86: VehicleProfile = {
         gearRatios: [3.626, 2.189, 1.541, 1.213, 1, .767], reverse: -3.438, finalDrive: 4.1,
         efficiency: .93, clutchCapacity: 340, inertia: 0, upshiftDelay: .045, downshiftDelay: .045,
         engagementTime: .27, cutoffTime: 0, upshiftRpm: 7150, downshiftRpm: 1550,
-        torsenBiasRatio: 2, frontShare: 0
+        lockBasis: 'transfer', torsenBiasRatio: 2, frontShare: 0
     },
     brakes: {
         torque: 6000, frontShare: .65, handbrakePerWheel: 1200,

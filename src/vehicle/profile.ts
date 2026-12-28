@@ -1,7 +1,7 @@
 import type { VehicleSetup } from './setup'
 
 export const vehicleFormat = {
-    schema: 1,
+    schema: 2,
     units: 'SI, rpm, kPa, Celsius, steering.lock, steering.centerAngle and wing angles in degrees',
     axes: 'right, up, back; ground at mid-wheelbase'
 } as const
@@ -183,6 +183,15 @@ export type VehicleProfile = typeof vehicleFormat & {
         cutoffTime: number
         upshiftRpm: number
         downshiftRpm: number
+        automatic?: {
+            minClutchRpm: number
+            maxClutchRpm: number
+            slipThreshold: number
+            cutoffTime: number
+        }
+        downshiftRelease?: number
+        blip?: { rise: number, hold: number, end: number, level: number }
+        lockBasis: 'transfer' | 'difference'
         torsenBiasRatio: number
         frontShare: number
         frontDifferential?: DifferentialProfile
@@ -272,7 +281,10 @@ function validateAxle(axle: AxleProfile) {
 
 export function validateVehicleProfile(value: unknown): asserts value is VehicleProfile {
     const profile = value as VehicleProfile
-    requireValue(profile?.schema === vehicleFormat.schema && profile.units === vehicleFormat.units
+    if (profile?.schema !== vehicleFormat.schema) {
+        throw new Error('Неизвестная или устаревшая версия профиля автомобиля. Повторите импорт INI и LUT.')
+    }
+    requireValue(profile.units === vehicleFormat.units
         && profile.axes === vehicleFormat.axes, 'формат, единицы и оси')
     for (const label of [profile.id, profile.revision, profile.name]) {
         requireValue(typeof label === 'string' && !!label.trim(), 'название, идентификатор и версию')
@@ -309,11 +321,22 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
     numbers(transmission, ['finalDrive', 'efficiency', 'clutchCapacity', 'engagementTime', 'upshiftRpm',
         'downshiftRpm', 'torsenBiasRatio'], Number.EPSILON)
     numbers(transmission, ['upshiftDelay', 'downshiftDelay', 'inertia', 'cutoffTime', 'frontShare'], 0)
-    const { gearRatios, reverse, frontShare, frontDifferential, centerDifferential } = transmission
+    const { gearRatios, reverse, frontShare, frontDifferential, centerDifferential, automatic, blip } = transmission
+    requireValue(['transfer', 'difference'].includes(transmission.lockBasis), 'смысл коэффициента блокировки')
+    if (automatic) {
+        numbers(automatic, ['minClutchRpm', 'maxClutchRpm', 'slipThreshold', 'cutoffTime'], 0)
+        requireValue(automatic.minClutchRpm < automatic.maxClutchRpm
+            && automatic.maxClutchRpm < engine.revLimit && automatic.slipThreshold > 0, 'пороги автомата')
+    }
+    if (transmission.downshiftRelease !== undefined) numbers(transmission, ['downshiftRelease'], 0)
+    if (blip) {
+        numbers(blip, ['rise', 'hold', 'end', 'level'], 0)
+        requireValue(blip.rise <= blip.hold && blip.hold < blip.end && blip.level <= 1, 'перегазовку')
+    }
     requireValue(Number.isFinite(reverse) && reverse < 0 && Array.isArray(gearRatios) && gearRatios.length > 0
         && gearRatios.every(x => Number.isFinite(x) && x > 0), 'передачи')
     requireValue(transmission.efficiency <= 1 && frontShare <= 1 && transmission.torsenBiasRatio >= 1
-        && (frontShare === 0 || !!frontDifferential && (frontShare === 1 || !!centerDifferential)), 'привод')
+        && (frontShare === 0 || frontShare === 1 || !!frontDifferential && !!centerDifferential), 'привод')
     for (const diff of [frontDifferential, centerDifferential]) {
         if (diff) numbers(diff, ['drive', 'coast', 'preload'], 0)
     }

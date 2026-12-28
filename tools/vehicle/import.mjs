@@ -58,8 +58,9 @@ function provenance(files, index, litres, coastMode) {
             ? estimate('COAST_REF, NON_LINEARITY смешивает линейную и квадратичную зависимости момента от оборотов')
             : source('engine.ini HEADER.COAST_CURVE, модуль момента в Н·м'),
         'engine.ignitionRpm,engine.starterTorque,engine.resumeRpm': estimate('Половина холостых, разгон до холостых за 0,35 с без потерь, возврат на 97% отсечки'),
-        'transmission,setup.differential': source('drivetrain.ini GEARS, TRACTION, AWD или DIFFERENTIAL, CLUTCH, GEARBOX в мс → с, AUTO_SHIFTER'),
+        'transmission,setup.differential': source('drivetrain.ini GEARS, TRACTION, AWD или DIFFERENTIAL, CLUTCH, GEARBOX в мс → с, AUTO_SHIFTER, AUTOCLUTCH и электронный AUTOBLIP'),
         'transmission.efficiency,transmission.engagementTime,transmission.inertia': estimate('КПД 1, отпускание по понижению или 0,2 с, при отсутствии инерции коробки 0,02 кг·м²'),
+        'transmission.lockBasis,transmission.automatic': estimate('Блокировка как разность моментов валов. Без AUTOCLUTCH диапазон от холостого хода до удвоенных холостых, ниже возврата с отсечки. Порог по умолчанию 1,1, отсечение газа автоматом по умолчанию 0 с'),
         'brakes': source('brakes.ini DATA, для установленных ABS и TC пороги и активность из electronics.ini'),
         'brakes.torque,brakes.handbrakePerWheel': estimate('Суммарный момент 2 × MAX_TORQUE, ручной тормоз на каждое заднее колесо'),
         'wings,dragArea': derived('aero.ini CHORD × SPAN, коэффициенты с усилениями, XYZ относительно ЦМ → −X,Y,−Z, скорость км/ч → м/с. Сопротивление только через крылья'),
@@ -74,7 +75,7 @@ export function importVehicle(dataDirectory, { id, version, compound, fuel } = {
     const { index, litres, shift, ...chassis } = readChassis(data, car, compound, fuel)
     const engineData = data.ini('engine.ini')
     const engine = readEngine(engineData)
-    const drive = readTransmission(data.ini('drivetrain.ini'))
+    const drive = readTransmission(data.ini('drivetrain.ini'), engine)
     const stopping = readBrakes(data)
     const wings = readWings(data.ini('aero.ini'), shift)
     const profile = {

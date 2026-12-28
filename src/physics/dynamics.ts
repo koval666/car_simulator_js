@@ -1,15 +1,15 @@
 import { defaultSetup, type VehicleSetup } from '../vehicle/setup'
 import { measureSuspension } from './suspension'
-import { addAirDrag } from './aerodynamics'
+import { addAirDrag, WingForces } from './aerodynamics'
 import { SlipControl } from '../assists/slipControl'
 import { type BarrierContacts, GroundContacts } from './collision'
 import type { Surface, SurfaceFriction } from '../world/surface'
 import { Quaternion, Vector3 } from 'three'
 import { Wheel } from './contact'
 import { captureSteeringTorque } from './steeringTorque'
-import { coupe, gravity, hubs, sprungCenter, sprungInertia, wheelAxles } from '../vehicle/coupe'
+import { coupe, gravity, hubs, sprungCenter, sprungInertia, vehicleProfile, wheelAxles } from '../vehicle/coupe'
 import { addScaled, Inertia } from './inertia'
-import { brakeLimit, Powertrain, wheelInertia, type DriveInput } from './powertrain'
+import { brakeLimit, Powertrain, type DriveInput } from './powertrain'
 
 export type Command = DriveInput & { steering: number }
 const neutral: Command = { steering: 0, gear: 0, clutch: 1, throttle: 0, brake: 0, handbrake: 0 }
@@ -24,6 +24,7 @@ export class Dynamics {
     readonly drive = new Powertrain()
     private readonly slipControl = new SlipControl()
     private readonly ground: GroundContacts
+    private readonly wings?: WingForces
     readonly barriers?: BarrierContacts
     private readonly inverse = new Quaternion()
     private readonly up = new Vector3()
@@ -46,6 +47,7 @@ export class Dynamics {
 
         const surface = environment?.surface
         this.ground = new GroundContacts(surface)
+        if (vehicleProfile.wings.length) this.wings = new WingForces(surface)
         this.barriers = environment?.barriers
         const pressureChange = setup.pressure - defaultSetup.pressure
         this.wheels = wheelAxles.map((axle, i) => new Wheel(i, frictionAt, surface, axle.tire.coldPressure + pressureChange))
@@ -92,7 +94,7 @@ export class Dynamics {
         }
     }
 
-    private predict(dt: number, dragReduction: number, force?: Vector3, arm?: Vector3) {
+    private predict(dt: number, input: Command, dragReduction: number, force?: Vector3, arm?: Vector3) {
         this.inertia.reset()
         this.forces.fill(0)
         const omega = this.angular
@@ -103,6 +105,7 @@ export class Dynamics {
         }
         torque.toArray(this.forces, 3)
         addAirDrag(this.forces, this.velocity, coupe.dragArea, dragReduction)
+        this.wings?.add(this.forces, this.velocity, this.center, this.orientation, input, dt, dragReduction)
         for (const w of this.wheels) {
             const bias = this.scratch.crossVectors(omega, w.arm)
             bias.addScaledVector(w.travelAxis, 2 * w.speed)
@@ -125,23 +128,17 @@ export class Dynamics {
         }
         this.ground.prepare(this.center, this.orientation, this.inverse, this.inertia, dt)
         this.barriers?.prepare(this.center, this.orientation, this.inertia, this.velocity, dt)
-        const [, , left, right] = this.wheels
         for (let iteration = 0; iteration < 24; iteration++) {
-            const impulse = this.drive.solveClutch(left.omega, right.omega)
-            left.omega += impulse / wheelInertia
-            right.omega += impulse / wheelInertia
+            this.drive.solveClutch(this.wheels)
             for (let i = 0; i < 4; i++) {
                 const index = iteration % 2 === 0 ? i : 3 - i
                 this.wheels[this.reverseOrder ? index ^ 1 : index].solve(this.velocity)
             }
-            const transfer = this.drive.solveDifferential(this.setup, left.omega, right.omega)
-            left.omega += transfer / wheelInertia
-            right.omega -= transfer / wheelInertia
+            this.drive.driveline.solveDifferentials(this.wheels, this.setup)
             this.barriers?.solve(this.velocity)
             this.ground.solve(this.velocity)
         }
-        left.driveTorque = this.drive.axleTorque / 2 + this.drive.lockingTorque
-        right.driveTorque = this.drive.axleTorque / 2 - this.drive.lockingTorque
+        this.drive.driveline.finish(this.wheels)
         const speed = Math.hypot(this.velocity[0], this.velocity[2])
         for (const wheel of this.wheels) wheel.finishStep(this.velocity, speed, dt)
         this.reverseOrder = !this.reverseOrder
@@ -166,8 +163,8 @@ export class Dynamics {
     step(dt: number, input = neutral, dragReduction = 0, bodyForce?: Vector3, bodyArm?: Vector3) {
         this.refresh(input.steering, dt)
         const throttle = this.slipControl.update(input, this.setup, this.wheels, this.speed, dt)
-        this.drive.begin(dt, input, this.speed, throttle)
-        this.predict(dt, dragReduction, bodyForce, bodyArm)
+        this.drive.begin(dt, input, this.speed, throttle, this.wheels)
+        this.predict(dt, input, dragReduction, bodyForce, bodyArm)
         this.solveContacts(dt, input)
         this.steeringTorque = captureSteeringTorque(this.wheels)
         this.integrate(dt)

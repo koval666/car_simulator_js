@@ -1,6 +1,11 @@
 import type { Command, Dynamics } from '../physics/dynamics'
-import { availableAxleTorque, coupledRpm, directionSpeedLimit, idleRpm, revLimit } from '../physics/powertrain'
+import { availableAxleTorque, coupledRpm, directionSpeedLimit, idleRpm, revLimit, topGear } from '../physics/powertrain'
+import { carrierSpeed } from '../physics/driveline'
+import { vehicleProfile } from '../vehicle/coupe'
 import type { SteeringAssist } from '../assists/steeringAssist'
+
+const { transmission } = vehicleProfile
+const { automatic, frontShare } = transmission
 
 function approach(value: number, target: number, delta: number) {
     return value + Math.max(-delta, Math.min(delta, target - value))
@@ -11,7 +16,7 @@ const controls = new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','Arr
 
 export function requestedGear(key: string | undefined, gear: number) {
     if (key === 'KeyQ') return Math.max(0, gear - 1)
-    if (key === 'KeyE') return Math.min(6, gear + 1)
+    if (key === 'KeyE') return Math.min(topGear, gear + 1)
     if (key === 'KeyN') return 0
     if (key === 'KeyR') return -1
     if (key === 'KeyF') return 'drive' as const
@@ -96,14 +101,18 @@ type Pedals = Omit<Command, 'gear' | 'startEngine'> & { requested?: ReturnType<t
 function axleSpeed(car: Dynamics, previousSpeed: number | undefined, dt: number) {
     const speed = Math.hypot(car.linear.x, car.linear.z)
     const acceleration = (speed - (previousSpeed ?? speed)) / dt
-    const [, , left, right] = car.wheels
-    const omega = (left.omega + right.omega) / 2
-    const radius = (left.rollingRadius + right.rollingRadius) / 2
-    const road = car.speed / radius
-    const rolling = Math.max(Math.abs(road), (speed + .3 * Math.max(0, acceleration)) / radius)
+    const [fl, fr, rl, rr] = car.wheels
+    const omega = carrierSpeed((fl.omega + fr.omega) / 2, (rl.omega + rr.omega) / 2)
+    const frontRadius = (fl.rollingRadius + fr.rollingRadius) / 2
+    const rearRadius = (rl.rollingRadius + rr.rollingRadius) / 2
+    const road = carrierSpeed(car.speed / frontRadius, car.speed / rearRadius)
+    const predicted = speed + .3 * Math.max(0, acceleration)
+    const rolling = Math.max(Math.abs(road), carrierSpeed(predicted / frontRadius, predicted / rearRadius))
     const projected = Math.max(Math.abs(omega), rolling)
-    const slip = Math.max(Math.abs(left.solvedSlipRatio), Math.abs(right.solvedSlipRatio))
-    const grounded = left.load > 0 && right.load > 0
+    const frontSlip = frontShare > 0 ? Math.max(Math.abs(fl.solvedSlipRatio), Math.abs(fr.solvedSlipRatio)) : 0
+    const rearSlip = frontShare < 1 ? Math.max(Math.abs(rl.solvedSlipRatio), Math.abs(rr.solvedSlipRatio)) : 0
+    const slip = Math.max(frontSlip, rearSlip)
+    const grounded = (!frontShare || fl.load > 0 && fr.load > 0) && (frontShare === 1 || rl.load > 0 && rr.load > 0)
     const reliable = grounded && slip < .18 && Math.abs(omega - road) < Math.max(4, .15 * road)
     return { speed, omega, road, rolling, projected, reliable, grounded, slip }
 }
@@ -180,12 +189,21 @@ export class DriverAssists {
         if (handbrake || !axle.grounded) return gear
 
         const rpm = coupledRpm(gear, axle.omega)
-        const upshiftRpm = 3450 + 3700 * throttle + 2200 * throttle * (1 - throttle)
+        if (automatic) {
+            const limit = automatic.slipThreshold > 1 ? automatic.slipThreshold - 1 : automatic.slipThreshold
+            if (gear < topGear && throttle > .08 && !brake && rpm >= transmission.upshiftRpm && axle.slip < limit) {
+                return gear + 1
+            }
+            if (gear > 1 && !this.hold && rpm < transmission.downshiftRpm
+                && coupledRpm(gear - 1, axle.projected) < transmission.upshiftRpm) return gear - 1
+            return gear
+        }
+        const upshiftRpm = 3450 + (transmission.upshiftRpm - 3450) * throttle + 2200 * throttle * (1 - throttle)
         const nearLimit = rpm >= revLimit - 250 && axle.slip < .23 && coupledRpm(gear, axle.road) > 5600
         const cornering = Math.abs(input.steering) > .09 && throttle < .5
         const lifting = this.recentThrottle > throttle + .05
         const ready = axle.reliable && rpm >= upshiftRpm && !this.hold && !cornering && !lifting
-        if (gear < 6 && throttle > .08 && !brake && (nearLimit || ready)) return gear + 1
+        if (gear < topGear && throttle > .08 && !brake && (nearLimit || ready)) return gear + 1
         if (gear === 1 || this.hold) return gear
 
         if (gear >= 3 && throttle >= .85 && !brake && !axle.reliable && this.unloadTime < .45 &&
@@ -200,7 +218,7 @@ export class DriverAssists {
             if (best !== gear) return best
         }
         if (!axle.reliable) return gear
-        if (rpm < 1550) return gear - 1
+        if (rpm < transmission.downshiftRpm) return gear - 1
         if (brake > .08) {
             const limit = gear === 2 ? 3300 : 5500
             return this.braking >= .12 && lowerRpm < limit ? gear - 1 : gear
@@ -249,8 +267,10 @@ export class DriverAssists {
                 this.hold = .55
             }
         }
-        const opening = gear === 0 || selection === 'unload' ? 1 : Math.max(0, Math.min(1, (1600 - rpm) / 750))
-        const rate = this.shift ? (this.shift.up ? 3.6 : 5) : 2.5
+        const min = automatic?.minClutchRpm ?? idleRpm
+        const max = automatic?.maxClutchRpm ?? 1600
+        const opening = gear === 0 || selection === 'unload' ? 1 : Math.max(0, Math.min(1, (max - rpm) / (max - min)))
+        const rate = this.shift ? (automatic ? 1 / transmission.engagementTime : this.shift.up ? 3.6 : 5) : 2.5
         this.release = Math.max(opening, this.release - dt * rate)
         const gas = this.shift ? this.shiftThrottle(this.shift, dt, input, drive, axle, rpm)
             : selection === 'unload' ? 0 : throttle
@@ -280,6 +300,12 @@ export class DriverAssists {
         rpm: number) {
         const engaged = drive.gear === shift.gear && !drive.shifting
         shift.elapsed += dt
+        if (automatic) {
+            if (shift.up && shift.elapsed <= automatic.cutoffTime) return 0
+            if (engaged) this.shift = undefined
+            return input.throttle
+        }
+
         if (shift.up) {
             const slip = Math.max(0, drive.clutchSlip)
             if ((engaged && slip < 1) || shift.elapsed > .5) {

@@ -6,7 +6,7 @@ import { vehicleProfile } from '../vehicle/coupe'
 const descriptions = {
     open: 'Одинаковый момент на обеих полуосях. Если одно колесо буксует, тяга второго ограничена.',
     torsen: 'Передаёт больше момента колесу с лучшим зацепом. При вывешивании одного колеса тяга резко падает.',
-    lsd: 'Фрикционы сдерживают разницу скоростей задних колёс.',
+    lsd: 'Фрикционы сдерживают разницу скоростей колёс одной оси.',
     locked: 'Колёса вращаются с одинаковой скоростью. В повороте одно или оба будут проскальзывать.'
 }
 const names = { open: 'Свободный', torsen: 'Torsen', lsd: 'LSD', locked: 'Заварка' }
@@ -91,6 +91,13 @@ export function createGarage(preview: (page: Page) => void,
     const name = document.getElementById('diff-name')!
     const absState = document.getElementById('abs-state')!
     const tcState = document.getElementById('tc-state')!
+    const { frontShare, torsenBiasRatio } = vehicleProfile.transmission
+    const axle = frontShare === 1 ? 'Передняя ось. ' : frontShare > 0 ? 'Задняя ось. ' : ''
+    if (torsenBiasRatio === 1) {
+        const torsen = form.querySelector<HTMLInputElement>('[name=diff][value=torsen]')!
+        torsen.disabled = true
+        torsen.closest('label')!.title = 'В профиле нет характеристики Torsen'
+    }
 
     function configureAssist(input: HTMLInputElement, available: boolean) {
         input.disabled = !available
@@ -108,7 +115,7 @@ export function createGarage(preview: (page: Page) => void,
 
     function describe() {
         const mode = diff.value as VehicleSetup['differential']
-        info.textContent = descriptions[mode]
+        info.textContent = axle + descriptions[mode]
         lsdSettings.hidden = mode !== 'lsd'
         tcSettings.hidden = !tc.checked
         for (const control of [pressure, preload, drive, coast, strength]) control.display()

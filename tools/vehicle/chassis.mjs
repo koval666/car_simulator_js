@@ -49,13 +49,23 @@ function readTire(tyres, name) {
     }
 }
 
-function readForces(section) {
+function readForces(section, path, provenance) {
+    const bumpDamping = section.number('DAMP_BUMP')
+    const bumpThreshold = section.number('DAMP_FAST_BUMPTHRESHOLD')
+    const singleRate = bumpThreshold === 0 && section.fields.get('DAMP_FAST_BUMP') === ''
+    if (singleRate) {
+        provenance[path + '.fastBumpDamping'] = {
+            kind: 'estimate',
+            detail: section.source + ' при пустом DAMP_FAST_BUMP и нулевом DAMP_FAST_BUMPTHRESHOLD для всего сжатия принят DAMP_BUMP=' + bumpDamping
+        }
+    }
+
     return {
         rate: section.number('SPRING_RATE'),
         progressiveRate: section.number('PROGRESSIVE_SPRING_RATE'),
-        bumpDamping: section.number('DAMP_BUMP'),
-        fastBumpDamping: section.number('DAMP_FAST_BUMP'),
-        bumpThreshold: section.number('DAMP_FAST_BUMPTHRESHOLD'),
+        bumpDamping,
+        fastBumpDamping: singleRate ? bumpDamping : section.number('DAMP_FAST_BUMP'),
+        bumpThreshold,
         reboundDamping: section.number('DAMP_REBOUND'),
         fastReboundDamping: section.number('DAMP_FAST_REBOUND'),
         reboundThreshold: section.number('DAMP_FAST_REBOUNDTHRESHOLD'),
@@ -123,10 +133,10 @@ function readLinkage(section, rackTravelPerDegree, toeOut, camber) {
     }
 }
 
-function readAxle(suspensions, name, tire, rackTravelPerDegree, toeOut, camber) {
+function readAxle(suspensions, name, tire, rackTravelPerDegree, toeOut, camber, provenance) {
     const section = suspensions.section(name)
     const heave = suspensions.optional('HEAVE_' + name)
-    const spring = readForces(section)
+    const spring = readForces(section, name.toLowerCase() + '.spring', provenance)
     return {
         track: section.number('TRACK'),
         wheelMass: section.number('HUB_MASS'),
@@ -136,7 +146,7 @@ function readAxle(suspensions, name, tire, rackTravelPerDegree, toeOut, camber) 
         leverageGain: 0,
         camberGain: 0,
         spring,
-        heave: heave && readForces(heave),
+        heave: heave && readForces(heave, name.toLowerCase() + '.heave', provenance),
         tire,
         linkage: readLinkage(section, rackTravelPerDegree, toeOut, camber)
     }
@@ -343,6 +353,19 @@ function loadBody(car, suspensions, front, rear, fuel, colliders) {
     return { body, litres, centerShift, axleHeights }
 }
 
+function estimateOpenWheelFloor(ride, body, front, rear) {
+    const bottom = ride.number('PICKUP_FRONT_HEIGHT')
+    if (bottom !== ride.number('PICKUP_REAR_HEIGHT')) {
+        throw new Error('Для разных высот RIDE нужны опоры днища из colliders.ini')
+    }
+    const width = Math.min(front.track - front.tire.width, rear.track - rear.tire.width)
+    const thickness = body.height * .045
+    return {
+        center: [0, body.pose.origin[1] + bottom + thickness / 2, 0],
+        size: [width, thickness, body.wheelbase]
+    }
+}
+
 function openWheelShell(body, front) {
     const shape = openWheelDimensions(body, front)
     const points = [
@@ -381,8 +404,10 @@ export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measure
     }
     const recordedCamber = alignment && readStockCamber(alignment, setup, toeOut)
     const camber = recordedCamber ?? sourceCamber
-    const front = readAxle(suspensions, 'FRONT', frontTire, controls.number('LINEAR_STEER_ROD_RATIO'), toeOut.front.value, camber.front)
-    const rear = readAxle(suspensions, 'REAR', rearTire, 0, toeOut.rear.value, camber.rear)
+    const provenance = {}
+    const front = readAxle(suspensions, 'FRONT', frontTire, controls.number('LINEAR_STEER_ROD_RATIO'),
+        toeOut.front.value, camber.front, provenance)
+    const rear = readAxle(suspensions, 'REAR', rearTire, 0, toeOut.rear.value, camber.rear, provenance)
 
     const lock = controls.number('STEER_LOCK')
     const ratio = Math.abs(controls.number('STEER_RATIO'))
@@ -401,6 +426,15 @@ export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measure
     const colliders = data.optional('colliders.ini')
     const { body, litres, centerShift, axleHeights } = loadBody(car, suspensions, front, rear, fuel, colliders)
     if (measureBody) Object.assign(body, measureBody(body, front, rear))
-    if (bodyStyle === 'open-wheel') body.shellPoints = openWheelShell(body, front)
-    return { index, litres, centerShift, axleHeights, toeOut, sourceCamber, recordedCamber, body, steering, front, rear }
+    if (bodyStyle === 'open-wheel') {
+        if (!colliders && body.ridePoints) {
+            body.floorColliders = [estimateOpenWheelFloor(car.section('RIDE'), body, front, rear)]
+            provenance['body.floorColliders'] = {
+                kind: 'estimate',
+                detail: 'Без colliders.ini плоское днище между осями на общей высоте PICKUP_FRONT_HEIGHT и PICKUP_REAR_HEIGHT из car.ini RIDE. Ширина по меньшему зазору между шинами, толщина 4,5% высоты кузова'
+            }
+        }
+        body.shellPoints = openWheelShell(body, front)
+    }
+    return { index, litres, centerShift, axleHeights, toeOut, sourceCamber, recordedCamber, body, steering, front, rear, provenance }
 }

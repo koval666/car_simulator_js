@@ -116,7 +116,7 @@ export function parseIni(file, read, { includeSections, separator } = {}) {
 export function openData(directory) {
     const names = new Map()
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
-        if (!entry.isFile() || !/\.(ini|lut)$/i.test(entry.name)) continue
+        if (!entry.isFile() || !/\.(ini|lut|rto)$/i.test(entry.name)) continue
         const key = entry.name.toLowerCase()
         if (names.has(key)) throw new Error('Неоднозначное имя файла ' + entry.name)
         names.set(key, entry.name)
@@ -131,6 +131,20 @@ export function openData(directory) {
     }
 
     return {
+        ratio(file, pair) {
+            if (!/\.rto$/i.test(file)) throw new Error('Ожидается таблица передач RTO')
+            let ratio
+            for (const row of lines(read(file))) {
+                if (!row) continue
+                const fields = row.split('|')
+                if (fields.length !== 2) throw new Error('Некорректная строка в ' + file)
+                if (fields[0].trim().replace('//', '/') !== pair) continue
+                if (ratio !== undefined) throw new Error('Повтор главной пары ' + pair + ' в ' + file)
+                ratio = numeric(fields[1], file)
+            }
+            if (!(ratio > 0)) throw new Error('Нет допустимой главной пары ' + pair + ' в ' + file)
+            return ratio
+        },
         ini: name => parseIni(name, read),
         optional: (name, options) => names.has(name) ? parseIni(name, read, options) : undefined,
         files

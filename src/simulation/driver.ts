@@ -1,7 +1,7 @@
 import type { Command, Dynamics } from '../physics/dynamics'
 import { availableAxleTorque, coupledRpm, directionSpeedLimit, idleRpm, revLimit, topGear } from '../physics/powertrain'
 import { carrierSpeed } from '../physics/driveline'
-import { vehicleProfile } from '../vehicle/coupe'
+import { gravity, vehicleProfile } from '../vehicle/coupe'
 import type { SteeringAssist } from '../assists/steeringAssist'
 
 const { transmission } = vehicleProfile
@@ -119,6 +119,22 @@ function axleSpeed(car: Dynamics, previousSpeed: number | undefined, dt: number)
 
 type AxleSpeed = ReturnType<typeof axleSpeed>
 type Shift = { gear: number, up: boolean, elapsed: number, blip: boolean }
+
+function hasLaunchTorque(car: Dynamics) {
+    const { drive, orientation, wheels } = car
+    const direction = Math.sign(drive.gear)
+    const torque = direction * drive.axleTorque
+    if (torque >= 100) return true
+
+    const [fl, fr, rl, rr] = wheels
+    const forcePerTorque = frontShare * 2 / (fl.rollingRadius + fr.rollingRadius)
+        + (1 - frontShare) * 2 / (rl.rollingRadius + rr.rollingRadius)
+    const { x, y, z, w } = orientation
+    const uphill = direction * 2 * (w * x - y * z)
+    const requiredForce = vehicleProfile.body.mass * gravity * Math.max(.03, uphill)
+    const sustainedTorque = drive.torque * Math.abs(drive.ratio) * transmission.efficiency
+    return Math.min(torque, sustainedTorque) * forcePerTorque >= requiredForce
+}
 
 function needsAutomaticDownshift(rpm: number, lowerRpm: number) {
     return rpm < transmission.downshiftRpm && lowerRpm < transmission.upshiftRpm
@@ -288,8 +304,8 @@ export class DriverAssists {
         const startEngine = this.engineStartRequested
         this.engineStartRequested = false
         const clutchPedal = this.autoClutch ? Math.max(clutch, this.release) : clutch
-        const launching = throttle > 0 && gear === current && clutchPedal < 1 &&
-            Math.sign(gear) * drive.axleTorque >= 100
+        const launching = this.startBrake > 0 && throttle > 0 && gear === current && clutchPedal < 1 &&
+            hasLaunchTorque(car)
         return { gear, steering, startEngine, throttle: gas, handbrake, clutch: clutchPedal,
             brake: this.serviceBrake(dt, brake, launching) }
     }

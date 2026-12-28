@@ -98,7 +98,7 @@ export function readTransmission(ini, engine) {
         throw new Error('Проверьте число передач в drivetrain.ini')
     }
     const gearbox = ini.section('GEARBOX')
-    const shifter = ini.section('AUTO_SHIFTER')
+    const shifter = count === 1 ? ini.optional('AUTO_SHIFTER') : ini.section('AUTO_SHIFTER')
     const autoClutch = ini.optional('AUTOCLUTCH')
     const blip = ini.optional('AUTOBLIP')
     const shiftClutch = autoClutch && {
@@ -117,13 +117,13 @@ export function readTransmission(ini, engine) {
         downshiftDelay: gearbox.number('CHANGE_DN_TIME') / 1000,
         ...(shiftClutch ? { shiftClutch } : { engagementTime: .2 }),
         cutoffTime: gearbox.number('AUTO_CUTOFF_TIME') / 1000,
-        upshiftRpm: shifter.number('UP'),
-        downshiftRpm: shifter.number('DOWN'),
+        upshiftRpm: shifter?.number('UP') ?? engine.revLimit,
+        downshiftRpm: shifter?.number('DOWN') ?? engine.idleRpm,
         automatic: {
             minClutchRpm: autoClutch?.number('MIN_RPM') ?? engine.idleRpm,
             maxClutchRpm: autoClutch?.number('MAX_RPM') ?? Math.min(engine.idleRpm * 2, engine.resumeRpm),
-            slipThreshold: shifter.number('SLIP_THRESHOLD', 1.1),
-            cutoffTime: shifter.number('GAS_CUTOFF_TIME', 0)
+            slipThreshold: shifter?.number('SLIP_THRESHOLD', 1.1) ?? 1.1,
+            cutoffTime: shifter?.number('GAS_CUTOFF_TIME', 0) ?? 0
         },
         blip: blip?.flag('ELECTRONIC') ? {
             rise: blip.number('POINT_0') / 1000,
@@ -138,5 +138,12 @@ export function readTransmission(ini, engine) {
         differential: adjustable.drive || adjustable.coast || adjustable.preload ? 'lsd' : 'open',
         lsdDrive: adjustable.drive, lsdCoast: adjustable.coast, lsdPreload: adjustable.preload
     }
-    return { transmission, setup }
+    const provenance = {}
+    if (!shifter) {
+        provenance['transmission.upshiftRpm,transmission.downshiftRpm'] = {
+            kind: 'derived',
+            detail: 'Одна передача вперёд без AUTO_SHIFTER. Неиспользуемые пороги переключения равны отсечке и холостым оборотам двигателя'
+        }
+    }
+    return { transmission, setup, provenance }
 }

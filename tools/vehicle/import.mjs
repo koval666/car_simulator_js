@@ -181,7 +181,7 @@ function provenance(files, { index, litres, axleHeights, toeOut, sourceCamber, r
     }
 }
 
-function finalDriveRatio(pair) {
+function finalDriveRatio(data, pair) {
     if (typeof pair !== 'string' || !/^[1-9]\d*\/[1-9]\d*$/.test(pair)) {
         throw new Error('Для --final-drive укажите числа зубьев ведомой и ведущей звёздочек, например 68/23')
     }
@@ -189,7 +189,10 @@ function finalDriveRatio(pair) {
     if (!Number.isSafeInteger(driven) || !Number.isSafeInteger(driver)) {
         throw new Error('Слишком большое число зубьев для --final-drive')
     }
-    return driven / driver
+    const setup = data.optional('setup.ini', { includeSections: ['FINAL_GEAR_RATIO'], separator: /^\/{2,}$/ })
+    const file = setup?.optional('FINAL_GEAR_RATIO')?.text('RATIOS')
+    if (file !== undefined) return { ratio: data.ratio(file, pair), source: file }
+    return { ratio: driven / driver, source: 'отношение числа зубьев' }
 }
 
 export function importVehicle(dataDirectory, options = {}) {
@@ -207,7 +210,8 @@ export function importVehicle(dataDirectory, options = {}) {
     const engine = readEngine(engineData)
     const audio = readSound(data, directory, engine, { sfx, measurements, cylinders })
     const drive = readTransmission(data.ini('drivetrain.ini'), engine)
-    if (options.finalDrive !== undefined) drive.transmission.finalDrive = finalDriveRatio(options.finalDrive)
+    const finalDrive = options.finalDrive === undefined ? undefined : finalDriveRatio(data, options.finalDrive)
+    if (finalDrive) drive.transmission.finalDrive = finalDrive.ratio
     const stopping = readBrakes(data)
     const wings = readWings(data.ini('aero.ini'), chassis.centerShift, chassis.body.pose.pitch)
     const profile = {
@@ -217,12 +221,14 @@ export function importVehicle(dataDirectory, options = {}) {
         sourceSetup: { compoundIndex: chassis.index, fuelLitres: chassis.litres },
         provenance: {
             ...provenance(describeFiles(data.files, car, tyres), chassis, engineData.section('HEADER').text('COAST_CURVE')),
-            ...(options.finalDrive !== undefined && {
+            ...(finalDrive && {
                 'transmission.finalDrive': {
                     kind: 'derived',
-                    detail: 'Главная пара из --final-drive ' + options.finalDrive + ' вместо GEARS.FINAL'
+                    detail: 'Главная пара ' + options.finalDrive + ' вместо GEARS.FINAL, источник — ' + finalDrive.source
                 }
             }),
+            ...chassis.provenance,
+            ...drive.provenance,
             ...stopping.provenance,
             ...audio.provenance
         },
@@ -244,7 +250,7 @@ export function importVehicle(dataDirectory, options = {}) {
             detail: 'car.ini RIDE.PICKUP_FRONT_HEIGHT и PICKUP_REAR_HEIGHT на осях кузова, точки в расчётных координатах после применения body.pose'
         }
     }
-    if (profile.body.floorColliders) {
+    if (profile.body.floorColliders && !profile.provenance['body.floorColliders']) {
         profile.provenance['body.floorColliders'] = {
             kind: 'estimate',
             detail: 'colliders.ini CENTRE от ЦМ сухого подрессоренного кузова и размеры SIZE, в горизонтальной модели до применения body.pose, положение по CG_LOCATION и WHEELBASE'

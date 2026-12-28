@@ -13,6 +13,7 @@
     "multiplayer:preview": "node tools/multiplayer/standalone.js preview",
     "track": "node --max-old-space-size=8192 tools/track.mjs",
     "car": "node tools/gr86.mjs",
+    "vehicle:import": "node --experimental-strip-types tools/vehicle/import.mjs",
     "check": "tsc --noEmit && node tools/checkArchitecture.mjs",
     "build": "npm run check && vite build --base=./",
     "build:track": "npm run check && vite build --mode track --base=./ --outDir dist-track",

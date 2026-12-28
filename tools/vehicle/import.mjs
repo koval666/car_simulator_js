@@ -1,0 +1,119 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { basename, dirname, extname, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { validateVehicleProfile, vehicleFormat } from '../../src/vehicle/profile.ts'
+import { openData } from './data.mjs'
+import { readChassis } from './chassis.mjs'
+import { readEngine, readTransmission } from './powertrain.mjs'
+import { readWings } from './aero.mjs'
+
+function readBrakes(data) {
+    const brakes = data.ini('brakes.ini').section('DATA')
+    const electronics = data.optional('electronics.ini')
+    const abs = electronics?.optional('ABS')
+    const tc = electronics?.optional('TRACTION_CONTROL')
+    const profile = {
+        torque: 2 * brakes.number('MAX_TORQUE'),
+        frontShare: brakes.number('FRONT_SHARE'),
+        handbrakePerWheel: brakes.number('HANDBRAKE_TORQUE')
+    }
+    if (abs?.flag('PRESENT')) profile.abs = { slip: abs.number('SLIP_RATIO_LIMIT'), frequency: abs.number('RATE_HZ') }
+    if (tc?.flag('PRESENT')) {
+        profile.tc = {
+            slip: tc.number('SLIP_RATIO_LIMIT'),
+            frequency: tc.number('RATE_HZ'),
+            minSpeed: tc.number('MIN_SPEED_KMH') / 3.6
+        }
+    }
+    return {
+        brakes: profile,
+        setup: { abs: !!profile.abs && abs.flag('ACTIVE'), tc: !!profile.tc && tc.flag('ACTIVE'), tcStrength: 1 }
+    }
+}
+
+function provenance(files, index, litres, coastMode) {
+    const source = detail => ({ kind: 'source', detail })
+    const derived = detail => ({ kind: 'derived', detail })
+    const estimate = detail => ({ kind: 'estimate', detail })
+    return {
+        files: source([...files.keys()].sort().join(', ')),
+        'name,steering.lock': source('car.ini INFO, CONTROLS.STEER_LOCK от центра'),
+        'body.wheelbase': source('suspensions.ini BASIC.WHEELBASE'),
+        'body.mass,body.frontWeightShare': estimate('car.ini TOTALMASS с водителем, suspensions.ini CG_LOCATION и ' + litres + ' л топлива по 0,745 кг/л в FUELTANK.POSITION. Смещение ЦМ только по Y и Z, расход отключён'),
+        'body.sprungInertia': estimate('Параллелепипед INERTIA с массой TOTALMASS минус четыре HUB_MASS, топливо как точечная масса, перенос осей к общему центру подрессоренной массы'),
+        'body.length,body.width,body.height,body.frontOverhang': estimate('Габариты INERTIA с поправкой на крайние точки шин, равные свесы'),
+        'body.massCenterHeight,body.mountHeight': estimate('Среднее RADIUS + BASEY без просадки, крепление на 80 мм выше сухого центра, ЦМ с поправкой на топливо'),
+        'steering.centerAngle,steering.caster': derived('STEER_LOCK / STEER_RATIO, наклон оси WBTYRE_BOTTOM → WBTYRE_TOP'),
+        'steering.torqueShare': estimate('Полный момент без усилителя'),
+        'front,rear': source('suspensions.ini FRONT, REAR, ARB, HEAVE. Точки DWB от ступицы, X внутрь, Y вверх, Z вперёд. TOE_OUT в м, STATIC_CAMBER в рад'),
+        'front.bump,rear.bump,front.droop,rear.droop': estimate('Ход до BUMPSTOP плюс 20 мм. Нулевая поправка плеча и развала поверх геометрии DWB'),
+        'front.spring,rear.spring,front.heave,rear.heave': estimate('SPRING_RATE и DAMP на колесе. Пороги DAMP_FAST приняты в м/с, ARB в Н/м'),
+        'front.tire,rear.tire': source('tyres.ini, индекс ' + index + ', пары FRONT/REAR и THERMAL, давление psi → кПа, опорное 26 psi по SDK'),
+        'tire.compound': estimate('Сопротивление качению в тысячных, износ в км и процентах → доли, температура в °C'),
+        'tire.halfPatchWidth,tire.halfPatchLength': estimate('75% ширины и 80% длины хорды при статической нагрузке и номинальной жёсткости'),
+        'engine': source('engine.ini ENGINE_DATA, HEADER.POWER_CURVE и TURBO. Момент без дополнительных потерь'),
+        'engine.coast': coastMode === 'FROM_COAST_REF'
+            ? estimate('COAST_REF, NON_LINEARITY смешивает линейную и квадратичную зависимости момента от оборотов')
+            : source('engine.ini HEADER.COAST_CURVE, модуль момента в Н·м'),
+        'engine.ignitionRpm,engine.starterTorque,engine.resumeRpm': estimate('Половина холостых, разгон до холостых за 0,35 с без потерь, возврат на 97% отсечки'),
+        'transmission,setup.differential': source('drivetrain.ini GEARS, TRACTION, AWD или DIFFERENTIAL, CLUTCH, GEARBOX в мс → с, AUTO_SHIFTER'),
+        'transmission.efficiency,transmission.engagementTime,transmission.inertia': estimate('КПД 1, отпускание по понижению или 0,2 с, при отсутствии инерции коробки 0,02 кг·м²'),
+        'brakes': source('brakes.ini DATA, для установленных ABS и TC пороги и активность из electronics.ini'),
+        'brakes.torque,brakes.handbrakePerWheel': estimate('Суммарный момент 2 × MAX_TORQUE, ручной тормоз на каждое заднее колесо'),
+        'wings,dragArea': derived('aero.ini CHORD × SPAN, коэффициенты с усилениями, XYZ относительно ЦМ → −X,Y,−Z, скорость км/ч → м/с. Сопротивление только через крылья'),
+        'wings.controllers,engine.turbos': estimate('Время фильтра из FILTER и LAG как постоянная экспоненты при 333 Гц')
+    }
+}
+
+export function importVehicle(dataDirectory, { id, version, compound, fuel } = {}) {
+    const directory = resolve(dataDirectory)
+    const data = openData(directory)
+    const car = data.ini('car.ini')
+    const { index, litres, shift, ...chassis } = readChassis(data, car, compound, fuel)
+    const engineData = data.ini('engine.ini')
+    const engine = readEngine(engineData)
+    const drive = readTransmission(data.ini('drivetrain.ini'))
+    const stopping = readBrakes(data)
+    const wings = readWings(data.ini('aero.ini'), shift)
+    const profile = {
+        ...vehicleFormat,
+        id: id ?? basename(basename(directory).toLowerCase() === 'data' ? dirname(directory) : directory),
+        name: car.section('INFO').text('SCREEN_NAME'),
+        provenance: provenance(data.files, index, litres, engineData.section('HEADER').text('COAST_CURVE')),
+        ...chassis,
+        engine, transmission: drive.transmission, brakes: stopping.brakes,
+        wings, dragArea: 0,
+        setup: { ...drive.setup, ...stopping.setup, pressure: chassis.front.tire.coldPressure }
+    }
+    profile.revision = version ?? createHash('sha256').update(JSON.stringify(profile)).digest('hex').slice(0, 16)
+    validateVehicleProfile(profile)
+    return profile
+}
+
+function main() {
+    const { positionals, values } = parseArgs({
+        options: { id: { type: 'string' }, version: { type: 'string' }, compound: { type: 'string' }, fuel: { type: 'string' } },
+        allowPositionals: true
+    })
+    const [input, output] = positionals
+    if (positionals.length !== 2 || extname(output).toLowerCase() !== '.json') {
+        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES]')
+    }
+    if (values.compound !== undefined && !/^\d+$/.test(values.compound)) throw new Error('Ожидается индекс состава шин')
+    const compound = values.compound === undefined ? undefined : Number(values.compound)
+    const fuel = values.fuel === undefined ? undefined : Number(values.fuel.trim() || NaN)
+    const profile = importVehicle(input, { ...values, compound, fuel })
+    mkdirSync(dirname(output), { recursive: true })
+    writeFileSync(output, JSON.stringify(profile, null, 2) + '\n')
+    console.log(profile.name, profile.revision, '→', output)
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
+    try {
+        main()
+    } catch (error) {
+        console.error(error.message)
+        process.exitCode = 1
+    }
+}

@@ -1,0 +1,133 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+function lines(text) {
+    return text.split(/\r?\n/).map(line => line.replace(/[;#].*$/, '').trim())
+}
+
+function numeric(value, source) {
+    const number = Number(value)
+    if (!value?.trim() || !Number.isFinite(number)) throw new Error('Ожидается число в ' + source)
+    return number
+}
+
+function parseCurve(rows, separator, source) {
+    const curve = []
+    for (const [i, row] of rows.entries()) {
+        if (!row) continue
+        const location = source + ', строка ' + (i + 1)
+        const pair = row.split(separator)
+        if (pair.length !== 2) throw new Error('Ожидается пара чисел в ' + location)
+        const [x, y] = pair.map(value => numeric(value, location))
+        if (curve.length && x <= curve.at(-1)[0]) throw new Error('Нарушен порядок аргументов в ' + location)
+        curve.push([x, y])
+    }
+    if (curve.length < 2) throw new Error('Нужно не менее двух точек в ' + source)
+    return curve
+}
+
+class Section {
+    fields = new Map()
+
+    constructor(source, read) {
+        this.source = source
+        this.read = read
+    }
+
+    text(key, fallback) {
+        const value = this.fields.get(key)
+        if (value) return value
+        if (fallback !== undefined) return fallback
+        throw new Error('Нет значения ' + this.source + '.' + key)
+    }
+
+    number(key, fallback) {
+        return numeric(this.text(key, fallback?.toString()), this.source + '.' + key)
+    }
+
+    flag(key) {
+        const value = this.number(key)
+        if (value !== 0 && value !== 1) throw new Error('Ожидается 0 или 1 в ' + this.source + '.' + key)
+        return value === 1
+    }
+
+    filterTime(key) {
+        const filter = this.number(key)
+        if (filter < 0 || filter >= 1) throw new Error('Неверный коэффициент ' + this.source + '.' + key)
+        return filter === 0 ? 0 : -1 / (333 * Math.log(filter))
+    }
+
+    point(key) {
+        const source = this.source + '.' + key
+        const values = this.text(key).split(',')
+        if (values.length !== 3) throw new Error('Ожидаются три координаты в ' + source)
+        return values.map(value => numeric(value, source))
+    }
+
+    curve(key) {
+        const value = this.text(key)
+        const source = this.source + '.' + key
+        if (value.startsWith('(') && value.endsWith(')')) {
+            return parseCurve(value.slice(1, -1).split('|'), '=', source)
+        }
+        if (!/\.lut$/i.test(value)) throw new Error('Ожидается имя LUT в ' + source)
+        return parseCurve(lines(this.read(value)), '|', value)
+    }
+}
+
+function parseIni(file, read) {
+    const sections = new Map()
+    let current
+    for (const [i, line] of lines(read(file)).entries()) {
+        if (!line) continue
+        const header = line.match(/^\[([^\]]+)]$/)
+        if (header) {
+            const name = header[1].trim().toUpperCase()
+            if (sections.has(name)) throw new Error('Повтор секции ' + file + ' [' + name + ']')
+            current = new Section(file + ' [' + name + ']', read)
+            sections.set(name, current)
+            continue
+        }
+        const split = line.indexOf('=')
+        if (!current || split <= 0) throw new Error('Ошибка в ' + file + ', строка ' + (i + 1))
+        const key = line.slice(0, split).trim().toUpperCase()
+        if (current.fields.has(key)) throw new Error('Повтор поля ' + current.source + '.' + key)
+        current.fields.set(key, line.slice(split + 1).trim())
+    }
+    return {
+        section(name) {
+            if (!sections.has(name)) throw new Error('Нет секции ' + file + ' [' + name + ']')
+            return sections.get(name)
+        },
+        optional: name => sections.get(name),
+        numbered(prefix) {
+            const group = [...sections.keys()].filter(name => name.startsWith(prefix + '_')
+                && /^\d+$/.test(name.slice(prefix.length + 1)))
+            return group.map((_, i) => this.section(prefix + '_' + i))
+        }
+    }
+}
+
+export function openData(directory) {
+    const names = new Map()
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        if (!entry.isFile() || !/\.(ini|lut)$/i.test(entry.name)) continue
+        const key = entry.name.toLowerCase()
+        if (names.has(key)) throw new Error('Неоднозначное имя файла ' + entry.name)
+        names.set(key, entry.name)
+    }
+
+    const files = new Map()
+    function read(file) {
+        const name = names.get(file.toLowerCase())
+        if (!name) throw new Error('Нет открытого файла ' + file + ' в каталоге данных')
+        if (!files.has(name)) files.set(name, readFileSync(join(directory, name), 'utf8'))
+        return files.get(name)
+    }
+
+    return {
+        ini: name => parseIni(name, read),
+        optional: name => names.has(name) ? parseIni(name, read) : undefined,
+        files
+    }
+}

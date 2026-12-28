@@ -1,6 +1,7 @@
 import { isPaintId, paints, type PaintId } from '../profile'
 import { driverProfile, saveDriver } from '../storage/driver'
 import { defaultSetup, type VehicleSetup } from '../vehicle/setup'
+import { vehicleProfile } from '../vehicle/coupe'
 
 const descriptions = {
     open: 'Одинаковый момент на обеих полуосях. Если одно колесо буксует, тяга второго ограничена.',
@@ -47,11 +48,26 @@ export function createGarage(preview: (page: Page) => void,
     function range(name: string, unit: string) {
         const input = form.elements.namedItem(name) as HTMLInputElement
         const output = document.getElementById(name + '-value')!
+        let original: number | undefined
+        input.oninput = () => { original = undefined }
         return {
-            get value() { return input.valueAsNumber },
-            set value(value: number) { input.valueAsNumber = value },
-            display() { output.textContent = input.value + unit }
+            get value() { return original ?? input.valueAsNumber },
+            set value(value: number) {
+                const step = Number(input.step) || 1
+                if (value < Number(input.min)) input.min = String(Math.max(0, Math.floor(value / step) * step))
+                if (value > Number(input.max)) input.max = String(Math.ceil(value / step) * step)
+                original = value
+                input.valueAsNumber = value
+            },
+            display() { output.textContent = Number(this.value.toFixed(1)) + unit }
         }
+    }
+
+    const { front, rear } = vehicleProfile
+    if (front.tire.compound && rear.tire.compound) {
+        const ideal = [front, rear].map(axle => Math.round(axle.tire.compound!.idealPressure))
+        form.querySelector('#garage-tires p')!.textContent =
+            `Оптимальное давление прогретых шин спереди и сзади — ${ideal.join(' / ')} кПа.`
     }
 
     const pressure = range('pressure', ' кПа')
@@ -85,10 +101,10 @@ export function createGarage(preview: (page: Page) => void,
     function fill(setup: VehicleSetup) {
         diff.value = setup.differential
         preload.value = setup.lsdPreload
-        drive.value = Math.round(setup.lsdDrive * 100)
-        coast.value = Math.round(setup.lsdCoast * 100)
+        drive.value = setup.lsdDrive * 100
+        coast.value = setup.lsdCoast * 100
         pressure.value = setup.pressure
-        strength.value = Math.round(setup.tcStrength * 100)
+        strength.value = setup.tcStrength * 100
         abs.checked = setup.abs
         tc.checked = setup.tc
         describe()

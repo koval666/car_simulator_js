@@ -1,0 +1,117 @@
+function readCoast(ini, maxRpm) {
+    const header = ini.section('HEADER')
+    const mode = header.text('COAST_CURVE')
+    if (mode === 'FROM_COAST_CURVE') return ini.section('COAST_CURVE').curve('FILENAME')
+    if (mode !== 'FROM_COAST_REF') {
+        if (/\.lut$/i.test(mode) || mode.startsWith('(')) return header.curve('COAST_CURVE')
+        throw new Error('Неизвестный режим COAST_CURVE в engine.ini ' + mode)
+    }
+
+    const reference = ini.section('COAST_REF')
+    const rpm = reference.number('RPM')
+    const torque = reference.number('TORQUE')
+    const nonlinearity = reference.number('NON_LINEARITY')
+    if (rpm <= 0 || torque < 0 || nonlinearity < 0 || nonlinearity > 1) {
+        throw new Error('Проверьте COAST_REF в engine.ini')
+    }
+    const speeds = [0, rpm]
+    if (maxRpm > rpm) speeds.push(maxRpm)
+    if (nonlinearity) {
+        for (let i = 1; i < 64; i++) {
+            const speed = maxRpm * (i / 64)
+            if (speed !== rpm) speeds.push(speed)
+        }
+        speeds.sort((a, b) => a - b)
+    }
+    return speeds.map(speed => {
+        const ratio = speed / rpm
+        return [speed, torque * ratio * (1 + nonlinearity * (ratio - 1))]
+    })
+}
+
+export function readEngine(ini) {
+    const engine = ini.section('ENGINE_DATA')
+    const torque = ini.section('HEADER').curve('POWER_CURVE')
+    const idleRpm = engine.number('MINIMUM')
+    const revLimit = engine.number('LIMITER')
+    return {
+        inertia: engine.number('INERTIA'),
+        idleRpm,
+        ignitionRpm: idleRpm * .5,
+        starterTorque: engine.number('INERTIA') * idleRpm * Math.PI / 30 / .35,
+        revLimit,
+        resumeRpm: revLimit * .97,
+        limiterHz: engine.number('LIMITER_HZ'),
+        torque,
+        coast: readCoast(ini, Math.max(revLimit, torque.at(-1)[0])),
+        turbos: ini.numbered('TURBO').map(turbo => ({
+            maxBoost: turbo.number('MAX_BOOST'),
+            wastegate: turbo.number('WASTEGATE'),
+            adjustment: turbo.flag('COCKPIT_ADJUSTABLE') ? engine.number('DEFAULT_TURBO_ADJUSTMENT') : 1,
+            referenceRpm: turbo.number('REFERENCE_RPM'),
+            gamma: turbo.number('GAMMA'),
+            riseTime: turbo.filterTime('LAG_UP'),
+            fallTime: turbo.filterTime('LAG_DN')
+        }))
+    }
+}
+
+function differential(section, prefix = '') {
+    return {
+        drive: section.number(prefix + 'POWER'),
+        coast: section.number(prefix + 'COAST'),
+        preload: section.number(prefix + 'PRELOAD')
+    }
+}
+
+function readDrive(ini) {
+    const type = ini.section('TRACTION').text('TYPE')
+    if (type === 'AWD') {
+        const awd = ini.section('AWD')
+        return {
+            frontShare: awd.number('FRONT_SHARE') / 100,
+            frontDifferential: differential(awd, 'FRONT_DIFF_'),
+            centerDifferential: differential(awd, 'CENTRE_DIFF_'),
+            rear: differential(awd, 'REAR_DIFF_')
+        }
+    }
+
+    const diff = differential(ini.section('DIFFERENTIAL'))
+    if (type === 'RWD') return { frontShare: 0, rear: diff }
+    if (type === 'FWD') return { frontShare: 1, frontDifferential: diff, rear: { drive: 0, coast: 0, preload: 0 } }
+    throw new Error('Неизвестный тип привода ' + type)
+}
+
+export function readTransmission(ini) {
+    const { rear, ...drive } = readDrive(ini)
+    const gears = ini.section('GEARS')
+    const count = gears.number('COUNT')
+    if (!Number.isSafeInteger(count) || count < 1 || count > gears.fields.size) {
+        throw new Error('Проверьте число передач в drivetrain.ini')
+    }
+    const gearbox = ini.section('GEARBOX')
+    const shifter = ini.section('AUTO_SHIFTER')
+    const clutch = ini.optional('AUTOCLUTCH')?.text('DOWNSHIFT_PROFILE', 'NONE') ?? 'NONE'
+    const release = clutch === 'NONE' ? undefined : ini.section(clutch)
+    const transmission = {
+        ...drive,
+        gearRatios: Array.from({ length: count }, (_, i) => gears.number('GEAR_' + (i + 1))),
+        reverse: gears.number('GEAR_R'),
+        finalDrive: gears.number('FINAL'),
+        efficiency: 1,
+        clutchCapacity: ini.section('CLUTCH').number('MAX_TORQUE'),
+        inertia: gearbox.number('INERTIA', .02),
+        upshiftDelay: gearbox.number('CHANGE_UP_TIME') / 1000,
+        downshiftDelay: gearbox.number('CHANGE_DN_TIME') / 1000,
+        engagementTime: release ? (release.number('POINT_2') - release.number('POINT_1')) / 1000 : .2,
+        cutoffTime: gearbox.number('AUTO_CUTOFF_TIME') / 1000,
+        upshiftRpm: shifter.number('UP'),
+        downshiftRpm: shifter.number('DOWN'),
+        torsenBiasRatio: 1
+    }
+    const setup = {
+        differential: rear.drive || rear.coast || rear.preload ? 'lsd' : 'open',
+        lsdDrive: rear.drive, lsdCoast: rear.coast, lsdPreload: rear.preload
+    }
+    return { transmission, setup }
+}

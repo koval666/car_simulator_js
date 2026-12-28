@@ -1,0 +1,168 @@
+const radians = Math.PI / 180
+const kPaPerPsi = 6.894757293
+
+function readTire(tyres, name) {
+    const tire = tyres.section(name)
+    const thermal = tyres.section('THERMAL_' + name)
+    const width = tire.number('WIDTH')
+    const radius = tire.number('RADIUS')
+    const rate = tire.number('RATE')
+    return {
+        width, radius, rate,
+        inertia: tire.number('ANGULAR_INERTIA'),
+        damping: tire.number('DAMP'),
+        halfPatchWidth: width * .375,
+        rollingResistance: tire.number('ROLLING_RESISTANCE_0') / 1000,
+        coldPressure: tire.number('PRESSURE_STATIC') * kPaPerPsi,
+        compound: {
+            name: tire.text('NAME'),
+            referenceLoad: tire.number('FZ0'),
+            gripX: tire.number('DX_REF'),
+            gripY: tire.number('DY_REF'),
+            loadExponentX: tire.number('LS_EXPX'),
+            loadExponentY: tire.number('LS_EXPY'),
+            relaxationLength: tire.number('RELAXATION_LENGTH'),
+            limitAngle: tire.number('FRICTION_LIMIT_ANGLE') * radians,
+            speedSensitivity: tire.number('SPEED_SENSITIVITY'),
+            camberGain: tire.number('CAMBER_GAIN'),
+            camberLinear: tire.number('DCAMBER_0'),
+            camberQuadratic: tire.number('DCAMBER_1'),
+            falloffLevel: tire.number('FALLOFF_LEVEL'),
+            falloffSpeed: tire.number('FALLOFF_SPEED'),
+            idealPressure: tire.number('PRESSURE_IDEAL') * kPaPerPsi,
+            referencePressure: 26 * kPaPerPsi,
+            pressureRate: tire.number('PRESSURE_SPRING_GAIN') / kPaPerPsi,
+            pressureGrip: tire.number('PRESSURE_D_GAIN') / kPaPerPsi,
+            pressureRolling: tire.number('PRESSURE_RR_GAIN') / kPaPerPsi,
+            rollingSpeed: tire.number('ROLLING_RESISTANCE_1') / 1000,
+            rollingSlip: tire.number('ROLLING_RESISTANCE_SLIP') / 1000,
+            wear: tire.curve('WEAR_CURVE').map(([distance, percent]) => [distance, percent / 100]),
+            temperature: thermal.curve('PERFORMANCE_CURVE')
+        }
+    }
+}
+
+function readForces(section) {
+    return {
+        rate: section.number('SPRING_RATE'),
+        progressiveRate: section.number('PROGRESSIVE_SPRING_RATE'),
+        bumpDamping: section.number('DAMP_BUMP'),
+        fastBumpDamping: section.number('DAMP_FAST_BUMP'),
+        bumpThreshold: section.number('DAMP_FAST_BUMPTHRESHOLD'),
+        reboundDamping: section.number('DAMP_REBOUND'),
+        fastReboundDamping: section.number('DAMP_FAST_REBOUND'),
+        reboundThreshold: section.number('DAMP_FAST_REBOUNDTHRESHOLD'),
+        stopRate: section.number('BUMP_STOP_RATE'),
+        stopBump: section.number('BUMPSTOP_UP'),
+        stopDroop: section.number('BUMPSTOP_DN')
+    }
+}
+
+function readLinkage(section, rackTravelPerDegree) {
+    if (section.text('TYPE') !== 'DWB') throw new Error('Поддерживается только DWB в ' + section.source)
+    return {
+        upperFront: section.point('WBCAR_TOP_FRONT'),
+        upperRear: section.point('WBCAR_TOP_REAR'),
+        lowerFront: section.point('WBCAR_BOTTOM_FRONT'),
+        lowerRear: section.point('WBCAR_BOTTOM_REAR'),
+        upperJoint: section.point('WBTYRE_TOP'),
+        lowerJoint: section.point('WBTYRE_BOTTOM'),
+        rack: section.point('WBCAR_STEER'),
+        tieRod: section.point('WBTYRE_STEER'),
+        toeOut: section.number('TOE_OUT'),
+        staticCamber: section.number('STATIC_CAMBER') * radians,
+        rackTravelPerDegree
+    }
+}
+
+function readAxle(suspensions, name, tire, rackTravelPerDegree) {
+    const section = suspensions.section(name)
+    const heave = suspensions.optional('HEAVE_' + name)
+    const spring = readForces(section)
+    return {
+        track: section.number('TRACK'),
+        wheelMass: section.number('HUB_MASS'),
+        bump: spring.stopBump + .02,
+        droop: spring.stopDroop + .02,
+        antiRollRate: suspensions.section('ARB').number(name),
+        leverageGain: 0,
+        camberGain: 0,
+        spring,
+        heave: heave && readForces(heave),
+        tire,
+        linkage: readLinkage(section, rackTravelPerDegree)
+    }
+}
+
+function loadTire(tire, axleMass) {
+    const deflection = axleMass * 9.81 / (2 * tire.rate)
+    tire.halfPatchLength = Math.sqrt(deflection * (2 * tire.radius - deflection)) * .8
+}
+
+function loadBody(car, suspensions, front, rear, fuel) {
+    const tank = car.optional('FUEL')
+    const litres = fuel ?? tank?.number('FUEL') ?? 0
+    if (!Number.isFinite(litres) || litres < 0 || litres > (tank?.number('MAX_FUEL') ?? 0)) {
+        throw new Error('Проверьте объём топлива и вместимость бака в car.ini')
+    }
+    const [x, y, z] = litres ? car.section('FUELTANK').point('POSITION') : [0, 0, 0]
+    const fuelMass = litres * .745
+    const dryMass = car.section('BASIC').number('TOTALMASS')
+    const mass = dryMass + fuelMass
+    const shift = [0, y * fuelMass / mass, -z * fuelMass / mass]
+    const wheelbase = suspensions.section('BASIC').number('WHEELBASE')
+    const dryFrontShare = suspensions.section('BASIC').number('CG_LOCATION')
+    const frontWeightShare = dryFrontShare - shift[2] / wheelbase
+    const frontHeight = front.tire.radius + suspensions.section('FRONT').number('BASEY')
+    const rearHeight = rear.tire.radius + suspensions.section('REAR').number('BASEY')
+    const dryHeight = frontHeight * dryFrontShare + rearHeight * (1 - dryFrontShare)
+    const massCenterHeight = dryHeight + shift[1]
+
+    const [w, h, l] = car.section('BASIC').point('INERTIA')
+    if (Math.min(w, h, l) <= 0) throw new Error('Некорректные размеры INERTIA в car.ini')
+    const sprungMass = dryMass - 2 * (front.wheelMass + rear.wheelMass)
+    const factor = sprungMass / 12
+    const reducedMass = sprungMass * fuelMass / (sprungMass + fuelMass)
+    const dy = y + 2 * (front.wheelMass * (front.tire.radius - dryHeight)
+        + rear.wheelMass * (rear.tire.radius - dryHeight)) / sprungMass
+    const dz = -z + 2 * wheelbase * (rear.wheelMass * dryFrontShare
+        - front.wheelMass * (1 - dryFrontShare)) / sprungMass
+    const sprungInertia = [
+        factor * (h ** 2 + l ** 2) + reducedMass * (dy ** 2 + dz ** 2),
+        factor * (w ** 2 + l ** 2) + reducedMass * (x ** 2 + dz ** 2),
+        factor * (w ** 2 + h ** 2) + reducedMass * (x ** 2 + dy ** 2)
+    ]
+    const length = Math.max(l, wheelbase + 2 * Math.max(front.tire.radius, rear.tire.radius))
+    const width = Math.max(w, front.track + front.tire.width, rear.track + rear.tire.width)
+    const body = {
+        length, width, height: h, wheelbase, frontOverhang: (length - wheelbase) / 2,
+        mass, frontWeightShare, massCenterHeight, sprungInertia, mountHeight: dryHeight + .08
+    }
+    return { body, litres, shift }
+}
+
+export function readChassis(data, car, compound, fuel) {
+    const suspensions = data.ini('suspensions.ini')
+    const tyres = data.ini('tyres.ini')
+    const index = compound ?? tyres.optional('COMPOUND_DEFAULT')?.number('INDEX') ?? 0
+    if (!Number.isSafeInteger(index) || index < 0) throw new Error('Некорректный индекс состава шин')
+    const suffix = index ? '_' + index : ''
+    const controls = car.section('CONTROLS')
+    const frontTire = readTire(tyres, 'FRONT' + suffix)
+    const rearTire = readTire(tyres, 'REAR' + suffix)
+    const front = readAxle(suspensions, 'FRONT', frontTire, controls.number('LINEAR_STEER_ROD_RATIO'))
+    const rear = readAxle(suspensions, 'REAR', rearTire, 0)
+
+    const { body, litres, shift } = loadBody(car, suspensions, front, rear, fuel)
+    loadTire(frontTire, body.mass * body.frontWeightShare)
+    loadTire(rearTire, body.mass * (1 - body.frontWeightShare))
+
+    const lock = controls.number('STEER_LOCK')
+    const { upperJoint, lowerJoint } = front.linkage
+    const steering = {
+        lock, centerAngle: lock / controls.number('STEER_RATIO'),
+        caster: Math.atan2(lowerJoint[2] - upperJoint[2], upperJoint[1] - lowerJoint[1]),
+        torqueShare: 1
+    }
+    return { index, litres, shift, body, steering, front, rear }
+}

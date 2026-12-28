@@ -1,3 +1,11 @@
+#vehicle-menu {
+    display: block; pointer-events: auto; margin-top: 8px; max-width: min(90vw, 360px);
+    font: 700 clamp(15px,2dvh,21px)/1.2 var(--display); color: var(--accent);
+    border: 1px solid var(--accent); border-radius: 5px; background: #081620ed;
+    padding: 7px 10px; cursor: pointer;
+}
+#vehicle-menu:focus-visible { outline: 2px solid white; outline-offset: 3px }
+.startup #vehicle-menu { visibility: hidden }
 .build-version {
     display: block; margin-top: .45em;
     font: 600 clamp(12px,1.7dvh,20px)/1.2 var(--display);

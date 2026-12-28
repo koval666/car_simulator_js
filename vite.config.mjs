@@ -64,6 +64,20 @@ function localVehicle(path, development) {
     return profile
 }
 
+function vehicleStands(development) {
+    const file = 'references/vehicle-stands.json'
+    if (!development || !existsSync(file)) return []
+    const entries = JSON.parse(readFileSync(file, 'utf8'))
+    const ports = new Set()
+    if (!Array.isArray(entries)) throw new Error('Ожидается список стендов в ' + file)
+    return entries.map(({ port, name }) => {
+        if (!Number.isInteger(port) || port < 1 || port > 65535 || ports.has(port)
+            || typeof name !== 'string' || !name.trim()) throw new Error('Проверьте порт и название в ' + file)
+        ports.add(port)
+        return { port, name: name.trim() }
+    })
+}
+
 export default defineConfig(({ mode, command, isPreview }) => {
     const vehicle = localVehicle(process.env.VEHICLE_PROFILE, command === 'serve' && !isPreview)
     const vehicleHash = vehicle ? createHash('sha256').update(JSON.stringify(vehicle)).digest('hex').slice(0, 20) : ''
@@ -145,6 +159,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
 
     return {
         define: {
+            __VEHICLE_STANDS__: JSON.stringify(vehicleStands(command === 'serve' && !isPreview)),
             __VEHICLE_PROFILE__: JSON.stringify(vehicle),
             __VEHICLE_SOUND__: JSON.stringify(vehicle?.sound ?? null),
             __VEHICLE_HASH__: JSON.stringify(vehicleHash),

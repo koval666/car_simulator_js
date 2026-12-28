@@ -3,7 +3,7 @@ param(
     [string]$Car = 'tbb_toyota_gr86_premium',
     [string]$Track = 'ks_drag',
     [string]$Layout = 'drag2000',
-    [ValidateSet('manual','brake','coast')][string]$Scenario = 'manual',
+    [ValidateSet('manual','brake','coast','steering')][string]$Scenario = 'manual',
     [ValidateRange(10,3600)][int]$Seconds = 60,
     [ValidateRange(55,78)][int]$CoastEndKmh = 78,
     [ValidateRange(15,40)][int]$PressurePsi,
@@ -221,9 +221,9 @@ $peak = ($samples | ForEach-Object { [double]$_.SpeedKMH } | Measure-Object -Max
 Write-Output "$($csv.FullName), $($samples.Count) samples, peak $peak km/h"
 if ($automatic) {
     $log = Join-Path $documents 'logs\custom_shaders_patch.log'
-    $columns = 'elapsed_s,phase,kmh,gear,rpm,mass,fuel,windKmh,airDensity,wings,cdArea,clArea,drivetrainTorque,abs,tc,rideFront,rideRear,ballast,restrictor,compound,tcMode,absMode,limiter,gas,clutchState' -split ','
+    $columns = 'elapsed_s,phase,kmh,gear,rpm,mass,fuel,windKmh,airDensity,wings,cdArea,clArea,drivetrainTorque,abs,tc,rideFront,rideRear,ballast,restrictor,compound,tcMode,absMode,limiter,gas,clutchState,steerLock,steer' -split ','
     foreach ($wheel in 'FL','FR','RL','RR') {
-        foreach ($field in 'load','fx','fy','toeIn','brakeTorque','surfaceDamping','staticPsi','dynamicPsi','angularInertia') {
+        foreach ($field in 'load','fx','fy','toeIn','brakeTorque','surfaceDamping','staticPsi','dynamicPsi','angularInertia','heading','camber','travel','hubHeight') {
             $columns += "${field}_$wheel"
         }
     }
@@ -261,6 +261,17 @@ if ($automatic) {
     } else {
         if ($PressurePsi -or $Compound -ge 0 -or $DisableTC) { throw 'Cannot verify setup without CSP telemetry' }
         Write-Warning 'No CSP force samples. Check custom_shaders_patch.log'
+    }
+    if ($Scenario -eq 'steering') {
+        if (!$forces.Count -or $peak -gt 2) { throw 'Invalid stationary steering run' }
+        $turns = Import-Csv -LiteralPath "$session\forces.csv"
+        $range = $turns | ForEach-Object { [double]$_.steer } | Measure-Object -Minimum -Maximum
+        $lock = [double]$last.steerLock
+        if ($last.phase -ne 'steer17' -or $lock -le 0 -or [Math]::Abs([double]$last.steer) -gt 1 -or
+            $range.Minimum -gt -0.95 * $lock -or $range.Maximum -lt 0.95 * $lock) {
+            throw 'Incomplete steering range or no return to centre'
+        }
+        return
     }
     $reachedSpeed = $false
     $coasting = $false

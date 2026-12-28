@@ -3,7 +3,7 @@ local config = ac.INIConfig.raceConfig()
 local scenario = config:get('REFERENCE_DRIVE', 'SCENARIO', '')
 if sim.isOnlineRace or sim.isReplayActive or ac.getTrackID() ~= 'ks_drag'
     or ac.getTrackLayout() ~= 'drag2000'
-    or (scenario ~= 'brake' and scenario ~= 'coast') then return end
+    or (scenario ~= 'brake' and scenario ~= 'coast' and scenario ~= 'steering') then return end
 
 local car = ac.getCar(0)
 local controls
@@ -20,6 +20,7 @@ local nextAudio = 0
 local pressure = config:get('REFERENCE_DRIVE', 'PRESSURE_PSI', 0)
 local compound = config:get('REFERENCE_DRIVE', 'COMPOUND', -1)
 local configured = false
+local steeringSteps = {0, 0.05, 0.25, 0.5, 1, 0.5, 0.25, 0.05, 0, -0.05, -0.25, -0.5, -1, -0.5, -0.25, -0.05, 0}
 
 local function setSpinner(key, value)
     if ac.getSetupSpinnerValue(key, -1) == value then return true end
@@ -54,7 +55,8 @@ local function recordForces()
         sim.windSpeedKmh, state.airDensity, #state.wings, cd, cl, car.drivetrainTorque,
         car.absInAction and 1 or 0, car.tractionControlInAction and 1 or 0,
         car.rideHeight[0], car.rideHeight[1], car.ballast, car.restrictor, car.compoundIndex,
-        car.tractionControlMode, car.absMode, car.isEngineLimiterOn and 1 or 0, car.gas, state.clutchState}
+        car.tractionControlMode, car.absMode, car.isEngineLimiterOn and 1 or 0, car.gas, state.clutchState,
+        car.steerLock, car.steer}
     for i = 0, 3 do
         local wheel = car.wheels[i]
         row[#row + 1] = wheel.load
@@ -66,6 +68,10 @@ local function recordForces()
         row[#row + 1] = wheel.tyreStaticPressure
         row[#row + 1] = wheel.tyrePressure
         row[#row + 1] = state.wheels[i].angularInertia
+        row[#row + 1] = math.deg(math.atan2(wheel.look:dot(car.side), wheel.look:dot(car.look)))
+        row[#row + 1] = wheel.camber
+        row[#row + 1] = wheel.suspensionTravel
+        row[#row + 1] = wheel.position.y - wheel.contactPoint.y
     end
     ac.log('ReferenceForces ' .. run .. ' ' .. table.concat(row, ','))
 end
@@ -122,7 +128,18 @@ function script.update(dt)
     peak = math.max(peak, car.speedKmh)
     controls.steer, controls.handbrake = 0, 0
     controls.gas, controls.brake, controls.clutch = 0, 0, 0
-    if phase == 'hold' then
+    if scenario == 'steering' then
+        controls.brake = 1
+        local step = math.floor(elapsed / 1.5) + 1
+        if step > #steeringSteps or peak > 2 then
+            enter('done')
+            ac.shutdownAssettoCorsa()
+            return
+        end
+        controls.steer = steeringSteps[step]
+        local label = 'steer' .. step
+        if phase ~= label then enter(label) end
+    elseif phase == 'hold' then
         controls.brake = 1
         if elapsed > 1 then enter('accelerate') end
     elseif phase == 'accelerate' then

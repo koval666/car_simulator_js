@@ -1,0 +1,154 @@
+import { build } from 'vite'
+import { writeFile } from 'node:fs/promises'
+import { chromium } from 'playwright-core'
+import { contactSupports } from './contactSupports.mjs'
+
+const variants = ['A', 'B', 'C', 'D']
+
+async function bundle(name) {
+    const entry = 'virtual:contact-study'
+    const source = `
+        import { measureRuns, createDrive } from '/tools/contactRuns.ts'
+        ${name === 'A' ? '' : "import { installCombinedContact } from '/tools/contactModel.ts'; installCombinedContact()"}
+        self.onmessage = ({ data }) => {
+            if (data === 'measure') return self.postMessage(measureRuns())
+            const step = createDrive(data.surface)
+            let sum = 0
+            const start = performance.now()
+            for (let i = 0; i < data.steps; i++) sum += step()
+            const elapsed = performance.now() - start
+            if (!Number.isFinite(sum)) throw Error('Нечисловой результат заезда')
+            self.postMessage(elapsed * 1000 / data.steps)
+        }
+    `
+    const result = await build({
+        configFile: false,
+        publicDir: false,
+        logLevel: 'error',
+        plugins: [contactSupports(name), {
+            name: 'contact-study',
+            resolveId(id) { if (id === entry) return '\0' + entry },
+            load(id) { if (id === '\0' + entry) return source }
+        }],
+        build: {
+            write: false,
+            target: 'es2022',
+            rollupOptions: { input: entry, output: { format: 'es', inlineDynamicImports: true } }
+        }
+    })
+    return result.output[0].code
+}
+
+async function compare(sources) {
+    const workers = {}
+    function request(name, data) {
+        return new Promise((resolve, reject) => {
+            const worker = workers[name]
+            worker.onmessage = event => resolve(event.data)
+            worker.onerror = event => reject(Error(name + ' ' + (event.message || 'Не удалось загрузить Worker')))
+            worker.postMessage(data)
+        })
+    }
+
+    const names = Object.keys(sources)
+    const steps = 1000
+    const runs = {}
+    async function measureTime(surface) {
+        const timing = Object.fromEntries(names.map(name => [name, []]))
+        for (let round = 0; round < 24; round++) {
+            for (let i = 0; i < names.length; i++) {
+                const name = names[(round + i) % names.length]
+                const duration = await request(name, { surface, steps })
+                if (round >= 4) timing[name].push(duration)
+            }
+        }
+        const summary = {}
+        for (const name of names) {
+            const sorted = [...timing[name]].sort((a, b) => a - b)
+            const middle = sorted.length / 2
+            summary[name] = {
+                median: (sorted[middle - 1] + sorted[middle]) / 2,
+                p95: sorted[Math.ceil(.95 * sorted.length) - 1],
+                blocks: timing[name]
+            }
+        }
+        return summary
+    }
+
+    try {
+        for (const name of names) {
+            const url = URL.createObjectURL(new Blob([sources[name]], { type: 'text/javascript' }))
+            workers[name] = new Worker(url)
+            try {
+                runs[name] = await request(name, 'measure')
+            } finally {
+                URL.revokeObjectURL(url)
+            }
+        }
+
+        const microsecondsPerStep = {}
+        for (const surface of ['flat', 'parking']) microsecondsPerStep[surface] = await measureTime(surface)
+        return { browser: navigator.userAgent, stepsPerBlock: steps, microsecondsPerStep, runs }
+    } finally {
+        for (const worker of Object.values(workers)) worker.terminate()
+    }
+}
+
+const sources = {}
+for (const name of variants) sources[name] = await bundle(name)
+
+if (process.argv[2] === '--html') {
+    const data = JSON.stringify(sources).replaceAll('<', '\\u003c')
+    const html = `<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Сравнение контакта шин</title>
+<style>
+body{background:#101822;color:#f6f7fc;font:16px/1.5 system-ui;max-width:48rem;margin:3rem auto;padding:0 1rem}
+h1{line-height:1.1} strong{color:#77e8cc}pre{overflow:auto;font-size:14px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{padding:.6rem 0;border-bottom:1px solid #394451;text-align:right}
+td:first-child,th:first-child{text-align:left}a{color:#77e8cc}summary{cursor:pointer}details{margin:1rem 0}
+</style>
+<strong>GR86 · 500 Гц · 24 итерации</strong>
+<h1>Контакт шины с дорогой</h1>
+<p id="status">Идёт измерение. Оставьте вкладку открытой.</p>
+<section hidden>
+<table><thead><tr><th>Опоры / силы</th><th>Плоскость</th><th>Парковка</th></tr></thead><tbody></tbody></table>
+<p>Время шага в мкс по средним значениям 20 блоков по 1 000 шагов. Без графики и звука.</p>
+<a download="contact-study.json">Сохранить JSON</a>
+<details><summary>Данные заездов</summary><pre></pre></details>
+</section>
+<script type="module">
+const status = document.querySelector('#status')
+try {
+    const report = await (${compare})(${data})
+    const labels = { A:'9 / 9', B:'9 / 1', C:'5 / 1', D:'1 / 1' }
+    const { flat, parking } = report.microsecondsPerStep
+    for (const name of Object.keys(labels)) {
+        const row = document.querySelector('tbody').insertRow()
+        for (const value of [name + ' · ' + labels[name], flat[name].median.toFixed(2), parking[name].median.toFixed(2)]) {
+            row.insertCell().textContent = value
+        }
+    }
+    const json = JSON.stringify(report, null, 2)
+    document.querySelector('pre').textContent = json
+    document.querySelector('a').href = URL.createObjectURL(new Blob([json], {type:'application/json'}))
+    document.querySelector('section').hidden = false
+    status.textContent = 'Медиана времени шага. Для повторного запуска обновите страницу.'
+} catch (error) {
+    status.textContent = String(error)
+}
+</script></html>`
+    await writeFile(process.argv[3], html, { flag: 'wx' })
+} else {
+    const browser = await chromium.launch({ channel: 'chrome', headless: true })
+    try {
+        const page = await browser.newPage()
+        await page.route('http://localhost/', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
+        await page.goto('http://localhost/')
+        const report = await page.evaluate(compare, sources)
+        console.log(JSON.stringify(report, null, 2))
+    } finally {
+        await browser.close()
+    }
+}

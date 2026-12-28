@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse } from 'csv-parse/sync'
 import { createServer } from 'vite'
+import { detectShifts, directShifts, reportShifts } from './shifts.mjs'
 
 const dt = 1 / 500
 const corners = ['FL', 'FR', 'RL', 'RR']
@@ -89,7 +90,23 @@ function validateSteering(angle, lockDeg, allowed, time, path) {
     }
 }
 
-function readSession(directory, profile) {
+function readShifts(forces, samples, profile, lockDeg) {
+    if (lockDeg === undefined || forces[0].extendedPhysics !== '1') {
+        throw new Error('--shifts требует forces.csv с контролем контактов и включённой расширенной физикой')
+    }
+    const acceleration = forces.filter(row => row.phase === 'accelerate').map(row => ({
+        time: number(row, 'elapsed_s'),
+        speed: number(row, 'kmh'),
+        loads: corners.map(corner => number(row, 'load_' + corner)),
+        gear: number(row, 'gear'),
+        rpm: number(row, 'rpm'),
+        gas: number(row, 'gas'),
+        clutch: number(row, 'clutchState')
+    }))
+    return detectShifts(acceleration, samples, profile)
+}
+
+function readSession(directory, profile, diagnose) {
     const names = readdirSync(directory).filter(name => /^drive_.*\.csv$/.test(name))
     if (names.length !== 1) throw new Error('Нужен один drive_*.csv в ' + directory)
 
@@ -120,6 +137,11 @@ function readSession(directory, profile) {
         peak = Math.max(peak, speed)
         return {
             time, speed,
+            ...(diagnose && {
+                delta: number(row, 'dt_s'),
+                rpm: number(row, 'RPM'),
+                loads: corners.map(corner => number(row, 'Load_' + corner))
+            }),
             command: {
                 gear: number(row, 'Gear') - 1, clutch: 1 - number(row, 'Clutch'),
                 brake, throttle, handbrake: 0, steering
@@ -144,7 +166,8 @@ function readSession(directory, profile) {
         }
         setup.pressure = psi[0] * 6.894757293
     }
-    return { samples, setup, physics, contacts }
+    const shifts = diagnose ? readShifts(forces, samples, profile, lockDeg) : undefined
+    return { samples, setup, physics, contacts, shifts }
 }
 
 function crossing(rows, start, threshold, direction) {
@@ -185,8 +208,30 @@ function durations(rows, start, release, braking) {
     return result
 }
 
-function compare(directory, profile, Dynamics) {
-    const { samples, setup, physics, contacts } = readSession(directory, profile)
+function simulate(samples, setup, Dynamics, end, coast, diagnose) {
+    const car = new Dynamics(0, 0, undefined, undefined, undefined, setup)
+    const simulated = []
+    let index = 0
+    for (let step = 0; step * dt < end; step++) {
+        const time = step * dt
+        while (index + 1 < samples.length && samples[index + 1].time <= time
+            && (!coast || samples[index + 1].time < coast.braking)) index++
+        if (time < samples[index].time) continue
+        if (samples[index].command.gear < 0) {
+            if (simulated.length) throw new Error('Задняя передача на прямой')
+            continue
+        }
+        car.step(dt, samples[index].command)
+        const sample = { time: time + dt, speed: car.linear.length() * 3.6 }
+        if (diagnose) sample.rpm = car.drive.omega * 30 / Math.PI
+        simulated.push(sample)
+        if (coast && time >= coast.release && sample.speed < coast.target) break
+    }
+    return simulated
+}
+
+function compare(directory, profile, Dynamics, diagnose) {
+    const { samples, setup, physics, contacts, shifts } = readSession(directory, profile, diagnose)
     const start = samples.find(row => row.command.throttle > .05)?.time
     const braking = samples.find(row => row.time > start && row.command.brake > .9)?.time
     if (braking === undefined) throw new Error('Нет разгона и последующего торможения')
@@ -198,24 +243,9 @@ function compare(directory, profile, Dynamics) {
         throw new Error('Прерван выбег на нейтрали')
     }
     const ac = durations(samples, start, release, braking)
-    const coastTarget = ac['N 100–55'] !== undefined ? 55 : 80
-    const car = new Dynamics(0, 0, undefined, undefined, undefined, setup)
-    const simulated = []
-    let index = 0
+    const coast = neutral && { braking, release, target: ac['N 100–55'] !== undefined ? 55 : 80 }
     const end = neutral ? braking + 30 : samples.at(-1).time
-    for (let step = 0; step * dt < end; step++) {
-        const time = step * dt
-        while (index + 1 < samples.length && samples[index + 1].time <= time
-            && (!neutral || samples[index + 1].time < braking)) index++
-        if (time < samples[index].time) continue
-        if (samples[index].command.gear < 0) {
-            if (simulated.length) throw new Error('Задняя передача на прямой')
-            continue
-        }
-        car.step(dt, samples[index].command)
-        simulated.push({ time: time + dt, speed: car.linear.length() * 3.6 })
-        if (neutral && time >= release && simulated.at(-1).speed < coastTarget) break
-    }
+    const simulated = simulate(samples, setup, Dynamics, end, coast, diagnose)
     const model = durations(simulated, start, release, neutral ? Infinity : braking)
     console.log(directory, profile.revision, profile.front.tire.compound?.name,
         setup.pressure.toFixed(1), 'кПа', setup.tc ? 'TC' : 'без TC', setup.abs ? 'ABS' : 'без ABS')
@@ -224,10 +254,27 @@ function compare(directory, profile, Dynamics) {
     console.table(Object.keys(ac).map(range => ({
         'км/ч': range, 'AC, с': ac[range].toFixed(3), 'Модель, с': model[range]?.toFixed(3) ?? '—'
     })))
+
+    if (!shifts) return
+    const variants = { AC: null, A: simulated }
+    const times = { AC: ac, A: model }
+    for (const [name, timing] of [['B', 'decision'], ['B+', 'response']]) {
+        const commands = directShifts(samples, shifts.events, timing)
+        variants[name] = simulate(commands, setup, Dynamics, release, undefined, true)
+        times[name] = durations(variants[name], start, release, Infinity)
+    }
+    reportShifts(shifts, start, variants)
+    console.table(Object.keys(ac).filter(range => !range.startsWith('N') && range !== '100–0,5').map(range => {
+        const row = { 'км/ч': range }
+        for (const [name, values] of Object.entries(times)) row[name + ', с'] = values[range]?.toFixed(3) ?? '—'
+        return row
+    }))
 }
 
-const [json, ...directories] = process.argv.slice(2)
-if (!directories.length) throw new Error('node tools/ac/compareDrive.mjs <профиль.json> <папка заезда> ...')
+const args = process.argv.slice(2)
+const diagnose = args[0] === '--shifts'
+const [json, ...directories] = diagnose ? args.slice(1) : args
+if (!directories.length) throw new Error('node tools/ac/compareDrive.mjs [--shifts] <профиль.json> <папка заезда> ...')
 const profile = JSON.parse(readFileSync(json, 'utf8'))
 const vite = await createServer({
     configFile: false, envFile: false, server: { middlewareMode: true, hmr: false, watch: null },
@@ -238,7 +285,7 @@ try {
     const { vehicleProfile } = await vite.ssrLoadModule('/src/vehicle/coupe.ts')
     if (vehicleProfile.revision !== profile.revision) throw new Error('Не удалось загрузить профиль')
     const { Dynamics } = await vite.ssrLoadModule('/src/physics/dynamics.ts')
-    for (const directory of directories) compare(directory, profile, Dynamics)
+    for (const directory of directories) compare(directory, profile, Dynamics, diagnose)
 } finally {
     await vite.close()
 }

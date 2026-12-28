@@ -57,16 +57,26 @@ function wheelGeometry(meshes, profile, side) {
     const bounds = new Box3()
     for (const mesh of tread) bounds.union(new Box3().setFromArray(mesh.vertices))
     const center = bounds.getCenter(new Vector3())
+    const wheel = tread[0].parents.find(parent => parent.name === 'WHEEL_' + side)
+    if (!wheel) throw new Error('Нет оси колеса ' + side)
+
+    // Развал и схождение задаёт ступица в игре. Поворот вокруг самой оси сохраняем.
+    const axis = new Vector3().fromArray(wheel.world).normalize()
+    const align = new Quaternion()
+    if (Math.hypot(axis.y, axis.z) > 1e-6) align.setFromUnitVectors(axis, new Vector3(axis.x < 0 ? -1 : 1, 0, 0))
+    const toWheel = new Matrix4().makeRotationFromQuaternion(align)
+        .multiply(new Matrix4().makeTranslation(-center.x, -center.y, -center.z))
+    const point = new Vector3()
     let radius = 0
     for (const {vertices} of tread) {
         for (let i = 0; i < vertices.length; i += 3) {
-            radius = Math.max(radius, Math.hypot(vertices[i + 1] - center.y, vertices[i + 2] - center.z))
+            point.fromArray(vertices, i).applyMatrix4(toWheel)
+            radius = Math.max(radius, Math.hypot(point.y, point.z))
         }
     }
     const scale = axle.tire.radius / radius
     if (!(scale > .85 && scale < 1.15)) throw new Error('Неожиданный радиус ' + side + ' ' + radius)
-    const local = new Matrix4().makeScale(1, scale, scale).multiply(turn)
-        .multiply(new Matrix4().makeTranslation(-center.x, -center.y, -center.z))
+    const local = new Matrix4().makeScale(1, scale, scale).multiply(turn).multiply(toWheel)
     const frontShare = profile.body.frontWeightShare
     const axleShare = side[1] === 'F' ? frontShare : 1 - frontShare
     const load = profile.body.mass * 9.81 * axleShare / 2

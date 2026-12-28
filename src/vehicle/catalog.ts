@@ -8,12 +8,13 @@ declare const __VEHICLE_PROFILE__: VehicleProfile | null
 declare const __VEHICLE_HASH__: string
 declare const __CATALOG_HASH__: string
 
-export const vehicles = [usdm, formula, bmw, sodi] as unknown as readonly VehicleProfile[]
+export const gr86Usdm = usdm as unknown as VehicleProfile
+export const vehicles = [gr86Usdm, formula, bmw, sodi] as unknown as readonly VehicleProfile[]
 const local = typeof __VEHICLE_PROFILE__ === 'undefined' ? null : __VEHICLE_PROFILE__
 const query = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : undefined
 export const elRioPromo = !local && query?.get('promo') === 'elrio' && !query.has('vehicleHost') && !window.location.hash
 const requested = elRioPromo ? sodi.id : query ? query.get('vehicle') : (globalThis as { name?: string }).name
-export const selectedVehicle = local ?? vehicles.find(profile => profile.id === requested) ?? vehicles[0]
+export const selectedVehicle = local ?? vehicles.find(profile => profile.id === requested) ?? gr86Usdm
 export const catalogHash = typeof __CATALOG_HASH__ === 'undefined' ? 'development' : __CATALOG_HASH__
 export const vehicleHash = local && typeof __VEHICLE_HASH__ !== 'undefined' ? __VEHICLE_HASH__ : selectedVehicle.revision
 

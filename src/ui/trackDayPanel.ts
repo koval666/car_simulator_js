@@ -49,7 +49,14 @@ function standingsRow(entry: TrackDayEntry,
     const place = document.createElement('b')
     place.textContent = entry.best === null ? '—' : String(index + 1)
     const driver = document.createElement('bdi')
-    driver.textContent = entry.mine ? 'Вы' : entry.nickname
+    if (entry.mine) {
+        const nickname = document.createElement('span')
+        nickname.dir = 'auto'
+        nickname.textContent = entry.nickname
+        driver.append('Вы (', nickname, ')')
+    } else {
+        driver.textContent = entry.nickname
+    }
     const time = document.createElement('span')
     time.textContent = index === 0 && leader !== null ? lapTime(leader) : gapToLeader(entry.best, leader)
     row.append(place, driver, time)

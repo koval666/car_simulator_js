@@ -77,6 +77,8 @@ section:has(#cameras[open]) #room-standings { visibility: hidden }
 }
 #room-standings .mine { background: #125554ed; color: var(--accent) }
 #room-standings .mine b { color: inherit }
+#room-standings .mine bdi { display: flex }
+#room-standings .mine bdi span { overflow: hidden; text-overflow: ellipsis }
 #room-standings .left { color: #a1aab3 }
 .touch-mode .track-day > * { --standings-width: 184px }
 .touch-mode #room-standings {

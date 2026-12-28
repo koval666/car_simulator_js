@@ -1,5 +1,6 @@
 import type { Path, AudioMessage, Diagnostics } from './protocol'
 import { Vector3, type Quaternion, type Camera } from 'three'
+import { gr86Usdm } from '../vehicle/catalog'
 import { coupe, sprungCenter, vehicleProfile } from '../vehicle/coupe'
 import type { Instruments } from '../simulation/telemetry'
 import type { Facade, Walls } from '../world/obstacles'
@@ -142,9 +143,31 @@ function acousticPaths(car: Sources, listener: Listener) {
     return paths
 }
 
+function createSynthesisProfile() {
+    const { id, sound } = vehicleProfile
+    if (id !== 'sts_e60_m5') return sound
+
+    const hasEngineCurves = [sound.cabin, sound.exterior].some(view => view.drive.length || view.coast.length)
+    if (hasEngineCurves || sound.exhaustDrive.length || sound.exhaustCoast.length) return sound
+
+    const gr86 = gr86Usdm.sound
+    return {
+        ...sound,
+        idleHarmonics: gr86.idleHarmonics,
+        driveHarmonics: gr86.driveHarmonics,
+        coastHarmonics: gr86.coastHarmonics,
+        cabin: gr86.cabin,
+        exterior: gr86.exterior,
+        exhaustDrive: gr86.exhaustDrive,
+        exhaustCoast: gr86.exhaustCoast
+    }
+}
+
+const synthesisProfile = createSynthesisProfile()
+
 function createAudioWorker() {
     const worker = new AudioWorker()
-    worker.postMessage(vehicleProfile.sound)
+    worker.postMessage(synthesisProfile)
     return worker
 }
 
@@ -271,7 +294,7 @@ export class Sound {
             await registerWorklet(context.audioWorklet, await this.workletSource)
             if (context !== this.context) return
 
-            const node = new AudioWorkletNode(context, 'car', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: vehicleProfile.sound })
+            const node = new AudioWorkletNode(context, 'car', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: synthesisProfile })
             this.node = node
             node.port.onmessage = ({ data }) => { this.diagnostics = data }
             node.onprocessorerror = () => this.startBuffered(context, 'Ошибка AudioWorklet')

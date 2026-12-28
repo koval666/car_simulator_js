@@ -5,7 +5,8 @@ param(
     [string]$Layout = 'drag2000',
     [ValidateSet('manual','brake','coast')][string]$Scenario = 'manual',
     [ValidateRange(10,3600)][int]$Seconds = 60,
-    [ValidateRange(55,78)][int]$CoastEndKmh = 78
+    [ValidateRange(55,78)][int]$CoastEndKmh = 78,
+    [ValidateRange(15,40)][int]$PressurePsi
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,6 +18,7 @@ $source = Join-Path $PSScriptRoot 'ReferenceDrive\ReferenceDrive.py'
 $target = Join-Path $python 'ReferenceDrive.py'
 $pilot = Join-Path $Game 'apps\lua\ReferencePilot'
 $automatic = $Scenario -ne 'manual'
+if ($PressurePsi -and !$automatic) { throw 'Setting pressure requires the automatic pilot' }
 $pilotFiles = @('manifest.ini', 'ReferencePilot.lua')
 $exe = Join-Path $Game 'acs.exe'
 foreach ($value in @($Car, $Track, $Layout)) {
@@ -100,6 +102,7 @@ LAP_GAIN=1
 SCENARIO=$Scenario
 RUN_ID=$runId
 END_SPEED=$CoastEndKmh
+PRESSURE_PSI=$PressurePsi
 "@
 $video = [IO.File]::ReadAllText("$cfg\video.ini")
 $video = $video -replace '(?im)^(WIDTH|HEIGHT|FULLSCREEN|FPS_CAP_MS|VSYNC)=.*\n?', ''
@@ -184,9 +187,9 @@ $peak = ($samples | ForEach-Object { [double]$_.SpeedKMH } | Measure-Object -Max
 Write-Output "$($csv.FullName), $($samples.Count) samples, peak $peak km/h"
 if ($automatic) {
     $log = Join-Path $documents 'logs\custom_shaders_patch.log'
-    $columns = 'elapsed_s,phase,kmh,gear,rpm,mass,fuel,windKmh,airDensity,wings,cdArea,clArea,drivetrainTorque,abs,tc,rideFront,rideRear' -split ','
+    $columns = 'elapsed_s,phase,kmh,gear,rpm,mass,fuel,windKmh,airDensity,wings,cdArea,clArea,drivetrainTorque,abs,tc,rideFront,rideRear,ballast,restrictor' -split ','
     foreach ($wheel in 'FL','FR','RL','RR') {
-        foreach ($field in 'load','fx','fy','toeIn','brakeTorque','surfaceDamping') {
+        foreach ($field in 'load','fx','fy','toeIn','brakeTorque','surfaceDamping','staticPsi','dynamicPsi','angularInertia') {
             $columns += "${field}_$wheel"
         }
     }
@@ -202,7 +205,16 @@ if ($automatic) {
     if ($forces.Count) {
         [IO.File]::WriteAllLines("$session\forces.csv", @(($columns -join ',')) + $forces)
         Write-Output "CSP forces: $($forces.Count) samples"
+        if ($PressurePsi) {
+            $last = Import-Csv -LiteralPath "$session\forces.csv" | Select-Object -Last 1
+            foreach ($wheel in 'FL','FR','RL','RR') {
+                if ([Math]::Abs([double]$last."staticPsi_$wheel" - $PressurePsi) -gt 0.01) {
+                    throw "Unexpected static pressure on $wheel"
+                }
+            }
+        }
     } else {
+        if ($PressurePsi) { throw 'Cannot verify static pressure without CSP telemetry' }
         Write-Warning 'No CSP force samples. Check custom_shaders_patch.log'
     }
     $reachedSpeed = $false

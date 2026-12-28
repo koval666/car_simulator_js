@@ -1,0 +1,133 @@
+import { readFileSync, readdirSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { parse } from 'csv-parse/sync'
+import { createServer } from 'vite'
+
+const dt = 1 / 500
+const corners = ['FL', 'FR', 'RL', 'RR']
+
+function readCsv(path) {
+    return parse(readFileSync(path), { columns: true, bom: true, skip_empty_lines: true })
+}
+
+function number(row, field) {
+    if (!row[field]?.trim() || !Number.isFinite(Number(row[field]))) {
+        throw new Error('Нет численного значения ' + field)
+    }
+    return Number(row[field])
+}
+
+function readSession(directory, profile) {
+    const names = readdirSync(directory).filter(name => /^drive_.*\.csv$/.test(name))
+    if (names.length !== 1) throw new Error('Нужен один drive_*.csv в ' + directory)
+    let previous = -1
+    const samples = readCsv(join(directory, names[0])).map(row => {
+        const time = number(row, 'elapsed_s')
+        if (time <= previous || row.car !== profile.id || row.track !== 'ks_drag' || row.layout !== 'drag2000') {
+            throw new Error('Проверьте время, машину и конфигурацию прямой в ' + directory)
+        }
+        previous = time
+        return {
+            time, speed: number(row, 'SpeedKMH'),
+            command: {
+                gear: number(row, 'Gear') - 1, clutch: 1 - number(row, 'Clutch'),
+                brake: number(row, 'Brake'), throttle: number(row, 'Gas'), handbrake: 0, steering: 0
+            }
+        }
+    })
+    const forces = join(directory, 'forces.csv')
+    const last = existsSync(forces) ? readCsv(forces).at(-1) : undefined
+    const setup = { ...profile.setup }
+    if (last?.staticPsi_FL) {
+        const psi = corners.map(corner => number(last, 'staticPsi_' + corner))
+        if (psi.some(value => value !== psi[0]) || profile.front.tire.coldPressure !== profile.rear.tire.coldPressure) {
+            throw new Error('Для разных давлений по осям нужен отдельный профиль')
+        }
+        setup.pressure = psi[0] * 6.894757293
+    }
+    return { samples, setup }
+}
+
+function crossing(rows, start, threshold, direction) {
+    for (let i = 1; i < rows.length; i++) {
+        const a = rows[i - 1], b = rows[i]
+        if (b.time < start || (a.speed - threshold) * direction >= 0 || (b.speed - threshold) * direction < 0) continue
+        const time = a.time + (threshold - a.speed) * (b.time - a.time) / (b.speed - a.speed)
+        if (time >= start) return time
+    }
+}
+
+function durations(rows, start, release, braking) {
+    const result = {}
+    let previous = start
+    for (const [from, to] of [[0, 10], [10, 40], [40, 55], [55, 80], [80, 90], [90, 100]]) {
+        const end = crossing(rows, previous, to, 1)
+        if (end === undefined || end > release) return result
+        result[from + '–' + to] = end - previous
+        previous = end
+    }
+    result['0–100'] = previous - start
+    const hundred = crossing(rows, release, 100, -1)
+    if (hundred === undefined) return result
+    const eighty = crossing(rows, hundred, 80, -1)
+    if (eighty <= braking) result['N 100–80'] = eighty - hundred
+    if (hundred >= braking) {
+        const stopped = crossing(rows, braking, .5, -1)
+        if (stopped !== undefined) result['100–0,5'] = stopped - hundred
+    }
+    return result
+}
+
+function compare(directory, profile, Dynamics) {
+    const { samples, setup } = readSession(directory, profile)
+    const start = samples.find(row => row.command.throttle > .05)?.time
+    const braking = samples.find(row => row.time > start && row.command.brake > .9)?.time
+    if (braking === undefined) throw new Error('Нет разгона и последующего торможения')
+    const neutral = samples.find(row => row.time > start && row.time < braking && row.speed >= 100
+        && row.command.gear === 0 && row.command.throttle < .05)
+    const release = neutral?.time ?? braking
+    if (neutral && samples.some(({ time, command }) => time >= release && time < braking
+        && (command.gear !== 0 || command.throttle >= .05 || command.brake >= .05))) {
+        throw new Error('Прерван выбег на нейтрали')
+    }
+    const car = new Dynamics(0, 0, undefined, undefined, undefined, setup)
+    const simulated = []
+    let index = 0
+    const end = neutral ? braking + 30 : samples.at(-1).time
+    for (let step = 0; step * dt < end; step++) {
+        const time = step * dt
+        while (index + 1 < samples.length && samples[index + 1].time <= time
+            && (!neutral || samples[index + 1].time < braking)) index++
+        if (time < samples[index].time) continue
+        if (samples[index].command.gear < 0) {
+            if (simulated.length) throw new Error('Задняя передача на прямой')
+            continue
+        }
+        car.step(dt, samples[index].command)
+        simulated.push({ time: time + dt, speed: car.linear.length() * 3.6 })
+        if (neutral && time >= release && simulated.at(-1).speed < 80) break
+    }
+    const ac = durations(samples, start, release, braking)
+    const model = durations(simulated, start, release, neutral ? Infinity : braking)
+    console.log(directory, profile.revision, setup.pressure.toFixed(1), 'кПа')
+    console.table(Object.keys(ac).map(range => ({
+        'км/ч': range, 'AC, с': ac[range].toFixed(3), 'Модель, с': model[range]?.toFixed(3) ?? '—'
+    })))
+}
+
+const [json, ...directories] = process.argv.slice(2)
+if (!directories.length) throw new Error('node tools/ac/compareDrive.mjs <профиль.json> <папка заезда> ...')
+const profile = JSON.parse(readFileSync(json, 'utf8'))
+const vite = await createServer({
+    configFile: false, envFile: false, server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+    define: { __VEHICLE_PROFILE__: JSON.stringify(profile) }
+})
+try {
+    const { vehicleProfile } = await vite.ssrLoadModule('/src/vehicle/coupe.ts')
+    if (vehicleProfile.revision !== profile.revision) throw new Error('Не удалось загрузить профиль')
+    const { Dynamics } = await vite.ssrLoadModule('/src/physics/dynamics.ts')
+    for (const directory of directories) compare(directory, profile, Dynamics)
+} finally {
+    await vite.close()
+}

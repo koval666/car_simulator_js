@@ -15,6 +15,21 @@ local shift = 0
 local endSpeed = math.clamp(config:get('REFERENCE_DRIVE', 'END_SPEED', 78), 55, 78)
 local run = config:get('REFERENCE_DRIVE', 'RUN_ID', '')
 local nextSample = 0
+local pressure = config:get('REFERENCE_DRIVE', 'PRESSURE_PSI', 0)
+local configured = false
+
+local function prepareSetup()
+    if pressure == 0 then return true end
+    if not ac.isSetupAvailableToEdit() then return false end
+    for _, corner in ipairs({'LF', 'RF', 'LR', 'RR'}) do
+        local key = 'PRESSURE_' .. corner
+        if ac.getSetupSpinnerValue(key) ~= pressure then
+            ac.setSetupSpinnerValue(key, pressure)
+            return false
+        end
+    end
+    return true
+end
 
 local function recordForces()
     local state = ac.getCarPhysics(0)
@@ -27,7 +42,7 @@ local function recordForces()
     local row = {elapsed, phase, car.speedKmh, car.gear, car.rpm, car.mass, car.fuel,
         sim.windSpeedKmh, state.airDensity, #state.wings, cd, cl, car.drivetrainTorque,
         car.absInAction and 1 or 0, car.tractionControlInAction and 1 or 0,
-        car.rideHeight[0], car.rideHeight[1]}
+        car.rideHeight[0], car.rideHeight[1], car.ballast, car.restrictor}
     for i = 0, 3 do
         local wheel = car.wheels[i]
         row[#row + 1] = wheel.load
@@ -36,6 +51,9 @@ local function recordForces()
         row[#row + 1] = wheel.toeIn
         row[#row + 1] = state.wheels[i].brakeTorque
         row[#row + 1] = wheel.surfaceDamping
+        row[#row + 1] = wheel.tyreStaticPressure
+        row[#row + 1] = wheel.tyrePressure
+        row[#row + 1] = state.wheels[i].angularInertia
     end
     ac.log('ReferenceForces ' .. run .. ' ' .. table.concat(row, ','))
 end
@@ -49,7 +67,10 @@ ac.log('ReferencePilot armed: ' .. scenario)
 function script.update(dt)
     if sim.isOnlineRace or sim.isReplayActive or phase == 'done' then return end
     if sim.isInMainMenu then
-        if phase == 'ready' then ac.tryToStart(true) end
+        if phase == 'ready' then
+            configured = configured or prepareSetup()
+            if configured then ac.tryToStart(true) end
+        end
         return
     end
     if not sim.isLive or dt <= 0 then return end

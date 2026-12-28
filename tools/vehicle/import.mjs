@@ -90,7 +90,7 @@ function provenance(files, { index, litres, axleHeights, toeOut, front, rear }, 
         'front.kinematics,rear.kinematics': estimate(arms + '. Направление движения рейки по плечу рулевой тяги, LINEAR_STEER_ROD_RATIO в м на градус среднего колеса. Таблица левой ступицы X вправо, Z назад, поворот и развал в рад'),
         'front.spring,rear.spring,front.heave,rear.heave': estimate('SPRING_RATE и DAMP на колесе. Пороги DAMP_FAST приняты в м/с, ARB в Н/м'),
         'front.tire,rear.tire': source('tyres.ini, индекс ' + index + ', пары FRONT/REAR и THERMAL, давление psi → кПа, исходное холодное давление из PRESSURE_STATIC'),
-        'tire.compound': estimate('По статической телеметрии RATE при PRESSURE_STATIC, поправка PRESSURE_SPRING_GAIN на каждый psi отклонения. Качение в тысячных, уменьшение базового сопротивления по PRESSURE_RR_GAIN в процентах на psi выше 26 psi. Масштаб и опора оценочные. Износ в км и процентах → доли, температура в °C'),
+        'tire.compound': estimate('По статической телеметрии RATE при PRESSURE_STATIC, поправка PRESSURE_SPRING_GAIN на каждый psi отклонения. По выбегу базовая и скоростная части качения в тысячных умножаются на 1 + PRESSURE_RR_GAIN × (PRESSURE_IDEAL / давление − 1). Скорость по свободному радиусу. Вклад увода оценочный. Износ в км и процентах → доли, температура в °C'),
         'tire.halfPatchWidth,tire.halfPatchLength': estimate('75% ширины и 80% длины хорды при статической нагрузке и номинальной жёсткости'),
         'engine': source('engine.ini ENGINE_DATA, HEADER.POWER_CURVE и TURBO. Момент без дополнительных потерь'),
         'engine.coast': coastMode === 'FROM_COAST_REF'

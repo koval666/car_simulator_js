@@ -1,5 +1,7 @@
 import type { VehicleSetup } from './setup'
 
+export const kPaPerPsi = 6.894757293
+
 export const vehicleFormat = {
     schema: 3,
     units: 'SI, rpm, kPa, Celsius, steering.lock, steering.centerAngle and wing angles in degrees',

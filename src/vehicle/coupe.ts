@@ -1,7 +1,7 @@
 import { gr86 } from './gr86'
 import { prepareCurve } from './curve'
 import { staticHubGeometry } from './kinematics'
-import { validateVehicleProfile, verticalRate, type AxleProfile, type VehicleProfile } from './profile'
+import { kPaPerPsi, validateVehicleProfile, verticalRate, type AxleProfile, type VehicleProfile } from './profile'
 
 export { verticalRate }
 
@@ -26,6 +26,8 @@ function prepareAxle(axle: AxleProfile, load: number) {
     const { shoulderGap, hubHeight } = staticHubGeometry(axle, load, verticalRate(tire, tire.coldPressure))
     const compound = tire.compound && {
         ...tire.compound,
+        rollingPressureGain: tire.compound.pressureRolling * kPaPerPsi,
+        rollingPerOmegaSquared: tire.compound.rollingSpeed * tire.radius ** 2,
         temperatureGrip: prepareCurve(tire.compound.temperature),
         wearGrip: prepareCurve(tire.compound.wear),
         limitSlip: Math.tan(tire.compound.limitAngle)

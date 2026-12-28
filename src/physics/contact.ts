@@ -249,7 +249,7 @@ export class Wheel {
         if (this.patch.gravelLoad > 0) this.prepareGravelDrag(matrix, vx, vy, dt)
         const yaw = dot(this.twist.row, velocity)
         const rim = this.omega * this.rollingRadius
-        this.tire.prepare(this.load, this.camber, vx, vy, rim)
+        const rollingMoment = this.tire.prepare(this.load, this.camber, vx, vy, this.omega, this.rollingRadius)
         this.trail = 0
         for (const part of this.traction) {
             part.prepare(this.patch, this.tire, this.forwardAxis, this.leftAxis, vx, vy, yaw,
@@ -262,7 +262,8 @@ export class Wheel {
 
         const rolling = Math.tanh(rim / .15)
         this.trail *= this.tire.trailScale * rolling
-        const resistance = (rollingResistance ?? this.tire.rollingResistance) * this.load * this.rollingRadius * rolling
+        const resistance = (rollingResistance === undefined
+            ? rollingMoment : rollingResistance * this.load * this.rollingRadius) * rolling
         this.rollingTorque = -Math.sign(resistance) * Math.min(Math.abs(resistance), Math.abs(this.omega) * this.axle.tire.inertia / dt)
         this.omega += this.rollingTorque * dt / this.axle.tire.inertia
     }

@@ -17,7 +17,6 @@ export class Tire {
     trailScale = 1
 
     rate: number
-    rollingResistance: number
     lateralScale = 1
     stiffnessX = 70000
     stiffnessY = 55000
@@ -31,16 +30,22 @@ export class Tire {
         this.absoluteColdPressure = coldPressure + atmosphere
         this.pressure = coldPressure
         this.rate = verticalRate(axle.tire, coldPressure)
-        this.rollingResistance = axle.tire.rollingResistance
         if (axle.compound) {
             this.relaxationX = this.relaxationY = axle.compound.relaxationLength
             this.camberGain = axle.compound.camberGain
         }
     }
 
-    prepare(load: number, camber: number, vx: number, vy: number, rim: number) {
+    prepare(load: number,
+        camber: number,
+        vx: number,
+        vy: number,
+        omega: number,
+        rollingRadius: number) {
+
         const compound = this.axle.compound
         if (compound) {
+            const rim = omega * rollingRadius
             const relativeLoad = load / compound.referenceLoad
             const speed = Math.hypot(vx, vy)
             const pressureGrip = Math.max(0, 1 - Math.abs(this.pressure - compound.idealPressure) * compound.pressureGrip)
@@ -59,11 +64,12 @@ export class Tire {
             this.stiffnessY = 3 * load * lateral / compound.limitSlip
             this.trailScale = Math.min(1.4, Math.sqrt(relativeLoad * compound.idealPressure / this.pressure))
 
-            const pressureGain = Math.max(0, 1 - compound.pressureRolling * (this.pressure - compound.referencePressure) / 100)
+            const pressureRatio = compound.idealPressure / this.pressure
+            const pressureGain = Math.max(0, 1 + compound.rollingPressureGain * (pressureRatio - 1))
+            const base = this.axle.tire.rollingResistance + compound.rollingPerOmegaSquared * omega ** 2
             const lateralSlip = vy / Math.max(1, speed)
-            this.rollingResistance = Math.max(0, pressureGain * this.axle.tire.rollingResistance
-                + compound.rollingSpeed * speed ** 2 + compound.rollingSlip * lateralSlip ** 2)
-            return
+            const lateralResistance = compound.rollingSlip * lateralSlip ** 2
+            return load * Math.max(0, pressureGain * base * this.axle.tire.radius + lateralResistance * rollingRadius)
         }
 
         const relativeLoad = load / referenceLoad
@@ -75,6 +81,7 @@ export class Tire {
         this.grip = loadGrip * pressureGrip * temperatureGrip * (1 - .30 * this.wear)
         this.stiffness = relativeLoad ** .8 * Math.sqrt(pressureGrip)
         this.trailScale = Math.min(1.4, Math.sqrt(relativeLoad * 250 / this.pressure))
+        return this.axle.tire.rollingResistance * load * rollingRadius
     }
 
     update(slipWork: number, rollingWork: number, speed: number, dt: number, loaded: boolean) {

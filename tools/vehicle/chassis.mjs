@@ -1,10 +1,9 @@
 import { openWheelDimensions } from '../../src/vehicle/openWheel.ts'
 import { staticHubGeometry } from '../../src/vehicle/kinematics.ts'
-import { verticalRate } from '../../src/vehicle/profile.ts'
+import { kPaPerPsi, verticalRate } from '../../src/vehicle/profile.ts'
 import { prepareKinematics, prepareStrutLength } from './kinematics.ts'
 
 const radians = Math.PI / 180
-const kPaPerPsi = 6.894757293
 
 function readTire(tyres, name) {
     const tire = tyres.section(name)
@@ -12,6 +11,7 @@ function readTire(tyres, name) {
     const width = tire.number('WIDTH')
     const radius = tire.number('RADIUS')
     const rate = tire.number('RATE')
+    const idealPressure = tire.number('PRESSURE_IDEAL') * kPaPerPsi
     return {
         width, radius, rate,
         inertia: tire.number('ANGULAR_INERTIA'),
@@ -34,8 +34,8 @@ function readTire(tyres, name) {
             camberQuadratic: tire.number('DCAMBER_1'),
             falloffLevel: tire.number('FALLOFF_LEVEL'),
             falloffSpeed: tire.number('FALLOFF_SPEED'),
-            idealPressure: tire.number('PRESSURE_IDEAL') * kPaPerPsi,
-            referencePressure: 26 * kPaPerPsi,
+            idealPressure,
+            referencePressure: idealPressure,
             pressureRate: tire.number('PRESSURE_SPRING_GAIN') / kPaPerPsi,
             pressureGrip: tire.number('PRESSURE_D_GAIN') / kPaPerPsi,
             pressureRolling: tire.number('PRESSURE_RR_GAIN') / kPaPerPsi,

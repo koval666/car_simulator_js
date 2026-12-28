@@ -48,6 +48,7 @@ function provenance(files, index, litres, coastMode) {
         'steering.torqueShare': estimate('Полный момент без усилителя'),
         'front,rear': source('suspensions.ini FRONT, REAR, ARB, HEAVE. Точки DWB от ступицы, X внутрь, Y вверх, Z вперёд. TOE_OUT в м, STATIC_CAMBER в рад'),
         'front.bump,rear.bump,front.droop,rear.droop': estimate('Ход до BUMPSTOP плюс 20 мм. Нулевая поправка плеча и развала поверх геометрии DWB'),
+        'front.kinematics,rear.kinematics': estimate('Жёсткие рычаги и тяга DWB, TOE_OUT как поправка длины к расхождению, LINEAR_STEER_ROD_RATIO в м на градус среднего колеса. Таблица левой ступицы X вправо, Z назад, поворот и развал в рад'),
         'front.spring,rear.spring,front.heave,rear.heave': estimate('SPRING_RATE и DAMP на колесе. Пороги DAMP_FAST приняты в м/с, ARB в Н/м'),
         'front.tire,rear.tire': source('tyres.ini, индекс ' + index + ', пары FRONT/REAR и THERMAL, давление psi → кПа, опорное 26 psi по SDK'),
         'tire.compound': estimate('Сопротивление качению в тысячных, износ в км и процентах → доли, температура в °C'),

@@ -1,5 +1,6 @@
 import { Vector3, type Quaternion } from 'three'
 import { coupe, hubs, mountHeight, sprungCenter, vehicleProfile, wheelAxles } from '../vehicle/coupe'
+import { createHubPose, sampleHub } from '../vehicle/kinematics'
 import { addScaled, Constraint, dot, Inertia } from './inertia'
 import type { SurfaceFriction, Surface } from '../world/surface'
 import { ContactPatch } from './tires/patch'
@@ -19,7 +20,14 @@ export function centerSteeringAngle(command: number) {
     return command * vehicleProfile.steering.centerAngle * Math.PI / 180
 }
 
-export function steeringAngle(command: number, index: number) {
+const referenceHub = createHubPose()
+
+export function steeringAngle(command: number, index: number, travel = 0) {
+    const axle = wheelAxles[index]
+    if (axle.kinematics) {
+        sampleHub(referenceHub, axle.kinematics, axle.bump, axle.droop, travel, command, index % 2 === 1)
+        return referenceHub.steer
+    }
     if (index >= 2) return 0
     const tangent = Math.tan(centerSteeringAngle(command))
     return Math.atan(tangent / (1 + hubs[index][0] * tangent / coupe.wheelbase))
@@ -31,6 +39,9 @@ export class Wheel {
     readonly patch: ContactPatch
     readonly traction: Traction[]
     readonly arm = new Vector3()
+    readonly axle: typeof wheelAxles[number]
+    readonly hub = createHubPose()
+    readonly travelAxis = new Vector3(0, 1, 0)
     readonly mount = new Vector3()
     readonly preload: number
     readonly restLength: number
@@ -77,7 +88,7 @@ export class Wheel {
     driveTorque = 0
     slipRatio = 0
     slipAngle = 0
-    rollingRadius: number = coupe.radius
+    rollingRadius: number
 
     contactSpeed = 0
     rimSpeed = 0
@@ -110,12 +121,36 @@ export class Wheel {
         coldPressure?: number) {
         resetWork(this.work)
         this.tire = new Tire(coldPressure)
-        this.patch = new ContactPatch(frictionAt, surface)
+        this.patch = new ContactPatch(wheelAxles[index], frictionAt, surface)
         this.traction = this.patch.samples.map(sample => new Traction(sample))
         this.index = index
-        this.preload = wheelAxles[index].preload
+        this.axle = wheelAxles[index]
+        this.rollingRadius = this.axle.tire.radius
+        this.preload = this.axle.preload
         this.restLength = mountHeight - hubs[index][1]
         this.stop.row[6 + index] = 1
+    }
+
+    orient(command: number, dt: number) {
+        const { kinematics, bump, droop } = this.axle
+        if (!kinematics) {
+            if (dt) {
+                const angle = steeringAngle(command, this.index)
+                this.steeringRate = (angle - this.steer) / dt
+                this.steer = angle
+            }
+            return
+        }
+
+        const { offsetX, offsetZ } = this.hub
+        sampleHub(this.hub, kinematics, bump, droop, this.travel, command, this.index % 2 === 1)
+        this.travelAxis.set(this.hub.slopeX, 1, this.hub.slopeZ)
+        if (dt) {
+            this.steeringRate = (this.hub.steer - this.steer) / dt + this.hub.steerSlope * this.speed
+            this.patch.rackVelocity.set((this.hub.offsetX - offsetX) / dt, 0, (this.hub.offsetZ - offsetZ) / dt)
+        }
+        this.steer = this.hub.steer
+        this.camber = this.hub.camber
     }
 
     locate(center: Vector3,
@@ -124,15 +159,16 @@ export class Wheel {
         inverse: Quaternion,
         velocity: Float64Array) {
         const [x, y, z] = hubs[this.index]
-        this.arm.set(x - sprungCenter[0], y + this.travel - sprungCenter[1], z - sprungCenter[2])
+        this.arm.set(x + this.hub.offsetX - sprungCenter[0], y + this.travel - sprungCenter[1],
+            z + this.hub.offsetZ - sprungCenter[2])
         const length = this.restLength - this.travel
         this.mount.copy(this.arm)
         this.mount.y += length
         this.mount.applyQuaternion(orientation).add(center)
         this.patch.update(this.mount, orientation, up, this.arm, length, this.restLength,
-            this.steer, this.steeringRate, velocity, this.index, this.camber)
+            this.steer, this.steeringRate, velocity, this.index, this.camber, this.travelAxis)
         this.deflection = this.patch.samples[4].deflection
-        this.rollingRadius = coupe.radius - this.deflection
+        this.rollingRadius = this.axle.tire.radius - this.deflection
         this.load = this.patch.load
         if (this.load === 0) {
             this.fx = this.fy = this.patchMoment = 0
@@ -142,9 +178,9 @@ export class Wheel {
         const localNormal = this.localNormal.copy(this.patch.normal).applyQuaternion(inverse)
         this.forwardAxis.set(-Math.sin(this.steer), 0, -Math.cos(this.steer))
         this.forwardAxis.addScaledVector(localNormal, -localNormal.dot(this.forwardAxis)).normalize()
-        this.forward.setPoint(this.patch.arm, this.forwardAxis, this.index)
+        this.forward.setPoint(this.patch.arm, this.forwardAxis, this.index, this.travelAxis)
         this.leftAxis.crossVectors(localNormal, this.forwardAxis)
-        this.left.setPoint(this.patch.arm, this.leftAxis, this.index)
+        this.left.setPoint(this.patch.arm, this.leftAxis, this.index, this.travelAxis)
         localNormal.toArray(this.twist.row, 3)
     }
 
@@ -174,14 +210,14 @@ export class Wheel {
         force[6 + this.index] -= this.spring + this.damper + this.stopForce + this.antiRoll
         if (!this.load) return
         if (!this.patch.hasSlope) {
-            this.normal.setPoint(this.patch.arm, this.localNormal, this.index)
+            this.normal.setPoint(this.patch.arm, this.localNormal, this.index, this.travelAxis)
             addScaled(force, this.normal.row, this.load)
             return
         }
         for (const part of this.patch.samples) {
             if (!part.load) continue
             this.localNormal.copy(part.ray.normal).applyQuaternion(inverse)
-            this.normal.setPoint(part.arm, this.localNormal, this.index)
+            this.normal.setPoint(part.arm, this.localNormal, this.index, this.travelAxis)
             addScaled(force, this.normal.row, part.load)
         }
     }
@@ -189,8 +225,8 @@ export class Wheel {
     prepare(matrix: Inertia, velocity: Float64Array, dt: number, brake: number, rollingResistance: number) {
         this.brakeCapacity = brake * dt
         this.brakeImpulse = 0
-        this.minTravelSpeed = (-coupe.droop - this.travel) / dt
-        this.maxTravelSpeed = (coupe.bump - this.travel) / dt
+        this.minTravelSpeed = (-this.axle.droop - this.travel) / dt
+        this.maxTravelSpeed = (this.axle.bump - this.travel) / dt
         this.stop.prepare(matrix)
         this.driveTorque = 0
         this.appliedLoad = this.load
@@ -239,7 +275,7 @@ export class Wheel {
         this.dragX = vx / speed
         this.dragY = vy / speed
         this.dragAxis.copy(this.forwardAxis).multiplyScalar(this.dragX).addScaledVector(this.leftAxis, this.dragY)
-        this.gravelDrag.setPoint(this.patch.arm, this.dragAxis, this.index)
+        this.gravelDrag.setPoint(this.patch.arm, this.dragAxis, this.index, this.travelAxis)
         this.gravelDrag.prepare(matrix)
         this.gravelImpulseLimit = gravelResistance * this.patch.gravelLoad * Math.tanh(speed / gravelTransitionSpeed) * dt
         this.gravelCapacity = 0

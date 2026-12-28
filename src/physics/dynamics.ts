@@ -5,7 +5,7 @@ import { SlipControl } from '../assists/slipControl'
 import { type BarrierContacts, GroundContacts } from './collision'
 import type { Surface, SurfaceFriction } from '../world/surface'
 import { Quaternion, Vector3 } from 'three'
-import { steeringAngle, Wheel } from './contact'
+import { Wheel } from './contact'
 import { captureSteeringTorque } from './steeringTorque'
 import { coupe, gravity, hubs, sprungCenter, sprungInertia } from '../vehicle/coupe'
 import { addScaled, Inertia } from './inertia'
@@ -57,7 +57,7 @@ export class Dynamics {
             for (const wheel of this.wheels) {
                 const [x,y] = hubs[wheel.index]
                 const travel = (y - this.center.y - x * Math.sin(roll)) / Math.cos(roll) - (y - sprungCenter[1])
-                wheel.travel = Math.max(-coupe.droop, Math.min(coupe.bump, travel))
+                wheel.travel = Math.max(-wheel.axle.droop, Math.min(wheel.axle.bump, travel))
             }
         }
         this.refresh()
@@ -77,7 +77,7 @@ export class Dynamics {
         for (const wheel of this.wheels) wheel.omega = speed / wheel.rollingRadius
     }
 
-    private refresh() {
+    private refresh(steering = 0, dt = 0) {
         this.inverse.copy(this.orientation).invert()
         this.normal.set(0,1,0).applyQuaternion(this.inverse)
         this.up.set(0,1,0).applyQuaternion(this.orientation)
@@ -86,6 +86,7 @@ export class Dynamics {
         for (const w of this.wheels) this.velocity[6 + w.index] = w.speed
         measureSuspension(this.wheels)
         for (const w of this.wheels) {
+            w.orient(steering, dt)
             w.locate(this.center, this.orientation, this.up, this.inverse, this.velocity)
         }
     }
@@ -103,9 +104,10 @@ export class Dynamics {
         addAirDrag(this.forces, this.velocity, coupe.dragArea, dragReduction)
         for (const w of this.wheels) {
             const bias = this.scratch.crossVectors(omega, w.arm)
-            bias.y += 2 * w.speed
+            bias.addScaledVector(w.travelAxis, 2 * w.speed)
+            if (w.axle.kinematics) bias.addScaledVector(w.patch.rackVelocity, 2)
             bias.crossVectors(omega, bias)
-            this.inertia.addWheel(w.index, w.arm, bias, this.forces)
+            this.inertia.addWheel(w.index, w.arm, w.travelAxis, bias, this.forces)
             w.addForces(this.forces, this.inverse)
         }
         this.inertia.factor()
@@ -161,12 +163,7 @@ export class Dynamics {
     }
 
     step(dt: number, input = neutral, dragReduction = 0, bodyForce?: Vector3, bodyArm?: Vector3) {
-        for (const w of this.wheels) {
-            const steer = steeringAngle(input.steering, w.index)
-            w.steeringRate = (steer - w.steer) / dt
-            w.steer = steer
-        }
-        this.refresh()
+        this.refresh(input.steering, dt)
         const throttle = this.slipControl.update(input, this.setup, this.wheels, this.speed, dt)
         this.drive.begin(dt, input, this.speed, throttle)
         this.predict(dt, dragReduction, bodyForce, bodyArm)
@@ -175,6 +172,6 @@ export class Dynamics {
         this.integrate(dt)
         this.barriers?.separate(this.center)
         this.ground.separate(this.center, this.orientation)
-        this.refresh()
+        this.refresh(input.steering)
     }
 }

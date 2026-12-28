@@ -11,8 +11,8 @@ function measureWheel(wheel: Wheel, tune: typeof front | typeof rear, side: numb
     wheel.damper = tune.spring.bumpDamping * speed * ratio ** 2
     wheel.camber = -side * tune.camberGain * travel
 
-    const compression = Math.max(0, travel - (coupe.bump - .02))
-    const extension = Math.max(0, -travel - (coupe.droop - .02))
+    const compression = Math.max(0, travel - (tune.bump - .02))
+    const extension = Math.max(0, -travel - (tune.droop - .02))
     wheel.stopForce = 12e6 * (compression ** 2 - extension ** 2)
 }
 

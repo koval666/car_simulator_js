@@ -7,23 +7,21 @@ function replaceOnce(source, original, replacement) {
 }
 
 function reduceSupports(source, indices, layout) {
-    source = replaceOnce(source, 'Array.from({ length: 9 }, (_, i) => sample(i))',
-        `${JSON.stringify(indices)}.map(sample)`)
+    source = replaceOnce(source, 'Array.from({ length: 9 }, (_, i) => sample(i, axle))',
+        `${JSON.stringify(indices)}.map(i => sample(i, axle))`)
     const weight = 'weight: (row === 0 ? .5 : .25) * (column === 0 ? .5 : .25)'
     if (layout === 'corners') {
         return replaceOnce(source, weight, 'weight: row === 0 ? .5 : .125')
     }
     if (layout === 'staticCross') {
-        source = replaceOnce(source, 'halfPatchWidth, shoulderGap }', 'halfPatchWidth, shoulderGap, staticLoad }')
-        source = replaceOnce(source, 'function sample(index: number)', `const compression = staticLoad(true) / coupe.tireRate
-const sideWeight = .25 * compression / (compression + shoulderGap / 2)
-
-function sample(index: number)`)
+        source = replaceOnce(source, 'const row = Math.floor(index / 3) - 1', `const row = Math.floor(index / 3) - 1
+    const compression = axle.tire.radius - axle.hubHeight - axle.shoulderGap / 2
+    const sideWeight = .25 * compression / (compression + axle.shoulderGap / 2)`)
         return replaceOnce(source, weight, 'weight: row !== 0 ? .25 : column !== 0 ? sideWeight : .5 - 2 * sideWeight')
     }
 
-    const reaction = `const damping = coupe.tireDamping * Math.min(1, part.deflection / .003)
-            part.load = part.weight * Math.max(0, coupe.tireRate * part.deflection + damping * rate)`
+    const reaction = `const damping = this.axle.tire.damping * Math.min(1, part.deflection / .003)
+            part.load = part.weight * Math.max(0, this.axle.tire.rate * part.deflection + damping * rate)`
     const limitCenter = layout === 'limitedCross'
     const load = layout === 'loadCross' || limitCenter
         ? `const local = normalLoad(part.deflection, rate)
@@ -35,20 +33,23 @@ function sample(index: number)`)
             }`
         : 'part.load = .5 * (normalLoad(part.deflection, rate) + normalLoad(part.deflection - shoulderGap, rate))'
     if (limitCenter) {
-        source = replaceOnce(source, 'readonly pressureCenter = new Vector3()', `private readonly loadOrder = [this.samples[0], this.samples[4], this.samples[1], this.samples[2], this.samples[3]]
+        source = replaceOnce(source, 'readonly pressureCenter = new Vector3()', `private readonly loadOrder
     readonly pressureCenter = new Vector3()`)
+        source = replaceOnce(source, '.map(i => sample(i, axle))', `.map(i => sample(i, axle))
+        this.loadOrder = [this.samples[0], this.samples[4], this.samples[1], this.samples[2], this.samples[3]]`)
         source = replaceOnce(source, 'const angular = this.pointVelocity.fromArray(velocity, 3)', `const angular = this.pointVelocity.fromArray(velocity, 3)
         let endLoad = 0`)
         source = replaceOnce(source.replaceAll('\r\n', '\n'), 'for (const part of this.samples) {\n            part.load = 0',
             'for (const part of this.loadOrder) {\n            part.load = 0')
     }
     source = replaceOnce(source, weight + ',', '')
-    source = replaceOnce(source.replaceAll('\r\n', '\n'), reaction, load)
+    source = replaceOnce(source.replaceAll('\r\n', '\n'), reaction, load.replaceAll('normalLoad(', 'normalLoad(this.axle, ')
+        .replaceAll('shoulderGap', 'this.axle.shoulderGap'))
     return source + `
-function normalLoad(deflection: number, rate: number) {
+function normalLoad(axle: Axle, deflection: number, rate: number) {
     if (deflection <= 0) return 0
-    const damping = coupe.tireDamping * Math.min(1, deflection / .003)
-    return Math.max(0, coupe.tireRate * deflection + damping * rate)
+    const damping = axle.tire.damping * Math.min(1, deflection / .003)
+    return Math.max(0, axle.tire.rate * deflection + damping * rate)
 }
 `
 }

@@ -26,8 +26,8 @@ function frontMargin(wheels: readonly Wheel[],
     for (let i = 0; i < 2; i++) {
         const wheel = wheels[i]
         const steer = direction * wheel.steer
-        const reference = direction * steeringAngle(current, i)
-        const angleChange = direction * steeringAngle(target, i) - reference
+        const reference = direction * steeringAngle(current, i, wheel.travel)
+        const angleChange = direction * steeringAngle(target, i, wheel.travel) - reference
         for (let index = 0; index < wheel.traction.length; index++) {
             const part = wheel.traction[index]
             if (!part.capacity || !wheel.patch.samples[index].load) continue

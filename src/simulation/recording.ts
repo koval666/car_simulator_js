@@ -1,7 +1,7 @@
 import { defaultSetup, normalizeSetup, type VehicleSetup } from '../vehicle/setup'
 import type { Command } from '../physics/dynamics'
 import type { TrackPackage } from '../world/tracks/trackPackage'
-import { coupe, vehicleProfile } from '../vehicle/coupe'
+import { vehicleProfile } from '../vehicle/coupe'
 import { stepsPerSecond } from './clock'
 
 declare const __VEHICLE_HASH__: string
@@ -34,7 +34,7 @@ export class Recording implements Run {
         const location = track
             ? { surface: track.id, physicsVersion: track.physicsVersion, start: { ...track.start } }
             : { surface: 'parking' }
-        this.parameters = { coupe, stepsPerSecond, model: modelVersion, ...location }
+        this.parameters = { vehicle: vehicleProfile.id, stepsPerSecond, model: modelVersion, ...location }
         this.setup = Object.freeze(normalizeSetup(setup))
         this.roll = roll
         this.lift = lift

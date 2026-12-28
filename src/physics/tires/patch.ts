@@ -1,6 +1,8 @@
 import type { Surface, SurfaceFriction, SurfaceMaterial } from '../../world/surface'
 import { Vector3, Quaternion } from 'three'
-import { coupe, halfPatchLength, halfPatchWidth, shoulderGap } from '../../vehicle/coupe'
+import type { wheelAxles } from '../../vehicle/coupe'
+
+type Axle = typeof wheelAxles[number]
 
 const normalStep = .005
 const deflectionTolerance = 1e-8
@@ -116,14 +118,15 @@ class TreadArc {
     }
 }
 
-function sample(index: number) {
+function sample(index: number, axle: Axle) {
+    const { halfPatchWidth, halfPatchLength, radius } = axle.tire
     const row = Math.floor(index / 3) - 1
     const column = index % 3 - 1
     return {
         lateral: column * halfPatchWidth,
         longitudinal: row * halfPatchLength,
-        radius: coupe.radius - (row === 0 ? 0 : shoulderGap),
-        arcRadius: row === 0 ? coupe.radius : .12,
+        radius: radius - (row === 0 ? 0 : axle.shoulderGap),
+        arcRadius: row === 0 ? radius : .12,
         weight: (row === 0 ? .5 : .25) * (column === 0 ? .5 : .25),
         ray: new AsphaltRay(),
         arm: new Vector3(),
@@ -134,8 +137,9 @@ function sample(index: number) {
 }
 
 export class ContactPatch {
-    readonly samples = Array.from({ length: 9 }, (_, i) => sample(i))
+    readonly samples: ReturnType<typeof sample>[]
     readonly pressureCenter = new Vector3()
+    readonly rackVelocity = new Vector3()
     readonly arm = new Vector3()
     readonly normal = new Vector3()
     hasSlope = false
@@ -152,7 +156,11 @@ export class ContactPatch {
     load = 0
     gravelLoad = 0
 
-    constructor(private readonly frictionAt?: SurfaceFriction, private readonly surface?: Surface) {}
+    constructor(readonly axle: Axle,
+        private readonly frictionAt?: SurfaceFriction,
+        private readonly surface?: Surface) {
+        this.samples = Array.from({ length: 9 }, (_, i) => sample(i, axle))
+    }
 
     private locateSupport(part: ReturnType<typeof sample>,
         mount: Vector3,
@@ -162,7 +170,7 @@ export class ContactPatch {
         restLength: number) {
         const { ray, radius, arcRadius, offset } = part
         this.origin.copy(offset).applyQuaternion(orientation).add(mount)
-        ray.cast(this.origin, up, restLength + coupe.droop + radius, this.surface)
+        ray.cast(this.origin, up, restLength + this.axle.droop + radius, this.surface)
         const depth = length + radius - ray.distance
         const rayDeflection = ray.hit ? Math.max(0, depth * up.dot(ray.normal)) : 0
         part.deflection = rayDeflection
@@ -234,7 +242,8 @@ export class ContactPatch {
         steeringRate: number,
         velocity: Float64Array,
         index: number,
-        camber = 0) {
+        camber: number,
+        travelAxis: Vector3) {
         this.locateSamples(mount, orientation, up, length, restLength, steer, camber)
 
         this.load = 0
@@ -252,12 +261,16 @@ export class ContactPatch {
             const r = part.arm.copy(arm).add(offset)
             r.y -= part.radius
             const v = this.origin.crossVectors(angular, r)
+            if (this.axle.kinematics) {
+                v.x += travelAxis.x * velocity[6 + index] + this.rackVelocity.x
+                v.z += travelAxis.z * velocity[6 + index] + this.rackVelocity.z
+            }
             v.x += velocity[0] + steeringRate * offset.z
             v.y += velocity[1] + velocity[6 + index]
             v.z += velocity[2] - steeringRate * offset.x
             const rate = -v.applyQuaternion(orientation).dot(part.ray.normal)
-            const damping = coupe.tireDamping * Math.min(1, part.deflection / .003)
-            part.load = part.weight * Math.max(0, coupe.tireRate * part.deflection + damping * rate)
+            const damping = this.axle.tire.damping * Math.min(1, part.deflection / .003)
+            part.load = part.weight * Math.max(0, this.axle.tire.rate * part.deflection + damping * rate)
             this.load += part.load
             if (part.ray.material === 'gravel') this.gravelLoad += part.load
             if (part.ray.normal.x || part.ray.normal.z) this.hasSlope = true

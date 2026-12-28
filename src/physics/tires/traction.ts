@@ -98,6 +98,10 @@ export class Traction {
         this.y = sample.arm.dot(left) - patch.arm.dot(left)
         this.steeringX = steeringRate * (sample.offset.z * forward.x - sample.offset.x * forward.z)
         this.steeringY = steeringRate * (sample.offset.z * left.x - sample.offset.x * left.z)
+        if (patch.axle.kinematics) {
+            this.steeringX += patch.rackVelocity.dot(forward)
+            this.steeringY += patch.rackVelocity.dot(left)
+        }
         const along = vx - yaw * this.y + this.steeringX
         const across = vy + yaw * this.x + this.steeringY
         this.slipRatio = longitudinalSlipRatio(rim, along)

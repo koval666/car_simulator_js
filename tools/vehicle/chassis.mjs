@@ -1,3 +1,5 @@
+import { prepareKinematics } from './kinematics.ts'
+
 const radians = Math.PI / 180
 const kPaPerPsi = 6.894757293
 
@@ -163,6 +165,9 @@ export function readChassis(data, car, compound, fuel) {
         lock, centerAngle: lock / controls.number('STEER_RATIO'),
         caster: Math.atan2(lowerJoint[2] - upperJoint[2], upperJoint[1] - lowerJoint[1]),
         torqueShare: 1
+    }
+    for (const axle of [front, rear]) {
+        axle.kinematics = prepareKinematics(axle.linkage, axle.bump, axle.droop, steering.centerAngle)
     }
     return { index, litres, shift, body, steering, front, rear }
 }

@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { coupe, hubs, massCenter, mountHeight, steeringLock } from '../vehicle/coupe'
+import { createHubPose, sampleHub } from '../vehicle/kinematics'
+import { coupe, hubs, massCenter, mountHeight, steeringLock, wheelAxles } from '../vehicle/coupe'
 import type { Run } from '../simulation/recording'
 import type { Pose } from './poses'
 import type { Multiplayer } from '../simulation/simulationProtocol'
@@ -28,16 +29,16 @@ const cyan = 0x58eafa
 const green = 0x80ff9a
 const road = new T.Plane(new T.Vector3(0,1,0), 0)
 const newtonsPerMeter = 4000
-function buildWheel() {
+function buildWheel({ radius, width }: typeof wheelAxles[number]['tire']) {
     const wheel = new T.Group()
-    const tire = new T.Mesh(new T.CylinderGeometry(coupe.radius, coupe.radius,
-        coupe.tireWidth, 48), new T.MeshStandardMaterial({ color: 0x172331, clippingPlanes: [road] }))
+    const tire = new T.Mesh(new T.CylinderGeometry(radius, radius,
+        width, 48), new T.MeshStandardMaterial({ color: 0x172331, clippingPlanes: [road] }))
     tire.rotation.z = Math.PI / 2
     wheel.add(tire)
     const rim = new T.MeshStandardMaterial({ color: 0xb7cfe3, metalness: .45 })
     for (const sign of [-1, 1]) {
         const face = new T.Group()
-        face.position.x = sign * coupe.tireWidth / 2
+        face.position.x = sign * width / 2
         const ring = new T.Mesh(new T.TorusGeometry(.22, .012, 8, 48), rim)
         ring.rotation.y = Math.PI / 2
         face.add(ring)
@@ -109,13 +110,15 @@ function buildGrid() {
     return grid
 }
 
-function createWheelView([x,y,z]: typeof hubs[number]) {
+function createWheelView([x,y,z]: typeof hubs[number], index: number) {
+    const { kinematics, bump, droop, tire } = wheelAxles[index]
+    const poseHub = createHubPose()
     const assembly = new T.Group()
     let carrier: T.Object3D = new T.Group()
-    let wheel: T.Object3D = buildWheel()
-    const stripe = new T.Mesh(new T.BoxGeometry(coupe.tireWidth + .02, .063, .028),
+    let wheel: T.Object3D = buildWheel(tire)
+    const stripe = new T.Mesh(new T.BoxGeometry(tire.width + .02, .063, .028),
         new T.MeshBasicMaterial({ color: 0xffb644, clippingPlanes: [road] }))
-    stripe.position.y = .266
+    stripe.position.y = kinematics ? tire.radius - .04 : .266
     wheel.add(stripe)
     const hub = marker(.045, cyan)
     const ray = new T.Mesh(new T.CylinderGeometry(.007,.007,1,8),
@@ -142,6 +145,7 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
     const basis = new T.Matrix4()
     let detailed = false
     function replaceWheel(model: Exterior['wheels'][number]) {
+        if (kinematics) return
         assembly.remove(carrier)
         const copy = copyWheel(model)
         carrier = copy.carrier
@@ -161,17 +165,21 @@ function createWheelView([x,y,z]: typeof hubs[number]) {
     }
 
     function update(pose: Pose, state: Pose['wheels'][number], heightAt: HeightAt) {
+        if (kinematics) {
+            sampleHub(poseHub, kinematics, bump, droop, state.travel, pose.steering, index % 2 === 1)
+            assembly.position.set(x + poseHub.offsetX, y, z + poseHub.offsetZ)
+        }
         carrier.position.y = state.travel
         carrier.rotation.set(0, state.steer, -state.camber, 'YZX')
         wheel.rotation.x = -state.spin
         if (!hub.visible) return
 
-        const origin = contact.position.set(x, mountHeight, z)
+        const origin = contact.position.set(assembly.position.x, mountHeight, assembly.position.z)
         origin.applyQuaternion(pose.orientation).add(pose.position)
         direction.set(0,-1,0).applyQuaternion(pose.orientation)
         const surface = state.load > 0 ? state.pressureY : heightAt(state.pressureX,state.pressureZ)
         const distance = direction.y < 0 ? (surface-origin.y) / direction.y : Infinity
-        const reach = mountHeight - y + coupe.droop + coupe.radius
+        const reach = mountHeight - y + droop + tire.radius
         const length = T.MathUtils.clamp(distance, 0, reach)
         ray.scale.y = length
         ray.position.y = mountHeight - y - length / 2
@@ -283,10 +291,11 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     ghost.traverse(part => {
         if (part instanceof T.Mesh) part.material = paint
     })
-    const tire = new T.CylinderGeometry(coupe.radius, coupe.radius, coupe.tireWidth, 16).rotateZ(Math.PI / 2)
-    for (const [x, , z] of hubs) {
+    for (const [index, [x, , z]] of hubs.entries()) {
+        const { radius, width } = wheelAxles[index].tire
+        const tire = new T.CylinderGeometry(radius, radius, width, 16).rotateZ(Math.PI / 2)
         const wheel = new T.Mesh(tire, tint)
-        wheel.position.set(x, coupe.radius, z)
+        wheel.position.set(x, radius, z)
         ghost.add(wheel)
     }
     ghost.visible = false
@@ -404,7 +413,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     }
 
     function showFallback() {
-        showroom.displayCar(body, cabin, hubs.map(buildWheel))
+        showroom.displayCar(body, cabin, wheelAxles.map(axle => buildWheel(axle.tire)))
     }
 
     function setView(next: string, origin = car.position) {

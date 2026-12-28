@@ -23,6 +23,15 @@ export type Linkage = {
     rackTravelPerDegree: number
 }
 
+export type Kinematics = {
+    travelSteps: number
+    steeringSteps: number
+    samples: number[]
+    maxResidual: number
+    maxPositionError: number
+    maxAngleError: number
+}
+
 export type SuspensionForces = {
     rate: number
     progressiveRate: number
@@ -86,6 +95,7 @@ export type AxleProfile = {
     heave?: SuspensionForces
     tire: TireProfile
     linkage?: Linkage
+    kinematics?: Kinematics
 }
 
 export type DifferentialProfile = {
@@ -218,7 +228,17 @@ function validateAxle(axle: AxleProfile) {
     numbers(axle, ['track', 'wheelMass', 'bump', 'droop'], Number.EPSILON)
     numbers(axle, ['antiRollRate'], 0)
     numbers(axle, ['leverageGain', 'camberGain'])
-    const { tire, linkage, spring, heave } = axle
+    const { tire, linkage, kinematics, spring, heave } = axle
+    requireValue(!!linkage === !!kinematics, 'геометрию и таблицу кинематики')
+    if (kinematics) {
+        const { travelSteps, steeringSteps, samples } = kinematics
+        requireValue(Number.isInteger(travelSteps) && travelSteps > 0 && travelSteps % 2 === 0
+            && Number.isInteger(steeringSteps) && steeringSteps >= 0 && steeringSteps % 2 === 0
+            && (steeringSteps > 0) === !!linkage?.rackTravelPerDegree
+            && Array.isArray(samples) && samples.length === (travelSteps + 1) * (steeringSteps + 1) * 4
+            && samples.every(Number.isFinite), 'сетку кинематики')
+        numbers(kinematics, ['maxResidual', 'maxPositionError', 'maxAngleError'], 0)
+    }
     for (const force of heave ? [spring, heave] : [spring]) {
         numbers(force, ['rate', 'bumpDamping', 'fastBumpDamping', 'bumpThreshold',
             'reboundDamping', 'fastReboundDamping', 'reboundThreshold', 'stopRate', 'stopBump', 'stopDroop'], 0)

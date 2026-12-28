@@ -18,14 +18,14 @@ export class Constraint {
     inverseMass = 0
     impulse = 0
 
-    setPoint(r: Vector3, axis: Vector3, wheel?: number) {
+    setPoint(r: Vector3, axis: Vector3, wheel?: number, travelAxis?: Vector3) {
         this.row[0] = axis.x
         this.row[1] = axis.y
         this.row[2] = axis.z
         this.row[3] = r.y * axis.z - r.z * axis.y
         this.row[4] = r.z * axis.x - r.x * axis.z
         this.row[5] = r.x * axis.y - r.y * axis.x
-        if (wheel !== undefined) this.row[6 + wheel] = axis.y
+        if (wheel !== undefined) this.row[6 + wheel] = travelAxis ? axis.dot(travelAxis) : axis.y
     }
 
     prepare(matrix: Inertia) {
@@ -53,12 +53,16 @@ export class Inertia {
         }
     }
 
-    addWheel(index: number, arm: Vector3, acceleration: Vector3, force: Float64Array) {
+    addWheel(index: number,
+        arm: Vector3,
+        travelAxis: Vector3,
+        acceleration: Vector3,
+        force: Float64Array) {
         const { wheelMass } = wheelAxles[index]
         const jacobian = this.row.row
         jacobian.fill(0)
         for (const axis of this.axes) {
-            this.row.setPoint(arm, axis, index)
+            this.row.setPoint(arm, axis, index, travelAxis)
             addScaled(force, jacobian, -wheelMass * acceleration.dot(axis))
             for (let i = 0; i < size; i++) {
                 if (jacobian[i] === 0) continue

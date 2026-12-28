@@ -39,7 +39,7 @@ function measureAxle(left: Wheel, right: Wheel, tune: typeof front | typeof rear
     if (heave) {
         const travel = (left.travel + right.travel) / 2
         const speed = (left.speed + right.speed) / 2
-        const spring = (heave.rate + heave.progressiveRate * Math.abs(travel)) * travel / 2
+        const spring = heave.rate * travel + heave.progressiveRate * Math.abs(travel) * travel / 2
         const damping = damper(heave, speed) / 2
         const stopForce = stop(heave, travel) / 2
         left.spring += spring

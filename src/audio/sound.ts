@@ -142,6 +142,12 @@ function acousticPaths(car: Sources, listener: Listener) {
     return paths
 }
 
+function createAudioWorker() {
+    const worker = new AudioWorker()
+    worker.postMessage(vehicleProfile.sound)
+    return worker
+}
+
 async function preloadWorklet() {
     if (import.meta.env.DEV) {
         // В режиме разработки Vite оставляет импорты от корня сайта. У blob-адреса нет такого корня.
@@ -200,7 +206,7 @@ export class Sound {
         }
 
         try {
-            const worker = new AudioWorker()
+            const worker = createAudioWorker()
             this.preparedWorker = worker
             worker.onmessage = ({ data }) => { this.diagnostics = data }
             worker.onerror = () => {
@@ -265,7 +271,7 @@ export class Sound {
             await registerWorklet(context.audioWorklet, await this.workletSource)
             if (context !== this.context) return
 
-            const node = new AudioWorkletNode(context, 'car', { numberOfInputs: 0, outputChannelCount: [2] })
+            const node = new AudioWorkletNode(context, 'car', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: vehicleProfile.sound })
             this.node = node
             node.port.onmessage = ({ data }) => { this.diagnostics = data }
             node.onprocessorerror = () => this.startBuffered(context, 'Ошибка AudioWorklet')
@@ -282,7 +288,7 @@ export class Sound {
         if (this.node) this.disconnectOutput()
         this.workletError = reason
         try {
-            const worker = this.preparedWorker ?? new AudioWorker()
+            const worker = this.preparedWorker ?? createAudioWorker()
             this.preparedWorker = undefined
             this.buffered = new BufferedAudio(context,
                 worker,

@@ -70,7 +70,8 @@ export class GroupPeer {
         if (latest && snapshot.generation < latest.generation) return
         const time = snapshot.time - this.offset
         if (latest && snapshot.generation === latest.generation
-            && (snapshot.sequence <= latest.sequence || snapshot.step <= latest.step || time <= latest.time)) return
+            && (snapshot.vehicleId !== latest.vehicleId || snapshot.sequence <= latest.sequence
+                || snapshot.step <= latest.step || time <= latest.time)) return
 
         const replaceRetained = !!this.retained && !snapshot.paused
         const interval = 1000 / snapshot.hz
@@ -86,7 +87,7 @@ export class GroupPeer {
         this.latest = { ...snapshot, time }
         while (this.pending.length && this.pending[0].decision <= snapshot.decision) this.pending.shift()
         const pose = sample(this.latest)
-        pose.wheels = decodeWheelMotion(snapshot.wheelMotion, snapshot)
+        pose.wheels = decodeWheelMotion(snapshot.wheelMotion, pose)
         this.history.push(pose)
         if (replaceRetained) this.view.reset(pose)
         if (this.history.length > 20) this.history.shift()
@@ -140,7 +141,7 @@ export class GroupPeer {
             const { x, z } = bodyCenter(pose)
             const { y, pitch, roll } = pose.elevation
             remote = {
-                x, y, z, pitch, roll, yaw: pose.yaw, speed: forwardSpeed(pose),
+                vehicleId: pose.vehicle.id, x, y, z, pitch, roll, yaw: pose.yaw, speed: forwardSpeed(pose),
                 wheels: this.latest && (ageMs ?? 0) <= Math.max(freshMs, interval + recoveryMs)
                     ? pose.wheels : undefined,
                 steer: pose.steering, brake: !!pose.brake,

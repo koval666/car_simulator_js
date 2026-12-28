@@ -17,7 +17,7 @@ export function createContactShadows() {
     const local = new T.Matrix4().multiplyScalar(0)
     const remote = [new T.Matrix4(), new T.Matrix4()]
     const opacity = new T.Vector2()
-    type Opponent = { car: T.Object3D, opacity: number }
+    type Opponent = { car: T.Object3D, opacity: number, shadowScale: T.Vector3 }
     function update(car: T.Object3D, opponents: (Opponent | undefined)[]) {
         local.makeRotationFromQuaternion(car.quaternion).setPosition(car.position).invert()
         let nearest: Opponent | undefined
@@ -41,7 +41,7 @@ export function createContactShadows() {
             const opponent = i === 0 ? nearest : second
             opacity.setComponent(i, opponent?.opacity ?? 0)
             if (!opponent?.opacity) continue
-            remote[i].makeRotationFromQuaternion(opponent.car.quaternion).setPosition(opponent.car.position).invert()
+            remote[i].compose(opponent.car.position, opponent.car.quaternion, opponent.shadowScale).invert()
         }
     }
     return { local, remote, opacity, update }

@@ -1,9 +1,11 @@
 import { isPaintId, validNickname, type DriverProfile } from '../profile'
 import type { CompletedLap } from '../timing/lapTimer'
+import { vehicles } from '../vehicle/catalog'
 import { slots, type GroupSlot } from './groupTypes'
 
 export type TrackDayEntry = DriverProfile & {
     id: string
+    vehicleId: string
     slot: GroupSlot | null
     mine: boolean
     best: number | null
@@ -33,6 +35,7 @@ function duration(value: number) {
 
 export function validStanding(row: Standing) {
     return !!row && typeof row.id === 'string' && /^[a-f0-9]{64}$/.test(row.id)
+        && vehicles.some(vehicle => vehicle.id === row.vehicleId)
         && validNickname(row.nickname) && isPaintId(row.color)
         && (row.slot === null || slots.includes(row.slot)) && (row.best === null || duration(row.best))
         && counter(row.generation)
@@ -46,8 +49,8 @@ export class TrackDayTable {
     private entries?: TrackDayEntry[]
 
     standings(mine: string) {
-        return this.entries ??= Array.from(this.rows.values(), ({ id, nickname, color, slot, best }) =>
-            ({ id, nickname, color, slot, best, mine: mine === id }))
+        return this.entries ??= Array.from(this.rows.values(), ({ id, vehicleId, nickname, color, slot, best }) =>
+            ({ id, vehicleId, nickname, color, slot, best, mine: mine === id }))
             .sort((a, b) => (a.best ?? Infinity) - (b.best ?? Infinity) || a.id.localeCompare(b.id))
     }
 
@@ -75,14 +78,18 @@ export class TrackDayTable {
         return row?.slot != null && row.slot !== slot
     }
 
-    register(slot: GroupSlot, id: string, generation: number, profile: DriverProfile) {
+    register(slot: GroupSlot,
+        id: string,
+        generation: number,
+        profile: DriverProfile,
+        vehicleId: string) {
         if (!counter(generation) || this.occupied(id, slot)) return
         const active = this.active.get(slot)
         if (active && (active.id !== id || active.generation > generation)) return
         if (active?.generation === generation) return active
 
         const row: Standing = {
-            id, slot, generation, nickname: profile.nickname, color: profile.color,
+            id, vehicleId, slot, generation, nickname: profile.nickname, color: profile.color,
             best: this.rows.get(id)?.best ?? null, last: null,
         }
         this.restore(row)

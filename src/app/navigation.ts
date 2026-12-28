@@ -18,6 +18,7 @@ type Navigation = {
     displayPauseMenu(): void
     togglePause(): void
     startDrive(title: string): void
+    endDrive(): void
 }
 
 export function createNavigation(session: Session,
@@ -32,7 +33,7 @@ export function createNavigation(session: Session,
     const engineeringRuns = element('engineering-runs')
     const settings = document.querySelector<HTMLDialogElement>('#settings')!
 
-    if (import.meta.env.DEV) setupVehicleMenu(mainMenu, choice)
+    setupVehicleMenu(mainMenu, choice, () => !!session.generation, actions.endDrive)
 
     const quality = settings.querySelector<HTMLSelectElement>('#graphics select')!
     quality.value = choice.quality

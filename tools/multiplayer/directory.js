@@ -21,8 +21,8 @@ export const signalKind = 21375
 export const signalSeconds = 30
 export const listingKind = 31376
 export const pairTag = 'yagonka-lab-pair'
-export const roomProtocol = 8
-export const roomTag = 'yagonka-gr86-room-v1'
+export const roomProtocol = 9
+export const roomTag = 'yagonka-room-v2'
 export const refreshSeconds = 15
 export const ttlSeconds = 45
 
@@ -181,7 +181,7 @@ export function validRoomLimit(limit) {
 }
 
 function validDrive(data) {
-    const { name, track, slots, occupancy, limit, host, configuration, trackVersion, physics, protocol, car } = data
+    const { name, track, slots, occupancy, limit, host, configuration, trackVersion, physics, protocol } = data
     return validRoomName(name) && validRoomLimit(limit)
         && validBotRoster(data.botRoster, limit)
         && Number.isInteger(data.botCount) && data.botCount >= 0
@@ -190,7 +190,7 @@ function validDrive(data) {
         && Array.isArray(slots) && slots.length === occupancy && new Set(slots).size === occupancy
         && slots.every(slot => Number.isInteger(slot) && slot >= 0 && slot < limit)
         && (!occupancy || slots.includes(host))
-        && protocol === roomProtocol && car === 'GR86' && typeof physics === 'string' && physics.length <= 48
+        && protocol === roomProtocol && typeof physics === 'string' && physics.length <= 48
         && typeof track === 'string' && /^[a-z0-9-]{1,64}$/.test(track)
         && typeof configuration === 'string' && /^[a-z0-9-]{1,64}$/.test(configuration)
         && typeof trackVersion === 'string'

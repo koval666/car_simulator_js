@@ -1,7 +1,12 @@
 import { TrackLimits } from '../timing/lapTimer'
-import { coupe, hubs, sprungCenter } from '../vehicle/coupe'
+import { bodyGeometry } from '../vehicle/bodyGeometry'
+import { vehicles } from '../vehicle/catalog'
 import type { Course } from '../world/tracks/course'
 import type { TrackSurface } from '../world/tracks/trackSurface'
+
+export const botVehicle = vehicles[0]
+const { body, front, rear } = botVehicle
+const { hubs, sprungCenter } = bodyGeometry(botVehicle)
 
 export const botTracks = [
     'tsukuba', 'tsukuba-short', 'kazan', 'moscow', 'moscow-race', 'moscow-sprint',
@@ -131,8 +136,8 @@ export class BotLine {
         return {
             outside: outside >= 3,
             y: (fl + fr + rl + rr) / 4 + sprungCenter[1],
-            pitch: Math.atan((fl + fr - rl - rr) / (2 * coupe.wheelbase)),
-            roll: Math.atan((fr + rr - fl - rl) / (coupe.frontTrack + coupe.rearTrack))
+            pitch: Math.atan((fl + fr - rl - rr) / (2 * body.wheelbase)),
+            roll: Math.atan((fr + rr - fl - rl) / (front.track + rear.track))
         }
     }
 
@@ -142,10 +147,11 @@ export class BotLine {
 
         const sin = Math.sin(yaw)
         const cos = Math.cos(yaw)
-        const halfLength = coupe.length / 2
-        const halfWidth = coupe.width / 2
+        const halfLength = body.length / 2
+        const halfWidth = body.width / 2
+        const bottom = y - sprungCenter[1]
         for (const wall of walls) {
-            if (wall.bottom > y + coupe.height / 2 || wall.top < y - sprungCenter[1]) continue
+            if (wall.bottom > bottom + body.height || wall.top < bottom) continue
             const dx = (wall.x + wall.endX) / 2 - x
             const dz = (wall.z + wall.endZ) / 2 - z
             const right = wall.tx * cos - wall.tz * sin

@@ -1,6 +1,7 @@
 import { Euler, Vector3 } from 'three'
 import type { Dynamics } from '../physics/dynamics'
-import { coupe } from '../vehicle/coupe'
+import { selectedVehicle } from '../vehicle/catalog'
+import { verticalGap } from './grSpatial'
 import { grPose } from './grContact'
 import { predictPose, smoothPoseChange, trackVisiblePose, type DriveSample } from './grPrediction'
 
@@ -14,7 +15,7 @@ export class DriveSampler {
         const { angles, angular } = this
         if (!flat) angles.setFromQuaternion(car.orientation)
         return {
-            ms, ...grPose(car),
+            ms, vehicle: selectedVehicle, ...grPose(car),
             vx: car.linear.x, vz: car.linear.z,
             speed: Math.hypot(car.linear.x, car.linear.z),
             yawRate: angular.copy(car.angular).applyQuaternion(car.orientation).y,
@@ -53,14 +54,13 @@ export class OpponentView {
         const dz = expected.z - raw.z
         const angle = expected.yaw - raw.yaw
         const yaw = Math.atan2(Math.sin(angle), Math.cos(angle))
-        if (Math.hypot(dx, dz) > coupe.width / 2 || Math.abs(yaw) > Math.PI / 4) return
+        if (Math.hypot(dx, dz) > raw.vehicle.body.width / 2 || Math.abs(yaw) > Math.PI / 4) return
 
         this.correction = smoothPoseChange({ x: previous.x + dx, z: previous.z + dz, yaw: previous.yaw + yaw })
         if (!active) return
 
         const change = { x: contact.x + dx, z: contact.z + dz, yaw: contact.yaw + yaw }
-        const vertical = Math.abs(own.elevation.y - raw.elevation.y) - coupe.height
-        this.contactCorrection = trackVisiblePose(own, raw, change, vertical)
+        this.contactCorrection = trackVisiblePose(own, raw, change, verticalGap(own, raw))
     }
 
     visible(active: boolean) {

@@ -212,6 +212,14 @@ export function importVehicle(dataDirectory, options = {}) {
     const drive = readTransmission(data.ini('drivetrain.ini'), engine)
     const finalDrive = options.finalDrive === undefined ? undefined : finalDriveRatio(data, options.finalDrive)
     if (finalDrive) drive.transmission.finalDrive = finalDrive.ratio
+    if (options.reverseLikeFirst) {
+        const { gearRatios, reverse } = drive.transmission
+        drive.transmission.reverse = -gearRatios[0]
+        drive.provenance['transmission.reverse'] = {
+            kind: 'derived',
+            detail: 'Задний ход по --reverse-like-first равен −GEAR_1 вместо GEARS.GEAR_R = ' + reverse
+        }
+    }
     const stopping = readBrakes(data)
     const wings = readWings(data.ini('aero.ini'), chassis.centerShift, chassis.body.pose.pitch)
     const profile = {
@@ -276,14 +284,14 @@ function main() {
         options: {
             id: { type: 'string' }, version: { type: 'string' }, compound: { type: 'string' }, fuel: { type: 'string' },
             sfx: { type: 'string' }, measurements: { type: 'string' }, cylinders: { type: 'string' },
-            'final-drive': { type: 'string', multiple: true },
+            'final-drive': { type: 'string', multiple: true }, 'reverse-like-first': { type: 'boolean' },
             'body-style': { type: 'string' }, geometry: { type: 'boolean' }, alignment: { type: 'string', multiple: true }
         },
         allowPositionals: true
     })
     const [input, output] = positionals
     if (positionals.length !== 2 || extname(output).toLowerCase() !== '.json') {
-        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--final-drive TEETH/TEETH] [--sfx PATH] [--measurements CSV] [--cylinders N] [--body-style open-wheel] [--geometry] [--alignment SESSION]')
+        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--final-drive TEETH/TEETH] [--reverse-like-first] [--sfx PATH] [--measurements CSV] [--cylinders N] [--body-style open-wheel] [--geometry] [--alignment SESSION]')
     }
     if (values.compound !== undefined && !/^\d+$/.test(values.compound)) throw new Error('Ожидается индекс состава шин')
     const compound = values.compound === undefined ? undefined : Number(values.compound)
@@ -293,7 +301,8 @@ function main() {
     if (values['final-drive']?.length > 1) throw new Error('Укажите --final-drive один раз')
     const finalDrive = values['final-drive']?.[0]
     const profile = importVehicle(input, {
-        ...values, compound, fuel, alignment, finalDrive, bodyStyle: values['body-style']
+        ...values, compound, fuel, alignment, finalDrive, reverseLikeFirst: values['reverse-like-first'],
+        bodyStyle: values['body-style']
     })
     mkdirSync(dirname(output), { recursive: true })
     writeFileSync(output, JSON.stringify(profile, null, 2) + '\n')

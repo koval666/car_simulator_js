@@ -1,13 +1,19 @@
 import { stepsPerSecond } from '../simulation/clock'
+import type { SoundProfile } from '../vehicle/profile'
 import { CarProcessor } from './processor'
 import type { AudioMessage, AudioBlock } from './protocol'
 import { sampleRate } from './synthesis'
 
-const processor = new CarProcessor()
+let processor: CarProcessor
 let currentFrame = 0
-self.postMessage(processor.diagnostics)
 
-self.onmessage = ({ data }: MessageEvent<AudioMessage>) => {
+self.onmessage = ({ data }: MessageEvent<SoundProfile>) => {
+    processor = new CarProcessor(data)
+    self.onmessage = receive
+    self.postMessage(processor.diagnostics)
+}
+
+function receive({ data }: MessageEvent<AudioMessage>) {
     processor.receive(data, currentFrame)
     if (data.kind === 'settings') return
     if (data.kind !== 'frames') {

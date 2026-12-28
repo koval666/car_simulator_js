@@ -1,6 +1,6 @@
 import type { DriverProfile } from '../profile'
 
-type Pose = { x: number, y: number, z: number, yaw: number, pitch: number, roll: number }
+type Pose = { vehicleId: string, x: number, y: number, z: number, yaw: number, pitch: number, roll: number }
 type State = Pose & { vx: number, vy: number, vz: number, spin: number }
 type Controls = { steer: number, brake: boolean }
 

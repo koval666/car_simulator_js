@@ -40,7 +40,7 @@ npm.cmd run dev -- --port 5175 --strictPort
 
 ## Запуск
 
-Один запуск игры использует один профиль. Штатная машина — [GR86 UK 6MT](GR86.md). Для локального сравнения можно передать собственный JSON. В PowerShell из корня проекта с Node.js 22.17.1 или новее:
+В обычной сборке [каталог](../../src/vehicle/catalog.ts) содержит GR86 USDM, Formula K, BMW M5 E60 и Sodi RT10 GX270. Профили в src/vehicle/profiles и подготовленные GLB в public/cars доступны без установки AC. При замене модели синхронизируйте ревизию в view.json с профилем, по которому получена геометрия. Для локального сравнения можно передать собственный JSON. В PowerShell из корня проекта с Node.js 22.17.1 или новее:
 
 ```powershell
 $env:VEHICLE_PROFILE = (Resolve-Path .\references\formula-open.json).Path
@@ -214,8 +214,10 @@ npm.cmd run vehicle:import -- "$data" .\references\gr86-usdm.json --geometry --f
 
 ```powershell
 $data = 'C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content\cars\ad_sodi_rt10\data'
-node tools/vehicle/import.mjs $data references/sodi-6823.json --final-drive 68/23 --cylinders 1 --body-style open-wheel --geometry --fuel 5
+node tools/vehicle/import.mjs $data references/sodi-6823.json --final-drive 68/23 --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5
 ```
+
+Ключ `--reverse-like-first` задаёт игровую R = −1 для симметричного разгона по просьбе владельца. Исходное отношение −6,3195 сохраняется в provenance. Для сравнения с оригиналом уберите ключ. Этот режим увеличивает также предельную скорость заднего хода.
 
 В firstgear.rto единственная передача 1. В final.rto метке 68//23 соответствует 3,846291917, штатной 51//23 соответствует 2,887645605. Простое деление 68 на 23 ошибочно для этого мода. При 4250 об/мин и радиусе 0,139 м расчёт без нагрузки даёт 57,9 км/ч. В меню AC указано 57 км/ч. Фактическая скорость зависит от радиуса качения, нагрузки и скольжения.
 
@@ -266,7 +268,7 @@ node tools/vehicle/sound.mjs references/tbb_toyota_gr86_premium/sfx --measuremen
 ```powershell
 $ac = 'C:\Program Files (x86)\Steam\steamapps\common\assettocorsa'
 $tmp = "$env:USERPROFILE\AppData\Local\Temp"
-node tools/vehicle/model.mjs "$ac/content/cars/ad_sodi_rt10" "$tmp/sodi-6823.json" references/models/ad_sodi_rt10 --skin "default (0)"
+node tools/vehicle/model.mjs "$ac/content/cars/ad_sodi_rt10" references/sodi-6823.json references/models/ad_sodi_rt10 --skin "default (0)"
 node tools/vehicle/model.mjs "$ac/content/cars/sts_e60_m5" "$tmp/bmw-aligned-3016.json" references/models/sts_e60_m5 --skin Interlagos_Blue_Metallic
 node tools/vehicle/model.mjs "$ac/sdk/dev/content/cars/formula_k" references/formula-open.json references/models/formula_k --skin formula_K
 ```

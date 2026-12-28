@@ -1,5 +1,6 @@
 import { canStartPair, createGroupInvitation, createPairInvitation, invitedGroup, invitedPair } from '../multiplayer/availability'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
+import { selectedVehicle, vehicleTitle } from '../vehicle/catalog'
 import { createTrackDayPanel } from '../ui/trackDayPanel'
 import { addTrackOptions, trackPosition } from '../ui/tracks/trackMenu'
 import type { PairTrack } from '../multiplayer/types'
@@ -9,6 +10,7 @@ import type { Display, Multiplayer } from '../simulation/simulationProtocol'
 import type { SimulationClient } from './simulationClient'
 import type { Session } from './session'
 import { currentDrive } from './analytics'
+import { embeddedVehicle } from './vehicleMenu'
 
 function roomRoute(stats: GroupStats) {
     if (stats.recovering) return 'Ищем связь…'
@@ -66,6 +68,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
     launch: (multiplayer: Multiplayer, track: PairTrack) => void,
     endDrive: () => void) {
     setupDriverButton('pair-driver')
+    const invitationWindow = embeddedVehicle && window.frameElement ? window.parent : window
     const pairButton = document.querySelector<HTMLButtonElement>('#pair-open')!
     const groupButton = document.querySelector<HTMLButtonElement>('#group-open')!
     const menu = document.querySelector<HTMLDialogElement>('#pair-menu')!
@@ -94,8 +97,9 @@ export function setupMultiplayerMenu(client: SimulationClient,
     let connectionStatus = ''
 
     function selectTrack() {
-        const groupGuest = group ? invitedGroup() : undefined
-        const guest = group ? groupGuest : invitedPair()
+        const { hash } = invitationWindow.location
+        const groupGuest = group ? invitedGroup(hash) : undefined
+        const guest = group ? groupGuest : invitedPair(hash)
         track = guest?.track ?? route.value
         route.value = track
         route.disabled = !!guest
@@ -114,7 +118,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
             room = guest.room
             driver = groupGuest ? { slot: groupGuest.slot } : { role: 'guest' }
             const number = groupGuest ? groupGuest.slot + 1 : 2
-            notice.textContent = 'Вас пригласили в заезд. Вы за рулём GR86 №' + number + '.'
+            notice.textContent = `Вас пригласили в заезд. Вы за рулём ${vehicleTitle(selectedVehicle)} №${number}.`
         } else if (group) {
             driver = { slot: 0 }
             const invitation = createGroupInvitation(track)
@@ -164,8 +168,9 @@ export function setupMultiplayerMenu(client: SimulationClient,
     function enable() {
         if (!canStartPair()) return
         pairButton.hidden = groupButton.hidden = false
-        if (invitedGroup()) open(true)
-        else if (invitedPair()) open(false)
+        const { hash } = invitationWindow.location
+        if (invitedGroup(hash)) open(true)
+        else if (invitedPair(hash)) open(false)
     }
 
     function clearStatus() {
@@ -185,7 +190,10 @@ export function setupMultiplayerMenu(client: SimulationClient,
             return
         }
         if (!fromMenu) return
-        if (invitedPair() || invitedGroup()) history.replaceState(null, '', location.pathname + location.search)
+        const { location, history } = invitationWindow
+        if (invitedPair(location.hash) || invitedGroup(location.hash)) {
+            history.replaceState(history.state, '', location.pathname + location.search)
+        }
         roomWarning = ''
         connectionStatus = ''
         nextUpdate = 0

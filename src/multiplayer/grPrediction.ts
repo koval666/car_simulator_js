@@ -1,10 +1,14 @@
 import { dt } from '../simulation/clock'
-import { boxOffset, grSeparation } from './grContact'
+import { bodyGeometry } from '../vehicle/bodyGeometry'
+import { selectedVehicle } from '../vehicle/catalog'
+import type { VehicleProfile } from '../vehicle/profile'
+import { grSeparation } from './grContact'
 import { interpolateWheels } from './interpolation'
 import type { OpponentWheel } from './types'
 
 type Elevation = { y: number, vy: number, pitch: number, roll: number }
 export type GrSample = {
+    vehicle?: VehicleProfile
     ms: number
     x: number
     z: number
@@ -19,7 +23,7 @@ export type GrSample = {
     elevation?: Elevation
     wheels?: OpponentWheel[]
 }
-export type DriveSample = GrSample & { elevation: Elevation }
+export type DriveSample = GrSample & { vehicle: VehicleProfile, elevation: Elevation }
 
 export const maxAcceleration = 12
 export const accelerationMs = 250
@@ -31,6 +35,7 @@ export function nextClockOffsetMs(current: number, target: number) {
 }
 
 export function advance<T extends GrSample>(car: T, elapsedMs: number, previous?: T): T {
+    const { boxOffset } = bodyGeometry(car.vehicle ?? selectedVehicle)
     const seconds = elapsedMs / 1000
     const yaw = car.yaw + seconds * car.yawRate
     let ax = 0
@@ -60,6 +65,7 @@ export function advance<T extends GrSample>(car: T, elapsedMs: number, previous?
 }
 
 function interpolate<T extends GrSample>(a: T, b: T, ms: number): T {
+    const { boxOffset } = bodyGeometry(a.vehicle ?? selectedVehicle)
     const t = (ms - a.ms) / (b.ms - a.ms)
     const seconds = (b.ms - a.ms) / 1000
     const mix = (v: number, w: number) => v + (w - v) * t
@@ -114,7 +120,7 @@ export function predictPose<T extends GrSample>(history: readonly T[], ms: numbe
     return { pose, ageMs, reliable: ageMs <= accelerationMs, ghost: ageMs > expiryMs }
 }
 
-type Pose = Pick<GrSample, 'x' | 'z' | 'yaw'>
+type Pose = Pick<GrSample, 'x' | 'z' | 'yaw' | 'vehicle'>
 const trackingGain = 1 - Math.exp(-dt / .03)
 const maxCorrectionStep = 4 * dt
 const maxTurnStep = dt

@@ -1,5 +1,6 @@
 import type { TrackDayEntry, TrackDayView } from '../multiplayer/trackDay'
 import { paintHex } from '../profile'
+import { vehicles, vehicleTitle } from '../vehicle/catalog'
 import { lapTime } from '../timing/lapRecord'
 
 function roomTime(ms: number) {
@@ -31,7 +32,8 @@ function resultRow(entry: TrackDayEntry,
     name.textContent = entry.nickname
     const mark = document.createElement('small')
     const state = entry.slot === null ? 'Вышел: ' + entry.id.slice(0, 4) : '№' + (entry.slot + 1)
-    mark.textContent = entry.mine ? state + ': Вы' : state
+    const vehicle = vehicles.find(profile => profile.id === entry.vehicleId)!
+    mark.textContent = (entry.mine ? state + ' · Вы' : state) + ' · ' + vehicleTitle(vehicle)
     driver.append(name, mark)
     row.insertCell().textContent = entry.best === null ? '—' : lapTime(entry.best)
     row.insertCell().textContent = place === 1 ? '—' : gapToLeader(entry.best, leader)

@@ -1,3 +1,4 @@
+import { vehicles } from './src/vehicle/catalog.ts'
 import { courseMap } from './src/timing/courseMap.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -41,10 +42,11 @@ function multiplayerTracks() {
     return versions
 }
 
-const car = 'cars/gr86/'
-
-function gr86Package(build) {
-    if (!build) return { directory: car, files: [] }
+function packageModel(profile, build) {
+    const premium = profile === vehicles[0]
+    const car = 'cars/' + (premium ? 'gr86' : profile.id) + '/'
+    const camera = premium ? {} : modelCamera(profile, 'public/' + car)
+    if (!build) return { view: { directory: car, ...camera }, files: [] }
 
     const files = ['exterior.glb', 'interior.glb', 'distant.glb', 'far.glb'].map(name => ({
         name, source: readFileSync('public/' + car + name)
@@ -52,7 +54,7 @@ function gr86Package(build) {
     const hash = createHash('sha256')
     for (const file of files) hash.update(file.source)
     const directory = car + hash.digest('hex').slice(0, 16) + '/'
-    return { directory, files }
+    return { view: { directory, ...camera }, files }
 }
 
 function localVehicle(path, development) {
@@ -67,12 +69,20 @@ function localVehicle(path, development) {
 function localCarModel(profile) {
     if (!profile || !/^[a-z0-9_-]+$/i.test(profile.id)) return null
     const directory = 'references/models/' + profile.id + '/'
+    if (!existsSync(directory + 'view.json')) return null
+    try {
+        return { directory, ...modelCamera(profile, directory) }
+    } catch (error) {
+        console.warn(error)
+        return null
+    }
+}
+
+function modelCamera(profile, directory) {
     const metadata = directory + 'view.json'
-    if (!existsSync(metadata)) return null
     const { id, revision, eye, pitch } = JSON.parse(readFileSync(metadata, 'utf8'))
     if (id !== profile.id || revision !== profile.revision) {
-        console.warn('Модель не соответствует профилю, повторите конвертацию ' + profile.id)
-        return null
+        throw new Error('Модель не соответствует профилю, повторите конвертацию ' + profile.id)
     }
     if (!Array.isArray(eye) || eye.length !== 3 || !eye.every(Number.isFinite) || !Number.isFinite(pitch)) {
         throw new Error('Некорректная камера водителя в ' + metadata)
@@ -80,21 +90,7 @@ function localCarModel(profile) {
     for (const part of ['exterior', 'interior', 'distant', 'far']) {
         if (!existsSync(directory + part + '.glb')) throw new Error('Нет части модели ' + directory + part)
     }
-    return { directory, eye, pitch }
-}
-
-function vehicleStands(development) {
-    const file = 'references/vehicle-stands.json'
-    if (!development || !existsSync(file)) return []
-    const entries = JSON.parse(readFileSync(file, 'utf8'))
-    const ports = new Set()
-    if (!Array.isArray(entries)) throw new Error('Ожидается список стендов в ' + file)
-    return entries.map(({ port, name }) => {
-        if (!Number.isInteger(port) || port < 1 || port > 65535 || ports.has(port)
-            || typeof name !== 'string' || !name.trim()) throw new Error('Проверьте порт и название в ' + file)
-        ports.add(port)
-        return { port, name: name.trim() }
-    })
+    return { eye, pitch }
 }
 
 export default defineConfig(({ mode, command, isPreview }) => {
@@ -107,7 +103,13 @@ export default defineConfig(({ mode, command, isPreview }) => {
             if (httpServer) attachPhoneRelay(httpServer, host)
         }
     }
-    const model = gr86Package(command === 'build')
+    const models = {}
+    for (const profile of vehicles) {
+        validateVehicleProfile(profile)
+        if (models[profile.id]) throw new Error('Повтор автомобиля ' + profile.id)
+        models[profile.id] = packageModel(profile, command === 'build')
+    }
+    const catalogHash = createHash('sha256').update(JSON.stringify(vehicles)).digest('hex').slice(0, 20)
     const revision = process.env.GITHUB_SHA?.slice(0, 12) ||
         (command === 'serve' ? 'dev' : 'local') + '-' + new Date().toISOString()
     const markup = {
@@ -117,7 +119,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
             handler(html, context) {
                 const page = html.replace(/^ +<template data-fragment="([a-zA-Z]+)"><\/template>/gm, (_, name) =>
                     readFileSync('src/ui/markup/' + name + '.html', 'utf8').trimEnd())
-                // Chrome блокирует автофокус во вложенном документе другого порта.
+                // Chrome блокирует автофокус во вложенном документе.
                 const embedded = context.originalUrl && new URL(context.originalUrl, 'http://localhost').searchParams.has('vehicleHost')
                 return embedded ? page.replaceAll(' autofocus>', '>') : page
             }
@@ -155,8 +157,10 @@ export default defineConfig(({ mode, command, isPreview }) => {
                 this.emitFile({ type: 'asset', fileName, source: readFileSync('public/' + fileName) })
             }
 
-            for (const { name, source } of model.files) {
-                this.emitFile({ type: 'asset', fileName: model.directory + name, source })
+            for (const { view, files } of Object.values(models)) {
+                for (const { name, source } of files) {
+                    this.emitFile({ type: 'asset', fileName: view.directory + name, source })
+                }
             }
 
             for (const { id, slug } of configurations) {
@@ -181,13 +185,12 @@ export default defineConfig(({ mode, command, isPreview }) => {
 
     return {
         define: {
-            __VEHICLE_STANDS__: JSON.stringify(vehicleStands(command === 'serve' && !isPreview)),
+            __CATALOG_HASH__: JSON.stringify(catalogHash),
             __VEHICLE_PROFILE__: JSON.stringify(vehicle),
-            __VEHICLE_SOUND__: JSON.stringify(vehicle?.sound ?? null),
             __VEHICLE_HASH__: JSON.stringify(vehicleHash),
             'import.meta.env.VITE_LOCAL_VEHICLE': JSON.stringify(vehicle ? '1' : '0'),
             __LOCAL_CAR_MODEL__: JSON.stringify(localCarModel(vehicle)),
-            __GR86_PATH__: JSON.stringify(model.directory),
+            __CAR_MODELS__: JSON.stringify(Object.fromEntries(vehicles.map(({ id }) => [id, models[id].view]))),
             'import.meta.env.VITE_GAME_VERSION': JSON.stringify(version),
             'import.meta.env.VITE_ROOM_TRACKS': JSON.stringify(multiplayerTracks()),
             'import.meta.env.VITE_PHONE_RELAY': JSON.stringify(phoneRelay ? `wss://${host}${phoneRelayPath}` : ''),

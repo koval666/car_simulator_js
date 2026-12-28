@@ -24,10 +24,11 @@ export function interpolateOpponent(previous: OpponentPose | null | undefined,
     t: number): OpponentPose | undefined {
 
     if (!current) return undefined
-    if (!previous || previous.generation !== current.generation || t >= 1) return current
+    if (!previous || previous.generation !== current.generation || previous.vehicleId !== current.vehicleId || t >= 1) return current
 
     const fraction = Math.max(0, t)
     return {
+        vehicleId: current.vehicleId,
         generation: current.generation,
         ghost: current.ghost,
         brake: current.brake,

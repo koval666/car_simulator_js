@@ -5,6 +5,8 @@
     padding: 7px 10px; cursor: pointer;
 }
 #vehicle-menu:focus-visible { outline: 2px solid white; outline-offset: 3px }
+#vehicle-confirm .rooms-tools { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px }
+#vehicle-confirm button { min-height: 44px; padding: 8px 14px }
 dialog.vehicle-stage {
     inset: 0; margin: 0; width: 100%; height: 100dvh; max-width: none; max-height: none;
     padding: 0; border: 0; border-radius: 0; background: #020509; overflow: hidden;

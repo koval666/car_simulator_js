@@ -1,16 +1,18 @@
+import type { SoundProfile } from '../vehicle/profile'
 import { CarProcessor } from './processor'
 
 declare const currentFrame: number
 declare class AudioWorkletProcessor {
     readonly port: MessagePort
 }
-declare function registerProcessor(name: string, processor: typeof AudioWorkletProcessor): void
+declare function registerProcessor(name: string, processor: typeof CarWorklet): void
 
 class CarWorklet extends AudioWorkletProcessor {
-    private readonly processor = new CarProcessor()
+    private readonly processor: CarProcessor
 
-    constructor() {
+    constructor({ processorOptions }: { processorOptions: SoundProfile }) {
         super()
+        this.processor = new CarProcessor(processorOptions)
         this.port.onmessage = ({ data }) => this.processor.receive(data, currentFrame)
     }
 

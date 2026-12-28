@@ -4,7 +4,7 @@
                 <span class="wordmark-text">yaGonka</span>
                 <span class="load-line"><span class="load-glint"></span></span>
             </div>
-            <h1>Toyota GR86</h1>
+            <h1></h1>
             <span class="build-version">Версия %VITE_GAME_VERSION%</span>
         </div>
         <div class="home-tools">
@@ -68,6 +68,19 @@
         <p>Ваши лучшие круги в одиночных заездах и Track Day на этом устройстве</p>
         <ul></ul>
     </dialog>
+    <dialog id="vehicle-confirm" class="game-menu loading-dialog">
+        <h2>Сменить машину?</h2>
+        <p>Текущий заезд сбросится. Продолжить его будет нельзя.</p>
+        <form method="dialog" class="rooms-tools">
+            <button value="cancel">Отмена</button>
+            <button class="primary" value="change">Сменить машину</button>
+        </form>
+    </dialog>
+    <dialog class="game-menu loading-dialog vehicle-loading">
+        <p>Загружаем автомобиль…</p>
+        <h2></h2>
+        <progress></progress>
+    </dialog>
     <dialog id="driver-dialog" class="game-menu">
         <form>
             <h2>Профиль водителя</h2>
@@ -124,7 +137,7 @@
         </form>
     </dialog>
     <dialog id="pair-menu" class="game-menu">
-        <small>TRACK DAY: GR86</small>
+        <small>TRACK DAY</small>
         <h2>Заезд вдвоём</h2>
         <div class="driver-field">
             <label for="pair-driver">Ник</label>

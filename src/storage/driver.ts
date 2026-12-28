@@ -22,9 +22,20 @@ export function onDriverChange(listener: (profile: DriverProfile) => void) {
     listener(driverProfile)
 }
 
+export function refreshDriver() {
+    const saved = readObject(key)
+    if (validNickname(saved.nickname) && isPaintId(saved.color)) {
+        updateDriver({ nickname: saved.nickname, color: saved.color })
+    }
+}
+
 export function saveDriver(profile: DriverProfile) {
+    trySaveJson(key, profile)
+    updateDriver(profile)
+}
+
+function updateDriver(profile: DriverProfile) {
     if (driverProfile.nickname === profile.nickname && driverProfile.color === profile.color) return
     driverProfile = profile
-    trySaveJson(key, profile)
     for (const listener of listeners) listener(profile)
 }

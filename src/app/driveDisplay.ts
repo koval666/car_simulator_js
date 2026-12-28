@@ -1,4 +1,4 @@
-import { localCarModel } from '../rendering/vehicle/gr86'
+import { vehicleTitle } from '../vehicle/catalog'
 import { createPlayback } from '../ui/playback'
 import { setupHudPreferences } from '../ui/hudPreferences'
 import { LapPanel } from '../ui/lapPanel'
@@ -23,13 +23,9 @@ type ScreenState = {
 
 export function createDriveDisplay(session: Session, state: ScreenState) {
     const mainMenu = document.querySelector<HTMLDialogElement>('#start-screen')!
-    const imported = import.meta.env.VITE_LOCAL_VEHICLE === '1'
-    const vehicleName = imported ? vehicleProfile.name : 'GR86'
-    if (imported) {
-        mainMenu.querySelector('h1')!.textContent = localCarModel || vehicleProfile.presentation?.kind === 'open-wheel'
-            ? vehicleName : vehicleName + ' · кузов GR86'
-        element('site').closest('header')!.querySelector('h1')!.textContent = vehicleName
-    }
+    const vehicleName = vehicleTitle(vehicleProfile)
+    mainMenu.querySelector('h1')!.textContent = vehicleName.split(' · ')[0]
+    element('site').closest('header')!.querySelector('h1')!.textContent = vehicleName
     const scene = document.querySelector('section')!
     let menuRequested = false
     const pauseMenu = element('pause-menu')

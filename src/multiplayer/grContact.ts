@@ -1,13 +1,10 @@
 import { Vector3 } from 'three'
 import type { Dynamics } from '../physics/dynamics'
-import { coupe, hubs, massCenter, sprungCenter, sprungInertia, sprungMass } from '../vehicle/coupe'
+import { bodyGeometry } from '../vehicle/bodyGeometry'
+import { selectedVehicle } from '../vehicle/catalog'
+import type { VehicleProfile } from '../vehicle/profile'
 
-const halfLength = coupe.length / 2
-const halfWidth = coupe.width / 2
-export const boxOffset = halfLength - coupe.wheelbase / 2 - coupe.frontOverhang - sprungCenter[2]
-const massOffset = massCenter[2] - sprungCenter[2]
-const yawInertia = sprungInertia[1] + sprungMass * massOffset ** 2
-    + hubs.reduce((sum, [x, , z]) => sum + coupe.wheelMass * (x ** 2 + (z - massCenter[2]) ** 2), 0)
+export const { boxOffset } = bodyGeometry(selectedVehicle)
 const friction = .35
 const restitution = .12
 export const releaseGap = .005
@@ -27,13 +24,16 @@ export type GrContact = {
     started: boolean
 }
 
-function rearAxis(car: Dynamics) {
+type ContactBody = Pick<Dynamics, 'center' | 'orientation' | 'linear' | 'angular'> & { vehicle?: VehicleProfile }
+
+function rearAxis(car: ContactBody) {
     return new Vector3(0, 0, 1).applyQuaternion(car.orientation).setY(0).normalize()
 }
 
-export function grPose(car: Dynamics) {
+export function grPose(car: ContactBody) {
+    const vehicle = car.vehicle ?? selectedVehicle
     const back = rearAxis(car)
-    const { x, z } = car.center.clone().addScaledVector(back, boxOffset)
+    const { x, z } = car.center.clone().addScaledVector(back, bodyGeometry(vehicle).boxOffset)
     return { x, z, yaw: Math.atan2(back.x, back.z) }
 }
 
@@ -43,13 +43,19 @@ function perpendicular(axis: Vector3) {
 
 class GrBox {
     readonly right: Vector3
+    readonly halfLength: number
+    readonly halfWidth: number
 
-    constructor(readonly center: Vector3, readonly back: Vector3) {
+    constructor(readonly center: Vector3,
+        readonly back: Vector3,
+        vehicle: VehicleProfile) {
         this.right = perpendicular(back)
+        this.halfLength = vehicle.body.length / 2
+        this.halfWidth = vehicle.body.width / 2
     }
 
     radius(axis: Vector3) {
-        return halfLength * Math.abs(this.back.dot(axis)) + halfWidth * Math.abs(this.right.dot(axis))
+        return this.halfLength * Math.abs(this.back.dot(axis)) + this.halfWidth * Math.abs(this.right.dot(axis))
     }
 }
 
@@ -57,23 +63,35 @@ class Body extends GrBox {
     readonly massPosition: Vector3
     readonly shift = new Vector3()
     private readonly yawAxis: Vector3
+    private readonly massOffset: number
+    private readonly yawInertia: number
+    readonly mass: number
 
-    constructor(readonly car: Dynamics) {
+    constructor(readonly car: ContactBody) {
+        const vehicle = car.vehicle ?? selectedVehicle
         const back = rearAxis(car)
-        super(car.center.clone().addScaledVector(back, boxOffset), back)
-        this.massPosition = car.center.clone().addScaledVector(this.back, massOffset)
+        const geometry = bodyGeometry(vehicle)
+        super(car.center.clone().addScaledVector(back, geometry.boxOffset), back, vehicle)
+        this.mass = vehicle.body.mass
+        this.massOffset = geometry.massOffset
+        this.yawInertia = geometry.yawInertia
+        this.massPosition = car.center.clone().addScaledVector(this.back, this.massOffset)
         this.yawAxis = new Vector3(0, 1, 0).applyQuaternion(car.orientation.clone().invert())
     }
 
+    inverseMassAt(lever: number) {
+        return 1 / this.mass + lever ** 2 / this.yawInertia
+    }
+
     pointSpeed(axis: Vector3, lever: number) {
-        const arm = lever + massOffset * this.right.dot(axis)
+        const arm = lever + this.massOffset * this.right.dot(axis)
         return this.car.linear.dot(axis) + this.car.angular.dot(this.yawAxis) * arm
     }
 
     applyImpulse(axis: Vector3, lever: number, impulse: number) {
-        const spin = lever * impulse / yawInertia
+        const spin = lever * impulse / this.yawInertia
         this.car.angular.addScaledVector(this.yawAxis, spin)
-        this.car.linear.addScaledVector(axis, impulse / coupe.mass).addScaledVector(this.right, -massOffset * spin)
+        this.car.linear.addScaledVector(axis, impulse / this.mass).addScaledVector(this.right, -this.massOffset * spin)
     }
 }
 
@@ -96,10 +114,10 @@ function separatingAxis(a: GrBox, b: GrBox) {
     return { depth, normal, reference }
 }
 
-type BoxPose = ReturnType<typeof grPose>
+type BoxPose = ReturnType<typeof grPose> & { vehicle?: VehicleProfile }
 
-export function grBox({ x, z, yaw }: BoxPose) {
-    return new GrBox(new Vector3(x, 0, z), new Vector3(Math.sin(yaw), 0, Math.cos(yaw)))
+export function grBox({ x, z, yaw, vehicle = selectedVehicle }: BoxPose) {
+    return new GrBox(new Vector3(x, 0, z), new Vector3(Math.sin(yaw), 0, Math.cos(yaw)), vehicle)
 }
 
 export function grSeparation(a: BoxPose, b: BoxPose): { depth: number, normal: Vector3 } {
@@ -118,6 +136,7 @@ function contactPoints(reference: Body, incident: Body, outward: Vector3) {
     const side = Math.abs(incident.right.dot(outward)) > Math.abs(incident.back.dot(outward))
     const axis = side ? incident.right : incident.back
     const edge = side ? incident.back : incident.right
+    const { halfLength, halfWidth } = incident
     const halfEdge = side ? halfLength : halfWidth
     const offset = -Math.sign(axis.dot(outward)) * (side ? halfWidth : halfLength)
     const origin = incident.center.clone().addScaledVector(axis, offset).sub(face)
@@ -154,7 +173,7 @@ class Impulse {
         private readonly axis: Vector3) {
         this.armA = leverArm(point, a.massPosition, axis)
         this.armB = leverArm(point, b.massPosition, axis)
-        this.inverseMass = 2 / coupe.mass + (this.armA ** 2 + this.armB ** 2) / yawInertia
+        this.inverseMass = a.inverseMassAt(this.armA) + b.inverseMassAt(this.armB)
     }
 
     closingSpeed() {
@@ -195,9 +214,9 @@ function solvePair({ a, b, normal, depth, constraints, positionOnly }: Pair) {
         }
     }
     const remaining = depth + a.shift.dot(normal) - b.shift.dot(normal)
-    const correction = Math.max(0, remaining - penetrationTolerance) / 2
-    a.shift.addScaledVector(normal, -correction)
-    b.shift.addScaledVector(normal, correction)
+    const correction = Math.max(0, remaining - penetrationTolerance) / (a.mass + b.mass)
+    a.shift.addScaledVector(normal, -correction * b.mass)
+    b.shift.addScaledVector(normal, correction * a.mass)
 }
 
 function describePair(pair: Pair, bodies: Body[]): GrContact {
@@ -229,7 +248,7 @@ export class GrContacts {
         return copy
     }
 
-    solve(cars: readonly Dynamics[],
+    solve(cars: readonly ContactBody[],
         previous?: GrContact,
         allowed?: (a: number, b: number) => boolean): GrContact[] {
 

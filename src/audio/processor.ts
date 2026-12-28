@@ -1,7 +1,8 @@
 import { stepsPerSecond } from '../simulation/clock'
 import type { Frame } from './signals'
 import type { AudioMessage, Path } from './protocol'
-import { PowerSound, WheelSound, AirSound, ImpactSound, sampleRate } from './synthesis'
+import { createSynthesis, sampleRate } from './synthesis'
+import type { SoundProfile } from '../vehicle/profile'
 
 const samplesPerStep = sampleRate / stepsPerSecond
 const holdSamples = .08 * sampleRate
@@ -134,24 +135,33 @@ class TravelDelay {
 }
 
 class Mixer {
-    private readonly power = new PowerSound()
-    private readonly wheels = Array.from({ length: 4 }, () => new WheelSound())
-    private readonly air = new AirSound()
     readonly travel = new TravelDelay()
     private readonly paths = Array.from({ length: 10 }, (_, index) => {
         if (index === 4) return new SpatialChannel(760)
         if (index === 5) return new SpatialChannel(520, .38)
         return new SpatialChannel()
     })
-    private readonly transmission = new ImpactSound()
-    private readonly backfire = new ImpactSound()
-    private readonly impacts = Array.from({ length: 4 }, () => ({
-        impact: new ImpactSound(), stop: new ImpactSound(), wall: new ImpactSound()
-    }))
+    private readonly power
+    private readonly wheels
+    private readonly air
+    private readonly transmission
+    private readonly backfire
+    private readonly impacts
     private readonly gains = [0, 0, 0, 0, 0]
     private cabin = 0
     left = 0
     right = 0
+
+    constructor({ PowerSound, WheelSound, AirSound, ImpactSound }: ReturnType<typeof createSynthesis>) {
+        this.power = new PowerSound()
+        this.wheels = Array.from({ length: 4 }, () => new WheelSound())
+        this.air = new AirSound()
+        this.transmission = new ImpactSound()
+        this.backfire = new ImpactSound()
+        this.impacts = Array.from({ length: 4 }, () => ({
+            impact: new ImpactSound(), stop: new ImpactSound(), wall: new ImpactSound()
+        }))
+    }
 
     pause() {
         this.travel.silence()
@@ -225,7 +235,8 @@ class Mixer {
 type TimedFrame = { at: number, step: number, frame: Frame }
 
 export class CarProcessor {
-    private mixer = new Mixer()
+    private readonly synthesis
+    private mixer: Mixer
     private readonly queue: TimedFrame[] = []
     private generation = 0
     private origin?: number
@@ -246,6 +257,11 @@ export class CarProcessor {
     readonly diagnostics = { underruns: 0, skipped: 0, limited: 0, peak: 0, monoPeak: 0, bufferedMs: 0 }
     private reportAt = 0
 
+    constructor(sound: SoundProfile) {
+        this.synthesis = createSynthesis(sound)
+        this.mixer = new Mixer(this.synthesis)
+    }
+
     receive(message: AudioMessage, currentFrame: number) {
         if (message.kind === 'settings') {
             this.levels = message.levels
@@ -259,7 +275,7 @@ export class CarProcessor {
             this.previousUnderrun = this.lastUnderrun = -Infinity
             this.gain = 0
             if (message.kind === 'reset') {
-                this.mixer = new Mixer()
+                this.mixer = new Mixer(this.synthesis)
                 this.limit = 1
             } else {
                 this.mixer.pause()

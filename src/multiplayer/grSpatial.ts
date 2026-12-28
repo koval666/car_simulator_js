@@ -1,6 +1,6 @@
 import { Euler, Quaternion, Vector3 } from 'three'
-import { coupe } from '../vehicle/coupe'
-import { boxOffset, grGap } from './grContact'
+import { bodyGeometry } from '../vehicle/bodyGeometry'
+import { grGap } from './grContact'
 import type { DriveSample } from './grPrediction'
 import { GrSteps, type Response as PlanarResponse } from './grSteps'
 import type { Response } from './types'
@@ -12,12 +12,20 @@ export function orientation(pose: DriveSample) {
     return new Quaternion().setFromEuler(new Euler(pitch, pose.yaw, roll, 'YXZ'))
 }
 
+export function verticalGap(a: DriveSample, b: DriveSample, ay = a.elevation.y, by = b.elevation.y) {
+    const bottomA = ay - bodyGeometry(a.vehicle).sprungCenter[1]
+    const bottomB = by - bodyGeometry(b.vehicle).sprungCenter[1]
+    return Math.max(bottomA - bottomB - b.vehicle.body.height, bottomB - bottomA - a.vehicle.body.height)
+}
+
 export function bodyCenter(pose: DriveSample) {
+    const { boxOffset } = bodyGeometry(pose.vehicle)
     return new Vector3(pose.x - boxOffset * Math.sin(pose.yaw), pose.elevation.y,
         pose.z - boxOffset * Math.cos(pose.yaw))
 }
 
 export function project(pose: DriveSample, rotation: Quaternion, toPlane: Quaternion) {
+    const { boxOffset } = bodyGeometry(pose.vehicle)
     const center = bodyCenter(pose).applyQuaternion(toPlane)
     const velocity = new Vector3(pose.vx, pose.elevation.vy, pose.vz).applyQuaternion(toPlane)
     const back = new Vector3(0, 0, 1).applyQuaternion(rotation).applyQuaternion(toPlane)
@@ -44,7 +52,7 @@ export class PairContact {
         if (!a.elevation.pitch && !a.elevation.roll && !b.elevation.pitch && !b.elevation.roll) {
             this.first = a
             this.second = b
-            this.gap = Math.max(grGap(a, b), Math.abs(a.elevation.y - b.elevation.y) - coupe.height)
+            this.gap = Math.max(grGap(a, b), verticalGap(a, b))
             return
         }
 
@@ -57,7 +65,7 @@ export class PairContact {
         this.first = left
         this.second = right
         this.toWorld.copy(toPlane).invert()
-        const vertical = Math.abs(left.height - right.height) - coupe.height
+        const vertical = verticalGap(a, b, left.height, right.height)
         this.gap = Math.max(grGap(left, right), vertical)
     }
 

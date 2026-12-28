@@ -1,4 +1,5 @@
 import type { Dynamics } from '../physics/dynamics'
+import { vehicles } from '../vehicle/catalog'
 import { releaseGap } from './grContact'
 import { predictPose, type DriveSample } from './grPrediction'
 import { applyMotion, GrSteps, motion as planarMotion, offsetPose } from './grSteps'
@@ -17,6 +18,7 @@ export const freshMs = 250
 export function sample(state: Omit<DriveSnapshot, 'peerGeneration'> | DriveClaim): DriveSample {
     const { x, z, yaw, vx, vz, spin, time } = state
     return {
+        vehicle: vehicles.find(vehicle => vehicle.id === state.vehicleId)!,
         ms: time, x, z, yaw, vx, vz, yawRate: spin, speed: Math.hypot(vx, vz),
         elevation: { y: state.y, vy: state.vy, pitch: state.pitch, roll: state.roll },
         steering: 'steer' in state ? state.steer : 0, brake: Number('brake' in state && state.brake), torqueNm: 0,
@@ -25,7 +27,10 @@ export function sample(state: Omit<DriveSnapshot, 'peerGeneration'> | DriveClaim
 
 export function state(pose: DriveSample) {
     const { x, z, yaw, vx, vz, yawRate, ms } = pose
-    return { ...pose.elevation, x, z, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)), vx, vz, spin: yawRate, time: ms }
+    return {
+        vehicleId: pose.vehicle.id, ...pose.elevation, x, z, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)),
+        vx, vz, spin: yawRate, time: ms
+    }
 }
 
 export function addDelta(total: Motion, delta: Response, elapsedMs: number, sign = 1) {
@@ -158,7 +163,8 @@ export class DriveContacts {
         const own = predictPose(this.history, time)?.pose
         const expected = predictPose(remote, time)?.pose
         const guest = sample(claim)
-        if (own && expected && claim.time >= this.activeSince && Math.abs(ms - claim.time) <= freshMs
+        if (own && expected && guest.vehicle === expected.vehicle
+            && claim.time >= this.activeSince && Math.abs(ms - claim.time) <= freshMs
             && Math.hypot(guest.x - expected.x, guest.elevation.y - expected.elevation.y, guest.z - expected.z) < .5
             && Math.hypot(guest.vx - expected.vx, guest.elevation.vy - expected.elevation.vy, guest.vz - expected.vz) < 4) {
             const hit = new PairContact(own, guest).resolve(this.solver)

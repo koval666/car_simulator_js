@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createHubPose, sampleHub } from '../vehicle/kinematics'
-import { gr86 } from '../vehicle/gr86'
+import { selectedVehicle, vehicles } from '../vehicle/catalog'
+import type { VehicleProfile } from '../vehicle/profile'
 import { coupe, hubs, massCenter, mountHeight, steeringLock, wheelAxles } from '../vehicle/coupe'
 import type { Run } from '../simulation/recording'
 import type { Pose } from './poses'
@@ -24,6 +25,14 @@ import { heightAt as parkingHeight, storeBox } from '../world/parking/parking'
 import type { TrackScene } from './world/trackScene'
 
 type Exterior = Awaited<ReturnType<typeof loadVehicleModel>>
+type Models = {
+    exterior?: Exterior
+    compact?: RollingModel
+    far?: T.Object3D
+    loadingCompact?: boolean
+    loadingFar?: boolean
+    retryAt?: number
+}
 export type DriveScene = Pick<TrackScene, 'mesh' | 'heightAt' | 'limitCamera' | 'walls' | 'quality' | 'updateContactShadow' | 'dispose'>
 type HeightAt = (x: number, z: number) => number
 const flatHeight = () => 0
@@ -150,7 +159,7 @@ function createWheelView([x,y,z]: typeof hubs[number], index: number) {
     const basis = new T.Matrix4()
     let detailed = openWheel
     function replaceWheel(model: Exterior['wheels'][number]) {
-        const reference = (index < 2 ? gr86.front : gr86.rear).tire
+        const reference = (index < 2 ? vehicles[0].front : vehicles[0].rear).tire
         if (!localCarModel && (tire.radius !== reference.radius || tire.width !== reference.width)) return
         assembly.remove(carrier)
         const copy = copyWheel(model)
@@ -359,29 +368,27 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     let fixed = false
     let mirrored = false
 
-    let exterior: Exterior | undefined
+    const playerModels: Models = {}
+    const models = new Map<VehicleProfile, Models>([[selectedVehicle, playerModels]])
     let bodyColor: number | undefined
     const opponents: (ReturnType<typeof createOpponent> | undefined)[] = []
     const opponentColors: (number | undefined)[] = []
     let playerModel: RollingModel | undefined
-    let compactModel: RollingModel | undefined
-    let farModel: T.Object3D | undefined
-    let loadingCompact = false
-    let loadingFar = false
     let clippedWheelsPrepared = false
     let interior: Awaited<ReturnType<Exterior['loadInterior']>> | undefined
 
     function setBodyColor(color: number) {
         bodyColor = color
         setPanelPaint(color)
-        exterior?.setPaint(color)
+        playerModels.exterior?.setPaint(color)
     }
 
     function needsInterior() {
-        return !!exterior && !interior
+        return !!playerModels.exterior && !interior
     }
 
     function showCockpit() {
+        const { exterior } = playerModels
         const inside = view === 'driver'
         const schematic = !!singleSeater && !exterior
         cabin.visible = schematic || (inside && !interior && !localCarModel)
@@ -396,6 +403,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     }
 
     async function loadInterior(report: ModelProgress, refresh: boolean) {
+        const { exterior } = playerModels
         if (!exterior) throw new Error('Сначала загрузите кузов.')
         interior = await exterior.loadInterior(report, refresh)
         interior.cabin.visible = false
@@ -406,7 +414,8 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
 
     async function loadExterior(report: ModelProgress, refresh: boolean) {
         if (singleSeater && !localCarModel) return showFallback()
-        exterior = await loadVehicleModel(renderer, road, report, refresh)
+        const exterior = await loadVehicleModel(renderer, road, report, refresh)
+        playerModels.exterior = exterior
         showroom.displayCar(exterior.body, exterior.low.cabin, exterior.wheels.map(item => item.hub))
         exterior.setPaint(bodyColor)
         bodyGroup.remove(body)
@@ -414,7 +423,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     }
 
     function selectPlayerModel() {
-        const model = quality === 'compact' && compactModel ? compactModel : exterior
+        const model = quality === 'compact' && playerModels.compact ? playerModels.compact : playerModels.exterior
         if (!model || model === playerModel) return
         if (playerModel) bodyGroup.remove(playerModel.body, playerModel.low.cabin)
         playerModel = model
@@ -425,7 +434,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
 
     function setQuality(level: Quality) {
         quality = level
-        if (quality === 'compact') void loadCompactModel()
+        if (quality === 'compact') void loadCompactModel(selectedVehicle, playerModels)
         selectPlayerModel()
     }
 
@@ -562,9 +571,32 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     const sight = new T.Line3()
     const nearest = new T.Vector3()
 
+    let ghostModel: RollingModel | undefined
+    function displayGhostModel(model: RollingModel) {
+        ghostModel = model
+        const shell = model.body.clone()
+        const seats = model.low.cabin.clone()
+        shell.visible = seats.visible = true
+        ghostBody.clear().add(shell, seats)
+        ghost.clear().add(ghostBody)
+        for (const [index, { hub }] of model.wheels.entries()) {
+            const wheel = hub.clone()
+            wheel.position.fromArray(hubs[index])
+            ghost.add(wheel)
+        }
+        ghost.traverse(part => {
+            if (part instanceof T.Mesh) part.material = tint
+        })
+    }
+
     function showGhost(eye: T.Vector3, reference?: Pick<Pose, 'position' | 'orientation'>) {
         ghost.visible = !!reference
         if (reference) {
+            const model = playerModels.compact ?? playerModels.exterior
+            if (model && model !== ghostModel) {
+                displayGhostModel(model)
+                void loadCompactModel(selectedVehicle, playerModels)
+            }
             ghost.position.copy(reference.position)
             ghost.quaternion.copy(reference.orientation)
             sight.start.copy(eye)
@@ -595,52 +627,88 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         points.needsUpdate = true
     }
 
-    function addOpponent(index: number) {
-        const copy = exterior ? exterior.wheels.map(copyWheel) : wheels.map(wheel => wheel.copyFallbackWheel())
-        const opponent = createOpponent(exterior?.body ?? body, exterior?.low.cabin ?? singleSeater?.cabin, copy)
-        if (compactModel) opponent.addCompactModel(compactModel)
-        if (farModel) opponent.addFarModel(farModel)
+    const placeholder = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial({ color: 0x708092 }))
+    placeholder.material.name = 'body'
+
+    function addOpponent(index: number, profile: VehicleProfile) {
+        opponents[index]?.dispose()
+        const versions = models.get(profile)
+        const model = versions?.exterior
+        let opponent: ReturnType<typeof createOpponent>
+        if (model) {
+            opponent = createOpponent(profile, model.body, model.low.cabin, model.wheels.map(copyWheel))
+        } else if (profile === selectedVehicle) {
+            opponent = createOpponent(profile, body, singleSeater?.cabin, wheels.map(wheel => wheel.copyFallbackWheel()))
+        } else {
+            const { width, height, length, wheelbase, frontOverhang } = profile.body
+            placeholder.scale.set(width, height, length)
+            placeholder.position.set(0, height / 2, (length - wheelbase) / 2 - frontOverhang)
+            opponent = createOpponent(profile, placeholder, undefined, [])
+        }
+        if (versions?.compact) opponent.addCompactModel(versions.compact)
+        if (versions?.far) opponent.addFarModel(versions.far)
         opponent.setPaint(opponentColors[index])
         scene.add(opponent.car)
         opponents[index] = opponent
         return opponent
     }
 
-    async function loadCompactModel() {
-        if (!exterior || compactModel || loadingCompact) return
-        loadingCompact = true
+    async function loadCompactModel(profile: VehicleProfile, versions: Models) {
+        if (!versions.exterior || versions.compact || versions.loadingCompact) return
+        versions.loadingCompact = true
         try {
-            compactModel = await exterior.loadCompact()
-            selectPlayerModel()
-            for (const opponent of opponents) opponent?.addCompactModel(compactModel)
+            versions.compact = await versions.exterior.loadCompact()
+            if (profile === selectedVehicle) selectPlayerModel()
+            for (const opponent of opponents) {
+                if (opponent?.profile === profile) opponent.addCompactModel(versions.compact)
+            }
         } catch (error) {
             console.warn('Сохранена подробная модель.', error)
         } finally {
-            loadingCompact = false
+            versions.loadingCompact = false
         }
     }
 
-    async function loadFarModel() {
+    async function loadFarModel(profile: VehicleProfile, versions: Models) {
         // В дальней модели колёса слиты с кузовом, поэтому при отдельной позе оставляем раздельную геометрию.
-        if (coupe.pose || !exterior || farModel || loadingFar) return
-        loadingFar = true
+        if (profile.body.pose || !versions.exterior || versions.far || versions.loadingFar) return
+        versions.loadingFar = true
         try {
-            farModel = await exterior.loadFar()
-            for (const opponent of opponents) opponent?.addFarModel(farModel)
+            versions.far = await versions.exterior.loadFar()
+            for (const opponent of opponents) {
+                if (opponent?.profile === profile) opponent.addFarModel(versions.far)
+            }
         } catch (error) {
             console.warn('Не удалось загрузить дальнюю модель.', error)
         } finally {
-            loadingFar = false
+            versions.loadingFar = false
         }
+    }
+
+    async function loadOpponentModels(profile: VehicleProfile) {
+        const versions: Models = {}
+        models.set(profile, versions)
+        try {
+            versions.exterior = await loadVehicleModel(renderer, road, () => {}, false, profile)
+        } catch (error) {
+            versions.retryAt = performance.now() + 30000
+            console.warn('Не удалось загрузить модель ' + profile.name, error)
+            return
+        }
+        opponents.forEach((opponent, index) => {
+            if (opponent?.profile === profile) addOpponent(index, profile)
+        })
+        void loadCompactModel(profile, versions)
+        void loadFarModel(profile, versions)
     }
 
     function prepareOpponents(multiplayer?: Multiplayer) {
         for (const opponent of opponents) opponent?.update(undefined, 0)
         if (!multiplayer) return
 
-        const sample = opponents[0] ?? addOpponent(0)
-        void loadCompactModel()
-        void loadFarModel()
+        const sample = opponents[0] ?? addOpponent(0, selectedVehicle)
+        void loadCompactModel(selectedVehicle, playerModels)
+        void loadFarModel(selectedVehicle, playerModels)
         sample.prepare(renderer, chase, scene)
         if (renderer.localClippingEnabled && !clippedWheelsPrepared) {
             sample.prepareClippedWheels(renderer, scene)
@@ -654,6 +722,26 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         opponents[index]?.setPaint(color)
     }
 
+    function updateOpponents(remotes: (OpponentPose | undefined)[], time: number) {
+        const count = Math.max(remotes.length, opponents.length)
+        for (let i = 0; i < count; i++) {
+            const remote = remotes[i]
+            let opponent = opponents[i]
+            if (remote) {
+                const profile = opponent?.profile.id === remote.vehicleId ? opponent.profile
+                    : vehicles.find(vehicle => vehicle.id === remote.vehicleId)
+                if (!profile) {
+                    opponent?.update(undefined, time)
+                    continue
+                }
+                const versions = models.get(profile)
+                if (!versions || versions.retryAt && performance.now() >= versions.retryAt) void loadOpponentModels(profile)
+                if (opponent?.profile !== profile) opponent = addOpponent(i, profile)
+            }
+            opponent?.update(remote, time)
+        }
+    }
+
     let lastOpponentTime = 0
     function draw(pose: Pose,
         stepsAgo: number,
@@ -661,12 +749,8 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         remotes: (OpponentPose | undefined)[] = [],
         time = 0) {
 
-        const count = Math.max(remotes.length, opponents.length)
-        for (let i = 0; i < count; i++) {
-            const remote = remotes[i]
-            const opponent = opponents[i] ?? (remote && addOpponent(i))
-            opponent?.update(remote, time)
-        }
+        const { exterior } = playerModels
+        updateOpponents(remotes, time)
         car.position.copy(pose.position)
         car.quaternion.copy(pose.orientation)
         grid.position.set(Math.round(car.position.x / 10) * 10, 0, Math.round(car.position.z / 10) * 10)
@@ -722,7 +806,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
             const opponent = opponents[i]
             if (!opponent) continue
             opponent.selectDetail(active, quality)
-            smoke.updateOpponent(i, remotes[i], opponent.car, active, elapsed)
+            smoke.updateOpponent(i, remotes[i], opponent, active, elapsed)
         }
         showGhost(active.position, reference)
         if (!fixed && view === 'side') renderSideView()

@@ -3,7 +3,7 @@ import { createVibration } from './app/vibration'
 import { setupVibrationSettings } from './ui/vibrationSettings'
 import { simulationEvents } from './app/simulationEvents'
 import { createDriveDisplay } from './app/driveDisplay'
-import { embeddedVehicle, notifyVehicleHost } from './app/vehicleMenu'
+import { embeddedVehicle, notifyVehicleHost, subscribeVehicleActivity, vehicleActive } from './app/vehicleMenu'
 import { createDriveController } from './app/driveController'
 import { createNavigation } from './app/navigation'
 import { setupKeyboardShortcuts } from './app/keyboardShortcuts'
@@ -30,7 +30,7 @@ import { createStand } from './rendering/scene'
 import { initialChoice, locationName, savePosition, trackPosition } from './ui/tracks/trackMenu'
 import { setupMultiplayerMenu } from './app/pairMenu'
 import { setupRoomMenu } from './app/roomMenu'
-import { onDriverChange } from './storage/driver'
+import { onDriverChange, refreshDriver } from './storage/driver'
 import { paintHex } from './profile'
 
 const choice = initialChoice()
@@ -54,6 +54,9 @@ const garage = createGarage(page => {
     stand.showroom.inspect(page === 'diff' ? 'rear' : page === 'tires' ? 'wheel' : 'body')
 }, stand.showroom.setPaint)
 const client = new SimulationClient()
+subscribeVehicleActivity(active => {
+    if (active) refreshDriver()
+})
 onDriverChange(profile => {
     stand.setBodyColor(paintHex(profile.color))
     stand.showroom.setPaint(profile.color)
@@ -264,12 +267,12 @@ const navigation = createNavigation(session, stand, choice, {
     get diagnostics() { return engineering.active },
     get rideName() { return display.rideName },
     monitor: mixer.monitor, describeInput: input.describe, pauseForInterruption,
-    cancelInteriorView, displayPauseMenu, togglePause,
+    cancelInteriorView, displayPauseMenu, togglePause, endDrive,
     startDrive: title => void launch({ kind: 'drive' }, title)
 })
 const { leaveMenu, describeSettings, showHome } = navigation
 
-function endMultiplayerDrive() {
+function endDrive() {
     endDriveStats('leave')
     const oldView = session.stop()
     frame = undefined
@@ -286,7 +289,7 @@ function endMultiplayerDrive() {
 const multiplayerMenu = setupMultiplayerMenu(client, session, (multiplayer, slug) => {
     const position = trackPosition(slug)
     void launch({ kind: 'drive', multiplayer }, locationName(position), position)
-}, endMultiplayerDrive)
+}, endDrive)
 const roomMenu = setupRoomMenu(client, session, (slug, enter) => {
     const position = trackPosition(slug)
     return launch({ kind: 'drive' }, locationName(position), position, enter)
@@ -320,6 +323,7 @@ document.addEventListener('visibilitychange', () => {
 
 function render(time: number) {
     requestAnimationFrame(render)
+    if (!vehicleActive) return
     if (session.paused || session.pending) vibration?.stop()
     if (session.failed) return
     if (mainMenu.open) {

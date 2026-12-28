@@ -1,6 +1,8 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { botProfiles } from '../../src/profile'
+import { selectedVehicle, vehicles } from '../../src/vehicle/catalog'
+import { botVehicle } from '../../src/multiplayer/botLine'
 import { TrackDayTable, validStanding } from '../../src/multiplayer/trackDay'
 import { nowMs } from '../../src/simulation/clock'
 import { supportsLapTiming } from '../../src/world/tracks/course'
@@ -9,7 +11,7 @@ const ticket = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const retryMs = 1000
 
 function driverTicket(roomId, replace = false) {
-    const key = 'yaGonka.trackDay.' + roomId
+    const key = 'yaGonka.trackDay.' + roomId + '.' + selectedVehicle.id
     const fresh = crypto.randomUUID()
     try {
         const stored = sessionStorage.getItem(key)
@@ -21,8 +23,8 @@ function driverTicket(roomId, replace = false) {
     return fresh
 }
 
-function driverId(roomId, secret) {
-    return bytesToHex(sha256(utf8ToBytes(roomId + ':' + secret)))
+function driverId(roomId, secret, vehicleId) {
+    return bytesToHex(sha256(utf8ToBytes(roomId + ':' + secret + ':' + vehicleId)))
 }
 
 export function createTrackDay(room, slot, channels, profile, interrupt) {
@@ -33,7 +35,7 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
     let repeatProposal
     const timed = supportsLapTiming(room.drive.configuration)
     let secret = driverTicket(room.id)
-    let mine = driverId(room.id, secret)
+    let mine = driverId(room.id, secret, selectedVehicle.id)
     let generation = 0
     const pending = []
     let registered = 0
@@ -78,17 +80,18 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
 
     function register(peer, data) {
         const driver = profile(peer)
-        if (!driver || typeof data.secret !== 'string' || !ticket.test(data.secret)) return
+        if (!driver || typeof data.secret !== 'string' || !ticket.test(data.secret)
+            || !vehicles.some(vehicle => vehicle.id === data.vehicleId)) return
         if (proposed?.row.slot === peer) {
             if (data.generation > proposed.row.generation) proposed.restart = true
             return
         }
-        const id = driverId(room.id, data.secret)
+        const id = driverId(room.id, data.secret, data.vehicleId)
         if (table.occupied(id, peer)) {
             send(peer, { kind: 'occupied', id })
             return
         }
-        const row = table.register(peer, id, data.generation, driver)
+        const row = table.register(peer, id, data.generation, driver, data.vehicleId)
         if (row && waiting.get(peer)?.generation < row.generation) waiting.delete(peer)
         broadcast(row)
     }
@@ -175,8 +178,9 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
         const run = next?.generation ?? generation
         if (next) retry = setTimeout(sendNext, retryMs)
         if (run !== registered) {
-            if (slot === room.host) register(slot, { generation: run, secret })
-            else if (channels.has(room.host)) send(room.host, { kind: 'register', generation: run, secret })
+            const registration = { kind: 'register', generation: run, secret, vehicleId: selectedVehicle.id }
+            if (slot === room.host) register(slot, registration)
+            else if (channels.has(room.host)) send(room.host, registration)
             else return
             registered = run
         }
@@ -221,7 +225,7 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
             acceptReceipt(message)
         } else if (message.kind === 'occupied' && message.id === mine) {
             secret = driverTicket(room.id, true)
-            mine = driverId(room.id, secret)
+            mine = driverId(room.id, secret, selectedVehicle.id)
             resume()
         } else if (message.kind === 'takeover') {
             resume()
@@ -249,10 +253,10 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
 
     function setBots(seats) {
         room.drive.botRoster.forEach((driver, index) => {
-            const id = driverId(room.id, 'bot-' + driver)
+            const id = driverId(room.id, 'bot-' + driver, botVehicle.id)
             const peer = seats[index]
             if (peer === undefined) table.remove(id)
-            else table.register(peer, id, 1, botProfiles[driver])
+            else table.register(peer, id, 1, botProfiles[driver], botVehicle.id)
         })
     }
 

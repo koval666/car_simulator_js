@@ -1,3 +1,4 @@
+import { selectedVehicle } from '../vehicle/catalog'
 import SimulationWorker from '../simulation/simulation-worker?worker'
 import type { FromSimulation, Request, ToSimulation } from '../simulation/simulationProtocol'
 import { nowMs } from '../simulation/clock'
@@ -19,7 +20,7 @@ export class SimulationClient {
     private driverProfile?: DriverProfile
 
     start(receive: (message: FromSimulation) => void, fail: () => void) {
-        const worker = this.worker = new SimulationWorker()
+        const worker = this.worker = new SimulationWorker({ name: selectedVehicle.id })
         worker.onerror = fail
         worker.onmessageerror = fail
         worker.onmessage = ({ data }: MessageEvent<FromSimulation>) => {

@@ -1,5 +1,7 @@
 import * as T from 'three'
-import { coupe, hubs, sprungCenter } from '../../vehicle/coupe'
+import { coupe } from '../../vehicle/coupe'
+import { bodyGeometry } from '../../vehicle/bodyGeometry'
+import type { VehicleProfile } from '../../vehicle/profile'
 import { createBodyGroup } from './body'
 import type { OpponentPose } from '../../multiplayer/types'
 import { copyWheel, createBodyPaint, setBrakeLights, type RollingModel } from './gr86'
@@ -7,9 +9,14 @@ import type { Quality } from '../../world/tracks/trackPackage'
 
 type Wheels = ReturnType<typeof copyWheel>[]
 
-function rollingGroup(body: T.Object3D, cabin: T.Object3D | undefined, wheels: Wheels) {
+function rollingGroup(profile: VehicleProfile,
+    body: T.Object3D,
+    cabin: T.Object3D | undefined,
+    wheels: Wheels) {
+
+    const { hubs } = bodyGeometry(profile)
     const group = new T.Group()
-    const bodyGroup = createBodyGroup()
+    const bodyGroup = createBodyGroup(profile.body)
     group.add(bodyGroup)
     const shell = body.clone()
     shell.visible = true
@@ -26,9 +33,15 @@ function rollingGroup(body: T.Object3D, cabin: T.Object3D | undefined, wheels: W
     return { group, shell, wheels }
 }
 
-export function createOpponent(body: T.Object3D, cabin: T.Object3D | undefined, wheels: Wheels) {
+export function createOpponent(profile: VehicleProfile,
+    body: T.Object3D,
+    cabin: T.Object3D | undefined,
+    wheels: Wheels) {
+
+    const { hubs, sprungCenter } = bodyGeometry(profile)
+    const shadowScale = new T.Vector3(profile.body.width / coupe.width, 1, profile.body.length / coupe.length)
     const car = new T.Group()
-    const detail = rollingGroup(body, cabin, wheels)
+    const detail = rollingGroup(profile, body, cabin, wheels)
     car.add(detail.group)
     let compact: ReturnType<typeof rollingGroup> | undefined
     let far: T.Object3D | undefined
@@ -61,7 +74,7 @@ export function createOpponent(body: T.Object3D, cabin: T.Object3D | undefined, 
     car.traverse(copyMaterials)
 
     function addCompactModel(model: RollingModel) {
-        compact = rollingGroup(model.body, model.low.cabin, model.wheels.map(copyWheel))
+        compact = rollingGroup(profile, model.body, model.low.cabin, model.wheels.map(copyWheel))
         compact.group.traverse(copyMaterials)
     }
 
@@ -119,7 +132,8 @@ export function createOpponent(body: T.Object3D, cabin: T.Object3D | undefined, 
         car.position.z += pose.z
         if (generation === pose.generation) {
             for (let i = 0; i < spin.length; i++) {
-                spin[i] += (time - lastTime) * (pose.wheels?.[i].omega ?? pose.speed / coupe.radius)
+                const axle = i < 2 ? profile.front : profile.rear
+                spin[i] += (time - lastTime) * (pose.wheels?.[i].omega ?? pose.speed / axle.tire.radius)
             }
         } else spin.fill(0)
         generation = pose.generation
@@ -168,8 +182,13 @@ export function createOpponent(body: T.Object3D, cabin: T.Object3D | undefined, 
         }
     }
 
+    function dispose() {
+        car.removeFromParent()
+        for (const material of materials.values()) material.dispose()
+    }
+
     return {
-        car, update, prepare, prepareClippedWheels, setPaint: createBodyPaint(detail.shell),
+        car, profile, hubs, shadowScale, update, prepare, prepareClippedWheels, dispose, setPaint: createBodyPaint(detail.shell),
         addCompactModel, addFarModel, selectDetail,
         get opacity() { return car.visible ? opacity : 0 }
     }

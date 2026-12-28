@@ -3,12 +3,9 @@ import type { Command } from '../physics/dynamics'
 import type { TrackPackage } from '../world/tracks/trackPackage'
 import { vehicleProfile } from '../vehicle/coupe'
 import { stepsPerSecond } from './clock'
+import { vehicleHash } from '../vehicle/catalog'
 
-declare const __VEHICLE_HASH__: string
-const vehicleHash = typeof __VEHICLE_HASH__ === 'undefined' ? '' : __VEHICLE_HASH__
-export const modelVersion = vehicleHash
-    ? ['26-v4', vehicleProfile.id, vehicleProfile.revision, vehicleHash].join('.')
-    : '26-v4'
+export const modelVersion = ['26-v5', vehicleProfile.id, vehicleHash].join('.')
 
 export type Run = {
     surface?: 'split' | 'slippery'

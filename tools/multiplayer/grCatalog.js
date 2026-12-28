@@ -1,6 +1,6 @@
 import { validBotRoster } from './grRoomBots.js'
 import { botTracks } from '../../src/multiplayer/botLine'
-import { networkTrack } from '../../src/multiplayer/availability'
+import { networkPhysics, networkTrack } from '../../src/multiplayer/availability'
 import { findRoom, refreshSeconds, roomProtocol, roomTag, signListing, ttlSeconds, validRoomLimit, validRoomName } from './directory.js'
 import { pairRoute, publicRelays } from './grChannelSignal'
 import { nowSeconds, openSignalPeer, readListings } from './nostr.js'
@@ -25,7 +25,7 @@ export function driveSettings({ name, limit, track, botRoster }) {
     if (!validRoomName(name)) throw new Error('Укажите название комнаты от 1 до 40 символов')
     return {
         name, limit, track, botRoster, ...configuration,
-        physics: import.meta.env.VITE_GAME_VERSION, protocol: roomProtocol, car: 'GR86',
+        physics: networkPhysics, protocol: roomProtocol,
     }
 }
 
@@ -33,7 +33,7 @@ function compatible(data) {
     const track = networkTrack(data.track)
     return track && (!data.botRoster || botTracks.includes(data.track))
         && data.configuration === track.configuration && data.trackVersion === track.trackVersion
-        && data.physics === import.meta.env.VITE_GAME_VERSION
+        && data.physics === networkPhysics
 }
 
 export function relayReporter(observer, signal) {

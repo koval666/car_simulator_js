@@ -2,7 +2,7 @@ import * as T from 'three'
 import type { Pose } from './poses'
 import type { Frame } from '../audio/signals'
 import type { OpponentPose } from '../multiplayer/types'
-import { hubs } from '../vehicle/coupe'
+import type { bodyGeometry } from '../vehicle/bodyGeometry'
 import { smokeStrength } from '../vehicle/tireSmoke'
 
 const lifetime = 1.15
@@ -135,10 +135,11 @@ export function createTireSmoke() {
 
     function updateOpponent(index: number,
         pose: OpponentPose | undefined,
-        car: T.Object3D,
+        opponent: { car: T.Object3D, hubs: ReturnType<typeof bodyGeometry>['hubs'] },
         camera: T.Camera,
         elapsed: number) {
 
+        const { car, hubs } = opponent
         const distance = camera.position.distanceToSquared(car.position)
         if (!pose?.wheels || !car.visible || distance >= 75 ** 2) {
             opponents[index]?.smoke.reset()

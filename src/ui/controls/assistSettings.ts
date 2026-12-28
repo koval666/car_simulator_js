@@ -1,3 +1,4 @@
+import { selectedVehicle } from '../../vehicle/catalog'
 import { readObject, trySaveJson } from '../../storage/preferences'
 
 export function setupAssistSettings() {
@@ -5,7 +6,7 @@ export function setupAssistSettings() {
     const autoShift = document.querySelector<HTMLInputElement>('#shift')!
     const steeringAssist = document.querySelector<HTMLInputElement>('#steering-assist')!
     const steeringGyro = document.querySelector<HTMLInputElement>('#steering-gyro')!
-    const assistSettingsKey = 'car-simulator.assists.v1'
+    const assistSettingsKey = 'car-simulator.assists.v1.' + selectedVehicle.id
 
     function restoreAssistSettings() {
         const saved = readObject(assistSettingsKey)

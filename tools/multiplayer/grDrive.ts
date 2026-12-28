@@ -1,11 +1,12 @@
 import { SteeringAssist } from '../../src/assists/steeringAssist'
 import { LivePair } from '../../src/multiplayer/livePair'
+import { selectedVehicle } from '../../src/vehicle/catalog'
 import { dt, SimulationClock, stepsPerSecond } from '../../src/simulation/clock'
 import { DriverAssists } from '../../src/simulation/driver'
 import type { DriveCommand, DriveEvent, DriveInput, DriveOutput } from './grDriveTypes'
 import { sampleGrDriver, startGrDriver } from './grRun'
 
-const flat = { y: 0, vy: 0, pitch: 0, roll: 0 }
+const flat = { vehicleId: selectedVehicle.id, y: 0, vy: 0, pitch: 0, roll: 0 }
 const lagLimitMs = 250
 
 function spatialEvent(event: DriveEvent) {

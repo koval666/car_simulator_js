@@ -1,0 +1,25 @@
+import type { VehicleProfile } from './profile'
+import usdm from './profiles/usdm.json'
+import formula from './profiles/formula.json'
+import bmw from './profiles/bmw.json'
+import sodi from './profiles/sodi.json'
+
+declare const __VEHICLE_PROFILE__: VehicleProfile | null
+declare const __VEHICLE_HASH__: string
+declare const __CATALOG_HASH__: string
+
+export const vehicles = [usdm, formula, bmw, sodi] as unknown as readonly VehicleProfile[]
+const local = typeof __VEHICLE_PROFILE__ === 'undefined' ? null : __VEHICLE_PROFILE__
+const requested = typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('vehicle')
+    : (globalThis as { name?: string }).name
+export const selectedVehicle = local ?? vehicles.find(profile => profile.id === requested) ?? vehicles[0]
+export const catalogHash = typeof __CATALOG_HASH__ === 'undefined' ? 'development' : __CATALOG_HASH__
+export const vehicleHash = local && typeof __VEHICLE_HASH__ !== 'undefined' ? __VEHICLE_HASH__ : selectedVehicle.revision
+
+export function vehicleTitle(profile: VehicleProfile) {
+    if (profile.id === usdm.id) return 'Toyota GR86 USDM'
+    if (profile.id === bmw.id) return 'BMW M5 E60'
+    if (profile.id === sodi.id && profile.revision === sodi.revision) return 'Sodi RT10 GX270 · 68/23'
+    return profile.name
+}

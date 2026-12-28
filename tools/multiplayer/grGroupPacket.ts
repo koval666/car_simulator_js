@@ -8,7 +8,7 @@ import type { Response } from '../../src/multiplayer/types'
 import { startChannel, type ChannelTraffic, type Endpoint, type Tunnel } from './grChannel'
 import { readTrackPacket, writeTrackPacket } from './grChannelPacket'
 
-const groupVersion = 4
+const groupVersion = 5
 const headerBytes = 94
 const forwardBytes = headerBytes + 4
 const frequencies = [2, 5, 15, 30, 60]
@@ -134,7 +134,7 @@ export function startGroupChannel(options: GroupCallbacks & RoomLink): Channel {
     const snapshotBytes = headerBytes + 8 * (seats.length - 1)
 
     return startChannel<GroupSnapshot, GroupSignal>({ ...options, profiles: true, role, room: route }, {
-        invitation: `gr86-group-v${groupVersion}:`,
+        invitation: `group-v${groupVersion}:`,
         peerClock: true,
         batch: relay,
         queueLimit: relay ? snapshotBytes + (seats.length - 2) * forwardBytes : undefined,

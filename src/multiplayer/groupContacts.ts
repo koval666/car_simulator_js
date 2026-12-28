@@ -1,10 +1,9 @@
 import { Quaternion, Vector3 } from 'three'
-import { Dynamics } from '../physics/dynamics'
 import { GrContacts, releaseGap } from './grContact'
 import { addDelta, motion } from './grDriveContact'
 import type { DriveSample } from './grPrediction'
 import { orientation, PairContact, project, response } from './grSpatial'
-import { response as planarResponse, restoreBody } from './grSteps'
+import { ProjectedBody } from './grSteps'
 import { pairIndex, pairs, type GroupDecision, type GroupSlot } from './groupTypes'
 import type { Response } from './types'
 
@@ -42,12 +41,12 @@ function contactPlanes(close: Set<number>, rotations: Quaternion[]) {
 }
 
 export class GroupContacts {
-    private readonly bodies: Dynamics[]
+    private readonly bodies: ProjectedBody[]
     private solver = new GrContacts()
     private touching = false
 
     constructor(limit: number) {
-        this.bodies = Array.from({ length: limit }, () => new Dynamics())
+        this.bodies = Array.from({ length: limit }, () => new ProjectedBody())
     }
 
     reset() {
@@ -87,10 +86,10 @@ export class GroupContacts {
         const rotations = poses.map(orientation)
         const planes = contactPlanes(close, rotations)
         const projected = poses.map((pose, i) => project(pose, rotations[i], planes[i]))
-        this.bodies.forEach((body, i) => restoreBody(body, projected[i]))
+        this.bodies.forEach((body, i) => body.restore(projected[i]))
         const contacts = solver.solve(this.bodies, undefined, (a, b) => close.has(pairIndex(a, b)))
         const changes = this.bodies.map((body, i) =>
-            response(planarResponse(body, projected[i]), planes[i].clone().invert()))
+            response(body.response(projected[i]), planes[i].clone().invert()))
         return { contacts, changes }
     }
 }

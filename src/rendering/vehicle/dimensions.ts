@@ -1,6 +1,7 @@
 import { coupe } from '../../vehicle/coupe'
-import { gr86 } from '../../vehicle/gr86'
+import { vehicles } from '../../vehicle/catalog'
 
+const gr86 = vehicles[0]
 const reference = gr86.body
 export const vehicleScale = {
     span: Math.hypot(coupe.length, coupe.width) / Math.hypot(reference.length, reference.width),

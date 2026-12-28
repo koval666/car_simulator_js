@@ -109,7 +109,8 @@ export class LivePair {
         }
 
         const latest = this.latest
-        if (latest && (snapshot.sequence <= latest.sequence || snapshot.step <= latest.step
+        if (latest && (snapshot.vehicleId !== latest.vehicleId
+            || snapshot.sequence <= latest.sequence || snapshot.step <= latest.step
             || snapshot.time <= latest.time)) return
         if (latest && snapshot.time - latest.time > freshMs) this.forgetPeer()
 
@@ -196,7 +197,7 @@ export class LivePair {
             const { x, z } = this.flat ? pose : bodyCenter(pose)
             const { y, pitch, roll } = pose.elevation
             remote = {
-                x, y, z, pitch, roll, yaw: pose.yaw, speed: forwardSpeed(pose),
+                vehicleId: pose.vehicle.id, x, y, z, pitch, roll, yaw: pose.yaw, speed: forwardSpeed(pose),
                 steer: pose.steering, brake: !!pose.brake,
                 ghost, generation: this.peerGeneration, alpha: (ghost ? .46 : 1) * opacity,
             }

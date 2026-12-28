@@ -35,7 +35,7 @@ export class RoomFeed {
         if (generation <= (this.#stopped.get(slot) ?? 0)) return false
         const previous = this.#states.get(slot)
         if (previous && (generation < previous.generation || generation === previous.generation
-            && (sequence <= previous.sequence || step <= previous.step))) return false
+            && (previous.vehicleId !== snapshot.vehicleId || sequence <= previous.sequence || step <= previous.step))) return false
         this.#states.set(slot, snapshot)
         return true
     }

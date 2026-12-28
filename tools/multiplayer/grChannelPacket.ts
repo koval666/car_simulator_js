@@ -1,3 +1,4 @@
+import { vehicles } from '../../src/vehicle/catalog'
 import { isDriveEvent, type DriveSnapshot } from './grDriveTypes'
 import type { DriveEvent as TrackEvent, DriveSnapshot as TrackSnapshot } from '../../src/multiplayer/types'
 
@@ -86,27 +87,28 @@ function validTrack(snapshot: TrackSnapshot) {
 function isTrackEvent(value: unknown): value is TrackEvent {
     if (!isDriveEvent(value)) return false
     const event = value as TrackEvent
-    if (event.type === 'claim') return spatial(event)
+    if (event.type === 'claim') return spatial(event) && vehicles.some(vehicle => vehicle.id === event.vehicleId)
     if (event.type === 'decision') return bounded(event.change.y, 3) && bounded(event.change.vy, 200)
     return true
 }
 
 export const trackProtocol = {
-    invitation: 'gr86-v2:',
+    invitation: 'drive-v3:',
     snapshotBytes: trackBytes,
     isDriveEvent: isTrackEvent,
     writeSnapshot(packet: DataView, snapshot: TrackSnapshot) {
-        return writeTrackPacket(packet, snapshot, 2)
+        return writeTrackPacket(packet, snapshot, 3)
     },
     readSnapshot(data: unknown): TrackSnapshot | null {
         if (!(data instanceof ArrayBuffer) || data.byteLength !== trackBytes) return null
-        return readTrackPacket(new DataView(data), 2)
+        return readTrackPacket(new DataView(data), 3)
     }
 }
 
 export function writeTrackPacket(packet: DataView, snapshot: TrackSnapshot, version: number) {
-    if (!validTrack(snapshot) || !writeBase(packet, snapshot, version)) return false
-    packet.setUint8(3, Number(snapshot.brake))
+    const model = vehicles.findIndex(vehicle => vehicle.id === snapshot.vehicleId)
+    if (model < 0 || model > 127 || !validTrack(snapshot) || !writeBase(packet, snapshot, version)) return false
+    packet.setUint8(3, model << 1 | Number(snapshot.brake))
     packet.setFloat32(64, snapshot.y)
     packet.setFloat32(68, snapshot.vy)
     packet.setFloat32(72, snapshot.pitch)
@@ -116,12 +118,13 @@ export function writeTrackPacket(packet: DataView, snapshot: TrackSnapshot, vers
 }
 
 export function readTrackPacket(packet: DataView, version: number): TrackSnapshot | null {
-    if (packet.getUint16(0) !== version || packet.getUint8(3) > 1) return null
+    const vehicle = vehicles[packet.getUint8(3) >>> 1]
+    if (packet.getUint16(0) !== version || !vehicle) return null
     const base = readBase(packet)
     if (!base) return null
 
     const snapshot = {
-        ...base, brake: !!packet.getUint8(3),
+        ...base, vehicleId: vehicle.id, brake: !!(packet.getUint8(3) & 1),
         y: packet.getFloat32(64),
         vy: packet.getFloat32(68),
         pitch: packet.getFloat32(72),

@@ -1,31 +1,27 @@
-import { gr86 } from './gr86'
+import { selectedVehicle } from './catalog'
 import { prepareCurve } from './curve'
-import { staticHubGeometry } from './kinematics'
-import { bodyModelOffset, kPaPerPsi, validateVehicleProfile, verticalRate, type AxleProfile, type VehicleProfile } from './profile'
+import { bodyGeometry, gravity } from './bodyGeometry'
+import { bodyModelOffset, kPaPerPsi, validateVehicleProfile, verticalRate, type AxleProfile } from './profile'
 
-export { verticalRate }
+export { verticalRate, gravity }
 
-declare const __VEHICLE_PROFILE__: VehicleProfile | null
-
-export const vehicleProfile = typeof __VEHICLE_PROFILE__ === 'undefined' ? gr86 : __VEHICLE_PROFILE__ ?? gr86
+export const vehicleProfile = selectedVehicle
 validateVehicleProfile(vehicleProfile)
 
 const { body, steering, front, rear } = vehicleProfile
-export const gravity = 9.81
+const geometry = bodyGeometry(vehicleProfile)
+export const { hubs, massCenter, sprungCenter, sprungMass } = geometry
 export const steeringLock = steering.lock
 export const { mountHeight, sprungInertia, sprungInertiaYZ = 0 } = body
 export const bodyPitch = body.pose?.pitch ?? 0
 export const bodyOffset = bodyModelOffset(body)
-export const sprungMass = body.mass - 2 * (front.wheelMass + rear.wheelMass)
 
 export function staticLoad(front: boolean) {
-    const fraction = front ? body.frontWeightShare : 1 - body.frontWeightShare
-    return fraction * body.mass * gravity / 2
+    return front ? geometry.frontAxle.load : geometry.rearAxle.load
 }
 
-function prepareAxle(axle: AxleProfile, load: number) {
+function prepareAxle(axle: AxleProfile, { load, shoulderGap, hubHeight }: typeof geometry.frontAxle) {
     const { tire, wheelMass } = axle
-    const { shoulderGap, hubHeight } = staticHubGeometry(axle, load, verticalRate(tire, tire.coldPressure))
     const compound = tire.compound && {
         ...tire.compound,
         rollingPressureGain: tire.compound.pressureRolling * kPaPerPsi,
@@ -42,8 +38,8 @@ function prepareAxle(axle: AxleProfile, load: number) {
     }
 }
 
-const frontAxle = prepareAxle(front, staticLoad(true))
-const rearAxle = prepareAxle(rear, staticLoad(false))
+const frontAxle = prepareAxle(front, geometry.frontAxle)
+const rearAxle = prepareAxle(rear, geometry.rearAxle)
 export const wheelAxles = [frontAxle, frontAxle, rearAxle, rearAxle] as const
 export const coupe = Object.freeze({
     ...body,
@@ -65,18 +61,3 @@ export const coupe = Object.freeze({
 })
 export const { halfPatchLength, halfPatchWidth } = front.tire
 export const { shoulderGap } = frontAxle
-
-export const hubs = [
-    [-front.track / 2, frontAxle.hubHeight, -body.wheelbase / 2],
-    [front.track / 2, frontAxle.hubHeight, -body.wheelbase / 2],
-    [-rear.track / 2, rearAxle.hubHeight, body.wheelbase / 2],
-    [rear.track / 2, rearAxle.hubHeight, body.wheelbase / 2]
-] as const
-
-export const massCenter = [
-    0, body.massCenterHeight, body.wheelbase * (0.5 - body.frontWeightShare)
-] as const
-
-export const sprungCenter = massCenter.map((value, axis) =>
-    (value * body.mass - hubs.reduce((sum, hub, i) => sum + hub[axis] * wheelAxles[i].wheelMass, 0)) / sprungMass
-)

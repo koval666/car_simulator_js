@@ -1,10 +1,11 @@
 import type { Dynamics } from '../physics/dynamics'
 import { dt } from '../simulation/clock'
-import { coupe, hubs } from '../vehicle/coupe'
+import type { VehicleProfile } from '../vehicle/profile'
 import { smokeStrength } from '../vehicle/tireSmoke'
-import type { DriveSnapshot, OpponentWheel } from './types'
+import type { DriveSample } from './grPrediction'
+import type { OpponentWheel } from './types'
 
-type Motion = Pick<DriveSnapshot, 'vx' | 'vz' | 'yaw'>
+type Motion = Pick<DriveSample, 'vx' | 'vz' | 'yaw' | 'vehicle'>
 
 export function forwardSpeed({ vx, vz, yaw }: Motion) {
     return -vx * Math.sin(yaw) - vz * Math.cos(yaw)
@@ -18,14 +19,18 @@ function rotationCode(omega: number, rolling: number) {
     return level + 16
 }
 
+function wheelRadius(vehicle: VehicleProfile, index: number) {
+    return (index < 2 ? vehicle.front : vehicle.rear).tire.radius
+}
+
 export function encodeWheelMotion(wheels: Dynamics['wheels'], motion: Motion) {
-    const rolling = forwardSpeed(motion) / coupe.radius
+    const speed = forwardSpeed(motion)
     let packed = 0
     for (const wheel of wheels) {
         const { work, appliedLoad, omega, index } = wheel
         const power = (work.slip - work.looseSlip - work.curbSlip) / dt
         const smoke = Math.ceil(3 * smokeStrength(appliedLoad, power))
-        packed |= rotationCode(omega, rolling) << (5 * index)
+        packed |= rotationCode(omega, speed / wheelRadius(motion.vehicle, index)) << (5 * index)
         packed |= smoke << (20 + 2 * index)
     }
     return packed
@@ -33,7 +38,7 @@ export function encodeWheelMotion(wheels: Dynamics['wheels'], motion: Motion) {
 
 export function rollingWheelMotion(smoke: number) {
     let packed = 0
-    for (let i = 0; i < hubs.length; i++) {
+    for (let i = 0; i < 4; i++) {
         packed |= 16 << (5 * i)
         packed |= smoke << (20 + 2 * i)
     }
@@ -41,8 +46,9 @@ export function rollingWheelMotion(smoke: number) {
 }
 
 export function decodeWheelMotion(packed: number, motion: Motion): OpponentWheel[] {
-    const rolling = forwardSpeed(motion) / coupe.radius
-    return hubs.map((_, i) => {
+    const speed = forwardSpeed(motion)
+    return Array.from({ length: 4 }, (_, i) => {
+        const rolling = speed / wheelRadius(motion.vehicle, i)
         const code = (packed >>> (5 * i)) & 31
         const level = code - 16
         const omega = code ? rolling + level * Math.abs(level) : 0

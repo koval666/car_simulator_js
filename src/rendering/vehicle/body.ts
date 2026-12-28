@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { bodyOffset, bodyPitch, coupe, hubs } from '../../vehicle/coupe'
+import { coupe, hubs } from '../../vehicle/coupe'
+import { bodyModelOffset, type VehicleProfile } from '../../vehicle/profile'
 
 const nose = -coupe.wheelbase / 2 - coupe.frontOverhang
 const tail = nose + coupe.length
@@ -223,10 +224,10 @@ export function buildBody(): T.Group {
     return group
 }
 
-export function createBodyGroup() {
+export function createBodyGroup(body: VehicleProfile['body'] = coupe) {
     const group = new T.Group()
-    group.rotation.x = bodyPitch
-    group.position.fromArray(bodyOffset)
+    group.rotation.x = body.pose?.pitch ?? 0
+    group.position.fromArray(bodyModelOffset(body))
     group.matrixAutoUpdate = false
     group.updateMatrix()
     return group

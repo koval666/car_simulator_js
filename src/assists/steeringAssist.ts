@@ -1,9 +1,9 @@
 import { MathUtils } from 'three'
 import { steeringAngle, type Wheel } from '../physics/contact'
-import { staticLoad } from '../vehicle/coupe'
+import { staticLoad, vehicleProfile } from '../vehicle/coupe'
 import type { Dynamics } from '../physics/dynamics'
 
-const targetDemand = .8
+const targetDemand = vehicleProfile.id === 'ad_sodi_rt10' ? .9 : .8
 const holdAngle = .0025
 const approachAngle = .012
 const frontLoad = 2 * staticLoad(true)

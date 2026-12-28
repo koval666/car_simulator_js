@@ -181,6 +181,17 @@ function provenance(files, { index, litres, axleHeights, toeOut, sourceCamber, r
     }
 }
 
+function finalDriveRatio(pair) {
+    if (typeof pair !== 'string' || !/^[1-9]\d*\/[1-9]\d*$/.test(pair)) {
+        throw new Error('Для --final-drive укажите числа зубьев ведомой и ведущей звёздочек, например 68/23')
+    }
+    const [driven, driver] = pair.split('/').map(Number)
+    if (!Number.isSafeInteger(driven) || !Number.isSafeInteger(driver)) {
+        throw new Error('Слишком большое число зубьев для --final-drive')
+    }
+    return driven / driver
+}
+
 export function importVehicle(dataDirectory, options = {}) {
     const { id, version, compound, fuel, sfx, measurements, cylinders, bodyStyle, geometry } = options
     if (bodyStyle !== undefined && bodyStyle !== 'open-wheel') throw new Error('Ожидается --body-style open-wheel')
@@ -196,6 +207,7 @@ export function importVehicle(dataDirectory, options = {}) {
     const engine = readEngine(engineData)
     const audio = readSound(data, directory, engine, { sfx, measurements, cylinders })
     const drive = readTransmission(data.ini('drivetrain.ini'), engine)
+    if (options.finalDrive !== undefined) drive.transmission.finalDrive = finalDriveRatio(options.finalDrive)
     const stopping = readBrakes(data)
     const wings = readWings(data.ini('aero.ini'), chassis.centerShift, chassis.body.pose.pitch)
     const profile = {
@@ -205,6 +217,12 @@ export function importVehicle(dataDirectory, options = {}) {
         sourceSetup: { compoundIndex: chassis.index, fuelLitres: chassis.litres },
         provenance: {
             ...provenance(describeFiles(data.files, car, tyres), chassis, engineData.section('HEADER').text('COAST_CURVE')),
+            ...(options.finalDrive !== undefined && {
+                'transmission.finalDrive': {
+                    kind: 'derived',
+                    detail: 'Главная пара из --final-drive ' + options.finalDrive + ' вместо GEARS.FINAL'
+                }
+            }),
             ...stopping.provenance,
             ...audio.provenance
         },
@@ -252,20 +270,25 @@ function main() {
         options: {
             id: { type: 'string' }, version: { type: 'string' }, compound: { type: 'string' }, fuel: { type: 'string' },
             sfx: { type: 'string' }, measurements: { type: 'string' }, cylinders: { type: 'string' },
+            'final-drive': { type: 'string', multiple: true },
             'body-style': { type: 'string' }, geometry: { type: 'boolean' }, alignment: { type: 'string', multiple: true }
         },
         allowPositionals: true
     })
     const [input, output] = positionals
     if (positionals.length !== 2 || extname(output).toLowerCase() !== '.json') {
-        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--sfx PATH] [--measurements CSV] [--cylinders N] [--body-style open-wheel] [--geometry] [--alignment SESSION]')
+        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--final-drive TEETH/TEETH] [--sfx PATH] [--measurements CSV] [--cylinders N] [--body-style open-wheel] [--geometry] [--alignment SESSION]')
     }
     if (values.compound !== undefined && !/^\d+$/.test(values.compound)) throw new Error('Ожидается индекс состава шин')
     const compound = values.compound === undefined ? undefined : Number(values.compound)
     const fuel = values.fuel === undefined ? undefined : Number(values.fuel.trim() || NaN)
     if (values.alignment?.length > 1) throw new Error('Для --alignment укажите только одну сессию')
     const alignment = values.alignment?.[0]
-    const profile = importVehicle(input, { ...values, compound, fuel, alignment, bodyStyle: values['body-style'] })
+    if (values['final-drive']?.length > 1) throw new Error('Укажите --final-drive один раз')
+    const finalDrive = values['final-drive']?.[0]
+    const profile = importVehicle(input, {
+        ...values, compound, fuel, alignment, finalDrive, bodyStyle: values['body-style']
+    })
     mkdirSync(dirname(output), { recursive: true })
     writeFileSync(output, JSON.stringify(profile, null, 2) + '\n')
     console.log(profile.name, profile.revision, '→', output)

@@ -1,17 +1,53 @@
 import { build } from 'vite'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { contactSupports } from './contactSupports.mjs'
 
-const variants = {
+async function readTsukubaSection() {
+    const root = new URL('../public/tracks/tsukuba/', import.meta.url)
+    const { materials, kerbs } = JSON.parse(await readFile(new URL('manifest.json', root), 'utf8'))
+    const bytes = await readFile(new URL('surface.bin', root))
+    const faces = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4)
+    const data = []
+    for (let i = 0; i < faces.length; i += 10) {
+        const face = faces.subarray(i, i + 10)
+        if (Math.max(face[0], face[3], face[6]) < 0 || Math.min(face[0], face[3], face[6]) > 60) continue
+        if (Math.max(face[2], face[5], face[8]) < -110 || Math.min(face[2], face[5], face[8]) > -90) continue
+        data.push(...face)
+    }
+    if (!data.length) throw new Error('Не найден участок поверхности Tsukuba')
+    return { data, materials, kerbs }
+}
+
+const available = {
     A: { supports: 9, combined: false },
     B: { supports: 9, combined: true },
     C: { supports: 5, combined: true },
     D: { supports: 1, combined: true },
-    E: { supports: 5, combined: false }
+    E: { supports: 5, combined: false },
+    F: { supports: 5, combined: false, layout: 'staticCross' },
+    G: { supports: 5, combined: false, layout: 'loadCross' }
 }
 
-async function bundle({ supports, combined }) {
+function selectVariants(args) {
+    if (!args.length) return available
+
+    const [flag, order] = args
+    if (args.length !== 2 || flag !== '--order' || [...order].sort().join('') !== 'AEG') {
+        throw new Error('Для контрольного замера укажите --order и перестановку AEG')
+    }
+
+    return Object.fromEntries([...order].map(name => [name, available[name]]))
+}
+
+const htmlPath = process.argv[2] === '--html' ? process.argv[3] : undefined
+if (process.argv[2] === '--html' && (!htmlPath || htmlPath === '--order')) {
+    throw new Error('После --html укажите путь к новому файлу')
+}
+const variants = selectVariants(process.argv.slice(htmlPath ? 4 : 2))
+const tsukuba = await readTsukubaSection()
+
+async function bundle({ supports, combined, layout }) {
     const entry = 'virtual:contact-study'
     const source = `
         import { measureRuns, createDrive } from '/tools/contactRuns.ts'
@@ -31,7 +67,8 @@ async function bundle({ supports, combined }) {
         configFile: false,
         publicDir: false,
         logLevel: 'error',
-        plugins: [contactSupports(supports), {
+        define: { __TSUKUBA__: JSON.stringify(tsukuba) },
+        plugins: [contactSupports(supports, layout), {
             name: 'contact-study',
             resolveId(id) { if (id === entry) return '\0' + entry },
             load(id) { if (id === '\0' + entry) return source }
@@ -58,22 +95,24 @@ async function compare(sources) {
 
     const names = Object.keys(sources)
     const steps = 1000
+    const warmup = 7
+    const blocks = 21
     const runs = {}
     async function measureTime(surface) {
         const timing = Object.fromEntries(names.map(name => [name, []]))
-        for (let round = 0; round < 24; round++) {
+        for (let round = 0; round < warmup + blocks; round++) {
             for (let i = 0; i < names.length; i++) {
                 const name = names[(round + i) % names.length]
                 const duration = await request(name, { surface, steps })
-                if (round >= 4) timing[name].push(duration)
+                if (round >= warmup) timing[name].push(duration)
             }
         }
         const summary = {}
         for (const name of names) {
             const sorted = [...timing[name]].sort((a, b) => a - b)
-            const middle = sorted.length / 2
+            const middle = Math.floor(sorted.length / 2)
             summary[name] = {
-                median: (sorted[middle - 1] + sorted[middle]) / 2,
+                median: (sorted[sorted.length - 1 - middle] + sorted[middle]) / 2,
                 p95: sorted[Math.ceil(.95 * sorted.length) - 1],
                 blocks: timing[name]
             }
@@ -93,8 +132,8 @@ async function compare(sources) {
         }
 
         const microsecondsPerStep = {}
-        for (const surface of ['flat', 'parking']) microsecondsPerStep[surface] = await measureTime(surface)
-        return { browser: navigator.userAgent, stepsPerBlock: steps, microsecondsPerStep, runs }
+        for (const surface of ['flat', 'parking', 'tsukuba']) microsecondsPerStep[surface] = await measureTime(surface)
+        return { browser: navigator.userAgent, stepsPerBlock: steps, warmup, blocks, microsecondsPerStep, runs }
     } finally {
         for (const worker of Object.values(workers)) worker.terminate()
     }
@@ -103,7 +142,7 @@ async function compare(sources) {
 const sources = {}
 for (const [name, variant] of Object.entries(variants)) sources[name] = await bundle(variant)
 
-if (process.argv[2] === '--html') {
+if (htmlPath) {
     const data = JSON.stringify(sources).replaceAll('<', '\\u003c')
     const html = `<!doctype html><html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -119,8 +158,9 @@ td:first-child,th:first-child{text-align:left}a{color:#77e8cc}summary{cursor:poi
 <h1>Контакт шины с дорогой</h1>
 <p id="status">Идёт измерение. Оставьте вкладку открытой.</p>
 <section hidden>
-<table><thead><tr><th>Опоры / силы</th><th>Плоскость</th><th>Парковка</th></tr></thead><tbody></tbody></table>
-<p>Время шага в мкс по средним значениям 20 блоков по 1 000 шагов. Без графики и звука.</p>
+<table><thead><tr><th>Опоры / силы</th><th>Плоскость</th><th>Парковка</th><th>Tsukuba</th></tr></thead><tbody></tbody></table>
+<p id="timing"></p>
+<p>E использует центр и углы. У F и G опоры расположены крестом. У F веса постоянны, у G зависят от сжатия и его скорости.</p>
 <a download="contact-study.json">Сохранить JSON</a>
 <details><summary>Данные заездов</summary><pre></pre></details>
 </section>
@@ -129,11 +169,13 @@ const status = document.querySelector('#status')
 try {
     const report = await (${compare})(${data})
     const variants = ${JSON.stringify(variants)}
-    const { flat, parking } = report.microsecondsPerStep
+    const { flat, parking, tsukuba } = report.microsecondsPerStep
+    document.querySelector('#timing').textContent = 'Время шага в мкс по средним значениям ' +
+        report.blocks + ' блоков по ' + report.stepsPerBlock + ' шагов. Без графики и звука.'
     for (const [name, { supports, combined }] of Object.entries(variants)) {
         const row = document.querySelector('tbody').insertRow()
         const label = name + ' · ' + supports + ' / ' + (combined ? 1 : supports)
-        for (const value of [label, flat[name].median.toFixed(2), parking[name].median.toFixed(2)]) {
+        for (const value of [label, flat[name].median.toFixed(2), parking[name].median.toFixed(2), tsukuba[name].median.toFixed(2)]) {
             row.insertCell().textContent = value
         }
     }
@@ -146,7 +188,7 @@ try {
     status.textContent = String(error)
 }
 </script></html>`
-    await writeFile(process.argv[3], html, { flag: 'wx' })
+    await writeFile(htmlPath, html, { flag: 'wx' })
 } else {
     const browser = await chromium.launch({ channel: 'chrome', headless: true })
     try {

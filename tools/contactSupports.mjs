@@ -6,17 +6,35 @@ function replaceOnce(source, original, replacement) {
     return source.replace(original, replacement)
 }
 
-function reduceSupports(source, indices) {
+function reduceSupports(source, indices, layout) {
     source = replaceOnce(source, 'Array.from({ length: 9 }, (_, i) => sample(i))',
         `${JSON.stringify(indices)}.map(sample)`)
-    source = replaceOnce(source, 'weight: (row === 0 ? .5 : .25) * (column === 0 ? .5 : .25)',
-        indices.length === 1 ? 'weight: 1' : 'weight: row === 0 ? .5 : .125')
-    if (indices.length > 1) return source
+    const weight = 'weight: (row === 0 ? .5 : .25) * (column === 0 ? .5 : .25)'
+    if (layout === 'corners') {
+        return replaceOnce(source, weight, 'weight: row === 0 ? .5 : .125')
+    }
+    if (layout === 'staticCross') {
+        source = replaceOnce(source, 'halfPatchWidth, shoulderGap }', 'halfPatchWidth, shoulderGap, staticLoad }')
+        source = replaceOnce(source, 'function sample(index: number)', `const compression = staticLoad(true) / coupe.tireRate
+const sideWeight = .25 * compression / (compression + shoulderGap / 2)
+
+function sample(index: number)`)
+        return replaceOnce(source, weight, 'weight: row !== 0 ? .25 : column !== 0 ? sideWeight : .5 - 2 * sideWeight')
+    }
 
     const reaction = `const damping = coupe.tireDamping * Math.min(1, part.deflection / .003)
             part.load = part.weight * Math.max(0, coupe.tireRate * part.deflection + damping * rate)`
-    source = replaceOnce(source.replaceAll('\r\n', '\n'), reaction,
-        'part.load = .5 * (normalLoad(part.deflection, rate) + normalLoad(part.deflection - shoulderGap, rate))')
+    const load = layout === 'loadCross'
+        ? `const local = normalLoad(part.deflection, rate)
+            if (part.longitudinal !== 0) {
+                part.load = .25 * local
+            } else {
+                const shoulder = normalLoad(part.deflection - shoulderGap, rate)
+                part.load = part.lateral !== 0 ? .125 * (local + shoulder) : .25 * Math.max(0, local - shoulder)
+            }`
+        : 'part.load = .5 * (normalLoad(part.deflection, rate) + normalLoad(part.deflection - shoulderGap, rate))'
+    source = replaceOnce(source, weight + ',', '')
+    source = replaceOnce(source.replaceAll('\r\n', '\n'), reaction, load)
     return source + `
 function normalLoad(deflection: number, rate: number) {
     if (deflection <= 0) return 0
@@ -26,11 +44,15 @@ function normalLoad(deflection: number, rate: number) {
 `
 }
 
-export function contactSupports(count) {
+export function contactSupports(count, layout = count === 1 ? 'center' : 'corners') {
     if (count === 9) return null
     if (count !== 5 && count !== 1) throw new Error(`Неизвестное число опор: ${count}`)
 
-    const indices = count === 5 ? [0, 2, 4, 6, 8] : [4]
+    const cross = layout === 'staticCross' || layout === 'loadCross'
+    if (count === 1 ? layout !== 'center' : !cross && layout !== 'corners') {
+        throw new Error(`Неизвестная схема для ${count} опор: ${layout}`)
+    }
+    const indices = count === 1 ? [4] : cross ? [1, 3, 4, 5, 7] : [0, 2, 4, 6, 8]
     let patchChanged = false
     let wheelChanged = false
     return {
@@ -38,7 +60,7 @@ export function contactSupports(count) {
         enforce: 'pre',
         transform(source, id) {
             if (id.endsWith('/src/physics/tires/patch.ts')) {
-                const patch = reduceSupports(source, indices)
+                const patch = reduceSupports(source, indices, layout)
                 patchChanged = true
                 return patch
             }

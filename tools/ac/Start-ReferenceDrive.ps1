@@ -8,6 +8,7 @@ param(
     [ValidateRange(55,78)][int]$CoastEndKmh = 78,
     [ValidateRange(15,40)][int]$PressurePsi,
     [ValidateRange(-1,99)][int]$Compound = -1,
+    [ValidateRange(-1,1000)][int]$FuelLitres = -1,
     [switch]$DisableTC,
     [switch]$SdkFormula
 )
@@ -30,7 +31,8 @@ if ($SdkFormula) {
     $sourceCar = Join-Path $Game 'sdk\dev\content\cars\formula_k'
     if (Get-Item -Force -LiteralPath $carPath -ErrorAction SilentlyContinue) { throw "Existing car at $carPath" }
 }
-if (($PressurePsi -or $Compound -ge 0 -or $DisableTC) -and !$automatic) { throw 'Setup changes require the automatic pilot' }
+$changedSetup = $PressurePsi -or $Compound -ge 0 -or $DisableTC -or $FuelLitres -ge 0
+if ($changedSetup -and !$automatic) { throw 'Setup changes require the automatic pilot' }
 $pilotFiles = @('manifest.ini', 'ReferencePilot.lua')
 $exe = Join-Path $Game 'acs.exe'
 foreach ($value in @($Car, $Track, $Layout)) {
@@ -116,6 +118,7 @@ RUN_ID=$runId
 END_SPEED=$CoastEndKmh
 PRESSURE_PSI=$PressurePsi
 COMPOUND=$Compound
+FUEL_LITRES=$FuelLitres
 "@
 $video = [IO.File]::ReadAllText("$cfg\video.ini")
 $video = $video -replace '(?im)^(WIDTH|HEIGHT|FULLSCREEN|FPS_CAP_MS|VSYNC)=.*\n?', ''
@@ -248,6 +251,9 @@ if ($automatic) {
         Write-Output "CSP forces: $($forces.Count) samples"
         $last = Import-Csv -LiteralPath "$session\forces.csv" | Select-Object -Last 1
         if ($Compound -ge 0 -and [int]$last.compound -ne $Compound) { throw 'Unexpected tyre compound' }
+        if ($FuelLitres -ge 0 -and [Math]::Abs([double]$last.fuel - $FuelLitres) -gt 0.01) {
+            throw 'Unexpected fuel level'
+        }
         if ($DisableTC -and (Import-Csv -LiteralPath "$session\forces.csv" | Where-Object { [int]$_.tcMode -or [int]$_.tc })) {
             throw 'Traction control was not disabled'
         }
@@ -259,7 +265,7 @@ if ($automatic) {
             }
         }
     } else {
-        if ($PressurePsi -or $Compound -ge 0 -or $DisableTC) { throw 'Cannot verify setup without CSP telemetry' }
+        if ($changedSetup) { throw 'Cannot verify setup without CSP telemetry' }
         Write-Warning 'No CSP force samples. Check custom_shaders_patch.log'
     }
     if ($Scenario -eq 'steering') {

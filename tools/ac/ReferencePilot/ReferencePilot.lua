@@ -19,6 +19,7 @@ local nextSample = 0
 local nextAudio = 0
 local pressure = config:get('REFERENCE_DRIVE', 'PRESSURE_PSI', 0)
 local compound = config:get('REFERENCE_DRIVE', 'COMPOUND', -1)
+local fuel = config:get('REFERENCE_DRIVE', 'FUEL_LITRES', -1)
 local configured = false
 local steeringSteps = {0, 0.05, 0.25, 0.5, 1, 0.5, 0.25, 0.05, 0, -0.05, -0.25, -0.5, -1, -0.5, -0.25, -0.05, 0}
 
@@ -33,9 +34,10 @@ local function setSpinner(key, value)
 end
 
 local function prepareSetup()
-    if pressure == 0 and compound < 0 then return true end
+    if pressure == 0 and compound < 0 and fuel < 0 then return true end
     if not ac.isSetupAvailableToEdit() then return false end
     if compound >= 0 and not setSpinner('COMPOUND', compound) then return false end
+    if fuel >= 0 and not setSpinner('FUEL', fuel) then return false end
     if pressure == 0 then return true end
     for _, corner in ipairs({'LF', 'RF', 'LR', 'RR'}) do
         if not setSpinner('PRESSURE_' .. corner, pressure) then return false end

@@ -12,10 +12,12 @@ param(
     [ValidateRange(0,200)][int]$BallastKg,
     [switch]$DisableTC,
     [switch]$NativePhysics,
-    [switch]$SdkFormula
+    [switch]$SdkFormula,
+    [switch]$UnloadGrip
 )
 
 $ErrorActionPreference = 'Stop'
+if ($UnloadGrip -and $Scenario -ne 'settle') { throw '-UnloadGrip requires -Scenario settle' }
 $Game = (Resolve-Path -LiteralPath $Game).Path
 $documents = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Assetto Corsa'
 $cfg = Join-Path $documents 'cfg'
@@ -24,7 +26,9 @@ $source = Join-Path $PSScriptRoot 'ReferenceDrive\ReferenceDrive.py'
 $target = Join-Path $python 'ReferenceDrive.py'
 $pilot = Join-Path $Game 'apps\lua\ReferencePilot'
 $automatic = $Scenario -ne 'manual'
-if ($Scenario -eq 'settle' -and !$PSBoundParameters.ContainsKey('Seconds')) { $Seconds = 110 }
+if ($Scenario -eq 'settle' -and !$PSBoundParameters.ContainsKey('Seconds')) {
+    $Seconds = if ($UnloadGrip) { 134 } else { 110 }
+}
 $physicsMode = if ($NativePhysics) { 'native' } else { 'extended' }
 $carPath = Join-Path $Game "content\cars\$Car"
 $sourceCar = $carPath
@@ -58,7 +62,14 @@ foreach ($file in @($exe, $source, "$Game\content\tracks\$Track\$Layout\data\sur
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
 }
 $runId = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-$session = Join-Path $env:USERPROFILE "ReferenceDrive\$runId"
+$pilotScenario = $Scenario
+if ($UnloadGrip) {
+    $pilotScenario = 'settleUnloadGrip'
+    $runId += '-unload-grip'
+    $session = Join-Path $env:USERPROFILE "ReferenceDriveDiagnostics\$runId"
+} else {
+    $session = Join-Path $env:USERPROFILE "ReferenceDrive\$runId"
+}
 $backup = Join-Path $session 'original'
 New-Item -ItemType Directory -Path $backup | Out-Null
 $lastSetup = Join-Path $documents "setups\$Car\generic\last.ini"
@@ -233,7 +244,7 @@ SESSION_TRANSFER=100
 RANDOMNESS=0
 LAP_GAIN=1
 [REFERENCE_DRIVE]
-SCENARIO=$Scenario
+SCENARIO=$pilotScenario
 PHYSICS_MODE=$physicsMode
 RUN_ID=$runId
 END_SPEED=$CoastEndKmh
@@ -292,7 +303,8 @@ try {
     $startedUtc = [DateTime]::UtcNow
     $process = Start-Process -FilePath $exe -WorkingDirectory $Game -PassThru -WindowStyle Hidden
     Write-Output "acs.exe PID $($process.Id)"
-    if (!$process.WaitForExit($Seconds * 1000)) {
+    $timedOut = !$process.WaitForExit($Seconds * 1000)
+    if ($timedOut) {
         if (!$process.CloseMainWindow() -or !$process.WaitForExit(8000)) {
             $process.Kill()
             $process.WaitForExit()
@@ -447,6 +459,9 @@ if ($last.extendedPhysics -notin '0','1' -or ($forceSamples | Where-Object {
     $_.physicsMode -cne $physicsMode -or $_.extendedPhysics -cne $last.extendedPhysics
 })) { throw 'Missing or inconsistent CSP physics markers in forces.csv' }
 if (!$NativePhysics -and $last.extendedPhysics -ne '1') { throw 'CSP extended physics was not activated' }
+if ($Scenario -ne 'manual' -and ($timedOut -or $process.ExitCode -ne 0)) {
+    throw "Rejected $Scenario. Timeout: $timedOut, acs.exe exit: $($process.ExitCode). See $session"
+}
 if ($Scenario -in 'brake','coast','settle') {
     foreach ($sample in $forceSamples) {
         if (!$sample.collisionDepth -or !$sample.steerCorrection -or !$sample.headingErrorDeg -or !$sample.lateralOffsetM) {
@@ -494,32 +509,54 @@ if ($automatic) {
         if ($last.settleResult -eq 'stopTimeout') {
             throw "Natural stop not reached within 60 s. Last speed $($last.kmh) km/h. See forces.csv"
         }
-        if ($last.settleResult -ne 'stopped') {
+        $expectedResult = if ($UnloadGrip) { 'gripProbeComplete' } else { 'stopped' }
+        if ($last.settleResult -ne $expectedResult) {
             throw "Settle incomplete in phase $($last.phase) ($($last.settleResult)). See forces.csv"
         }
         if ($peak -lt 10 -or $peak -gt 16 -or $forceSamples.phase -notcontains 'roll') {
             throw 'Missing low-speed launch or free roll in settle'
         }
         $restStart = $null
+        $restEnd = $null
+        $gripOffEnd = $null
         foreach ($sample in $forceSamples) {
             if (!$sample.steer -or [double]$sample.steer -ne 0 -or [double]$sample.steerCorrection -ne 0) {
                 throw "Settle requires centred steering at $($sample.elapsed_s) s"
             }
-            if ($sample.phase -in 'roll','rest') {
+            if ($sample.phase -in 'roll','rest','gripOff','gripRestored') {
                 if (!$sample.gear -or !$sample.gas -or !$sample.brake -or !$sample.handbrake -or
                     [int]$sample.gear -ne 0 -or [double]$sample.gas -ge 0.05 -or
                     [double]$sample.brake -ne 0 -or [double]$sample.handbrake -ne 0) {
                     throw "Settle requires neutral and released pedals at $($sample.elapsed_s) s"
                 }
             }
+            if ($UnloadGrip -and $null -ne $restEnd) {
+                $expectedPhase = if ($null -eq $gripOffEnd) { 'gripOff' } else { 'gripRestored' }
+                if ($sample.phase -ne $expectedPhase -or [Math]::Abs([double]$sample.kmh) -gt 1 -or
+                    $sample.isInPitlane -ne '0' -or $sample.isInPit -ne '0') {
+                    throw "Invalid grip probe at $($sample.elapsed_s) s. See forces.csv"
+                }
+                if ($sample.settleResult -eq 'restoreGrip') { $gripOffEnd = [double]$sample.elapsed_s }
+                continue
+            }
             if ($sample.phase -ne 'rest' -or [double]$sample.kmh -ge 0.1) {
                 $restStart = $null
             } elseif ($null -eq $restStart) {
                 $restStart = [double]$sample.elapsed_s
             }
+            if ($sample.phase -eq 'rest' -and $sample.settleResult -eq 'stopped') {
+                $restEnd = [double]$sample.elapsed_s
+            }
         }
-        if ($null -eq $restStart -or [double]$last.elapsed_s - $restStart -lt 5) {
+        if ($null -eq $restStart -or $null -eq $restEnd -or $restEnd - $restStart -lt 5) {
             throw 'Incomplete rest window after free roll. See forces.csv'
+        }
+        if ($UnloadGrip) {
+            if ($null -eq $gripOffEnd -or $gripOffEnd - $restEnd -lt 29.99 -or
+                [double]$last.elapsed_s - $gripOffEnd -lt 2.99 -or $last.phase -ne 'gripRestored') {
+                throw 'Incomplete grip probe or missing restoration window. See forces.csv'
+            }
+            Write-Output "Diagnostic only. Grip decrease requested at $restEnd s and reset at $gripOffEnd s. Check wheel forces in $session\forces.csv."
         }
         Write-Output "Natural stop recorded. Rest window begins at $restStart s in forces.csv"
         return

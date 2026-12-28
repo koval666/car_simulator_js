@@ -2,7 +2,8 @@ local sim = ac.getSim()
 local config = ac.INIConfig.raceConfig()
 local scenario = config:get('REFERENCE_DRIVE', 'SCENARIO', '')
 local manual = scenario == 'manual'
-local settling = scenario == 'settle'
+local unloadGrip = scenario == 'settleUnloadGrip'
+local settling = scenario == 'settle' or unloadGrip
 local run = config:get('REFERENCE_DRIVE', 'RUN_ID', '')
 local physicsMode = config:get('REFERENCE_DRIVE', 'PHYSICS_MODE', '')
 if sim.isOnlineRace or sim.isReplayActive or run == '' then return end
@@ -30,6 +31,8 @@ local compound = config:get('REFERENCE_DRIVE', 'COMPOUND', -1)
 local fuel = config:get('REFERENCE_DRIVE', 'FUEL_LITRES', -1)
 local ballast = config:get('REFERENCE_DRIVE', 'BALLAST_KG', -1)
 local configured = false
+local gripResetPending = false
+local gripStartX, gripStartZ
 local steeringSteps = {0, 0.05, 0.25, 0.5, 1, 0.5, 0.25, 0.05, 0, -0.05, -0.25, -0.5, -1, -0.5, -0.25, -0.05, 0}
 
 ac.onCarCollision(0, function()
@@ -106,7 +109,10 @@ end
 
 local function recordForces(correction, headingErrorDeg, settleResult)
     local state = ac.getCarPhysics(0)
-    if not state or not state.isAvailable then return end
+    if not state or not state.isAvailable then
+        if unloadGrip then error('Grip probe requires physics telemetry') end
+        return
+    end
     local cd, cl = 0, 0
     for i = 0, #state.wings - 1 do
         local wing = state.wings[i]
@@ -187,6 +193,45 @@ local function atRest()
     return true
 end
 
+local function canUnloadGrip()
+    return unloadGrip and configured and run ~= '' and config:get('SESSION_0', 'TYPE', 0) == 1
+        and sim.carsCount == 1 and not sim.isOnlineRace and not sim.isReplayActive
+        and not car.isInPit and not car.isInPitlane and physics and physics.allowed and physics.allowed()
+        and physics.setGripDecrease and ac.Wheel and ac.Wheel.All
+end
+
+local function tryRestoreGrip()
+    if not gripResetPending then return true end
+    local ok, err = pcall(physics.setGripDecrease, 0, ac.Wheel.All, 0)
+    gripResetPending = not ok
+    if not ok then ac.log('ReferencePilot grip reset failed: ' .. tostring(err)) end
+    return ok
+end
+
+local function tryStartGripProbe()
+    if not canUnloadGrip() then
+        ac.log('ReferencePilot grip probe unavailable')
+        return false
+    end
+    gripStartX, gripStartZ = car.position.x, car.position.z
+    gripResetPending = true
+    local ok, err = pcall(physics.setGripDecrease, 0, ac.Wheel.All, 1)
+    if not ok then
+        ac.log('ReferencePilot grip decrease failed: ' .. tostring(err))
+        return false
+    end
+    enter('gripOff')
+    return true
+end
+
+local function advanceGripProbe()
+    local dx, dz = car.position.x - gripStartX, car.position.z - gripStartZ
+    if not canUnloadGrip() then return 'gripUnavailable' end
+    if math.abs(car.speedKmh) > 1 or dx * dx + dz * dz > 0.25 then return 'gripDrift' end
+    if phase == 'gripOff' and elapsed - since >= 30 then return 'restoreGrip' end
+    if phase == 'gripRestored' and elapsed - since >= 3 then return 'gripProbeComplete' end
+end
+
 local function advanceSettle(dt)
     if collisionRejected then return 'collision' end
     if peak > 16 then return 'overspeed' end
@@ -216,6 +261,8 @@ local function advanceSettle(dt)
         end
     elseif car.gear ~= 0 then
         return 'lostNeutral'
+    elseif phase == 'gripOff' or phase == 'gripRestored' then
+        return advanceGripProbe()
     elseif not atRest() then
         stoppedFor = 0
         if phase == 'rest' then enter('roll') end
@@ -229,7 +276,7 @@ local function advanceSettle(dt)
 end
 
 ac.log('ReferencePilot armed: ' .. scenario)
-function script.update(dt)
+local function updatePilot(dt)
     if sim.isOnlineRace or sim.isReplayActive or phase == 'done' then return end
     if not manual and sim.isInMainMenu then
         if phase == 'ready' then
@@ -278,9 +325,18 @@ function script.update(dt)
         if not ok then
             ac.log('ReferenceForces unavailable: ' .. tostring(err))
             run = ''
+            if unloadGrip then settleResult = 'telemetryError' end
         end
     end
     if settleResult then
+        if unloadGrip and settleResult == 'stopped' and tryStartGripProbe() then return end
+        if unloadGrip then
+            local restored = tryRestoreGrip()
+            if settleResult == 'restoreGrip' and restored then
+                enter('gripRestored')
+                return
+            end
+        end
         enter('done')
         ac.shutdownAssettoCorsa()
     end
@@ -323,4 +379,25 @@ function script.update(dt)
             ac.shutdownAssettoCorsa()
         end
     end
+end
+
+if unloadGrip then
+    ac.onRelease(tryRestoreGrip)
+    function script.update(dt)
+        if gripResetPending and (sim.isOnlineRace or sim.isReplayActive or sim.isInMainMenu or not sim.isLive) then
+            tryRestoreGrip()
+            enter('done')
+            ac.shutdownAssettoCorsa()
+            return
+        end
+        local ok, err = pcall(updatePilot, dt)
+        if not ok then
+            tryRestoreGrip()
+            ac.log('ReferencePilot grip probe failed: ' .. tostring(err))
+            phase = 'done'
+            ac.shutdownAssettoCorsa()
+        end
+    end
+else
+    script.update = updatePilot
 end

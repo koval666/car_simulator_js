@@ -1,20 +1,22 @@
 local sim = ac.getSim()
 local config = ac.INIConfig.raceConfig()
 local scenario = config:get('REFERENCE_DRIVE', 'SCENARIO', '')
-if sim.isOnlineRace or sim.isReplayActive or ac.getTrackID() ~= 'ks_drag'
-    or ac.getTrackLayout() ~= 'drag2000'
-    or (scenario ~= 'brake' and scenario ~= 'coast' and scenario ~= 'steering') then return end
+local manual = scenario == 'manual'
+local run = config:get('REFERENCE_DRIVE', 'RUN_ID', '')
+local physicsMode = config:get('REFERENCE_DRIVE', 'PHYSICS_MODE', '')
+if sim.isOnlineRace or sim.isReplayActive or run == '' then return end
+if not manual and (ac.getTrackID() ~= 'ks_drag' or ac.getTrackLayout() ~= 'drag2000'
+    or (scenario ~= 'brake' and scenario ~= 'coast' and scenario ~= 'steering')) then return end
 
 local car = ac.getCar(0)
 local controls
 local elapsed = 0
-local phase = 'ready'
+local phase = manual and 'manual' or 'ready'
 local since = 0
 local peak = 0
 local shift = 0
 local stoppedFor = 0
 local endSpeed = math.clamp(config:get('REFERENCE_DRIVE', 'END_SPEED', 78), 55, 78)
-local run = config:get('REFERENCE_DRIVE', 'RUN_ID', '')
 local nextSample = 0
 local nextAudio = 0
 local pressure = config:get('REFERENCE_DRIVE', 'PRESSURE_PSI', 0)
@@ -92,6 +94,8 @@ local function recordForces()
         local sign = side < 0 and -1 or 1
         row[#row + 1] = math.deg(math.atan2(-sign * wheel.outside:dot(car.look), sign * side))
     end
+    row[#row + 1] = car.extendedPhysics == nil and 'unknown' or (car.extendedPhysics and 1 or 0)
+    row[#row + 1] = physicsMode
     ac.log('ReferenceForces ' .. run .. ' ' .. table.concat(row, ','))
 end
 
@@ -114,15 +118,15 @@ end
 ac.log('ReferencePilot armed: ' .. scenario)
 function script.update(dt)
     if sim.isOnlineRace or sim.isReplayActive or phase == 'done' then return end
-    if sim.isInMainMenu then
+    if not manual and sim.isInMainMenu then
         if phase == 'ready' then
             configured = configured or prepareSetup()
             if configured then ac.tryToStart(true) end
         end
         return
     end
-    if not sim.isLive or dt <= 0 then return end
-    if not controls then
+    if (not manual and not sim.isLive) or dt <= 0 then return end
+    if not manual and not controls then
         controls = ac.overrideCarControls(0)
         if not controls then return end
         if not trySetBallast() then
@@ -133,7 +137,7 @@ function script.update(dt)
         enter('hold')
     end
     elapsed = elapsed + dt
-    if run ~= '' and elapsed >= nextAudio then
+    if not manual and run ~= '' and elapsed >= nextAudio then
         nextAudio = elapsed + 0.05
         local ok, err = pcall(recordAudioParameters)
         if not ok then
@@ -149,6 +153,7 @@ function script.update(dt)
             run = ''
         end
     end
+    if manual then return end
     peak = math.max(peak, car.speedKmh)
     controls.steer, controls.handbrake = 0, 0
     controls.gas, controls.brake, controls.clutch = 0, 0, 0

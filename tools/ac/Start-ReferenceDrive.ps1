@@ -11,6 +11,7 @@ param(
     [ValidateRange(-1,1000)][int]$FuelLitres = -1,
     [ValidateRange(0,200)][int]$BallastKg,
     [switch]$DisableTC,
+    [switch]$NativePhysics,
     [switch]$SdkFormula
 )
 
@@ -23,6 +24,7 @@ $source = Join-Path $PSScriptRoot 'ReferenceDrive\ReferenceDrive.py'
 $target = Join-Path $python 'ReferenceDrive.py'
 $pilot = Join-Path $Game 'apps\lua\ReferencePilot'
 $automatic = $Scenario -ne 'manual'
+$physicsMode = if ($NativePhysics) { 'native' } else { 'extended' }
 $carPath = Join-Path $Game "content\cars\$Car"
 $sourceCar = $carPath
 if ($SdkFormula) {
@@ -44,11 +46,11 @@ if (!$Car -or !$Track) { throw 'Specify a car and a track' }
 if (Get-Process -Name acs,acs_x86,AssettoCorsa -ErrorAction SilentlyContinue) { throw 'Assetto Corsa is already running' }
 if (!(Get-Process -Name steam -ErrorAction SilentlyContinue)) { throw 'Start Steam first' }
 if (Test-Path -LiteralPath $python) { throw "Existing app, refusing to replace $python" }
-if ($automatic) {
-    if ($Track -ne 'ks_drag' -or $Layout -ne 'drag2000') { throw 'The pilot requires ks_drag/drag2000' }
-    if (!(Test-Path -LiteralPath "$Game\dwrite.dll")) { throw 'The pilot requires CSP' }
-    if (Test-Path -LiteralPath $pilot) { throw "Existing app, refusing to replace $pilot" }
+if ($automatic -and ($Track -ne 'ks_drag' -or $Layout -ne 'drag2000')) {
+    throw 'The pilot requires ks_drag/drag2000'
 }
+if (!(Test-Path -LiteralPath "$Game\dwrite.dll")) { throw 'ReferenceDrive requires CSP' }
+if (Test-Path -LiteralPath $pilot) { throw "Existing app, refusing to replace $pilot" }
 $skin = Get-ChildItem -Directory -LiteralPath "$sourceCar\skins" | Sort-Object Name | Select-Object -First 1 -ExpandProperty Name
 if (!$skin -or $skin -notmatch '^[a-zA-Z0-9_-]+$') { throw 'Missing or unsupported skin' }
 foreach ($file in @($exe, $source, "$Game\content\tracks\$Track\$Layout\data\surfaces.ini")) {
@@ -92,6 +94,93 @@ function Set-SessionConfig([string]$Name, [string]$Text) {
     Copy-Item -LiteralPath $path -Destination $backup
     $temporary[$Name] = $Text
     [IO.File]::WriteAllText($path, $Text, [Text.Encoding]::ASCII)
+}
+$extension = Join-Path $cfg 'extension'
+$general = Join-Path $extension 'general.ini'
+$savedGeneral = Join-Path $backup 'general.ini'
+$physicsConfig = @{ createdDirectory = $false; written = $false }
+function Get-PhysicsConfig([string]$Text, [int]$Enabled) {
+    $lines = $Text -split '\r?\n'
+    $section = -1
+    $inside = $false
+    $key = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s*\[([^\]]+)\]') {
+            $inside = $Matches[1].Trim() -eq 'PHYSICS_EXPERIMENTS'
+            if ($inside) {
+                if ($section -ge 0) { throw "Duplicate PHYSICS_EXPERIMENTS in $general" }
+                $section = $i
+            }
+        } elseif ($inside -and $lines[$i] -match '^\s*EXTENDED_PHYSICS\s*=') {
+            if ($key -ge 0) { throw "Duplicate EXTENDED_PHYSICS in $general" }
+            $key = $i
+        }
+    }
+    $entry = "EXTENDED_PHYSICS=$Enabled"
+    if ($key -ge 0) {
+        $lines[$key] = $entry
+    } elseif ($section -ge 0) {
+        $lines[$section] += [Environment]::NewLine + $entry
+    } else {
+        $lines += @('[PHYSICS_EXPERIMENTS]', $entry, '')
+    }
+    return $lines -join [Environment]::NewLine
+}
+function Set-SessionPhysics {
+    if (!(Test-Path -LiteralPath $extension)) {
+        New-Item -ItemType Directory -Path $extension | Out-Null
+        $physicsConfig.createdDirectory = $true
+    }
+    if ((Get-Item -Force -LiteralPath $extension).LinkType) { throw "Unexpected link at $extension" }
+    $text = ''
+    $encoding = [Text.UTF8Encoding]::new($false, $true)
+    $physicsConfig.existed = Test-Path -LiteralPath $general
+    if ($physicsConfig.existed) {
+        $file = Get-Item -Force -LiteralPath $general
+        if ($file.PSIsContainer -or $file.LinkType) { throw "Unexpected config path: $general" }
+        Copy-Item -LiteralPath $general -Destination $savedGeneral
+        $text = [IO.File]::ReadAllText($savedGeneral, $encoding)
+    }
+    $updated = Get-PhysicsConfig $text ([int](!$NativePhysics))
+    $pending = Join-Path $extension "ReferenceDrive-$runId.tmp"
+    $stream = [IO.File]::Open($pending, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+    try {
+        try {
+            $bytes = $encoding.GetBytes($updated)
+            $stream.Write($bytes, 0, $bytes.Length)
+        } finally {
+            $stream.Dispose()
+        }
+        $physicsConfig.hash = (Get-FileHash -LiteralPath $pending).Hash
+        if ($physicsConfig.existed) {
+            if ((Get-FileHash -LiteralPath $general).Hash -ne (Get-FileHash -LiteralPath $savedGeneral).Hash) {
+                throw "Changed outside launcher: $general"
+            }
+            [IO.File]::Replace($pending, $general, [NullString]::Value)
+        } else {
+            [IO.File]::Move($pending, $general)
+        }
+        $physicsConfig.written = $true
+    } finally {
+        if (!$physicsConfig.written) { [IO.File]::Delete($pending) }
+    }
+}
+function Restore-SessionPhysics {
+    if ($physicsConfig.written) {
+        $file = Get-Item -Force -LiteralPath $general
+        if ($file.LinkType -or (Get-Item -Force -LiteralPath $extension).LinkType -or
+            (Get-FileHash -LiteralPath $general).Hash -ne $physicsConfig.hash) {
+            throw "Changed outside launcher: $general"
+        }
+        if ($physicsConfig.existed) {
+            Copy-Item -LiteralPath $savedGeneral -Destination $general -Force
+        } else {
+            Remove-Item -LiteralPath $general
+        }
+    }
+    if ($physicsConfig.createdDirectory -and !(Get-ChildItem -Force -LiteralPath $extension)) {
+        [IO.Directory]::Delete($extension)
+    }
 }
 function Get-ConfigEntries([string]$Text) {
     $section = ''
@@ -144,6 +233,7 @@ RANDOMNESS=0
 LAP_GAIN=1
 [REFERENCE_DRIVE]
 SCENARIO=$Scenario
+PHYSICS_MODE=$physicsMode
 RUN_ID=$runId
 END_SPEED=$CoastEndKmh
 PRESSURE_PSI=$PressurePsi
@@ -173,12 +263,12 @@ try {
     New-Item -ItemType Directory -Path $python | Out-Null
     $created = $true
     Copy-Item -LiteralPath $source -Destination $target
+    New-Item -ItemType Directory -Path $pilot | Out-Null
+    $pilotCreated = $true
+    foreach ($file in $pilotFiles) {
+        Copy-Item -LiteralPath "$PSScriptRoot\ReferencePilot\$file" -Destination $pilot
+    }
     if ($automatic) {
-        New-Item -ItemType Directory -Path $pilot | Out-Null
-        $pilotCreated = $true
-        foreach ($file in $pilotFiles) {
-            Copy-Item -LiteralPath "$PSScriptRoot\ReferencePilot\$file" -Destination $pilot
-        }
         $assists = [IO.File]::ReadAllText("$cfg\assists.ini")
         $assists = $assists -replace '(?im)^(AUTO_SHIFTER|AUTO_BRAKE|STABILITY_CONTROL|FUEL_RATE|TYRE_WEAR|DAMAGE)=.*', '$1=0'
         $assists = $assists -replace '(?im)^AUTO_CLUTCH=.*', 'AUTO_CLUTCH=1'
@@ -197,6 +287,7 @@ try {
     $env:SteamAppId = '244210'
     $hadSetup = [bool](Get-LastSetup)
     if ($hadSetup) { Copy-Item -LiteralPath $lastSetup -Destination $savedSetup }
+    Set-SessionPhysics
     $startedUtc = [DateTime]::UtcNow
     $process = Start-Process -FilePath $exe -WorkingDirectory $Game -PassThru -WindowStyle Hidden
     Write-Output "acs.exe PID $($process.Id)"
@@ -211,6 +302,13 @@ try {
     $env:REFERENCE_DRIVE_DIRECTORY = $oldDirectory
     $env:PYTHONDONTWRITEBYTECODE = $oldBytecode
     $env:SteamAppId = $oldAppId
+    $physicsError = $null
+    try {
+        Restore-SessionPhysics
+    } catch {
+        $physicsError = "Check $general and $backup. $_"
+        Write-Warning $physicsError
+    }
     $setupError = $null
     if ($process) {
         try {
@@ -259,6 +357,7 @@ try {
 }
 $csv = Get-ChildItem -LiteralPath $session -Filter 'drive_*.csv' | Select-Object -First 1
 if ($setupError) { throw $setupError }
+if ($physicsError) { throw $physicsError }
 if (!$csv) { throw "No telemetry, exit $($process.ExitCode). Check Steam and $documents\logs\log.txt" }
 $samples = @(Import-Csv -LiteralPath $csv.FullName)
 if (!$samples.Count) { throw "No samples in $($csv.FullName)" }
@@ -267,7 +366,7 @@ if ($samples[0].car -ne $Car -or $samples[0].track -ne $Track -or $samples[0].la
 }
 $peak = ($samples | ForEach-Object { [double]$_.SpeedKMH } | Measure-Object -Maximum).Maximum
 Write-Output "$($csv.FullName), $($samples.Count) samples, peak $peak km/h"
-if ($automatic) {
+function Export-ReferenceTelemetry {
     $log = Join-Path $documents 'logs\custom_shaders_patch.log'
     $columns = 'elapsed_s,phase,kmh,gear,rpm,mass,fuel,windKmh,airDensity,wings,cdArea,clArea,drivetrainTorque,abs,tc,rideFront,rideRear,ballast,restrictor,compound,tcMode,absMode,limiter,gas,clutchState,steerLock,steer' -split ','
     foreach ($wheel in 'FL','FR','RL','RR') {
@@ -275,6 +374,7 @@ if ($automatic) {
             $columns += "${field}_$wheel"
         }
     }
+    $columns += @('extendedPhysics', 'physicsMode')
     $audio = [Collections.Generic.List[string]]::new()
     $forces = @(
         if (Test-Path -LiteralPath $log) {
@@ -293,9 +393,20 @@ if ($automatic) {
     }
     if ($forces.Count) {
         [IO.File]::WriteAllLines("$session\forces.csv", @(($columns -join ',')) + $forces)
-        Write-Output "CSP forces: $($forces.Count) samples"
-        $forceSamples = @(Import-Csv -LiteralPath "$session\forces.csv")
-        $last = $forceSamples[-1]
+        Import-Csv -LiteralPath "$session\forces.csv"
+    } else {
+        throw 'Cannot verify physics without CSP force samples. Check custom_shaders_patch.log'
+    }
+}
+$forceSamples = @(Export-ReferenceTelemetry)
+$last = $forceSamples[-1]
+Write-Output "CSP forces: $($forceSamples.Count) samples, requested $physicsMode, extendedPhysics=$($last.extendedPhysics)"
+if ($last.extendedPhysics -notin '0','1' -or ($forceSamples | Where-Object {
+    $_.physicsMode -cne $physicsMode -or $_.extendedPhysics -cne $last.extendedPhysics
+})) { throw 'Missing or inconsistent CSP physics markers in forces.csv' }
+if (!$NativePhysics -and $last.extendedPhysics -ne '1') { throw 'CSP extended physics was not activated' }
+if ($automatic) {
+    if ($changedSetup) {
         if ($setBallast) {
             $settled = @($forceSamples | Where-Object { [double]$_.elapsed_s -ge 0.5 })
             if (!$settled.Count -or ($settled | Where-Object {
@@ -316,12 +427,9 @@ if ($automatic) {
                 }
             }
         }
-    } else {
-        if ($changedSetup) { throw 'Cannot verify setup without CSP telemetry' }
-        Write-Warning 'No CSP force samples. Check custom_shaders_patch.log'
     }
     if ($Scenario -eq 'steering') {
-        if (!$forces.Count -or $peak -gt 2) { throw 'Invalid stationary steering run' }
+        if ($peak -gt 2) { throw 'Invalid stationary steering run' }
         $range = $forceSamples | ForEach-Object { [double]$_.steer } | Measure-Object -Minimum -Maximum
         $lock = [double]$last.steerLock
         if ($last.phase -ne 'steer17' -or $lock -le 0 -or [Math]::Abs([double]$last.steer) -gt 1 -or

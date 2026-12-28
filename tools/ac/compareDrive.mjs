@@ -7,7 +7,9 @@ const dt = 1 / 500
 const corners = ['FL', 'FR', 'RL', 'RR']
 
 function readCsv(path) {
-    return parse(readFileSync(path), { columns: true, bom: true, skip_empty_lines: true })
+    return parse(readFileSync(path), {
+        columns: true, group_columns_by_name: true, bom: true, skip_empty_lines: true
+    })
 }
 
 function number(row, field) {
@@ -15,6 +17,26 @@ function number(row, field) {
         throw new Error('Нет численного значения ' + field)
     }
     return Number(row[field])
+}
+
+function describePhysics(rows, path) {
+    if (!rows) return 'Режим физики AC неизвестен'
+    if (!rows.length) throw new Error('Нет данных в ' + path)
+
+    const { physicsMode, extendedPhysics } = rows[0]
+    if (physicsMode === undefined && extendedPhysics === undefined) return 'Режим физики AC неизвестен'
+    if (!['extended', 'native'].includes(physicsMode) || !['0', '1'].includes(extendedPhysics)) {
+        throw new Error('Нужны physicsMode (extended/native) и extendedPhysics (0/1) в ' + path)
+    }
+    if (rows.some(row => row.physicsMode !== physicsMode || row.extendedPhysics !== extendedPhysics)) {
+        throw new Error('Запрошенный или фактический режим физики меняется в ' + path)
+    }
+    if (physicsMode === 'extended' && extendedPhysics !== '1') {
+        throw new Error('Запрошенная расширенная физика CSP выключена в ' + path)
+    }
+
+    const state = extendedPhysics === '1' ? 'включена' : 'выключена'
+    return `Расширенная физика CSP ${state} (запрос ${physicsMode})`
 }
 
 function readSession(directory, profile) {
@@ -35,8 +57,11 @@ function readSession(directory, profile) {
             }
         }
     })
-    const forces = join(directory, 'forces.csv')
-    const last = existsSync(forces) ? readCsv(forces).at(-1) : undefined
+
+    const path = join(directory, 'forces.csv')
+    const forces = existsSync(path) ? readCsv(path) : undefined
+    const physics = describePhysics(forces, path)
+    const last = forces?.at(-1)
     const setup = { ...profile.setup }
     if (last?.compound && profile.sourceSetup) {
         if (number(last, 'compound') !== profile.sourceSetup.compoundIndex
@@ -53,7 +78,7 @@ function readSession(directory, profile) {
         }
         setup.pressure = psi[0] * 6.894757293
     }
-    return { samples, setup }
+    return { samples, setup, physics }
 }
 
 function crossing(rows, start, threshold, direction) {
@@ -95,7 +120,7 @@ function durations(rows, start, release, braking) {
 }
 
 function compare(directory, profile, Dynamics) {
-    const { samples, setup } = readSession(directory, profile)
+    const { samples, setup, physics } = readSession(directory, profile)
     const start = samples.find(row => row.command.throttle > .05)?.time
     const braking = samples.find(row => row.time > start && row.command.brake > .9)?.time
     if (braking === undefined) throw new Error('Нет разгона и последующего торможения')
@@ -128,6 +153,7 @@ function compare(directory, profile, Dynamics) {
     const model = durations(simulated, start, release, neutral ? Infinity : braking)
     console.log(directory, profile.revision, profile.front.tire.compound?.name,
         setup.pressure.toFixed(1), 'кПа', setup.tc ? 'TC' : 'без TC', setup.abs ? 'ABS' : 'без ABS')
+    console.log(physics)
     console.table(Object.keys(ac).map(range => ({
         'км/ч': range, 'AC, с': ac[range].toFixed(3), 'Модель, с': model[range]?.toFixed(3) ?? '—'
     })))

@@ -101,6 +101,15 @@ function harmonics(rows, cylinders) {
     })
 }
 
+function engineOrders(row, cylinders, sideband) {
+    const firing = peakWeight(row, cylinders / 2) ** 2
+    const neighbor = sideband ** 2
+    const second = cylinders === 2 ? 0 : peakWeight(row, cylinders) ** 2
+    const norm = Math.hypot(firing, neighbor, second)
+    if (!norm) return []
+    return [round(firing / norm), round(neighbor / norm), round(second / norm)]
+}
+
 function curve(rows, mode, cylinders) {
     const samples = rows.filter(row => row.mode === mode).sort((a, b) => a.rpm - b.rpm)
     if (!samples.length) return []
@@ -108,8 +117,10 @@ function curve(rows, mode, cylinders) {
     return samples.map(row => {
         const level = clamp(10 ** ((row.rmsDb - reference) / 40), .63, 1.45)
         const brightness = clamp(10 ** ((row.midDb - row.rmsDb + 9) / 40), .55, 1.55)
-        const sideband = .6 + .85 * peakWeight(row, (cylinders + 2) / 2)
-        return [row.rpm, round(level), round(brightness), round(sideband)]
+        const neighbor = peakWeight(row, (cylinders + 2) / 2)
+        const point = [row.rpm, round(level), round(brightness), round(.6 + .85 * neighbor)]
+        if (row.source !== 'exhaust') point.push(...engineOrders(row, cylinders, neighbor))
+        return point
     })
 }
 
@@ -216,6 +227,7 @@ export function readSound(data, directory, engine, { sfx, measurements, cylinder
         'sound.position': knownPosition ? { kind: 'source', detail: 'sounds.ini ENGINE.POSITION' }
             : { kind: 'estimate', detail: 'Нет известного ENGINE.POSITION, двигатель спереди' },
         'sound.tone': { kind: count ? 'derived' : 'estimate', detail: details.join('. ') },
+        'sound.engineOrders': { kind: 'estimate', detail: 'Веса частоты вспышек, соседнего порядка и второй гармоники вспышек по квадратам весов рангов пиков. При отсутствии совпадений сохраняется соседний порядок' },
         'sound.fallback': { kind: 'estimate', detail: 'Общий синтез и фильтры салона. Отдельных записей впуска, трансмиссии, шин, ветра и ударов нет в профиле. Турбина не синтезируется отдельно' }
     }
     const body = ini?.optional('BODY_WORK')

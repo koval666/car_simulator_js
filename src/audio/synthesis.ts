@@ -76,14 +76,18 @@ class Resonator {
 
 const tableSize = 2048
 
+function harmonicTaper(order: number) {
+    const ratio = order * (1.35 * revLimit * cylinders / 120) / sampleRate
+    return clamp((.48 - ratio) / .08)
+}
+
 function cycle(slope: number, edge: number, harmonics: readonly number[]) {
     const table = new Float32Array(tableSize + 1)
     for (let i = 0; i < tableSize; i++) {
         const angle = tau * i / tableSize
         let pulse = 0
         for (let order = 1; order <= 24; order++) {
-            const ratio = order * (1.35 * revLimit * cylinders / 120) / sampleRate
-            const taper = clamp((.48 - ratio) / .08)
+            const taper = harmonicTaper(order)
             const weight = harmonics[order - 1] ?? 1
             pulse += weight * taper * Math.sin(order * angle + edge * Math.log(order)) / (1 + (order / slope) ** 2)
         }
@@ -94,24 +98,41 @@ function cycle(slope: number, edge: number, harmonics: readonly number[]) {
 }
 
 const idle = cycle(1.8, -.45, sound.idleHarmonics)
-const drive = cycle(3.2, .22, sound.driveHarmonics)
+const driveEdge = .22
+const drive = cycle(3.2, driveEdge, sound.driveHarmonics)
 const coast = cycle(1.5, .8, sound.coastHarmonics)
 const variationGain = 5 * Math.sqrt(sampleRate / 44100)
 
-function lookup(table: Float32Array, phase: number) {
-    const pos = phase * tableSize
-    const i = Math.floor(pos)
-    return mix(table[i], table[i + 1], pos - i)
+function driveHarmonic(order: number) {
+    const table = new Float32Array(tableSize + 1)
+    const taper = harmonicTaper(order)
+    const offset = driveEdge * Math.log(order)
+    for (let i = 0; i < tableSize; i++) table[i] = taper * Math.sin(order * tau * i / tableSize + offset)
+    table[tableSize] = table[0]
+    return table
+}
+
+const engineOrders = [sound.exterior, sound.cabin].some(view =>
+    view.drive.some(point => point.length === 7) || view.coast.some(point => point.length === 7))
+    ? { firing: driveHarmonic(1), second: driveHarmonic(2) } : undefined
+
+function lookup(table: Float32Array, i: number, t: number) {
+    return mix(table[i], table[i + 1], t)
 }
 
 class Tone {
     gain = 1
     brightness = 1
     sideband = 1
+    firing = 0
+    neighbor = 1
+    second = 0
 
     read(points: ToneCurve, rpm: number) {
         if (!points.length) {
             this.gain = this.brightness = this.sideband = 1
+            this.firing = this.second = 0
+            this.neighbor = 1
             return
         }
         let i = 0
@@ -122,6 +143,11 @@ class Tone {
         this.gain = b ? mix(a[1], b[1], t) : a[1]
         this.brightness = b ? mix(a[2], b[2], t) : a[2]
         this.sideband = b ? mix(a[3], b[3], t) : a[3]
+        if (engineOrders) {
+            this.firing = mix(a[4] ?? 0, b?.[4] ?? 0, t)
+            this.neighbor = mix(a[5] ?? 1, b?.[5] ?? 1, t)
+            this.second = mix(a[6] ?? 0, b?.[6] ?? 0, t)
+        }
     }
 }
 
@@ -131,6 +157,9 @@ class EngineMix {
     gain = 1
     intake = 1
     sideband = 1
+    firing = 0
+    neighbor = 1
+    second = 0
     exhaust = 1
     pipe = .39
     exhaustSideband = 1
@@ -147,6 +176,15 @@ class EngineMix {
         this.gain = mix(this.gain, level, .1)
         this.intake = mix(this.intake, level * mix(this.off.brightness, this.on.brightness, blend), .1)
         this.sideband = mix(this.sideband, mix(this.off.sideband, this.on.sideband, blend), .1)
+        if (engineOrders) {
+            const firing = mix(this.firing, mix(this.off.firing, this.on.firing, blend), .1)
+            const neighbor = mix(this.neighbor, mix(this.off.neighbor, this.on.neighbor, blend), .1)
+            const second = mix(this.second, mix(this.off.second, this.on.second, blend), .1)
+            const norm = Math.hypot(firing, neighbor, second)
+            this.firing = firing / norm
+            this.neighbor = neighbor / norm
+            this.second = second / norm
+        }
         if (!sound.exhaustDrive.length && !sound.exhaustCoast.length) {
             this.exhaust = this.gain
             this.exhaustSideband = this.sideband
@@ -223,9 +261,14 @@ export class PowerSound {
         const noise = this.noise.sample()
         this.variation = mix(this.variation, noise, fastRelease)
         const imbalance = .17 * crank + .21 * cycleWave + variationGain * this.variation
-        const coastPulse = lookup(coast, phase)
-        const drivePulse = lookup(drive, phase)
-        const idlePulse = lookup(idle, phase) * (1 + .36 * clamp(2 - rpm / (1.06 * idleRpm)))
+        const pos = phase * tableSize
+        const i = Math.floor(pos)
+        const t = pos - i
+        const coastPulse = lookup(coast, i, t)
+        const drivePulse = lookup(drive, i, t)
+        const idlePulse = lookup(idle, i, t) * (1 + .36 * clamp(2 - rpm / (1.06 * idleRpm)))
+        const engineTone = engineOrders ? this.tone.firing * lookup(engineOrders.firing, i, t)
+            + this.tone.neighbor * sideband + this.tone.second * lookup(engineOrders.second, i, t) : sideband
         const pressure = mix(idlePulse, drivePulse, driveLevel)
         const pulse = mix(pressure, coastPulse, this.overrun) * (1 + imbalance)
         const combustion = rotation * this.firing * (.043 + .033 * this.load + .04 * driveLevel) * pulse
@@ -237,7 +280,7 @@ export class PowerSound {
         const braking = rotation * this.overrun * (.033 + .05 * speed)
         const valveNoise = rotation * (.008 + .067 * speed) * (1 + .54 * valves)
         const body = (.014 + .054 * driveLevel) * speed * cycleWave
-        const growl = (braking + (.069 + .083 * speed) * rotation * driveLevel) * sideband * this.tone.sideband * (1 + imbalance)
+        const growl = (braking + (.069 + .083 * speed) * rotation * driveLevel) * engineTone * this.tone.sideband * (1 + imbalance)
         this.front = body + growl + .38 * combustion + valveNoise * this.block.sample(noise)
             + mechanical * (.52 * crank + .38 * valves)
 
@@ -248,7 +291,7 @@ export class PowerSound {
         const intake = (.065 * this.flow + .068 * opening) * (1 + .42 * this.traction)
         const breath = this.noise.sample() * (1 + .32 * valves)
         const suction = (.16 + .46 * this.firing) * drivePulse * (1 + imbalance)
-        const induction = intake * (suction + .6 * sideband + 1.42 * breath)
+        const induction = intake * (suction + .6 * engineTone + 1.42 * breath)
         this.intake = this.manifold.sample(induction) + .75 * this.induction.sample(induction)
 
         this.balanceEngineLevels(rpm, speed, driveLevel, this.flow / flowScale)

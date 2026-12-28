@@ -129,7 +129,8 @@ export type Wing = {
     }[]
 }
 
-export type ToneCurve = readonly (readonly [rpm: number, gain: number, brightness: number, sideband: number])[]
+type TonePoint = readonly [rpm: number, gain: number, brightness: number, sideband: number]
+export type ToneCurve = readonly (TonePoint | readonly [...TonePoint, firing: number, neighbor: number, second: number])[]
 
 export type SoundView = {
     gain: number
@@ -368,8 +369,13 @@ function validateSound(sound: SoundProfile, engine: VehicleProfile['engine']) {
         requireValue(Array.isArray(points), 'кривую тембра')
         let previous = 0
         for (const row of points) {
-            requireValue(Array.isArray(row) && row.length === 4 && row.every(Number.isFinite)
+            requireValue(Array.isArray(row) && (row.length === 4 || row.length === 7) && row.every(Number.isFinite)
                 && row[0] > previous && row.slice(1).every(x => x >= 0 && x <= 2), 'точку спектра двигателя')
+            if (row.length === 7) {
+                requireValue(points !== sound.exhaustDrive && points !== sound.exhaustCoast
+                    && (sound.cylinders !== 2 || row[6] === 0)
+                    && Math.abs(Math.hypot(row[4], row[5], row[6]) - 1) <= .001, 'веса порядков двигателя')
+            }
             previous = row[0]
         }
     }

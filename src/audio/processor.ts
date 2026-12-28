@@ -143,6 +143,7 @@ class Mixer {
         return new SpatialChannel()
     })
     private readonly transmission = new ImpactSound()
+    private readonly backfire = new ImpactSound()
     private readonly impacts = Array.from({ length: 4 }, () => ({
         impact: new ImpactSound(), stop: new ImpactSound(), wall: new ImpactSound()
     }))
@@ -154,6 +155,7 @@ class Mixer {
     pause() {
         this.travel.silence()
         this.transmission.silence()
+        this.backfire.silence()
         for (const voices of this.impacts) {
             voices.impact.silence()
             voices.stop.silence()
@@ -162,14 +164,15 @@ class Mixer {
         for (const path of this.paths) path.silence()
     }
 
-    startStep(frame: Frame, step: number) {
-        this.power.startStep(frame, step)
-        this.air.startStep(step)
+    startStep(frame: Frame, step: number, inside: boolean) {
+        this.power.startStep(frame, step, inside)
+        this.air.startStep(step, frame.speed)
         for (let i = 0; i < 4; i++) this.wheels[i].startStep(frame.wheels[i], i, step)
         for (const event of frame.events) {
-            const voice = event.kind === 'shift' || event.kind === 'lash'
-                ? this.transmission : this.impacts[event.wheel][event.kind]
-            voice.trigger(event, step)
+            const voice = event.kind === 'backfire' ? this.backfire
+                : event.kind === 'shift' || event.kind === 'lash' ? this.transmission
+                : this.impacts[event.wheel][event.kind]
+            voice.trigger(event, step, inside)
         }
     }
 
@@ -198,7 +201,7 @@ class Mixer {
 
         const engine = 2 * gains[1]
         this.paths[4].sample(engine * this.power.front, paths[4], this.cabin)
-        this.paths[5].sample(engine * this.power.rear, paths[5], this.cabin)
+        this.paths[5].sample(engine * (this.power.rear + this.backfire.sample()), paths[5], this.cabin)
         const environment = gains[3] * this.air.air + (a.scrapedWheel < 0 ? scrape : 0)
         this.paths[6].sample(environment, paths[6], this.cabin)
         this.paths[7].sample(engine * this.power.intake, paths[7], this.cabin)
@@ -306,7 +309,7 @@ export class CarProcessor {
                 this.diagnostics.skipped++
             }
             this.active = this.queue.shift()!
-            this.mixer.startStep(this.active.frame, this.active.step)
+            this.mixer.startStep(this.active.frame, this.active.step, this.inside)
             this.starved = false
         }
         if (!this.active) {

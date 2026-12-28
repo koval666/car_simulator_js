@@ -1,6 +1,6 @@
 import type { Path, AudioMessage, Diagnostics } from './protocol'
 import { Vector3, type Quaternion, type Camera } from 'three'
-import { coupe, sprungCenter } from '../vehicle/coupe'
+import { coupe, sprungCenter, vehicleProfile } from '../vehicle/coupe'
 import type { Instruments } from '../simulation/telemetry'
 import type { Facade, Walls } from '../world/obstacles'
 import type { Frame } from './signals'
@@ -128,13 +128,17 @@ function acousticPaths(car: Sources, listener: Listener) {
         return propagation(position, listener, car, axis)
     }
     const rear = new Vector3(0, 0, 1).applyQuaternion(car.orientation)
-    const front = listener.inside ? undefined : rear.clone().negate()
-    paths.push(source(.48, -coupe.wheelbase / 2, front))
-    paths.push(source(.28, 2.09, rear))
+    const position = vehicleProfile.sound.position
+    const direction = position === 'rear' ? 1 : position === 'front' ? -1 : 0
+    const axis = listener.inside || !direction ? undefined : rear.clone().multiplyScalar(direction)
+    const axle = coupe.wheelbase / 2
+    const outlet = coupe.length - coupe.frontOverhang - axle - .03
+    paths.push(source(.48, direction * axle, axis))
+    paths.push(source(.28, outlet, rear))
     paths.push(propagation(car.center, listener, car))
-    paths.push(source(.6, -1.7, front))
-    paths.push(source(.32, -.55))
-    paths.push(source(.3, coupe.wheelbase / 2))
+    paths.push(source(.6, direction * (axle + .41), axis))
+    paths.push(source(.32, direction * .55))
+    paths.push(source(.3, axle * (1 - 2 * vehicleProfile.transmission.frontShare)))
     return paths
 }
 

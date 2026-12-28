@@ -75,7 +75,7 @@ class Section {
     }
 }
 
-function parseIni(file, read) {
+export function parseIni(file, read) {
     const sections = new Map()
     let current
     for (const [i, line] of lines(read(file)).entries()) {

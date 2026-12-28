@@ -1,4 +1,5 @@
 import { vehicleFormat, type AxleProfile, type VehicleProfile } from './profile'
+import { gr86Sound } from './gr86Sound'
 
 function axle(track: number,
     rate: number,
@@ -26,6 +27,7 @@ export const gr86: VehicleProfile = {
     id: 'toyota-gr86-uk-6mt',
     revision: '1',
     name: 'Toyota GR86 UK 2022 6MT',
+    sound: gr86Sound,
     provenance: {
         'body.dimensions,front.track,rear.track,steering.lock,transmission.gearRatios,transmission.reverse,transmission.finalDrive': {
             kind: 'source', detail: 'Toyota GB 2022, 6MT, мм → м и обороты от упора до упора → градусы от центра, docs/vehicles/GR86.md'
@@ -37,6 +39,9 @@ export const gr86: VehicleProfile = {
         },
         'steering.caster': { kind: 'estimate', detail: '5°55′ по руководству GR86 2024, docs/vehicles/GR86.md' },
         'engine.torque': { kind: 'estimate', detail: '250 Н·м при 3700 и 172 кВт при 7000 об/мин по Toyota GB, остальные точки оценены' },
+        'sound.tone': { kind: 'derived', detail: '32 измерения двигателя и выпуска мода GR86 Premium USDM 2.0.1, банк 6c8c04d2…c3fd3. Общая калибровка для двух видов, docs/SOUND.md' },
+        'sound.cylinders': { kind: 'source', detail: 'Toyota GB, FA24, 4 цилиндра' },
+        'sound.fallback': { kind: 'estimate', detail: 'Пороги тяги и сброса 220/36 Н·м, передний двигатель, общий синтез впуска, трансмиссии, шин, ветра и ударов' },
         '*': { kind: 'estimate', detail: 'Параметры игровой модели GR86 до импорта, docs/physics/PHYSICS.md' }
     },
     body: {

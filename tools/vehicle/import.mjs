@@ -7,6 +7,7 @@ import { openData } from './data.mjs'
 import { readChassis } from './chassis.mjs'
 import { readEngine, readTransmission } from './powertrain.mjs'
 import { readWings } from './aero.mjs'
+import { readSound } from './sound.mjs'
 
 function readBrakes(data) {
     const brakes = data.ini('brakes.ini').section('DATA')
@@ -68,13 +69,14 @@ function provenance(files, index, litres, coastMode) {
     }
 }
 
-export function importVehicle(dataDirectory, { id, version, compound, fuel } = {}) {
+export function importVehicle(dataDirectory, { id, version, compound, fuel, sfx, measurements, cylinders } = {}) {
     const directory = resolve(dataDirectory)
     const data = openData(directory)
     const car = data.ini('car.ini')
     const { index, litres, shift, ...chassis } = readChassis(data, car, compound, fuel)
     const engineData = data.ini('engine.ini')
     const engine = readEngine(engineData)
+    const audio = readSound(data, directory, engine, { sfx, measurements, cylinders })
     const drive = readTransmission(data.ini('drivetrain.ini'), engine)
     const stopping = readBrakes(data)
     const wings = readWings(data.ini('aero.ini'), shift)
@@ -82,7 +84,11 @@ export function importVehicle(dataDirectory, { id, version, compound, fuel } = {
         ...vehicleFormat,
         id: id ?? basename(basename(directory).toLowerCase() === 'data' ? dirname(directory) : directory),
         name: car.section('INFO').text('SCREEN_NAME'),
-        provenance: provenance(data.files, index, litres, engineData.section('HEADER').text('COAST_CURVE')),
+        provenance: {
+            ...provenance(data.files, index, litres, engineData.section('HEADER').text('COAST_CURVE')),
+            ...audio.provenance
+        },
+        sound: audio.sound,
         ...chassis,
         engine, transmission: drive.transmission, brakes: stopping.brakes,
         wings, dragArea: 0,
@@ -95,12 +101,15 @@ export function importVehicle(dataDirectory, { id, version, compound, fuel } = {
 
 function main() {
     const { positionals, values } = parseArgs({
-        options: { id: { type: 'string' }, version: { type: 'string' }, compound: { type: 'string' }, fuel: { type: 'string' } },
+        options: {
+            id: { type: 'string' }, version: { type: 'string' }, compound: { type: 'string' }, fuel: { type: 'string' },
+            sfx: { type: 'string' }, measurements: { type: 'string' }, cylinders: { type: 'string' }
+        },
         allowPositionals: true
     })
     const [input, output] = positionals
     if (positionals.length !== 2 || extname(output).toLowerCase() !== '.json') {
-        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES]')
+        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--sfx PATH] [--measurements CSV] [--cylinders N]')
     }
     if (values.compound !== undefined && !/^\d+$/.test(values.compound)) throw new Error('Ожидается индекс состава шин')
     const compound = values.compound === undefined ? undefined : Number(values.compound)

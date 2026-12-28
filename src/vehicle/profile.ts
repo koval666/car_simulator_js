@@ -1,7 +1,7 @@
 import type { VehicleSetup } from './setup'
 
 export const vehicleFormat = {
-    schema: 2,
+    schema: 3,
     units: 'SI, rpm, kPa, Celsius, steering.lock, steering.centerAngle and wing angles in degrees',
     axes: 'right, up, back; ground at mid-wheelbase'
 } as const
@@ -125,10 +125,59 @@ export type Wing = {
     }[]
 }
 
+export type ToneCurve = readonly (readonly [rpm: number, gain: number, brightness: number, sideband: number])[]
+
+export type SoundView = {
+    gain: number
+    driveGamma: number
+    coastGamma: number
+    drive: ToneCurve
+    coast: ToneCurve
+}
+
+export type SpeedNoise = {
+    linear: number
+    quadratic: number
+    gain: number
+    pitchReference: number
+    pitchGain: number
+}
+
+type Burst = readonly [tone: number, ring: number, decay: number, gain: number]
+
+export type SoundProfile = {
+    idleRpm: number
+    revLimit: number
+    driveTorque: number
+    coastTorque: number
+    cylinders: number
+    position: 'front' | 'mid' | 'rear'
+    driveHarmonics: readonly number[]
+    coastHarmonics: readonly number[]
+    idleHarmonics: readonly number[]
+    exterior: SoundView
+    cabin: SoundView
+    exhaustDrive: ToneCurve
+    exhaustCoast: ToneCurve
+    skids?: { entry: number, gain: number, pitch: number, pitchGain: number }
+    wind?: SpeedNoise
+    rolling?: SpeedNoise
+    body?: { minimum: number, gain: number }
+    backfire?: {
+        maxGas: number
+        triggerGas: number
+        minRpm: number
+        maxRpm: number
+        cabin: Burst
+        exterior: Burst
+    }
+}
+
 export type VehicleProfile = typeof vehicleFormat & {
     id: string
     revision: string
     name: string
+    sound: SoundProfile
     provenance: Record<string, { kind: 'source' | 'derived' | 'estimate', detail: string }>
     body: {
         length: number
@@ -279,6 +328,58 @@ function validateAxle(axle: AxleProfile) {
         && tire.rate + (tire.coldPressure - model.referencePressure) * model.pressureRate > 0, 'параметры состава')
 }
 
+function validateSound(sound: SoundProfile, engine: VehicleProfile['engine']) {
+    requireValue(sound?.idleRpm === engine.idleRpm && sound.revLimit === engine.revLimit, 'обороты для звука')
+    numbers(sound, ['driveTorque', 'coastTorque'], Number.EPSILON)
+    requireValue(Number.isInteger(sound.cylinders) && sound.cylinders >= 1 && sound.cylinders <= 16
+        && ['front', 'mid', 'rear'].includes(sound.position), 'число цилиндров и положение двигателя')
+    for (const gains of [sound.driveHarmonics, sound.coastHarmonics, sound.idleHarmonics]) {
+        requireValue(Array.isArray(gains) && gains.length === 6
+            && gains.every(x => Number.isFinite(x) && x >= 0 && x <= 2), 'гармоники двигателя')
+    }
+    for (const view of [sound.exterior, sound.cabin]) {
+        numbers(view, ['gain'], 0)
+        numbers(view, ['driveGamma', 'coastGamma'], Number.EPSILON)
+        requireValue(view.gain <= 4 && view.driveGamma <= 16 && view.coastGamma <= 16, 'микшер двигателя')
+    }
+    for (const points of [sound.exterior.drive, sound.exterior.coast, sound.cabin.drive, sound.cabin.coast,
+        sound.exhaustDrive, sound.exhaustCoast]) {
+        requireValue(Array.isArray(points), 'кривую тембра')
+        let previous = 0
+        for (const row of points) {
+            requireValue(Array.isArray(row) && row.length === 4 && row.every(Number.isFinite)
+                && row[0] > previous && row.slice(1).every(x => x >= 0 && x <= 2), 'точку спектра двигателя')
+            previous = row[0]
+        }
+    }
+    if (sound.skids) {
+        numbers(sound.skids, ['gain', 'entry', 'pitch', 'pitchGain'], 0)
+        requireValue(sound.skids.gain <= 4 && sound.skids.entry <= 1 && sound.skids.pitch <= 4
+            && sound.skids.pitchGain <= 4, 'звук скольжения')
+    }
+    if (sound.body) {
+        numbers(sound.body, ['minimum', 'gain'], 0)
+        requireValue(sound.body.minimum <= 1 && sound.body.gain <= 4, 'звук удара кузова')
+    }
+    const burst = sound.backfire
+    if (burst) {
+        numbers(burst, ['maxGas', 'triggerGas', 'minRpm', 'maxRpm'], 0)
+        requireValue(burst.maxGas < burst.triggerGas && burst.triggerGas <= 1
+            && burst.minRpm < burst.maxRpm, 'пороги прострела')
+        for (const tone of [burst.cabin, burst.exterior]) {
+            requireValue(Array.isArray(tone) && tone.length === 4 && tone.every(Number.isFinite)
+                && tone[0] > 0 && tone[0] <= 300 && tone[1] > 0 && tone[1] <= 4000
+                && tone[2] > 0 && tone[2] <= 1 && tone[3] >= 0 && tone[3] <= 4, 'тембр прострела')
+        }
+    }
+    for (const noise of [sound.wind, sound.rolling]) {
+        if (!noise) continue
+        numbers(noise, ['linear', 'quadratic', 'gain', 'pitchGain'], 0)
+        numbers(noise, ['pitchReference'], Number.EPSILON)
+        requireValue(noise.gain <= 4 && noise.pitchGain <= 4, 'шум движения')
+    }
+}
+
 export function validateVehicleProfile(value: unknown): asserts value is VehicleProfile {
     const profile = value as VehicleProfile
     if (profile?.schema !== vehicleFormat.schema) {
@@ -313,6 +414,7 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
     requireValue(engine.ignitionRpm < engine.idleRpm && engine.idleRpm < engine.resumeRpm
         && engine.resumeRpm < engine.revLimit, 'диапазон оборотов')
     curve(engine.torque)
+    validateSound(profile.sound, engine)
     if (engine.coast) curve(engine.coast)
     for (const turbo of engine.turbos) {
         numbers(turbo, ['referenceRpm', 'gamma'], Number.EPSILON)

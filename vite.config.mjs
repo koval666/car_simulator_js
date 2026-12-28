@@ -146,6 +146,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
     return {
         define: {
             __VEHICLE_PROFILE__: JSON.stringify(vehicle),
+            __VEHICLE_SOUND__: JSON.stringify(vehicle?.sound ?? null),
             __VEHICLE_HASH__: JSON.stringify(vehicleHash),
             'import.meta.env.VITE_LOCAL_VEHICLE': JSON.stringify(vehicle ? '1' : '0'),
             __GR86_PATH__: JSON.stringify(model.directory),

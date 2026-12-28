@@ -1,11 +1,12 @@
 import type { Wheel } from '../physics/contact'
-import { staticLoad } from '../vehicle/coupe'
+import { staticLoad, vehicleProfile } from '../vehicle/coupe'
+import { carrierSpeed } from '../physics/driveline'
 import type { Dynamics } from '../physics/dynamics'
 import type { BarrierContacts } from '../physics/collision'
 import { finalDrive } from '../physics/powertrain'
 
 export type SoundEvent = {
-    kind: 'shift' | 'lash' | 'impact' | 'stop' | 'wall'
+    kind: 'shift' | 'lash' | 'impact' | 'stop' | 'wall' | 'backfire'
     wheel: number
     level: number
     boost?: boolean
@@ -118,6 +119,24 @@ export class Signals {
     private readonly wallEnergy = new Float64Array(16)
     private direction = 0
     private loadedTime = 0
+    private backfireTime = 0
+
+    private backfire(throttle: number, rpm: number, dt: number, events: SoundEvent[]) {
+        const settings = vehicleProfile.sound.backfire
+        if (!settings) return
+        if (throttle >= settings.triggerGas) {
+            this.backfireTime = .15
+            return
+        }
+        if (this.backfireTime <= 0) return
+        this.backfireTime -= dt
+        if (throttle > settings.maxGas) return
+
+        this.backfireTime = 0
+        if (rpm >= settings.minRpm && rpm <= settings.maxRpm) {
+            events.push({ kind: 'backfire', wheel: -1, level: .24 })
+        }
+    }
 
     private transmission(car: Dynamics, dt: number, events: SoundEvent[]) {
         const drive = car.drive
@@ -131,7 +150,7 @@ export class Signals {
         const direction = Math.sign(torque)
         if (direction !== this.direction) {
             if (this.loadedTime >= .08) {
-                events.push({ kind: 'lash', wheel: -1, level: Math.min(1, .25 + Math.abs(torque) / 220) })
+                events.push({ kind: 'lash', wheel: -1, level: Math.min(1, .25 + Math.abs(torque) / vehicleProfile.sound.driveTorque) })
             }
             this.loadedTime = 0
             this.direction = direction
@@ -172,9 +191,11 @@ export class Signals {
             if (energy < 2) continue
 
             const level = Math.sqrt(energy / (energy + 1500))
+            const body = vehicleProfile.sound.body
+            if (body && level < body.minimum) continue
             const previous = this.wallLevel[i]
             if (level - previous < .01) continue
-            events.push({ kind: 'wall', wheel: i % 4, level: level - previous, boost: previous > 0 })
+            events.push({ kind: 'wall', wheel: i % 4, level: (level - previous) * (body?.gain ?? 1), boost: previous > 0 })
             this.wallLevel[i] = level
         }
         return { scrape, scrapedWheel }
@@ -187,13 +208,21 @@ export class Signals {
         const { scrape, scrapedWheel } = this.walls(car.barriers, dt, events)
 
         const drive = car.drive
-        const left = car.wheels[2].omega
-        const right = car.wheels[3].omega
-        const carrier = (left + right) / 2
+        const rpm = drive.omega * 30 / Math.PI
+        this.backfire(drive.throttle, rpm, dt, events)
+        const [fl, fr, rl, rr] = car.wheels
+        const front = (fl.omega + fr.omega) / 2
+        const rear = (rl.omega + rr.omega) / 2
+        const carrier = carrierSpeed(front, rear)
+        const frontTorque = fl.driveTorque + fr.driveTorque
+        const centerLock = frontTorque - vehicleProfile.transmission.frontShare * drive.axleTorque
+        const differential = Math.abs(centerLock * (front - rear))
+            + Math.abs((fl.driveTorque - fr.driveTorque) * (fl.omega - fr.omega)) / 2
+            + Math.abs((rl.driveTorque - rr.driveTorque) * (rl.omega - rr.omega)) / 2
         const input = carrier * drive.ratio
         const torque = drive.clutchTorque
         return {
-            rpm: drive.omega * 30 / Math.PI,
+            rpm,
             load: drive.load,
             throttle: drive.throttle,
             firing: drive.firing,
@@ -202,7 +231,7 @@ export class Signals {
             input,
             torque,
             clutch: Math.abs(torque * (drive.omega - input)),
-            differential: Math.abs(drive.lockingTorque * (left - right)),
+            differential,
             speed: car.linear.length(),
             scrape,
             scrapedWheel,

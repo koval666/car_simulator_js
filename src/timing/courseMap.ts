@@ -7,18 +7,33 @@ export function courseCenters(course: Course) {
     }))
 }
 
-function routePath(points: ReturnType<typeof courseCenters>) {
+function routePath(points: ReturnType<typeof courseCenters>, corridor: number[]) {
     const count = Math.min(points.length, 480)
+    let length = 0
+    let totalWidth = 0
+    for (let i = 0; i < points.length; i++) {
+        const next = points[(i + 1) % points.length]
+        length += Math.hypot(next.x - points[i].x, next.z - points[i].z)
+        const j = i * 4
+        totalWidth += Math.hypot(corridor[j] - corridor[j + 2], corridor[j + 1] - corridor[j + 3])
+    }
+
+    const step = points.length / count
+    const halfWidthInSamples = totalWidth / (2 * length)
+    const radius = Math.min(points.length / 2, Math.max(1, step / 2, halfWidthInSamples))
     const route = Array.from({ length: count }, (_, i) => {
-        const start = Math.floor(i * points.length / count)
-        const end = Math.floor((i + 1) * points.length / count)
+        const center = i * step
         let x = 0
         let z = 0
-        for (let j = start; j < end; j++) {
-            x += points[j].x
-            z += points[j].z
+        let weight = 0
+        for (let j = Math.ceil(center - radius); j <= center + radius; j++) {
+            const point = points[(j + points.length) % points.length]
+            const w = radius - Math.abs(j - center)
+            x += point.x * w
+            z += point.z * w
+            weight += w
         }
-        return { x: x / (end - start), z: z / (end - start) }
+        return { x: x / weight, z: z / weight }
     })
 
     const pair = (x: number, z: number) => Math.round(x * 100) / 100 + ' ' + Math.round(z * 100) / 100
@@ -37,5 +52,5 @@ export function courseMap(course: Course) {
     const scale = Math.max(width, height) / 150
     const pad = 14 * scale
     const viewBox = [left - pad, top - pad, width + pad * 2, height + pad * 2].join(' ')
-    return { scale, viewBox, path: routePath(points) }
+    return { scale, viewBox, path: routePath(points, course.corridor) }
 }

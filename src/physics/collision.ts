@@ -1,6 +1,6 @@
 import { Vector3, Quaternion } from 'three'
-import { coupe, sprungCenter } from '../vehicle/coupe'
-import type { Point } from '../vehicle/profile'
+import { bodyOffset, bodyPitch, coupe, sprungCenter } from '../vehicle/coupe'
+import { rotateBodyVector, type Point } from '../vehicle/profile'
 import { Constraint, dot, type Inertia } from './inertia'
 import type { Surface } from '../world/surface'
 import { AsphaltRay } from './tires/patch'
@@ -10,10 +10,11 @@ const halfWidth = coupe.width / 2
 const halfLength = coupe.length / 2
 const shellBase = coupe.radius
 const halfHeight = (coupe.height - shellBase) / 2
-const bodyOffsetY = shellBase + halfHeight - sprungCenter[1]
 const nose = -coupe.wheelbase / 2 - coupe.frontOverhang
 const tail = nose + coupe.length
-const bodyOffsetZ = halfLength + nose - sprungCenter[2]
+const boxArm = bodyArm([0, shellBase + halfHeight, halfLength + nose])
+const boxUp = new Vector3().fromArray(rotateBodyVector([0, halfHeight, 0], bodyPitch))
+const boxBack = new Vector3().fromArray(rotateBodyVector([0, 0, halfLength], bodyPitch))
 const signs = [-1, 1]
 const margin = .25
 const wallFriction = .55
@@ -74,9 +75,9 @@ export abstract class BarrierContacts {
         this.inverse.copy(orientation).invert()
         const [right, up, back] = this.halfAxes
         right.set(halfWidth, 0, 0).applyQuaternion(orientation)
-        up.set(0, halfHeight, 0).applyQuaternion(orientation)
-        back.set(0, 0, halfLength).applyQuaternion(orientation)
-        this.offset.set(0, bodyOffsetY, bodyOffsetZ).applyQuaternion(orientation)
+        up.copy(boxUp).applyQuaternion(orientation)
+        back.copy(boxBack).applyQuaternion(orientation)
+        this.offset.copy(boxArm).applyQuaternion(orientation)
         this.collect(center)
 
         for (let i = 0; i < this.count; i++) {
@@ -300,6 +301,13 @@ function coupeShell(): Point[] {
         y === undefined ? [] : signs.map((side): Point => [width * side, y, z]))
 }
 
+function bodyArm(point: Point) {
+    const [x, y, z] = rotateBodyVector(point, bodyPitch)
+    return new Vector3(x + bodyOffset[0] - sprungCenter[0],
+        y + bodyOffset[1] - sprungCenter[1],
+        z + bodyOffset[2] - sprungCenter[2])
+}
+
 function groundContactArms() {
     const points = [...(coupe.shellPoints ?? coupeShell())]
     for (const { center, size } of coupe.floorColliders ?? []) {
@@ -310,8 +318,7 @@ function groundContactArms() {
             }
         }
     }
-    const origin = new Vector3().fromArray(sprungCenter)
-    return points.map(point => new Vector3().fromArray(point).sub(origin))
+    return points.map(bodyArm)
 }
 
 const shell = groundContactArms()

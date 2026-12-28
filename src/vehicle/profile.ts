@@ -201,6 +201,9 @@ export type VehicleProfile = typeof vehicleFormat & {
         frontWeightShare: number
         massCenterHeight: number
         sprungInertia: Point
+        sprungInertiaYZ?: number
+        pose?: { origin: Point, pitch: number, dryFrontShare: number }
+        ridePoints?: { front: Point, rear: Point }
         mountHeight: number
         floorColliders?: { center: Point, size: Point }[]
         shellPoints?: Point[]
@@ -273,6 +276,19 @@ export type VehicleProfile = typeof vehicleFormat & {
     dragArea: number
     wings: Wing[]
     setup: VehicleSetup
+}
+
+export function rotateBodyVector([x, y, z]: Point, pitch: number): Point {
+    const cos = Math.cos(pitch), sin = Math.sin(pitch)
+    return [x, y * cos - z * sin, y * sin + z * cos]
+}
+
+export function bodyModelOffset(body: VehicleProfile['body']): Point {
+    if (!body.pose) return [0, 0, 0]
+    const { origin, dryFrontShare, pitch } = body.pose
+    const modelZ = body.wheelbase * (.5 - dryFrontShare)
+    const [, y, z] = rotateBodyVector([0, origin[1], modelZ], pitch)
+    return [origin[0], origin[1] - y, origin[2] - z]
 }
 
 function requireValue(valid: boolean, field: string) {
@@ -428,6 +444,25 @@ function validateSound(sound: SoundProfile, engine: VehicleProfile['engine']) {
     }
 }
 
+function validateBodyPose(body: VehicleProfile['body']) {
+    if (body.sprungInertiaYZ !== undefined) {
+        numbers(body, ['sprungInertiaYZ'])
+        const [, yy, zz] = body.sprungInertia
+        requireValue(body.sprungInertiaYZ ** 2 < yy * zz, 'тензор инерции кузова')
+    }
+    if (body.pose !== undefined) {
+        numbers(body.pose, ['pitch', 'dryFrontShare'])
+        const { origin, pitch, dryFrontShare } = body.pose
+        point(origin)
+        requireValue(origin[0] === 0 && origin[1] > 0 && Math.abs(pitch) < Math.PI / 2
+            && dryFrontShare > 0 && dryFrontShare < 1, 'исходную позу кузова')
+    }
+    if (body.ridePoints !== undefined) {
+        point(body.ridePoints?.front)
+        point(body.ridePoints?.rear)
+    }
+}
+
 export function validateVehicleProfile(value: unknown): asserts value is VehicleProfile {
     const profile = value as VehicleProfile
     if (profile?.schema !== vehicleFormat.schema) {
@@ -460,19 +495,25 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
     requireValue(body.frontOverhang + body.wheelbase <= body.length && body.massCenterHeight < body.height, 'геометрию')
     point(body.sprungInertia)
     requireValue(body.sprungInertia.every(x => x > 0), 'инерцию кузова')
+    validateBodyPose(body)
+    const pitch = body.pose?.pitch ?? 0
+    const offsetY = bodyModelOffset(body)[1]
+    const modelHeight = (y: number, z: number) => offsetY + y * Math.cos(pitch) - z * Math.sin(pitch)
     if (body.floorColliders !== undefined) {
         requireValue(Array.isArray(body.floorColliders) && body.floorColliders.length > 0, 'опоры днища')
         for (const box of body.floorColliders) {
             point(box?.center)
             point(box?.size)
-            requireValue(box.size.every(x => x > 0) && box.center[1] > box.size[1] / 2, 'размеры и просвет днища')
+            const bottom = box.center[1] - box.size[1] / 2
+            const end = box.center[2] + Math.sign(pitch) * box.size[2] / 2
+            requireValue(box.size.every(x => x > 0) && modelHeight(bottom, end) > 0, 'размеры и просвет днища')
         }
     }
     if (body.shellPoints !== undefined) {
         requireValue(Array.isArray(body.shellPoints) && body.shellPoints.length > 0, 'точки оболочки кузова')
         for (const position of body.shellPoints) {
             point(position)
-            requireValue(position[1] > 0, 'высоту точек оболочки кузова')
+            requireValue(modelHeight(position[1], position[2]) > 0, 'высоту точек оболочки кузова')
         }
     }
     validateAxle(profile.front)

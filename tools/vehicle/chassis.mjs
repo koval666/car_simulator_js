@@ -1,6 +1,6 @@
 import { openWheelDimensions } from '../../src/vehicle/openWheel.ts'
 import { staticHubGeometry } from '../../src/vehicle/kinematics.ts'
-import { kPaPerPsi, verticalRate } from '../../src/vehicle/profile.ts'
+import { kPaPerPsi, rotateBodyVector, verticalRate } from '../../src/vehicle/profile.ts'
 import { prepareKinematics, prepareStrutLength } from './kinematics.ts'
 
 const radians = Math.PI / 180
@@ -247,6 +247,47 @@ function loadAxle(suspensions, name, axle, axleMass) {
     return { loadedRadius, travel, height, hubHeight }
 }
 
+function prepareBodyPose(wheelbase, dryFrontShare, axleHeights, fuelPosition, fuelShare) {
+    const { front, rear } = axleHeights
+    const sin = (front.height - rear.height) / wheelbase
+    if (!(Math.abs(sin) < 1)) throw new Error('Высоты над осями несовместимы с длиной базы')
+    const pitch = Math.asin(sin)
+    const tank = rotateBodyVector(fuelPosition, pitch)
+    const height = front.height * dryFrontShare + rear.height * (1 - dryFrontShare)
+    const modelZ = wheelbase * (.5 - dryFrontShare)
+    const origin = [0, height, modelZ + fuelShare * (fuelPosition[2] - tank[2])]
+    const pose = { origin, pitch, dryFrontShare }
+    return { pose, tank, modelZ }
+}
+
+function readRidePoints(ride, pose, wheelbase) {
+    const { origin, pitch, dryFrontShare } = pose
+    function pickup(field, z) {
+        const [, dy, dz] = rotateBodyVector([0, ride.number(field), z], pitch)
+        return [0, origin[1] + dy, origin[2] + dz]
+    }
+    return {
+        front: pickup('PICKUP_FRONT_HEIGHT', wheelbase * (dryFrontShare - 1)),
+        rear: pickup('PICKUP_REAR_HEIGHT', wheelbase * dryFrontShare)
+    }
+}
+
+function bodyInertia([w, h, l], dryMass, fuelMass, [x, y, z], pitch) {
+    const factor = dryMass / 12
+    const reducedMass = dryMass * fuelMass / (dryMass + fuelMass)
+    const yy = factor * (w ** 2 + l ** 2)
+    const zz = factor * (w ** 2 + h ** 2)
+    const sin = Math.sin(pitch), cos = Math.cos(pitch)
+    return {
+        sprungInertia: [
+            factor * (h ** 2 + l ** 2) + reducedMass * (y ** 2 + z ** 2),
+            yy * cos ** 2 + zz * sin ** 2 + reducedMass * (x ** 2 + z ** 2),
+            zz * cos ** 2 + yy * sin ** 2 + reducedMass * (x ** 2 + y ** 2)
+        ],
+        sprungInertiaYZ: (yy - zz) * sin * cos - reducedMass * y * z
+    }
+}
+
 function loadBody(car, suspensions, front, rear, fuel, colliders) {
     const tank = car.optional('FUEL')
     const litres = fuel ?? tank?.number('FUEL') ?? 0
@@ -271,34 +312,30 @@ function loadBody(car, suspensions, front, rear, fuel, colliders) {
         front: loadAxle(suspensions, 'FRONT', front, mass * frontWeightShare),
         rear: loadAxle(suspensions, 'REAR', rear, mass * (1 - frontWeightShare))
     }
-    const referenceHeight = axleHeights.front.height * drySprungFrontShare
-        + axleHeights.rear.height * (1 - drySprungFrontShare)
+    const { pose, tank: tankOffset, modelZ } = prepareBodyPose(
+        wheelbase, drySprungFrontShare, axleHeights, [-x, y, -z], fuelMass / sprungMass)
+    const referenceHeight = pose.origin[1]
     const centerShift = [
         0,
-        (fuelMass * y + 2 * front.wheelMass * (axleHeights.front.hubHeight - referenceHeight)
+        (fuelMass * tankOffset[1] + 2 * front.wheelMass * (axleHeights.front.hubHeight - referenceHeight)
             + 2 * rear.wheelMass * (axleHeights.rear.hubHeight - referenceHeight)) / mass,
-        wheelbase * (drySprungFrontShare - frontWeightShare)
+        wheelbase * (.5 - frontWeightShare) - pose.origin[2]
     ]
 
-    const [w, h, l] = car.section('BASIC').point('INERTIA')
+    const dimensions = car.section('BASIC').point('INERTIA')
+    const [w, h, l] = dimensions
     if (Math.min(w, h, l) <= 0) throw new Error('Некорректные размеры INERTIA в car.ini')
-    const factor = drySprungMass / 12
-    const reducedMass = drySprungMass * fuelMass / sprungMass
-    const sprungInertia = [
-        factor * (h ** 2 + l ** 2) + reducedMass * (y ** 2 + z ** 2),
-        factor * (w ** 2 + l ** 2) + reducedMass * (x ** 2 + z ** 2),
-        factor * (w ** 2 + h ** 2) + reducedMass * (x ** 2 + y ** 2)
-    ]
     const length = Math.max(l, wheelbase + 2 * Math.max(front.tire.radius, rear.tire.radius))
     const width = Math.max(w, front.track + front.tire.width, rear.track + rear.tire.width)
     const body = {
         length, width, height: h, wheelbase, frontOverhang: (length - wheelbase) / 2,
         mass, frontWeightShare, massCenterHeight: referenceHeight + centerShift[1],
-        sprungInertia, mountHeight: referenceHeight + .08
+        ...bodyInertia(dimensions, drySprungMass, fuelMass, tankOffset, pose.pitch),
+        mountHeight: referenceHeight + .08, pose
     }
-    if (colliders) {
-        body.floorColliders = readFloorColliders(colliders, referenceHeight, wheelbase * (.5 - drySprungFrontShare))
-    }
+    const ride = car.optional('RIDE')
+    if (ride) body.ridePoints = readRidePoints(ride, pose, wheelbase)
+    if (colliders) body.floorColliders = readFloorColliders(colliders, referenceHeight, modelZ)
     return { body, litres, centerShift, axleHeights }
 }
 

@@ -9,7 +9,7 @@ import type { Multiplayer } from '../simulation/simulationProtocol'
 import type { OpponentPose } from '../multiplayer/types'
 
 import { createShowroom } from './vehicle/showroom'
-import { buildBody } from './vehicle/body'
+import { buildBody, createBodyGroup } from './vehicle/body'
 import { buildCabin } from './vehicle/cabin'
 import { buildOpenWheel, buildSlick, openWheel } from './vehicle/openWheel'
 import { copyWheel, createBodyPaint, loadGR86, setBrakeLights, type ModelProgress, type RollingModel } from './vehicle/gr86'
@@ -279,21 +279,28 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         heightAt = track?.heightAt ?? (lot.visible ? parkingHeight : flatHeight)
     }
 
-    const singleSeater = openWheel ? buildOpenWheel() : undefined
+    const bodyGroup = createBodyGroup()
+    car.add(bodyGroup)
+    const singleSeater = openWheel ? buildOpenWheel(bodyGroup.matrix) : undefined
     const body = singleSeater?.body ?? buildBody()
     const setPanelPaint = createBodyPaint(body)
-    const ghost = body.clone()
+    const ghost = new T.Group()
+    const ghostBody = createBodyGroup()
+    ghostBody.add(body.clone())
+    ghost.add(ghostBody)
     const tint = new T.MeshBasicMaterial({
         color: 0x74eaff, transparent: true, depthWrite: false, side: T.DoubleSide
     })
     tint.forceSinglePass = true
     const paint = tint.clone()
-    paint.vertexColors = !singleSeater
-    paint.onBeforeCompile = shader => {
-        shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `
-            #include <color_vertex>
-            vColor = vec3(.26 + .74 * max(vColor.r, max(vColor.g, vColor.b)));
-        `)
+    if (!singleSeater) {
+        paint.vertexColors = true
+        paint.onBeforeCompile = shader => {
+            shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `
+                #include <color_vertex>
+                vColor = vec3(.26 + .74 * max(vColor.r, max(vColor.g, vColor.b)));
+            `)
+        }
     }
     ghost.traverse(part => {
         if (part instanceof T.Mesh) part.material = paint
@@ -308,7 +315,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     ghost.visible = false
     scene.add(ghost)
     const { cabin, rim } = singleSeater ?? buildCabin()
-    car.add(body,cabin)
+    bodyGroup.add(body, cabin)
     const shade = document.createElement('canvas')
     shade.width = shade.height = 128
     const c = shade.getContext('2d')!
@@ -390,8 +397,8 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         if (!exterior) throw new Error('Сначала загрузите кузов GR86.')
         interior = await exterior.loadInterior(report, refresh)
         interior.cabin.visible = false
-        car.remove(cabin)
-        car.add(interior.cabin)
+        bodyGroup.remove(cabin)
+        bodyGroup.add(interior.cabin)
         showCockpit()
     }
 
@@ -400,16 +407,16 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         exterior = await loadGR86(renderer, road, report, refresh)
         showroom.displayCar(exterior.body, exterior.low.cabin, exterior.wheels.map(item => item.hub))
         exterior.setPaint(bodyColor)
-        car.remove(body)
+        bodyGroup.remove(body)
         setQuality(quality)
     }
 
     function selectPlayerModel() {
         const model = quality === 'compact' && compactModel ? compactModel : exterior
         if (!model || model === playerModel) return
-        if (playerModel) car.remove(playerModel.body, playerModel.low.cabin)
+        if (playerModel) bodyGroup.remove(playerModel.body, playerModel.low.cabin)
         playerModel = model
-        car.add(model.body, model.low.cabin)
+        bodyGroup.add(model.body, model.low.cabin)
         for (let i = 0; i < wheels.length; i++) wheels[i].replaceWheel(model.wheels[i])
         showCockpit()
     }
@@ -612,7 +619,8 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     }
 
     async function loadFarModel() {
-        if (!exterior || farModel || loadingFar) return
+        // В дальней модели колёса слиты с кузовом, поэтому при отдельной позе оставляем раздельную геометрию.
+        if (coupe.pose || !exterior || farModel || loadingFar) return
         loadingFar = true
         try {
             farModel = await exterior.loadFar()
@@ -691,8 +699,8 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
             if (singleSeater) chase.position.copy(singleSeater.eyes)
             else if (interior) chase.position.set(-.36, 1.02, .255)
             else chase.position.set(-.36, 1.11, .19)
-            chase.position.applyQuaternion(pose.orientation).add(car.position)
-            chase.quaternion.copy(pose.orientation)
+            chase.position.applyMatrix4(bodyGroup.matrix).applyQuaternion(pose.orientation).add(car.position)
+            chase.quaternion.copy(pose.orientation).multiply(bodyGroup.quaternion)
             chase.rotateX(singleSeater ? -.158 : interior ? -.145 : -.085)
         } else if (view === 'chase') {
             follow.position(chase.position,target,forward,lot.visible,stepsAgo)

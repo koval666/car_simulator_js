@@ -103,7 +103,8 @@ export function buildSlick({ radius, width }: typeof front.tire, road: T.Plane) 
     return wheel
 }
 
-function suspension(body: T.Group, material: T.Material) {
+function suspension(body: T.Group, material: T.Material, bodyMatrix: T.Matrix4) {
+    const toBody = bodyMatrix.clone().invert()
     const arm = new T.CylinderGeometry(.013, .013, 1, 8)
     const up = new T.Vector3(0,1,0)
     const delta = new T.Vector3()
@@ -128,7 +129,7 @@ function suspension(body: T.Group, material: T.Material) {
             for (const { rod, mount, end } of links) {
                 delta.copy(end).applyQuaternion(rotation).add(center)
                 delta.y += travel
-                delta.sub(mount)
+                delta.applyMatrix4(toBody).sub(mount)
                 rod.position.copy(mount).addScaledVector(delta, .5)
                 rod.scale.y = delta.length()
                 rod.quaternion.setFromUnitVectors(up, delta.normalize())
@@ -224,7 +225,7 @@ function buildCockpit(carbon: T.Material, trim: T.Material) {
     return { cabin, rim, eyes, setRpm }
 }
 
-export function buildOpenWheel() {
+export function buildOpenWheel(bodyMatrix: T.Matrix4) {
     const body = new T.Group()
     const paint = new T.MeshStandardMaterial({ name: 'ext_body', color: 0x008798, roughness: .28, metalness: .24 })
     const carbon = new T.MeshStandardMaterial({ color: 0x202631, metalness: .18, roughness: .53 })
@@ -283,7 +284,7 @@ export function buildOpenWheel() {
     }
 
     finishParts(body)
-    const arms = suspension(body, carbon)
+    const arms = suspension(body, carbon, bodyMatrix)
     const lights = new Set([brake])
     return { body, arms, lights, ...buildCockpit(carbon, trim) }
 }

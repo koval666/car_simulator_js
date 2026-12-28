@@ -1,7 +1,7 @@
 import { gr86 } from './gr86'
 import { prepareCurve } from './curve'
 import { staticHubGeometry } from './kinematics'
-import { kPaPerPsi, validateVehicleProfile, verticalRate, type AxleProfile, type VehicleProfile } from './profile'
+import { bodyModelOffset, kPaPerPsi, validateVehicleProfile, verticalRate, type AxleProfile, type VehicleProfile } from './profile'
 
 export { verticalRate }
 
@@ -13,7 +13,9 @@ validateVehicleProfile(vehicleProfile)
 const { body, steering, front, rear } = vehicleProfile
 export const gravity = 9.81
 export const steeringLock = steering.lock
-export const { mountHeight, sprungInertia } = body
+export const { mountHeight, sprungInertia, sprungInertiaYZ = 0 } = body
+export const bodyPitch = body.pose?.pitch ?? 0
+export const bodyOffset = bodyModelOffset(body)
 export const sprungMass = body.mass - 2 * (front.wheelMass + rear.wheelMass)
 
 export function staticLoad(front: boolean) {

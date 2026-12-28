@@ -1,5 +1,5 @@
 import { Vector3 } from 'three'
-import { wheelAxles, sprungInertia, sprungMass } from '../vehicle/coupe'
+import { wheelAxles, sprungInertia, sprungInertiaYZ, sprungMass } from '../vehicle/coupe'
 
 const size = 10
 export function dot(a: Float64Array, b: Float64Array) {
@@ -51,6 +51,7 @@ export class Inertia {
             this.lower[i * (size + 1)] = sprungMass
             this.lower[(i + 3) * (size + 1)] = sprungInertia[i]
         }
+        this.lower[5 * size + 4] = sprungInertiaYZ
     }
 
     addWheel(index: number,

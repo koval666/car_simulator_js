@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { coupe, hubs } from '../../vehicle/coupe'
+import { bodyOffset, bodyPitch, coupe, hubs } from '../../vehicle/coupe'
 
 const nose = -coupe.wheelbase / 2 - coupe.frontOverhang
 const tail = nose + coupe.length
@@ -220,5 +220,14 @@ export function buildBody(): T.Group {
         name: 'panels', vertexColors: true, side: T.DoubleSide, roughness: .29, metalness: .18
     })))
     group.add(lights.mesh(new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide })))
+    return group
+}
+
+export function createBodyGroup() {
+    const group = new T.Group()
+    group.rotation.x = bodyPitch
+    group.position.fromArray(bodyOffset)
+    group.matrixAutoUpdate = false
+    group.updateMatrix()
     return group
 }

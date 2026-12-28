@@ -1,5 +1,8 @@
-function readWing(section, centerShift) {
+import { rotateBodyVector } from '../../src/vehicle/profile.ts'
+
+function readWing(section, centerShift, pitch) {
     const [x, y, z] = section.point('POSITION')
+    const position = rotateBodyVector([-x, y, -z], pitch)
     const chord = section.number('CHORD')
     const span = section.number('SPAN')
     if (chord <= 0 || span <= 0) throw new Error('Проверьте размеры крыла ' + section.source)
@@ -8,7 +11,7 @@ function readWing(section, centerShift) {
     return {
         name: section.text('NAME'),
         area: chord * span,
-        position: [-x - centerShift[0], y - centerShift[1], -z - centerShift[2]],
+        position: position.map((value, i) => value - centerShift[i]),
         angle: section.number('ANGLE'),
         drag: section.curve('LUT_AOA_CD').map(([angle, value]) => [angle, value * dragGain]),
         lift: section.curve('LUT_AOA_CL').map(([angle, value]) => [angle, value * liftGain]),
@@ -33,8 +36,8 @@ function readController(section) {
     }
 }
 
-export function readWings(ini, centerShift) {
-    const wings = ini.numbered('WING').map(section => readWing(section, centerShift))
+export function readWings(ini, centerShift, pitch) {
+    const wings = ini.numbered('WING').map(section => readWing(section, centerShift, pitch))
     if (!wings.length) throw new Error('В aero.ini нет секций WING')
     for (const section of ini.numbered('DYNAMIC_CONTROLLER')) {
         const wing = wings[section.number('WING')]

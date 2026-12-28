@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { coupe, hubs, sprungCenter } from '../../vehicle/coupe'
+import { createBodyGroup } from './body'
 import type { OpponentPose } from '../../multiplayer/types'
 import { copyWheel, createBodyPaint, setBrakeLights, type RollingModel } from './gr86'
 import type { Quality } from '../../world/tracks/trackPackage'
@@ -8,13 +9,15 @@ type Wheels = ReturnType<typeof copyWheel>[]
 
 function rollingGroup(body: T.Object3D, cabin: T.Object3D | undefined, wheels: Wheels) {
     const group = new T.Group()
+    const bodyGroup = createBodyGroup()
+    group.add(bodyGroup)
     const shell = body.clone()
     shell.visible = true
-    group.add(shell)
+    bodyGroup.add(shell)
     const seats = cabin?.clone()
     if (seats) {
         seats.visible = true
-        group.add(seats)
+        bodyGroup.add(seats)
     }
     wheels.forEach(({ carrier }, i) => {
         carrier.position.fromArray(hubs[i])

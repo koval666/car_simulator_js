@@ -1,5 +1,5 @@
 import { Vector3, type Quaternion } from 'three'
-import { massCenter, sprungCenter, vehicleProfile } from '../vehicle/coupe'
+import { bodyPitch, massCenter, sprungCenter, vehicleProfile } from '../vehicle/coupe'
 import { prepareCurve } from '../vehicle/curve'
 import type { Surface } from '../world/surface'
 import type { DriveInput } from './powertrain'
@@ -27,6 +27,8 @@ export function addAirDrag(forces: Float64Array,
     forces[2] -= scale * z
 }
 
+const sinPitch = Math.sin(bodyPitch)
+const cosPitch = Math.cos(bodyPitch)
 const wings = vehicleProfile.wings.map(wing => ({
     arm: new Vector3().fromArray(wing.position).add(new Vector3().fromArray(massCenter)).sub(new Vector3().fromArray(sprungCenter)),
     angle: wing.angle,
@@ -74,8 +76,10 @@ export class WingForces {
             const wing = wings[i]
             const { arm } = wing
             const vx = velocity[0] + velocity[4] * arm.z - velocity[5] * arm.y
-            const vy = velocity[1] + velocity[5] * arm.x - velocity[3] * arm.z
-            const vz = velocity[2] + velocity[3] * arm.y - velocity[4] * arm.x
+            const vertical = velocity[1] + velocity[5] * arm.x - velocity[3] * arm.z
+            const longitudinal = velocity[2] + velocity[3] * arm.y - velocity[4] * arm.x
+            const vy = vertical * cosPitch + longitudinal * sinPitch
+            const vz = longitudinal * cosPitch - vertical * sinPitch
             const angle = controlledAngle(wing, this.controls[i], input, speed, dt)
             const flow = Math.hypot(vx, vy, vz)
             if (!flow) continue
@@ -93,8 +97,10 @@ export class WingForces {
             const lift = vz < 0 ? wing.pressureArea * Math.hypot(vy, vz) * wing.lift(incidence)
                 * (wing.heightLift?.(clearance) ?? 1) * yaw : 0
             const fx = -drag * vx
-            const fy = -drag * vy + lift * vz
-            const fz = -drag * vz - lift * vy
+            const bodyY = -drag * vy + lift * vz
+            const bodyZ = -drag * vz - lift * vy
+            const fy = bodyY * cosPitch - bodyZ * sinPitch
+            const fz = bodyY * sinPitch + bodyZ * cosPitch
             forces[0] += fx
             forces[1] += fy
             forces[2] += fz

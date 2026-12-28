@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { validateVehicleProfile, vehicleFormat } from '../../src/vehicle/profile.ts'
+import { rotateBodyVector, validateVehicleProfile, vehicleFormat } from '../../src/vehicle/profile.ts'
 import { openData } from './data.mjs'
 import { readChassis } from './chassis.mjs'
 import { readDimensions } from './dimensions.mjs'
@@ -73,20 +73,26 @@ function describeFiles(files, car, tyres) {
         + ', tyres.ini HEADER.VERSION=' + sourceVersion(tyres)
 }
 
-function provenance(files, { index, litres, axleHeights, toeOut, front, rear }, coastMode) {
+function provenance(files, { index, litres, axleHeights, toeOut, body, front, rear }, coastMode) {
     const type = axle => 'strutCar' in axle.linkage ? 'STRUT' : 'DWB'
     const frontType = type(front), rearType = type(rear)
     const suspension = frontType === rearType ? frontType : frontType + ' спереди и ' + rearType + ' сзади'
     const millimeters = value => (1000 * value).toFixed(2)
     const axleHeight = ({ loadedRadius, travel, height }) =>
         [loadedRadius, travel, height].map(millimeters).join(' / ')
+    const { origin, pitch, dryFrontShare } = body.pose
+    const hubResidual = ({ hubHeight, height, loadedRadius }, axleZ) => {
+        const [, y, z] = rotateBodyVector([0, hubHeight - origin[1], axleZ - origin[2]], -pitch)
+        const modelZ = body.wheelbase * (.5 - dryFrontShare)
+        return [y - (loadedRadius - height), z - (axleZ - modelZ)].map(millimeters).join(' / ')
+    }
     const height = 'Нагруженный радиус при холодном давлении минус BASEY и ход ступицы от проектного нуля. '
         + 'По подрессоренной нагрузке, SPRING_RATE и ROD_LENGTH обычной пружины и HEAVE на колесо. '
         + (frontType === 'STRUT' || rearType === 'STRUT'
             ? 'Для STRUT при прямом руле сила пружины приведена по изменению длины стойки. '
                 + 'При положительном сжатии к SPRING_RATE добавлено произведение PROGRESSIVE_SPRING_RATE на полное сжатие стойки в метрах. '
             : '')
-        + 'При отсутствии ROD_LENGTH принято 0. Без прогрессии DWB и HEAVE, упоров и тангажа. '
+        + 'При отсутствии ROD_LENGTH принято 0. Без прогрессии DWB и HEAVE и без упоров. '
         + 'Радиус / ход / высота в мм спереди ' + axleHeight(axleHeights.front) + ', сзади ' + axleHeight(axleHeights.rear)
     const steeringAxis = frontType === 'STRUT' ? 'STRUT_CAR' : 'WBTYRE_TOP'
     const arms = frontType === 'STRUT' || rearType === 'STRUT'
@@ -101,7 +107,12 @@ function provenance(files, { index, litres, axleHeights, toeOut, front, rear }, 
         'name,steering.lock': source('car.ini INFO, CONTROLS.STEER_LOCK от центра'),
         'body.wheelbase': source('suspensions.ini BASIC.WHEELBASE'),
         'body.mass,body.frontWeightShare': estimate('TOTALMASS включает водителя и четыре HUB_MASS. CG_LOCATION задаёт переднюю долю сухого подрессоренного кузова. Ступицы учтены на своих осях, ' + litres + ' л топлива по 0,745 кг/л в FUELTANK.POSITION от центра масс сухого кузова. Смещение ЦМ только по Y и Z, расход отключён'),
-        'body.sprungInertia': estimate('Параллелепипед INERTIA с массой TOTALMASS минус четыре HUB_MASS и точечная масса топлива в FUELTANK.POSITION от центра масс сухого кузова. Диагональные моменты относительно центра масс заправленного кузова'),
+        'body.pose': estimate('Вращение вокруг X в рад по разности высот над осями, положительный угол поднимает нос. '
+            + 'Высоты спереди и сзади в м ' + axleHeights.front.height + ' / ' + axleHeights.rear.height
+            + '. Начало в ЦМ сухого кузова, Z сохраняет переднюю долю после поворота бака. '
+            + 'Ступицы оставлены по девяти опорам. Отклонение Y / Z в осях кузова от BASEY + статический ход и положения оси в мм спереди '
+            + hubResidual(axleHeights.front, -body.wheelbase / 2) + ', сзади ' + hubResidual(axleHeights.rear, body.wheelbase / 2)),
+        'body.sprungInertia,body.sprungInertiaYZ': estimate('Параллелепипед INERTIA с массой TOTALMASS минус четыре HUB_MASS и точечная масса топлива в FUELTANK.POSITION от центра масс сухого кузова. Диагональ и компонент YZ тензора относительно ЦМ заправленного кузова в расчётных осях. Поперечная симметрия, без XY и XZ'),
         'body.length,body.width,body.height,body.frontOverhang': estimate('Габариты INERTIA с поправкой на крайние точки шин, равные свесы'),
         'body.massCenterHeight,body.mountHeight': estimate(height + '. Высоты взвешены по CG_LOCATION для центра масс сухого кузова. Крепление на 80 мм выше. Общий ЦМ учитывает топливо и высоты ступиц по пятну контакта с развалом'),
         'steering.centerAngle,steering.caster': derived('STEER_LOCK / |STEER_RATIO|, наклон оси WBTYRE_BOTTOM → ' + steeringAxis),
@@ -131,7 +142,7 @@ function provenance(files, { index, litres, axleHeights, toeOut, front, rear }, 
         'transmission.lockBasis,transmission.automatic': estimate('Блокировка как разность моментов валов. Без AUTOCLUTCH диапазон от холостого хода до удвоенных холостых, ниже возврата с отсечки. Порог по умолчанию 1,1, отсечение газа автоматом по умолчанию 0 с'),
         'brakes': source('brakes.ini DATA, для установленных ABS и TC пороги и активность из electronics.ini'),
         'brakes.torque,brakes.handbrakePerWheel': estimate('Суммарный момент 2 × MAX_TORQUE, ручной тормоз на каждое заднее колесо'),
-        'wings,dragArea': estimate('aero.ini CHORD × SPAN, коэффициенты с усилениями, XYZ от ЦМ сухого кузова → −X,Y,−Z с переносом начала в общий ЦМ машины с топливом, скорость км/ч → м/с. Сопротивление только через крылья'),
+        'wings,dragArea': estimate('aero.ini CHORD × SPAN, коэффициенты с усилениями, XYZ от ЦМ сухого кузова → −X,Y,−Z с поворотом по body.pose и переносом начала в общий ЦМ машины с топливом, скорость км/ч → м/с. Сопротивление только через крылья'),
         'wings.controllers,engine.turbos': estimate('Время фильтра из FILTER и LAG как постоянная экспоненты при 333 Гц')
     }
 }
@@ -150,7 +161,7 @@ export function importVehicle(dataDirectory, options = {}) {
     const audio = readSound(data, directory, engine, { sfx, measurements, cylinders })
     const drive = readTransmission(data.ini('drivetrain.ini'), engine)
     const stopping = readBrakes(data)
-    const wings = readWings(data.ini('aero.ini'), chassis.centerShift)
+    const wings = readWings(data.ini('aero.ini'), chassis.centerShift, chassis.body.pose.pitch)
     const profile = {
         ...vehicleFormat,
         id: id ?? basename(basename(directory).toLowerCase() === 'data' ? dirname(directory) : directory),
@@ -173,16 +184,22 @@ export function importVehicle(dataDirectory, options = {}) {
             kind: 'estimate', detail: dimensions.detail
         }
     }
+    if (profile.body.ridePoints) {
+        profile.provenance['body.ridePoints'] = {
+            kind: 'derived',
+            detail: 'car.ini RIDE.PICKUP_FRONT_HEIGHT и PICKUP_REAR_HEIGHT на осях кузова, точки в расчётных координатах после применения body.pose'
+        }
+    }
     if (profile.body.floorColliders) {
         profile.provenance['body.floorColliders'] = {
             kind: 'estimate',
-            detail: 'colliders.ini CENTRE от ЦМ сухого подрессоренного кузова и размеры SIZE, высота по равновесию подвески и шин, положение по CG_LOCATION и WHEELBASE'
+            detail: 'colliders.ini CENTRE от ЦМ сухого подрессоренного кузова и размеры SIZE, в горизонтальной модели до применения body.pose, положение по CG_LOCATION и WHEELBASE'
         }
     }
     if (profile.body.shellPoints) {
         profile.provenance['body.shellPoints'] = {
             kind: 'estimate',
-            detail: 'Точки контакта расчётного кузова по размерам и типу кузова'
+            detail: 'Точки контакта в горизонтальной модели по размерам и типу кузова до применения body.pose'
         }
     }
     if (bodyStyle) {

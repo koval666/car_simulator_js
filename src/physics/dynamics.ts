@@ -7,7 +7,7 @@ import type { Surface, SurfaceFriction } from '../world/surface'
 import { Quaternion, Vector3 } from 'three'
 import { Wheel } from './contact'
 import { captureSteeringTorque } from './steeringTorque'
-import { coupe, gravity, hubs, sprungCenter, sprungInertia, vehicleProfile, wheelAxles } from '../vehicle/coupe'
+import { coupe, gravity, hubs, sprungCenter, sprungInertia, sprungInertiaYZ, vehicleProfile, wheelAxles } from '../vehicle/coupe'
 import { addScaled, Inertia } from './inertia'
 import { brakeLimit, Powertrain, type DriveInput } from './powertrain'
 
@@ -98,7 +98,12 @@ export class Dynamics {
         this.inertia.reset()
         this.forces.fill(0)
         const omega = this.angular
-        const torque = this.scratch.set(...sprungInertia).multiply(omega).cross(omega)
+        const momentum = this.scratch.set(...sprungInertia).multiply(omega)
+        if (sprungInertiaYZ) {
+            momentum.y += sprungInertiaYZ * omega.z
+            momentum.z += sprungInertiaYZ * omega.y
+        }
+        const torque = momentum.cross(omega)
         if (force) {
             force.toArray(this.forces)
             if (arm) torque.add(this.axis.crossVectors(arm, force))

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { paintHex, type PaintId } from '../../profile'
+import { createBodyGroup } from './body'
 import { createBodyPaint } from './gr86'
 import { hubs } from '../../vehicle/coupe'
 import { setupPaddockLighting } from './studio'
@@ -96,7 +97,9 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
         wheels: T.Object3D[]) {
         const car = new T.Group()
         const shell = body.clone()
-        car.add(shell, cabin.clone())
+        const bodyGroup = createBodyGroup()
+        bodyGroup.add(shell, cabin.clone())
+        car.add(bodyGroup)
         wheels.forEach((wheel, i) => {
             const copy = wheel.clone()
             copy.position.set(...hubs[i])

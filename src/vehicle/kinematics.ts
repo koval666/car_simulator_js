@@ -1,4 +1,4 @@
-import type { Kinematics } from './profile'
+import type { AxleProfile, Kinematics } from './profile'
 
 export type HubPose = {
     offsetX: number
@@ -55,4 +55,27 @@ export function sampleHub(pose: HubPose,
         + v * (samples[d + 2] - samples[b + 2]))
     const camber = samples[a + 3] + u * (samples[c + 3] - samples[a + 3])
     pose.camber = mirror * (camber + v * (samples[b + 3] + u * (samples[d + 3] - samples[b + 3]) - camber))
+}
+
+export function staticHubGeometry(axle: AxleProfile, load: number, rate: number) {
+    const { tire, kinematics } = axle
+    const shoulderGap = tire.radius - Math.sqrt(tire.radius ** 2 - tire.halfPatchLength ** 2)
+    if (!kinematics) return { shoulderGap, hubHeight: tire.radius - load / rate - shoulderGap / 2 }
+
+    const hub = createHubPose()
+    sampleHub(hub, kinematics, axle.bump, axle.droop, 0, 0, false)
+    const c = Math.cos(hub.camber), s = Math.sin(hub.camber)
+    let lower = 0, upper = Math.hypot(tire.radius, tire.halfPatchWidth)
+    for (let i = 0; i < 48; i++) {
+        const height = (lower + upper) / 2
+        let compression = 0
+        for (const radius of [tire.radius, tire.radius - shoulderGap]) {
+            const center = radius * c - height
+            const edge = s * tire.halfPatchWidth
+            compression += (Math.max(0, center - edge) + 2 * Math.max(0, center) + Math.max(0, center + edge)) / 8
+        }
+        if (compression * rate > load) lower = height
+        else upper = height
+    }
+    return { shoulderGap, hubHeight: (lower + upper) / 2 }
 }

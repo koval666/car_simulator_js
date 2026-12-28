@@ -1,4 +1,5 @@
 import { openWheelDimensions } from '../../src/vehicle/openWheel.ts'
+import { staticHubGeometry } from '../../src/vehicle/kinematics.ts'
 import { verticalRate } from '../../src/vehicle/profile.ts'
 import { prepareKinematics, prepareStrutLength } from './kinematics.ts'
 
@@ -130,15 +131,10 @@ function readAxle(suspensions, name, tire, rackTravelPerDegree, toeOut) {
     }
 }
 
-function loadTire(tire, axleMass) {
-    const deflection = axleMass * 9.81 / (2 * tire.rate)
-    tire.halfPatchLength = Math.sqrt(deflection * (2 * tire.radius - deflection)) * .8
-}
-
-function readFloorColliders(ini, dryCenterZ) {
+function readFloorColliders(ini, referenceHeight, drySprungCenterZ) {
     return ini.numbered('COLLIDER').map(section => {
         const [x, y, z] = section.point('CENTRE')
-        return { center: [-x, y, dryCenterZ - z], size: section.point('SIZE') }
+        return { center: [-x, referenceHeight + y, drySprungCenterZ - z], size: section.point('SIZE') }
     })
 }
 
@@ -173,11 +169,16 @@ function estimateStrutTravel(axle, sprungLoad, rod, heaveRod) {
     throw new Error('Не сходится статическое равновесие STRUT')
 }
 
-function estimateAxleHeight(suspensions, name, axle, axleMass) {
+function loadAxle(suspensions, name, axle, axleMass) {
     const section = suspensions.section(name)
     const { tire, spring, heave, wheelMass } = axle
     const load = axleMass * 9.81 / 2
-    const loadedRadius = tire.radius - load / verticalRate(tire, tire.coldPressure)
+    const tireRate = verticalRate(tire, tire.coldPressure)
+    const deflection = load / tireRate
+    const loadedRadius = tire.radius - deflection
+    tire.halfPatchLength = Math.sqrt(deflection * (2 * tire.radius - deflection)) * .8
+    const { hubHeight } = staticHubGeometry(axle, load, tireRate)
+
     const heaveRate = heave?.rate ?? 0
     const rate = spring.rate + heaveRate
     if (!(rate > 0)) throw new Error('Проверьте жёсткость подвески ' + name)
@@ -189,7 +190,7 @@ function estimateAxleHeight(suspensions, name, axle, axleMass) {
         ? estimateStrutTravel(axle, sprungLoad, rod, heaveRod)
         : (sprungLoad - spring.rate * rod - heaveRate * heaveRod) / rate
     const height = loadedRadius - section.number('BASEY') - travel
-    return { loadedRadius, travel, height }
+    return { loadedRadius, travel, height, hubHeight }
 }
 
 function loadBody(car, suspensions, front, rear, fuel, colliders) {
@@ -201,45 +202,50 @@ function loadBody(car, suspensions, front, rear, fuel, colliders) {
     const [x, y, z] = litres ? car.section('FUELTANK').point('POSITION') : [0, 0, 0]
     const fuelMass = litres * .745
     const dryMass = car.section('BASIC').number('TOTALMASS')
-    const mass = dryMass + fuelMass
-    const shift = [0, y * fuelMass / mass, -z * fuelMass / mass]
+    const drySprungMass = dryMass - 2 * (front.wheelMass + rear.wheelMass)
     const wheelbase = suspensions.section('BASIC').number('WHEELBASE')
-    const dryFrontShare = suspensions.section('BASIC').number('CG_LOCATION')
-    const frontWeightShare = dryFrontShare - shift[2] / wheelbase
-    const floorColliders = colliders && readFloorColliders(colliders, wheelbase * (.5 - dryFrontShare))
-
-    const axleHeights = {
-        front: estimateAxleHeight(suspensions, 'FRONT', front, mass * frontWeightShare),
-        rear: estimateAxleHeight(suspensions, 'REAR', rear, mass * (1 - frontWeightShare))
+    const drySprungFrontShare = suspensions.section('BASIC').number('CG_LOCATION')
+    if (!(drySprungMass > 0)) throw new Error('TOTALMASS должна превышать сумму четырёх HUB_MASS')
+    if (!(wheelbase > 0 && drySprungFrontShare > 0 && drySprungFrontShare < 1)) {
+        throw new Error('Проверьте WHEELBASE и CG_LOCATION в suspensions.ini')
     }
-    const referenceHeight = axleHeights.front.height * dryFrontShare + axleHeights.rear.height * (1 - dryFrontShare)
-    const massCenterHeight = referenceHeight + shift[1]
+
+    const mass = dryMass + fuelMass
+    const sprungMass = drySprungMass + fuelMass
+    const frontWeightShare = (sprungMass * drySprungFrontShare + 2 * front.wheelMass + fuelMass * z / wheelbase) / mass
+    const axleHeights = {
+        front: loadAxle(suspensions, 'FRONT', front, mass * frontWeightShare),
+        rear: loadAxle(suspensions, 'REAR', rear, mass * (1 - frontWeightShare))
+    }
+    const referenceHeight = axleHeights.front.height * drySprungFrontShare
+        + axleHeights.rear.height * (1 - drySprungFrontShare)
+    const centerShift = [
+        0,
+        (fuelMass * y + 2 * front.wheelMass * (axleHeights.front.hubHeight - referenceHeight)
+            + 2 * rear.wheelMass * (axleHeights.rear.hubHeight - referenceHeight)) / mass,
+        wheelbase * (drySprungFrontShare - frontWeightShare)
+    ]
 
     const [w, h, l] = car.section('BASIC').point('INERTIA')
     if (Math.min(w, h, l) <= 0) throw new Error('Некорректные размеры INERTIA в car.ini')
-    const sprungMass = dryMass - 2 * (front.wheelMass + rear.wheelMass)
-    const factor = sprungMass / 12
-    const reducedMass = sprungMass * fuelMass / (sprungMass + fuelMass)
-    const dy = y + 2 * (front.wheelMass * (axleHeights.front.loadedRadius - referenceHeight)
-        + rear.wheelMass * (axleHeights.rear.loadedRadius - referenceHeight)) / sprungMass
-    const dz = -z + 2 * wheelbase * (rear.wheelMass * dryFrontShare
-        - front.wheelMass * (1 - dryFrontShare)) / sprungMass
+    const factor = drySprungMass / 12
+    const reducedMass = drySprungMass * fuelMass / sprungMass
     const sprungInertia = [
-        factor * (h ** 2 + l ** 2) + reducedMass * (dy ** 2 + dz ** 2),
-        factor * (w ** 2 + l ** 2) + reducedMass * (x ** 2 + dz ** 2),
-        factor * (w ** 2 + h ** 2) + reducedMass * (x ** 2 + dy ** 2)
+        factor * (h ** 2 + l ** 2) + reducedMass * (y ** 2 + z ** 2),
+        factor * (w ** 2 + l ** 2) + reducedMass * (x ** 2 + z ** 2),
+        factor * (w ** 2 + h ** 2) + reducedMass * (x ** 2 + y ** 2)
     ]
     const length = Math.max(l, wheelbase + 2 * Math.max(front.tire.radius, rear.tire.radius))
     const width = Math.max(w, front.track + front.tire.width, rear.track + rear.tire.width)
     const body = {
         length, width, height: h, wheelbase, frontOverhang: (length - wheelbase) / 2,
-        mass, frontWeightShare, massCenterHeight, sprungInertia, mountHeight: referenceHeight + .08
+        mass, frontWeightShare, massCenterHeight: referenceHeight + centerShift[1],
+        sprungInertia, mountHeight: referenceHeight + .08
     }
-    if (floorColliders) {
-        for (const box of floorColliders) box.center[1] += referenceHeight
-        body.floorColliders = floorColliders
+    if (colliders) {
+        body.floorColliders = readFloorColliders(colliders, referenceHeight, wheelbase * (.5 - drySprungFrontShare))
     }
-    return { body, litres, shift, axleHeights }
+    return { body, litres, centerShift, axleHeights }
 }
 
 function openWheelShell(body, front) {
@@ -278,14 +284,6 @@ export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measure
     const front = readAxle(suspensions, 'FRONT', frontTire, controls.number('LINEAR_STEER_ROD_RATIO'), toeOut.front.value)
     const rear = readAxle(suspensions, 'REAR', rearTire, 0, toeOut.rear.value)
 
-    const colliders = data.optional('colliders.ini')
-    const { body, litres, shift, axleHeights } = loadBody(car, suspensions, front, rear, fuel, colliders)
-    if (measureBody) Object.assign(body, measureBody(body, front, rear))
-    if (bodyStyle === 'open-wheel') body.shellPoints = openWheelShell(body, front)
-
-    loadTire(frontTire, body.mass * body.frontWeightShare)
-    loadTire(rearTire, body.mass * (1 - body.frontWeightShare))
-
     const lock = controls.number('STEER_LOCK')
     const ratio = Math.abs(controls.number('STEER_RATIO'))
     if (!ratio || lock <= 0 || lock / ratio >= 90) throw new Error('Проверьте STEER_LOCK и STEER_RATIO в car.ini')
@@ -299,5 +297,10 @@ export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measure
     for (const axle of [front, rear]) {
         axle.kinematics = prepareKinematics(axle.linkage, axle.bump, axle.droop, steering.centerAngle)
     }
-    return { index, litres, shift, axleHeights, toeOut, body, steering, front, rear }
+
+    const colliders = data.optional('colliders.ini')
+    const { body, litres, centerShift, axleHeights } = loadBody(car, suspensions, front, rear, fuel, colliders)
+    if (measureBody) Object.assign(body, measureBody(body, front, rear))
+    if (bodyStyle === 'open-wheel') body.shellPoints = openWheelShell(body, front)
+    return { index, litres, centerShift, axleHeights, toeOut, body, steering, front, rear }
 }

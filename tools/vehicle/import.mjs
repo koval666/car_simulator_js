@@ -76,10 +76,10 @@ function provenance(files, { index, litres, axleHeights, toeOut, front, rear }, 
         files: source(files),
         'name,steering.lock': source('car.ini INFO, CONTROLS.STEER_LOCK от центра'),
         'body.wheelbase': source('suspensions.ini BASIC.WHEELBASE'),
-        'body.mass,body.frontWeightShare': estimate('car.ini TOTALMASS с водителем, suspensions.ini CG_LOCATION и ' + litres + ' л топлива по 0,745 кг/л в FUELTANK.POSITION. Смещение ЦМ только по Y и Z, расход отключён'),
-        'body.sprungInertia': estimate('Параллелепипед INERTIA с массой TOTALMASS минус четыре HUB_MASS, топливо как точечная масса, перенос осей к общему центру подрессоренной массы'),
+        'body.mass,body.frontWeightShare': estimate('TOTALMASS включает водителя и четыре HUB_MASS. CG_LOCATION задаёт переднюю долю сухого подрессоренного кузова. Ступицы учтены на своих осях, ' + litres + ' л топлива по 0,745 кг/л в FUELTANK.POSITION от центра масс сухого кузова. Смещение ЦМ только по Y и Z, расход отключён'),
+        'body.sprungInertia': estimate('Параллелепипед INERTIA с массой TOTALMASS минус четыре HUB_MASS и точечная масса топлива в FUELTANK.POSITION от центра масс сухого кузова. Диагональные моменты относительно центра масс заправленного кузова'),
         'body.length,body.width,body.height,body.frontOverhang': estimate('Габариты INERTIA с поправкой на крайние точки шин, равные свесы'),
-        'body.massCenterHeight,body.mountHeight': estimate(height + '. Высоты взвешены по CG_LOCATION. Крепление на 80 мм выше опорной плоскости, ЦМ с поправкой на топливо'),
+        'body.massCenterHeight,body.mountHeight': estimate(height + '. Высоты взвешены по CG_LOCATION для центра масс сухого кузова. Крепление на 80 мм выше. Общий ЦМ учитывает топливо и высоты ступиц по пятну контакта с развалом'),
         'steering.centerAngle,steering.caster': derived('STEER_LOCK / |STEER_RATIO|, наклон оси WBTYRE_BOTTOM → ' + steeringAxis),
         'steering.torqueShare': estimate('Полный момент без усилителя'),
         'front,rear': source('suspensions.ini FRONT, REAR, ARB и HEAVE при наличии. Точки ' + suspension + ' от ступицы, X внутрь, Y вверх, Z вперёд. TOE_OUT в м, STATIC_CAMBER из градусов в рад'),
@@ -103,7 +103,7 @@ function provenance(files, { index, litres, axleHeights, toeOut, front, rear }, 
         'transmission.lockBasis,transmission.automatic': estimate('Блокировка как разность моментов валов. Без AUTOCLUTCH диапазон от холостого хода до удвоенных холостых, ниже возврата с отсечки. Порог по умолчанию 1,1, отсечение газа автоматом по умолчанию 0 с'),
         'brakes': source('brakes.ini DATA, для установленных ABS и TC пороги и активность из electronics.ini'),
         'brakes.torque,brakes.handbrakePerWheel': estimate('Суммарный момент 2 × MAX_TORQUE, ручной тормоз на каждое заднее колесо'),
-        'wings,dragArea': derived('aero.ini CHORD × SPAN, коэффициенты с усилениями, XYZ относительно ЦМ → −X,Y,−Z, скорость км/ч → м/с. Сопротивление только через крылья'),
+        'wings,dragArea': estimate('aero.ini CHORD × SPAN, коэффициенты с усилениями, XYZ от ЦМ сухого кузова → −X,Y,−Z с переносом начала в общий ЦМ машины с топливом, скорость км/ч → м/с. Сопротивление только через крылья'),
         'wings.controllers,engine.turbos': estimate('Время фильтра из FILTER и LAG как постоянная экспоненты при 333 Гц')
     }
 }
@@ -122,7 +122,7 @@ export function importVehicle(dataDirectory, options = {}) {
     const audio = readSound(data, directory, engine, { sfx, measurements, cylinders })
     const drive = readTransmission(data.ini('drivetrain.ini'), engine)
     const stopping = readBrakes(data)
-    const wings = readWings(data.ini('aero.ini'), chassis.shift)
+    const wings = readWings(data.ini('aero.ini'), chassis.centerShift)
     const profile = {
         ...vehicleFormat,
         id: id ?? basename(basename(directory).toLowerCase() === 'data' ? dirname(directory) : directory),
@@ -147,7 +147,7 @@ export function importVehicle(dataDirectory, options = {}) {
     if (profile.body.floorColliders) {
         profile.provenance['body.floorColliders'] = {
             kind: 'estimate',
-            detail: 'colliders.ini CENTRE и SIZE от сухого ЦМ, высота по равновесию подвески и шин, положение по CG_LOCATION и WHEELBASE'
+            detail: 'colliders.ini CENTRE от ЦМ сухого подрессоренного кузова и размеры SIZE, высота по равновесию подвески и шин, положение по CG_LOCATION и WHEELBASE'
         }
     }
     if (profile.body.shellPoints) {

@@ -1,4 +1,4 @@
-function readWing(section, shift) {
+function readWing(section, centerShift) {
     const [x, y, z] = section.point('POSITION')
     const chord = section.number('CHORD')
     const span = section.number('SPAN')
@@ -8,7 +8,7 @@ function readWing(section, shift) {
     return {
         name: section.text('NAME'),
         area: chord * span,
-        position: [-x - shift[0], y - shift[1], -z - shift[2]],
+        position: [-x - centerShift[0], y - centerShift[1], -z - centerShift[2]],
         angle: section.number('ANGLE'),
         drag: section.curve('LUT_AOA_CD').map(([angle, value]) => [angle, value * dragGain]),
         lift: section.curve('LUT_AOA_CL').map(([angle, value]) => [angle, value * liftGain]),
@@ -33,8 +33,8 @@ function readController(section) {
     }
 }
 
-export function readWings(ini, shift) {
-    const wings = ini.numbered('WING').map(section => readWing(section, shift))
+export function readWings(ini, centerShift) {
+    const wings = ini.numbered('WING').map(section => readWing(section, centerShift))
     if (!wings.length) throw new Error('В aero.ini нет секций WING')
     for (const section of ini.numbered('DYNAMIC_CONTROLLER')) {
         const wing = wings[section.number('WING')]

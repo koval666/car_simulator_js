@@ -9,6 +9,7 @@ param(
     [ValidateRange(15,40)][int]$PressurePsi,
     [ValidateRange(-1,99)][int]$Compound = -1,
     [ValidateRange(-1,1000)][int]$FuelLitres = -1,
+    [ValidateRange(0,200)][int]$BallastKg,
     [switch]$DisableTC,
     [switch]$SdkFormula
 )
@@ -31,7 +32,8 @@ if ($SdkFormula) {
     $sourceCar = Join-Path $Game 'sdk\dev\content\cars\formula_k'
     if (Get-Item -Force -LiteralPath $carPath -ErrorAction SilentlyContinue) { throw "Existing car at $carPath" }
 }
-$changedSetup = $PressurePsi -or $Compound -ge 0 -or $DisableTC -or $FuelLitres -ge 0
+$setBallast = $PSBoundParameters.ContainsKey('BallastKg')
+$changedSetup = $PressurePsi -or $Compound -ge 0 -or $DisableTC -or $FuelLitres -ge 0 -or $setBallast
 if ($changedSetup -and !$automatic) { throw 'Setup changes require the automatic pilot' }
 $pilotFiles = @('manifest.ini', 'ReferencePilot.lua')
 $exe = Join-Path $Game 'acs.exe'
@@ -56,6 +58,34 @@ $runId = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $session = Join-Path $env:USERPROFILE "ReferenceDrive\$runId"
 $backup = Join-Path $session 'original'
 New-Item -ItemType Directory -Path $backup | Out-Null
+$lastSetup = Join-Path $documents "setups\$Car\generic\last.ini"
+$savedSetup = Join-Path $backup 'last.ini'
+function Get-LastSetup {
+    if (!(Test-Path -LiteralPath $lastSetup)) { return }
+    $file = Get-Item -Force -LiteralPath $lastSetup
+    if ($file.PSIsContainer -or $file.LinkType) { throw "Unexpected setup path: $lastSetup" }
+    return $file
+}
+function Restore-LastSetup {
+    $file = Get-LastSetup
+    if ($file) {
+        if ($hadSetup -and (Get-FileHash -LiteralPath $lastSetup).Hash -eq (Get-FileHash -LiteralPath $savedSetup).Hash) {
+            return
+        }
+        $model = [regex]::Escape($Car)
+        $matchesCar = [IO.File]::ReadAllText($lastSetup) -match "(?im)^\[CAR\]\s+MODEL=$model\s*$"
+        if (!$matchesCar -or $file.LastWriteTimeUtc -lt $startedUtc -or
+            $file.LastWriteTimeUtc -gt $process.ExitTime.ToUniversalTime() -or
+            (!$hadSetup -and $file.CreationTimeUtc -lt $startedUtc)) {
+            throw "Cannot attribute $lastSetup to this session"
+        }
+    }
+    if ($hadSetup) {
+        Copy-Item -LiteralPath $savedSetup -Destination $lastSetup -Force
+    } elseif ($file) {
+        Remove-Item -LiteralPath $lastSetup
+    }
+}
 $temporary = @{}
 function Set-SessionConfig([string]$Name, [string]$Text) {
     $path = Join-Path $cfg $Name
@@ -119,6 +149,7 @@ END_SPEED=$CoastEndKmh
 PRESSURE_PSI=$PressurePsi
 COMPOUND=$Compound
 FUEL_LITRES=$FuelLitres
+BALLAST_KG=$(if ($setBallast) { $BallastKg } else { -1 })
 "@
 $video = [IO.File]::ReadAllText("$cfg\video.ini")
 $video = $video -replace '(?im)^(WIDTH|HEIGHT|FULLSCREEN|FPS_CAP_MS|VSYNC)=.*\n?', ''
@@ -164,6 +195,9 @@ try {
     $env:REFERENCE_DRIVE_DIRECTORY = $session
     $env:PYTHONDONTWRITEBYTECODE = '1'
     $env:SteamAppId = '244210'
+    $hadSetup = [bool](Get-LastSetup)
+    if ($hadSetup) { Copy-Item -LiteralPath $lastSetup -Destination $savedSetup }
+    $startedUtc = [DateTime]::UtcNow
     $process = Start-Process -FilePath $exe -WorkingDirectory $Game -PassThru -WindowStyle Hidden
     Write-Output "acs.exe PID $($process.Id)"
     if (!$process.WaitForExit($Seconds * 1000)) {
@@ -177,6 +211,16 @@ try {
     $env:REFERENCE_DRIVE_DIRECTORY = $oldDirectory
     $env:PYTHONDONTWRITEBYTECODE = $oldBytecode
     $env:SteamAppId = $oldAppId
+    $setupError = $null
+    if ($process) {
+        try {
+            if (!$process.HasExited) { throw 'Assetto Corsa is still running' }
+            Restore-LastSetup
+        } catch {
+            $setupError = "Check $lastSetup and $backup. $_"
+            Write-Warning $setupError
+        }
+    }
     if ($linked) {
         try {
             $link = Get-Item -Force -LiteralPath $carPath
@@ -214,6 +258,7 @@ try {
     }
 }
 $csv = Get-ChildItem -LiteralPath $session -Filter 'drive_*.csv' | Select-Object -First 1
+if ($setupError) { throw $setupError }
 if (!$csv) { throw "No telemetry, exit $($process.ExitCode). Check Steam and $documents\logs\log.txt" }
 $samples = @(Import-Csv -LiteralPath $csv.FullName)
 if (!$samples.Count) { throw "No samples in $($csv.FullName)" }
@@ -226,7 +271,7 @@ if ($automatic) {
     $log = Join-Path $documents 'logs\custom_shaders_patch.log'
     $columns = 'elapsed_s,phase,kmh,gear,rpm,mass,fuel,windKmh,airDensity,wings,cdArea,clArea,drivetrainTorque,abs,tc,rideFront,rideRear,ballast,restrictor,compound,tcMode,absMode,limiter,gas,clutchState,steerLock,steer' -split ','
     foreach ($wheel in 'FL','FR','RL','RR') {
-        foreach ($field in 'load','fx','fy','toeIn','brakeTorque','surfaceDamping','staticPsi','dynamicPsi','angularInertia','heading','camber','travel','hubHeight') {
+        foreach ($field in 'load','fx','fy','toeIn','brakeTorque','surfaceDamping','staticPsi','dynamicPsi','angularInertia','heading','camber','travel','hubHeight','headingAxis') {
             $columns += "${field}_$wheel"
         }
     }
@@ -249,12 +294,19 @@ if ($automatic) {
     if ($forces.Count) {
         [IO.File]::WriteAllLines("$session\forces.csv", @(($columns -join ',')) + $forces)
         Write-Output "CSP forces: $($forces.Count) samples"
-        $last = Import-Csv -LiteralPath "$session\forces.csv" | Select-Object -Last 1
+        $forceSamples = @(Import-Csv -LiteralPath "$session\forces.csv")
+        $last = $forceSamples[-1]
+        if ($setBallast) {
+            $settled = @($forceSamples | Where-Object { [double]$_.elapsed_s -ge 0.5 })
+            if (!$settled.Count -or ($settled | Where-Object {
+                [string]::IsNullOrWhiteSpace($_.ballast) -or !([Math]::Abs([double]$_.ballast - $BallastKg) -le 0.01)
+            })) { throw "Unexpected ballast, expected $BallastKg kg" }
+        }
         if ($Compound -ge 0 -and [int]$last.compound -ne $Compound) { throw 'Unexpected tyre compound' }
         if ($FuelLitres -ge 0 -and [Math]::Abs([double]$last.fuel - $FuelLitres) -gt 0.01) {
             throw 'Unexpected fuel level'
         }
-        if ($DisableTC -and (Import-Csv -LiteralPath "$session\forces.csv" | Where-Object { [int]$_.tcMode -or [int]$_.tc })) {
+        if ($DisableTC -and ($forceSamples | Where-Object { [int]$_.tcMode -or [int]$_.tc })) {
             throw 'Traction control was not disabled'
         }
         if ($PressurePsi) {
@@ -270,8 +322,7 @@ if ($automatic) {
     }
     if ($Scenario -eq 'steering') {
         if (!$forces.Count -or $peak -gt 2) { throw 'Invalid stationary steering run' }
-        $turns = Import-Csv -LiteralPath "$session\forces.csv"
-        $range = $turns | ForEach-Object { [double]$_.steer } | Measure-Object -Minimum -Maximum
+        $range = $forceSamples | ForEach-Object { [double]$_.steer } | Measure-Object -Minimum -Maximum
         $lock = [double]$last.steerLock
         if ($last.phase -ne 'steer17' -or $lock -le 0 -or [Math]::Abs([double]$last.steer) -gt 1 -or
             $range.Minimum -gt -0.95 * $lock -or $range.Maximum -lt 0.95 * $lock) {

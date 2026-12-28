@@ -20,6 +20,7 @@ local nextAudio = 0
 local pressure = config:get('REFERENCE_DRIVE', 'PRESSURE_PSI', 0)
 local compound = config:get('REFERENCE_DRIVE', 'COMPOUND', -1)
 local fuel = config:get('REFERENCE_DRIVE', 'FUEL_LITRES', -1)
+local ballast = config:get('REFERENCE_DRIVE', 'BALLAST_KG', -1)
 local configured = false
 local steeringSteps = {0, 0.05, 0.25, 0.5, 1, 0.5, 0.25, 0.05, 0, -0.05, -0.25, -0.5, -1, -0.5, -0.25, -0.05, 0}
 
@@ -43,6 +44,19 @@ local function prepareSetup()
         if not setSpinner('PRESSURE_' .. corner, pressure) then return false end
     end
     return true
+end
+
+local function trySetBallast()
+    if ballast == -1 then return true end
+    if not configured or run == '' or config:get('SESSION_0', 'TYPE', 0) ~= 1
+        or ballast < 0 or ballast > 200 or ballast % 1 ~= 0
+        or not physics or not physics.allowed or not physics.allowed() or not physics.setCarBallast then
+        ac.log('ReferencePilot cannot set ballast')
+        return false
+    end
+    local ok, err = pcall(physics.setCarBallast, 0, ballast)
+    if not ok then ac.log('ReferencePilot ballast failed: ' .. tostring(err)) end
+    return ok
 end
 
 local function recordForces()
@@ -74,6 +88,9 @@ local function recordForces()
         row[#row + 1] = wheel.camber
         row[#row + 1] = wheel.suspensionTravel
         row[#row + 1] = wheel.position.y - wheel.contactPoint.y
+        local side = wheel.outside:dot(car.side)
+        local sign = side < 0 and -1 or 1
+        row[#row + 1] = math.deg(math.atan2(-sign * wheel.outside:dot(car.look), sign * side))
     end
     ac.log('ReferenceForces ' .. run .. ' ' .. table.concat(row, ','))
 end
@@ -108,6 +125,11 @@ function script.update(dt)
     if not controls then
         controls = ac.overrideCarControls(0)
         if not controls then return end
+        if not trySetBallast() then
+            phase = 'done'
+            ac.shutdownAssettoCorsa()
+            return
+        end
         enter('hold')
     end
     elapsed = elapsed + dt

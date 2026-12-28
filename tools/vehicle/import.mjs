@@ -43,6 +43,8 @@ function provenance(files, { index, litres, axleHeights, front, rear }, coastMod
         [loadedRadius, travel, height].map(millimeters).join(' / ')
     const height = 'Нагруженный радиус при холодном давлении минус BASEY и ход ступицы от проектного нуля. '
         + 'По подрессоренной нагрузке на колесо, линейным SPRING_RATE и ROD_LENGTH обычной пружины и HEAVE на колесо. '
+        + (frontType === 'STRUT' || rearType === 'STRUT'
+            ? 'Для STRUT ход и сила пружины приведены по изменению длины стойки при прямом руле. ' : '')
         + 'При отсутствии ROD_LENGTH принято 0. Без прогрессии, упоров и тангажа. '
         + 'Радиус / ход / высота в мм спереди ' + axleHeight(axleHeights.front) + ', сзади ' + axleHeight(axleHeights.rear)
     const steeringAxis = frontType === 'STRUT' ? 'STRUT_CAR' : 'WBTYRE_TOP'

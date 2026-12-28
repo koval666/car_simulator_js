@@ -1,6 +1,6 @@
 import { openWheelDimensions } from '../../src/vehicle/openWheel.ts'
 import { verticalRate } from '../../src/vehicle/profile.ts'
-import { prepareKinematics } from './kinematics.ts'
+import { prepareKinematics, prepareStrutLength } from './kinematics.ts'
 
 const radians = Math.PI / 180
 const kPaPerPsi = 6.894757293
@@ -117,6 +117,37 @@ function readFloorColliders(ini, dryCenterZ) {
     })
 }
 
+function estimateStrutTravel(axle, sprungLoad, rod, heaveRod) {
+    const length = prepareStrutLength(axle.linkage)
+    const initialLength = length(0)
+    const heaveRate = axle.heave?.rate ?? 0
+
+    function force(travel) {
+        const step = 1e-4
+        const before = Math.max(-axle.droop, travel - step)
+        const after = Math.min(axle.bump, travel + step)
+        const motionRatio = (length(before) - length(after)) / (after - before)
+        if (!(motionRatio > 0)) throw new Error('Стойка STRUT не сжимается при подъёме ступицы')
+
+        const compression = rod + initialLength - length(travel)
+        return axle.spring.rate * compression * motionRatio + heaveRate * (heaveRod + travel)
+    }
+
+    let low = -axle.droop, high = axle.bump
+    if (force(low) > sprungLoad || force(high) < sprungLoad) {
+        throw new Error('Равновесие STRUT вне диапазона хода подвески')
+    }
+
+    for (let i = 0; i < 32; i++) {
+        const travel = (low + high) / 2
+        const error = force(travel) - sprungLoad
+        if (Math.abs(error) < .01) return travel
+        if (error > 0) high = travel
+        else low = travel
+    }
+    throw new Error('Не сходится статическое равновесие STRUT')
+}
+
 function estimateAxleHeight(suspensions, name, axle, axleMass) {
     const section = suspensions.section(name)
     const { tire, spring, heave, wheelMass } = axle
@@ -129,7 +160,9 @@ function estimateAxleHeight(suspensions, name, axle, axleMass) {
     const rod = section.number('ROD_LENGTH', 0)
     const heaveRod = heave ? suspensions.section('HEAVE_' + name).number('ROD_LENGTH', 0) : 0
     const sprungLoad = load - wheelMass * 9.81
-    const travel = (sprungLoad - spring.rate * rod - heaveRate * heaveRod) / rate
+    const travel = 'strutCar' in axle.linkage && spring.rate > 0
+        ? estimateStrutTravel(axle, sprungLoad, rod, heaveRod)
+        : (sprungLoad - spring.rate * rod - heaveRate * heaveRod) / rate
     const height = loadedRadius - section.number('BASEY') - travel
     return { loadedRadius, travel, height }
 }

@@ -16,6 +16,23 @@ function rod(fixed: Point, upright: Point, correction = 0): Rod {
     return { fixed, upright, length }
 }
 
+function strutTopInUpright(top: Point, travel: number, pose: number[]) {
+    const [x, z, steer, camber, pitch] = pose
+    const s = Math.sin(steer), c = Math.cos(steer)
+    const sc = Math.sin(camber), cc = Math.cos(camber)
+    const sp = Math.sin(pitch), cp = Math.cos(pitch)
+    const dx = top[0] - x
+    const dy = top[1] - travel
+    const dz = -top[2] - z
+    const right = c * dx - s * dz
+    const back = s * dx + c * dz
+    const y = sc * right + cc * dy
+    const localX = cc * right - sc * dy
+    const localY = cp * y + sp * back
+    const localZ = sp * y - cp * back
+    return [localX, localY, localZ]
+}
+
 function residuals(geometry: Geometry, travel: number, rack: number, pose: number[]) {
     const [x, z, steer, camber, pitch] = pose
     const s = Math.sin(steer), c = Math.cos(steer)
@@ -38,15 +55,7 @@ function residuals(geometry: Geometry, travel: number, rack: number, pose: numbe
         errors.push(rodError(upper.front), rodError(upper.rear))
     } else {
         const { top, base, slopeX, slopeZ } = upper
-        const dx = top[0] - x
-        const dy = top[1] - travel
-        const dz = -top[2] - z
-        const right = c * dx - s * dz
-        const back = s * dx + c * dz
-        const y = sc * right + cc * dy
-        const localX = cc * right - sc * dy
-        const localY = cp * y + sp * back
-        const localZ = sp * y - cp * back
+        const [localX, localY, localZ] = strutTopInUpright(top, travel, pose)
         const height = localY - base[1]
         if (height <= 0) throw new Error('Нулевая или отрицательная высота стойки STRUT')
         errors.push(localX - base[0] - height * slopeX, localZ - base[2] - height * slopeZ)
@@ -80,14 +89,14 @@ function solveCorrection(matrix: number[][], rhs: number[]) {
     }
 }
 
-function solvePose(geometry: Geometry, travel: number, rack: number, table: Kinematics) {
+function solvePose(geometry: Geometry, travel: number, rack: number, table?: Kinematics) {
     const pose = [0, 0, 0, 0, 0]
     const step = 1e-6
     for (let iteration = 0; iteration < 16; iteration++) {
         const errors = residuals(geometry, travel, rack, pose)
         const residual = Math.max(...errors.map(Math.abs))
         if (residual < 1e-10) {
-            table.maxResidual = Math.max(table.maxResidual, residual)
+            if (table) table.maxResidual = Math.max(table.maxResidual, residual)
             return pose
         }
         const jacobian = errors.map(() => new Array<number>(5))
@@ -117,24 +126,42 @@ function upperConstraint(linkage: Linkage): Geometry['upper'] {
     }
 }
 
-export function prepareKinematics(linkage: Linkage,
-    bump: number,
-    droop: number,
-    centerAngle: number): Kinematics {
-
-    const { lowerJoint, tieRod, rack, rackTravelPerDegree } = linkage
+function prepareGeometry(linkage: Linkage) {
+    const { lowerJoint, tieRod, rack } = linkage
     const upperJoint = 'strutCar' in linkage ? linkage.strutCar : linkage.upperJoint
     const fraction = (tieRod[1] - lowerJoint[1]) / (upperJoint[1] - lowerJoint[1])
     const arm = tieRod[2] - lowerJoint[2] - fraction * (upperJoint[2] - lowerJoint[2])
     if (!Number.isFinite(arm) || Math.abs(arm) < 1e-5) throw new Error('Нет плеча рулевой тяги подвески')
     const sign = Math.sign(arm)
-    const rackLimit = -sign * Math.abs(rackTravelPerDegree) * centerAngle
     const geometry: Geometry = {
         lowerFront: rod(linkage.lowerFront, lowerJoint),
         lowerRear: rod(linkage.lowerRear, lowerJoint),
         steering: rod(rack, tieRod, sign * linkage.toeOut),
         upper: upperConstraint(linkage)
     }
+    return { geometry, sign }
+}
+
+export function prepareStrutLength(linkage: Linkage) {
+    const { geometry } = prepareGeometry(linkage)
+    const { upper } = geometry
+    if (!('top' in upper)) throw new Error('Ожидается подвеска STRUT')
+
+    return (travel: number) => {
+        const pose = solvePose(geometry, travel, 0)
+        const [x, y, z] = strutTopInUpright(upper.top, travel, pose)
+        const { base } = upper
+        return Math.hypot(x - base[0], y - base[1], z - base[2])
+    }
+}
+
+export function prepareKinematics(linkage: Linkage,
+    bump: number,
+    droop: number,
+    centerAngle: number): Kinematics {
+
+    const { geometry, sign } = prepareGeometry(linkage)
+    const rackLimit = -sign * Math.abs(linkage.rackTravelPerDegree) * centerAngle
     const pose = createHubPose()
     for (let steps = 16; steps <= 64; steps *= 2) {
         const steeringSteps = rackLimit ? steps : 0

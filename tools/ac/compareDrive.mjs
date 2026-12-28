@@ -78,7 +78,15 @@ function durations(rows, start, release, braking) {
     const hundred = crossing(rows, release, 100, -1)
     if (hundred === undefined) return result
     const eighty = crossing(rows, hundred, 80, -1)
-    if (eighty <= braking) result['N 100–80'] = eighty - hundred
+    if (eighty <= braking) {
+        result['N 100–80'] = eighty - hundred
+        const lastNeutral = rows.findLast(row => row.time < braking)
+        const fiftyFive = crossing(rows, eighty, 55, -1)
+        if (lastNeutral && fiftyFive <= lastNeutral.time) {
+            result['N 80–55'] = fiftyFive - eighty
+            result['N 100–55'] = fiftyFive - hundred
+        }
+    }
     if (hundred >= braking) {
         const stopped = crossing(rows, braking, .5, -1)
         if (stopped !== undefined) result['100–0,5'] = stopped - hundred
@@ -98,6 +106,8 @@ function compare(directory, profile, Dynamics) {
         && (command.gear !== 0 || command.throttle >= .05 || command.brake >= .05))) {
         throw new Error('Прерван выбег на нейтрали')
     }
+    const ac = durations(samples, start, release, braking)
+    const coastTarget = ac['N 100–55'] !== undefined ? 55 : 80
     const car = new Dynamics(0, 0, undefined, undefined, undefined, setup)
     const simulated = []
     let index = 0
@@ -113,9 +123,8 @@ function compare(directory, profile, Dynamics) {
         }
         car.step(dt, samples[index].command)
         simulated.push({ time: time + dt, speed: car.linear.length() * 3.6 })
-        if (neutral && time >= release && simulated.at(-1).speed < 80) break
+        if (neutral && time >= release && simulated.at(-1).speed < coastTarget) break
     }
-    const ac = durations(samples, start, release, braking)
     const model = durations(simulated, start, release, neutral ? Infinity : braking)
     console.log(directory, profile.revision, profile.front.tire.compound?.name,
         setup.pressure.toFixed(1), 'кПа', setup.tc ? 'TC' : 'без TC', setup.abs ? 'ABS' : 'без ABS')

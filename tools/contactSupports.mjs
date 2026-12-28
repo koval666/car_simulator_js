@@ -21,7 +21,7 @@ function reduceSupports(source, indices, layout) {
     }
 
     const reaction = `const damping = this.axle.tire.damping * Math.min(1, part.deflection / .003)
-            part.load = part.weight * Math.max(0, this.axle.tire.rate * part.deflection + damping * rate)`
+            part.load = part.weight * Math.max(0, tireRate * part.deflection + damping * rate)`
     const limitCenter = layout === 'limitedCross'
     const load = layout === 'loadCross' || limitCenter
         ? `const local = normalLoad(part.deflection, rate)
@@ -43,13 +43,13 @@ function reduceSupports(source, indices, layout) {
             'for (const part of this.loadOrder) {\n            part.load = 0')
     }
     source = replaceOnce(source, weight + ',', '')
-    source = replaceOnce(source.replaceAll('\r\n', '\n'), reaction, load.replaceAll('normalLoad(', 'normalLoad(this.axle, ')
+    source = replaceOnce(source.replaceAll('\r\n', '\n'), reaction, load.replaceAll('normalLoad(', 'normalLoad(this.axle, tireRate, ')
         .replaceAll('shoulderGap', 'this.axle.shoulderGap'))
     return source + `
-function normalLoad(axle: Axle, deflection: number, rate: number) {
+function normalLoad(axle: Axle, tireRate: number, deflection: number, rate: number) {
     if (deflection <= 0) return 0
     const damping = axle.tire.damping * Math.min(1, deflection / .003)
-    return Math.max(0, axle.tire.rate * deflection + damping * rate)
+    return Math.max(0, tireRate * deflection + damping * rate)
 }
 `
 }

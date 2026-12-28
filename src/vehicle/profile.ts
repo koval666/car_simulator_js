@@ -42,6 +42,7 @@ export type SuspensionForces = {
     fastReboundDamping: number
     reboundThreshold: number
     stopRate: number
+    progressiveStopRate?: number
     stopBump: number
     stopDroop: number
 }
@@ -243,6 +244,7 @@ function validateAxle(axle: AxleProfile) {
         numbers(force, ['rate', 'bumpDamping', 'fastBumpDamping', 'bumpThreshold',
             'reboundDamping', 'fastReboundDamping', 'reboundThreshold', 'stopRate', 'stopBump', 'stopDroop'], 0)
         numbers(force, ['progressiveRate'])
+        if (force.progressiveStopRate !== undefined) numbers(force, ['progressiveStopRate'], 0)
     }
     requireValue(spring.rate > 0 || (heave?.rate ?? 0) > 0, 'жёсткость подвески')
     if (linkage) {
@@ -262,6 +264,10 @@ function validateAxle(axle: AxleProfile) {
         'falloffSpeed', 'pressureRate', 'pressureGrip', 'pressureRolling', 'rollingSpeed', 'rollingSlip'])
     curve(model.wear)
     curve(model.temperature)
+    requireValue(model.limitAngle < Math.PI / 2 && model.falloffLevel >= 0 && model.falloffLevel <= 1
+        && model.falloffSpeed >= 0 && model.speedSensitivity >= 0 && model.pressureRate >= 0 && model.wear.at(-1)![0] > 0
+        && model.temperature.every(pair => pair[1] >= 0) && model.wear.every(pair => pair[1] >= 0)
+        && tire.rate + (tire.coldPressure - model.referencePressure) * model.pressureRate > 0, 'параметры состава')
 }
 
 export function validateVehicleProfile(value: unknown): asserts value is VehicleProfile {
@@ -314,7 +320,11 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
     numbers(brakes, ['torque', 'frontShare', 'handbrakePerWheel'], 0)
     requireValue(brakes.frontShare <= 1, 'баланс тормозов')
     if (brakes.abs) numbers(brakes.abs, ['slip', 'frequency'], Number.EPSILON)
-    if (brakes.tc) numbers(brakes.tc, ['slip', 'frequency', 'minSpeed'], 0)
+    if (brakes.tc) {
+        numbers(brakes.tc, ['slip', 'frequency'], Number.EPSILON)
+        numbers(brakes.tc, ['minSpeed'], 0)
+    }
+    requireValue((!setup.abs || !!brakes.abs) && (!setup.tc || !!brakes.tc), 'наличие помощников')
     numbers(setup, ['lsdPreload', 'lsdDrive', 'lsdCoast', 'tcStrength'], 0)
     numbers(setup, ['pressure'], Number.EPSILON)
     requireValue(['torsen', 'open', 'lsd', 'locked'].includes(setup.differential)

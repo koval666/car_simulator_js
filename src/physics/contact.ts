@@ -6,7 +6,6 @@ import type { SurfaceFriction, Surface } from '../world/surface'
 import { ContactPatch } from './tires/patch'
 import { Tire } from './tires/tire'
 import { type ContactWork, longitudinalSlipRatio, Traction } from './tires/traction'
-import { wheelInertia } from './powertrain'
 
 const gravelResistance = .25
 const gravelTransitionSpeed = 3
@@ -111,7 +110,7 @@ export class Wheel {
     get appliedUtilization() {
         if (!this.impulseLimit) return 0
         let used = 0
-        for (const part of this.traction) used += Math.hypot(part.impulseX, part.impulseY)
+        for (const part of this.traction) used += Math.hypot(part.impulseX, part.impulseY * this.tire.lateralScale)
         return used / this.impulseLimit
     }
 
@@ -120,7 +119,7 @@ export class Wheel {
         surface?: Surface,
         coldPressure?: number) {
         resetWork(this.work)
-        this.tire = new Tire(coldPressure)
+        this.tire = new Tire(wheelAxles[index], coldPressure)
         this.patch = new ContactPatch(wheelAxles[index], frictionAt, surface)
         this.traction = this.patch.samples.map(sample => new Traction(sample))
         this.index = index
@@ -166,7 +165,7 @@ export class Wheel {
         this.mount.y += length
         this.mount.applyQuaternion(orientation).add(center)
         this.patch.update(this.mount, orientation, up, this.arm, length, this.restLength,
-            this.steer, this.steeringRate, velocity, this.index, this.camber, this.travelAxis)
+            this.steer, this.steeringRate, velocity, this.index, this.camber, this.travelAxis, this.tire.rate)
         this.deflection = this.patch.samples[4].deflection
         this.rollingRadius = this.axle.tire.radius - this.deflection
         this.load = this.patch.load
@@ -203,7 +202,7 @@ export class Wheel {
             for (const part of this.traction) part.accumulateWork(work, slip, vy, yaw)
         }
         this.rollingWork = Math.max(0, -this.rollingTorque * this.omega * dt)
-        this.tire.update(work.slip, this.rollingWork, speed, dt)
+        this.tire.update(work.slip, this.rollingWork, speed, dt, this.appliedLoad > 0)
     }
 
     addForces(force: Float64Array, inverse: Quaternion) {
@@ -222,7 +221,7 @@ export class Wheel {
         }
     }
 
-    prepare(matrix: Inertia, velocity: Float64Array, dt: number, brake: number, rollingResistance: number) {
+    prepare(matrix: Inertia, velocity: Float64Array, dt: number, brake: number, rollingResistance?: number) {
         this.brakeCapacity = brake * dt
         this.brakeImpulse = 0
         this.minTravelSpeed = (-this.axle.droop - this.travel) / dt
@@ -250,7 +249,7 @@ export class Wheel {
         if (this.patch.gravelLoad > 0) this.prepareGravelDrag(matrix, vx, vy, dt)
         const yaw = dot(this.twist.row, velocity)
         const rim = this.omega * this.rollingRadius
-        this.tire.prepare(this.load)
+        this.tire.prepare(this.load, this.camber, vx, vy, rim)
         this.trail = 0
         for (const part of this.traction) {
             part.prepare(this.patch, this.tire, this.forwardAxis, this.leftAxis, vx, vy, yaw,
@@ -263,9 +262,9 @@ export class Wheel {
 
         const rolling = Math.tanh(rim / .15)
         this.trail *= this.tire.trailScale * rolling
-        const resistance = rollingResistance * this.load * this.rollingRadius * rolling
-        this.rollingTorque = -Math.sign(resistance) * Math.min(Math.abs(resistance), Math.abs(this.omega) * wheelInertia / dt)
-        this.omega += this.rollingTorque * dt / wheelInertia
+        const resistance = (rollingResistance ?? this.tire.rollingResistance) * this.load * this.rollingRadius * rolling
+        this.rollingTorque = -Math.sign(resistance) * Math.min(Math.abs(resistance), Math.abs(this.omega) * this.axle.tire.inertia / dt)
+        this.omega += this.rollingTorque * dt / this.axle.tire.inertia
     }
 
     private prepareGravelDrag(matrix: Inertia, vx: number, vy: number, dt: number) {
@@ -312,9 +311,9 @@ export class Wheel {
         if (this.impulseLimit > 0) this.solveTraction(velocity)
         if (this.gravelImpulseLimit > 0) this.solveGravelDrag(velocity)
 
-        const target = this.brakeImpulse - wheelInertia * this.omega
+        const target = this.brakeImpulse - this.axle.tire.inertia * this.omega
         const brake = Math.max(-this.brakeCapacity, Math.min(this.brakeCapacity, target))
-        this.omega += (brake - this.brakeImpulse) / wheelInertia
+        this.omega += (brake - this.brakeImpulse) / this.axle.tire.inertia
         this.brakeImpulse = brake
     }
 
@@ -322,7 +321,7 @@ export class Wheel {
         const slip = dot(this.forward.row, velocity) - this.rollingRadius * this.omega
         const vy = dot(this.left.row, velocity)
         const yaw = dot(this.twist.row, velocity)
-        const along = this.forward.inverseMass + this.rollingRadius ** 2 / wheelInertia
+        const along = this.forward.inverseMass + this.rollingRadius ** 2 / this.axle.tire.inertia
         let jx = 0
         let jy = 0
         let moment = 0
@@ -334,7 +333,7 @@ export class Wheel {
             moment += part.momentImpulse(this.trail)
         }
 
-        this.omega -= (jx - this.forward.impulse) * this.rollingRadius / wheelInertia
+        this.omega -= (jx - this.forward.impulse) * this.rollingRadius / this.axle.tire.inertia
         this.forward.apply(velocity, jx)
         this.left.apply(velocity, jy)
         this.twist.apply(velocity, moment)

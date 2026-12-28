@@ -12,7 +12,7 @@ function axle(track: number,
             rate, progressiveRate: 0,
             bumpDamping: damping, fastBumpDamping: damping, bumpThreshold: 0,
             reboundDamping: damping, fastReboundDamping: damping, reboundThreshold: 0,
-            stopRate: 0, stopBump: .06, stopDroop: .07
+            stopRate: 0, progressiveStopRate: 12e6, stopBump: .08 - .02, stopDroop: .09 - .02
         },
         tire: {
             width: .215, radius: .3146, inertia: 1.3, rate: 220000, damping: 240,
@@ -58,7 +58,10 @@ export const gr86: VehicleProfile = {
         engagementTime: .27, cutoffTime: 0, upshiftRpm: 7150, downshiftRpm: 1550,
         torsenBiasRatio: 2, frontShare: 0
     },
-    brakes: { torque: 6000, frontShare: .65, handbrakePerWheel: 1200 },
+    brakes: {
+        torque: 6000, frontShare: .65, handbrakePerWheel: 1200,
+        abs: { slip: .15, frequency: 500 }, tc: { slip: .15, frequency: 500, minSpeed: 0 }
+    },
     dragArea: .56,
     wings: [],
     setup: {

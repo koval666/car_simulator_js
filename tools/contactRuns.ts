@@ -54,12 +54,12 @@ const tsukuba = new TrackSurface(new Float32Array(data), materials, undefined, k
 
 function startTsukuba() {
     const x = 49, z = -98.08
-    const car = new Dynamics(0, tsukuba.heightAt(x, z), coupe.rollingResistance, undefined, { surface: tsukuba })
+    const car = new Dynamics(0, tsukuba.heightAt(x, z), undefined, undefined, { surface: tsukuba })
     car.startRolling(x, z, Math.atan2(1, .061), 72 / 3.6)
     return car
 }
 
-function start(speedKmh: number, surface?: Surface, z = 0, rollingResistance: number = coupe.rollingResistance) {
+function start(speedKmh: number, surface?: Surface, z = 0, rollingResistance?: number) {
     const car = new Dynamics(0, 0, rollingResistance, undefined, surface && { surface })
     car.startRolling(0, z, 0, speedKmh / 3.6)
     return car

@@ -243,7 +243,8 @@ export class ContactPatch {
         velocity: Float64Array,
         index: number,
         camber: number,
-        travelAxis: Vector3) {
+        travelAxis: Vector3,
+        tireRate: number) {
         this.locateSamples(mount, orientation, up, length, restLength, steer, camber)
 
         this.load = 0
@@ -270,7 +271,7 @@ export class ContactPatch {
             v.z += velocity[2] - steeringRate * offset.x
             const rate = -v.applyQuaternion(orientation).dot(part.ray.normal)
             const damping = this.axle.tire.damping * Math.min(1, part.deflection / .003)
-            part.load = part.weight * Math.max(0, this.axle.tire.rate * part.deflection + damping * rate)
+            part.load = part.weight * Math.max(0, tireRate * part.deflection + damping * rate)
             this.load += part.load
             if (part.ray.material === 'gravel') this.gravelLoad += part.load
             if (part.ray.normal.x || part.ray.normal.z) this.hasSlope = true

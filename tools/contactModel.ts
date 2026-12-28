@@ -1,7 +1,6 @@
 import { Vector3 } from 'three'
 import { Wheel } from '../src/physics/contact'
 import { dot } from '../src/physics/inertia'
-import { wheelInertia } from '../src/physics/powertrain'
 import { AsphaltRay, type ContactPatch } from '../src/physics/tires/patch'
 import { Traction } from '../src/physics/tires/traction'
 
@@ -75,10 +74,10 @@ class CombinedContact {
             wheel.steeringRate, wheel.camber, rim, dt, contact.impulseX, contact.impulseY)
 
         const distance = dt * Math.max(.1, Math.abs(vx), Math.abs(rim))
-        this.memoryX = this.twistX * .16 / (.16 + distance)
-        this.memoryY = this.twistY * .32 / (.32 + distance)
-        this.responseX = tire.stiffness * dt * dt * 70000 / (.16 + distance)
-        this.responseY = tire.stiffness * dt * dt * 55000 / (.32 + distance)
+        this.memoryX = this.twistX * tire.relaxationX / (tire.relaxationX + distance)
+        this.memoryY = this.twistY * tire.relaxationY / (tire.relaxationY + distance)
+        this.responseX = tire.stiffness * dt * dt * tire.stiffnessX / (tire.relaxationX + distance)
+        this.responseY = tire.stiffness * dt * dt * tire.stiffnessY / (tire.relaxationY + distance)
     }
 
     private distributeImpulse(wheel: Wheel, yaw: number) {
@@ -86,8 +85,8 @@ class CombinedContact {
         const rate = yaw + wheel.steeringRate * wheel['twist'].row[4]
         const twistX = this.memoryX + this.responseX * rate
         const twistY = this.memoryY + this.responseY * rate
-        const demand = Math.hypot(this.extentY * twistX, this.extentX * twistY)
-        const available = Math.max(0, wheel['impulseLimit'] - Math.hypot(impulseX, impulseY))
+        const demand = Math.hypot(this.extentY * twistX, this.extentX * twistY * wheel.tire.lateralScale)
+        const available = Math.max(0, wheel['impulseLimit'] - Math.hypot(impulseX, impulseY * wheel.tire.lateralScale))
         const scale = demand ? Math.min(1, available / demand) : 0
         this.twistX = twistX * scale
         this.twistY = twistY * scale
@@ -105,6 +104,7 @@ class CombinedContact {
 
     solve(wheel: Wheel, velocity: Float64Array) {
         const { forward, left, rollingRadius } = wheel
+        const wheelInertia = wheel.axle.tire.inertia
         const twist = wheel['twist']
         const slip = dot(forward.row, velocity) - rollingRadius * wheel.omega
         const vy = dot(left.row, velocity)

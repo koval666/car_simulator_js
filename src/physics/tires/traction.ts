@@ -13,10 +13,6 @@ export type ContactWork = {
 }
 
 type Sample = ContactPatch['samples'][number]
-const stiffnessX = 70000
-const stiffnessY = 55000
-const relaxationX = .16
-const relaxationY = .32
 
 function slipSpeedScale(rim: number, along: number) {
     return Math.max(.1, Math.abs(rim), Math.abs(along))
@@ -44,6 +40,7 @@ export class Traction {
     private softnessX = 0
     private softnessY = 0
     private limit = 0
+    private lateralScale = 1
     weight = 0
     x = 0
     y = 0
@@ -113,21 +110,23 @@ export class Traction {
         const rolling = blend * blend * (3 - 2 * blend)
         const slip = along - rim
         const transport = Math.max(.1, Math.abs(rim))
+        const { stiffnessX, stiffnessY, relaxationX, relaxationY, lateralScale } = tire
+        this.lateralScale = lateralScale
         const brush = tire.stiffness / transport
         const grip = this.capacity / this.weight
         this.longitudinalDemand = brush * stiffnessX * slip / (3 * grip)
-        this.rollingAngleScale = 3 * grip / (tire.stiffness * stiffnessY)
+        this.rollingAngleScale = 3 * grip / (tire.stiffness * stiffnessY * lateralScale)
         this.slipAngleScale = this.rollingAngleScale * transport / angleSpeed
 
-        const demand = brush * Math.hypot(stiffnessX * slip, stiffnessY * across)
+        const demand = brush * Math.hypot(stiffnessX * slip, stiffnessY * across * lateralScale)
         const slidingLength = Math.min(1, demand / (3 * grip))
         const slidingLoad = slidingLength ** 2 * (3 - 2 * slidingLength)
         const adhesionLength = 1 - slidingLength
         const adhesion = brush * adhesionLength ** 2
-        const sliding = slidingLoad ? grip * slidingLoad / Math.hypot(slip, across) : 0
+        const sliding = slidingLoad ? grip * slidingLoad / Math.hypot(slip, across * lateralScale) : 0
         const responseX = adhesion * stiffnessX + sliding
         const responseY = adhesion * stiffnessY + sliding
-        this.camberSpeed = .08 * camber * Math.abs(along) * rolling * adhesion * stiffnessY / responseY
+        this.camberSpeed = tire.camberGain * camber * Math.abs(along) * rolling * adhesion * stiffnessY / responseY
 
         const distance = transport * dt
         const retentionX = relaxationX * adhesionLength / (relaxationX * adhesionLength + distance)
@@ -156,7 +155,7 @@ export class Traction {
     }
 
     momentImpulse(trail: number) {
-        const usedSquared = (this.impulseX ** 2 + this.impulseY ** 2) / this.limit ** 2
+        const usedSquared = (this.impulseX ** 2 + (this.impulseY * this.lateralScale) ** 2) / this.limit ** 2
         const arm = this.x - trail * Math.max(0, 1 - usedSquared)
         return arm * this.impulseY - this.y * this.impulseX
     }
@@ -204,8 +203,9 @@ export class Traction {
         const dy = across + this.softnessY
         this.impulseX = bx / dx
         this.impulseY = by / dy
-        if (this.impulseX ** 2 + this.impulseY ** 2 > this.limit ** 2) {
-            this.projectImpulse(bx, by, dx, dy)
+        if (this.impulseX ** 2 + (this.impulseY * this.lateralScale) ** 2 > this.limit ** 2) {
+            this.projectImpulse(bx, by / this.lateralScale, dx, dy / this.lateralScale ** 2)
+            this.impulseY /= this.lateralScale
         }
     }
 

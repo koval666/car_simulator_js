@@ -7,7 +7,7 @@ import type { Surface, SurfaceFriction } from '../world/surface'
 import { Quaternion, Vector3 } from 'three'
 import { Wheel } from './contact'
 import { captureSteeringTorque } from './steeringTorque'
-import { coupe, gravity, hubs, sprungCenter, sprungInertia } from '../vehicle/coupe'
+import { coupe, gravity, hubs, sprungCenter, sprungInertia, wheelAxles } from '../vehicle/coupe'
 import { addScaled, Inertia } from './inertia'
 import { brakeLimit, Powertrain, wheelInertia, type DriveInput } from './powertrain'
 
@@ -35,11 +35,11 @@ export class Dynamics {
     private readonly axis = new Vector3()
     private readonly rotation = new Quaternion()
     private reverseOrder = false
-    private readonly rollingResistance: number
+    private readonly rollingResistance?: number
 
     constructor(roll = 0,
         lift = 0,
-        rollingResistance: number = coupe.rollingResistance,
+        rollingResistance?: number,
         frictionAt?: SurfaceFriction,
         environment?: { surface: Surface, barriers?: BarrierContacts },
         readonly setup: VehicleSetup = defaultSetup) {
@@ -47,7 +47,8 @@ export class Dynamics {
         const surface = environment?.surface
         this.ground = new GroundContacts(surface)
         this.barriers = environment?.barriers
-        this.wheels = hubs.map((_, i) => new Wheel(i, frictionAt, surface, setup.pressure))
+        const pressureChange = setup.pressure - defaultSetup.pressure
+        this.wheels = wheelAxles.map((axle, i) => new Wheel(i, frictionAt, surface, axle.tire.coldPressure + pressureChange))
         this.steeringTorque = captureSteeringTorque(this.wheels)
         this.rollingResistance = rollingResistance
         this.orientation.setFromAxisAngle(this.axis.set(0,0,1), roll)

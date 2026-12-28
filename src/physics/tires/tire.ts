@@ -1,4 +1,4 @@
-import { coupe, gravity } from '../../vehicle/coupe'
+import { coupe, gravity, verticalRate, type wheelAxles } from '../../vehicle/coupe'
 
 const ambient = 20
 const atmosphere = 101.325
@@ -15,12 +15,55 @@ export class Tire {
     stiffness = 1
     trailScale = 1
 
-    constructor(coldPressure = 230) {
+    rate: number
+    rollingResistance: number
+    lateralScale = 1
+    stiffnessX = 70000
+    stiffnessY = 55000
+    relaxationX = .16
+    relaxationY = .32
+    camberGain = .08
+    private distanceKm = 0
+
+    constructor(private readonly axle: typeof wheelAxles[number], coldPressure = axle.tire.coldPressure) {
         this.coldPressure = coldPressure
         this.pressure = coldPressure
+        this.rate = verticalRate(axle.tire, coldPressure)
+        this.rollingResistance = axle.tire.rollingResistance
+        if (axle.compound) {
+            this.relaxationX = this.relaxationY = axle.compound.relaxationLength
+            this.camberGain = axle.compound.camberGain
+        }
     }
 
-    prepare(load: number) {
+    prepare(load: number, camber: number, vx: number, vy: number, rim: number) {
+        const compound = this.axle.compound
+        if (compound) {
+            const relativeLoad = load / compound.referenceLoad
+            const speed = Math.hypot(vx, vy)
+            const pressureGrip = Math.max(0, 1 - Math.abs(this.pressure - compound.idealPressure) * compound.pressureGrip)
+            const camberGrip = Math.max(0, 1 - Math.abs(camber) * compound.camberLinear - camber ** 2 * compound.camberQuadratic)
+            const speedGrip = 1 / (1 + speed * compound.speedSensitivity)
+            const slip = Math.hypot(vx - rim, vy) / Math.max(1, Math.abs(vx), Math.abs(rim))
+            const excess = Math.max(0, slip - compound.limitSlip)
+            const sliding = compound.falloffLevel + (1 - compound.falloffLevel) * Math.exp(-compound.falloffSpeed * excess)
+            const grip = pressureGrip * camberGrip * speedGrip * sliding * compound.temperatureGrip(this.temperature)
+                * compound.wearGrip(this.distanceKm)
+            const longitudinal = compound.gripX * relativeLoad ** (compound.loadExponentX - 1)
+            const lateral = compound.gripY * relativeLoad ** (compound.loadExponentY - 1)
+            this.grip = grip * longitudinal
+            this.lateralScale = longitudinal / lateral
+            this.stiffnessX = 3 * load * longitudinal / compound.limitSlip
+            this.stiffnessY = 3 * load * lateral / compound.limitSlip
+            this.trailScale = Math.min(1.4, Math.sqrt(relativeLoad * compound.idealPressure / this.pressure))
+
+            const pressureGain = 1 + compound.pressureRolling * (this.pressure - compound.referencePressure) / 100
+            const lateralSlip = vy / Math.max(1, speed)
+            this.rollingResistance = Math.max(0, pressureGain * this.axle.tire.rollingResistance
+                + compound.rollingSpeed * speed ** 2 + compound.rollingSlip * lateralSlip ** 2)
+            return
+        }
+
         const relativeLoad = load / referenceLoad
         const pressureError = (this.pressure - 250) / 100
         const pressureGrip = 1 / (1 + .18 * pressureError ** 2)
@@ -32,14 +75,21 @@ export class Tire {
         this.trailScale = Math.min(1.4, Math.sqrt(relativeLoad * 250 / this.pressure))
     }
 
-    update(slipWork: number, rollingWork: number, speed: number, dt: number) {
+    update(slipWork: number, rollingWork: number, speed: number, dt: number, loaded: boolean) {
         const cooling = (22 + 2.5 * speed) * (this.temperature - ambient) * dt
         const heat = .65 * slipWork + .45 * rollingWork
         this.temperature = Math.min(200, this.temperature + (heat - cooling) / heatCapacity)
 
-        const overheating = Math.max(0, this.temperature - 90)
-        this.wear = Math.min(1, this.wear + slipWork * (1 + overheating / 40) / wearEnergy)
+        const compound = this.axle.compound
+        if (compound) {
+            if (loaded) this.distanceKm += speed * dt / 1000
+            this.wear = Math.min(1, this.distanceKm / compound.wear.at(-1)![0])
+        } else {
+            const overheating = Math.max(0, this.temperature - 90)
+            this.wear = Math.min(1, this.wear + slipWork * (1 + overheating / 40) / wearEnergy)
+        }
         const gasRise = .55 * (this.temperature - ambient)
         this.pressure = this.coldPressure + (this.coldPressure + atmosphere) * gasRise / (ambient + 273.15)
+        if (compound) this.rate = verticalRate(this.axle.tire, this.pressure)
     }
 }

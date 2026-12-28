@@ -1,5 +1,7 @@
 import { gr86 } from './gr86'
-import { validateVehicleProfile, type AxleProfile, type VehicleProfile } from './profile'
+import { prepareCurve } from './curve'
+import { createHubPose, sampleHub } from './kinematics'
+import { validateVehicleProfile, type AxleProfile, type TireProfile, type VehicleProfile } from './profile'
 
 declare const __VEHICLE_PROFILE__: VehicleProfile | null
 
@@ -17,13 +19,51 @@ export function staticLoad(front: boolean) {
     return fraction * body.mass * gravity / 2
 }
 
+export function verticalRate(tire: TireProfile, pressure: number) {
+    if (!(pressure > 0)) throw new Error('Давление в шине должно быть положительным')
+    const model = tire.compound
+    if (!model) return tire.rate
+    const rate = tire.rate + model.pressureRate * (pressure - model.referencePressure)
+    if (!(rate > 0)) throw new Error('При выбранном давлении вертикальная жёсткость шины неположительна')
+    return rate
+}
+
+function staticHubHeight(axle: AxleProfile, load: number, gap: number) {
+    const { tire, kinematics } = axle
+    const rate = verticalRate(tire, tire.coldPressure)
+    if (!kinematics) return tire.radius - load / rate - gap / 2
+
+    const hub = createHubPose()
+    sampleHub(hub, kinematics, axle.bump, axle.droop, 0, 0, false)
+    const c = Math.cos(hub.camber), s = Math.sin(hub.camber)
+    let lower = 0, upper = Math.hypot(tire.radius, tire.halfPatchWidth)
+    for (let i = 0; i < 48; i++) {
+        const height = (lower + upper) / 2
+        let compression = 0
+        for (const radius of [tire.radius, tire.radius - gap]) {
+            const center = radius * c - height
+            const edge = s * tire.halfPatchWidth
+            compression += (Math.max(0, center - edge) + 2 * Math.max(0, center) + Math.max(0, center + edge)) / 8
+        }
+        if (compression * rate > load) lower = height
+        else upper = height
+    }
+    return (lower + upper) / 2
+}
+
 function prepareAxle(axle: AxleProfile, load: number) {
     const { tire, wheelMass } = axle
     const shoulderGap = tire.radius - Math.sqrt(tire.radius ** 2 - tire.halfPatchLength ** 2)
-    const hubHeight = tire.radius - load / tire.rate - shoulderGap / 2
+    const hubHeight = staticHubHeight(axle, load, shoulderGap)
+    const compound = tire.compound && {
+        ...tire.compound,
+        temperatureGrip: prepareCurve(tire.compound.temperature),
+        wearGrip: prepareCurve(tire.compound.wear),
+        limitSlip: Math.tan(tire.compound.limitAngle)
+    }
     const preload = load - wheelMass * gravity
     return {
-        ...axle, hubHeight, shoulderGap, preload,
+        ...axle, hubHeight, shoulderGap, preload, compound,
         springRate: axle.spring.rate - preload * axle.leverageGain
     }
 }

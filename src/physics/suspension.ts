@@ -1,24 +1,54 @@
 import type { Wheel } from './contact'
 import { coupe } from '../vehicle/coupe'
+import type { SuspensionForces } from '../vehicle/profile'
 
 const { front, rear } = coupe
+
+function damper(profile: SuspensionForces, speed: number) {
+    const bump = speed >= 0
+    const slow = bump ? profile.bumpDamping : profile.reboundDamping
+    const fast = bump ? profile.fastBumpDamping : profile.fastReboundDamping
+    const threshold = bump ? profile.bumpThreshold : profile.reboundThreshold
+    if (Math.abs(speed) <= threshold || slow === fast) return slow * speed
+    return fast * speed + Math.sign(speed) * (slow - fast) * threshold
+}
+
+function stop(profile: SuspensionForces, travel: number) {
+    const compression = Math.max(0, travel - profile.stopBump)
+    const extension = Math.max(0, -travel - profile.stopDroop)
+    return profile.stopRate * (compression - extension)
+        + (profile.progressiveStopRate ?? 0) * (compression ** 2 - extension ** 2)
+}
 
 function measureWheel(wheel: Wheel, tune: typeof front | typeof rear, side: number) {
     const { travel, speed, preload } = wheel
     const ratio = 1 + tune.leverageGain * travel
     const stroke = travel * (1 + ratio) / 2
-    wheel.spring = (preload + tune.springRate * stroke) * ratio
-    wheel.damper = tune.spring.bumpDamping * speed * ratio ** 2
+    const rate = tune.springRate + tune.spring.progressiveRate * Math.abs(stroke)
+    wheel.spring = (preload + rate * stroke) * ratio
+    wheel.damper = damper(tune.spring, speed) * ratio ** 2
     wheel.camber = -side * tune.camberGain * travel
-
-    const compression = Math.max(0, travel - (tune.bump - .02))
-    const extension = Math.max(0, -travel - (tune.droop - .02))
-    wheel.stopForce = 12e6 * (compression ** 2 - extension ** 2)
+    wheel.stopForce = stop(tune.spring, travel)
 }
 
 function measureAxle(left: Wheel, right: Wheel, tune: typeof front | typeof rear) {
     measureWheel(left, tune, -1)
     measureWheel(right, tune, 1)
+
+    const heave = tune.heave
+    if (heave) {
+        const travel = (left.travel + right.travel) / 2
+        const speed = (left.speed + right.speed) / 2
+        const spring = (heave.rate + heave.progressiveRate * Math.abs(travel)) * travel / 2
+        const damping = damper(heave, speed) / 2
+        const stopForce = stop(heave, travel) / 2
+        left.spring += spring
+        right.spring += spring
+        left.damper += damping
+        right.damper += damping
+        left.stopForce += stopForce
+        right.stopForce += stopForce
+    }
 
     const force = tune.antiRollRate * (left.travel - right.travel)
     left.antiRoll = force

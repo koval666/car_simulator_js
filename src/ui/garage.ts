@@ -1,6 +1,6 @@
 import { isPaintId, paints, type PaintId } from '../profile'
 import { driverProfile, saveDriver } from '../storage/driver'
-import { defaultSetup, type VehicleSetup } from '../vehicle/setup'
+import { defaultSetup, minimumColdPressure, type VehicleSetup } from '../vehicle/setup'
 import { vehicleProfile } from '../vehicle/coupe'
 
 const descriptions = {
@@ -65,11 +65,19 @@ export function createGarage(preview: (page: Page) => void,
 
     const { front, rear } = vehicleProfile
     if (front.tire.compound && rear.tire.compound) {
-        const ideal = [front, rear].map(axle => Math.round(axle.tire.compound!.idealPressure))
+        const ideal = [front.tire.compound.idealPressure, rear.tire.compound.idealPressure].map(Math.round)
         form.querySelector('#garage-tires p')!.textContent =
             `Оптимальное давление прогретых шин спереди и сзади — ${ideal.join(' / ')} кПа.`
     }
 
+    const pressureInput = form.elements.namedItem('pressure') as HTMLInputElement
+    const lower = Math.min(Number(pressureInput.min), 5 * Math.floor(defaultSetup.pressure / 5) - 30)
+    pressureInput.min = String(Math.max(lower, minimumColdPressure))
+    pressureInput.max = String(Math.max(Number(pressureInput.max), 5 * Math.ceil(defaultSetup.pressure / 5)))
+    if (front.tire.coldPressure !== rear.tire.coldPressure) {
+        pressureInput.closest('label')!.querySelector('small')!.textContent =
+            'Давление передних шин. Заднее меняется на ту же величину относительно заводской настройки.'
+    }
     const pressure = range('pressure', ' кПа')
     const preload = range('preload', ' Н·м')
     const drive = range('drive', '%')
@@ -83,6 +91,14 @@ export function createGarage(preview: (page: Page) => void,
     const name = document.getElementById('diff-name')!
     const absState = document.getElementById('abs-state')!
     const tcState = document.getElementById('tc-state')!
+
+    function configureAssist(input: HTMLInputElement, available: boolean) {
+        input.disabled = !available
+        if (!available) input.closest('label')!.querySelector('small')!.textContent = 'В этой комплектации отсутствует.'
+    }
+
+    configureAssist(abs, !!vehicleProfile.brakes.abs)
+    configureAssist(tc, !!vehicleProfile.brakes.tc)
 
     function read(): VehicleSetup {
         return { differential: diff.value as VehicleSetup['differential'],
@@ -105,8 +121,8 @@ export function createGarage(preview: (page: Page) => void,
         coast.value = setup.lsdCoast * 100
         pressure.value = setup.pressure
         strength.value = setup.tcStrength * 100
-        abs.checked = setup.abs
-        tc.checked = setup.tc
+        abs.checked = !abs.disabled && setup.abs
+        tc.checked = !tc.disabled && setup.tc
         describe()
     }
 

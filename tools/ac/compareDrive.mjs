@@ -106,6 +106,27 @@ function readShifts(forces, samples, profile, lockDeg) {
     return detectShifts(acceleration, samples, profile)
 }
 
+function readAssistMode(rows, field) {
+    let mode
+    for (const row of rows ?? []) {
+        if (row[field] === undefined || row[field] === '') continue
+        const value = number(row, field)
+        if (mode !== undefined && mode !== value) {
+            throw new Error(field + ' меняется в forces.csv. Сравнение требует постоянной настройки')
+        }
+        mode = value
+    }
+    return mode
+}
+
+function describeAssist(name, mode, available, enabled) {
+    const source = mode === undefined ? 'режим CSP неизвестен, взята настройка профиля'
+        : name.toLowerCase() + 'Mode=' + mode
+    const mismatch = mode !== undefined && (mode > 0) !== enabled
+    return name + ' — ' + source + ', в профиле ' + (available ? 'есть' : 'нет')
+        + ', в модели ' + (enabled ? 'вкл.' : 'выкл.') + (mismatch ? ' Режимы не совпадают' : '')
+}
+
 function readSession(directory, profile, diagnose) {
     const names = readdirSync(directory).filter(name => /^drive_.*\.csv$/.test(name))
     if (names.length !== 1) throw new Error('Нужен один drive_*.csv в ' + directory)
@@ -157,8 +178,10 @@ function readSession(directory, profile, diagnose) {
             throw new Error('Состав шин или объём топлива не совпадает с импортом')
         }
     }
-    if (last?.tcMode) setup.tc = number(last, 'tcMode') > 0
-    if (last?.absMode) setup.abs = number(last, 'absMode') > 0
+    const tcMode = readAssistMode(forces, 'tcMode')
+    const absMode = readAssistMode(forces, 'absMode')
+    if (tcMode !== undefined) setup.tc = tcMode > 0
+    if (absMode !== undefined) setup.abs = absMode > 0
     if (last?.staticPsi_FL) {
         const psi = corners.map(corner => number(last, 'staticPsi_' + corner))
         if (psi.some(value => value !== psi[0]) || profile.front.tire.coldPressure !== profile.rear.tire.coldPressure) {
@@ -167,7 +190,7 @@ function readSession(directory, profile, diagnose) {
         setup.pressure = psi[0] * 6.894757293
     }
     const shifts = diagnose ? readShifts(forces, samples, profile, lockDeg) : undefined
-    return { samples, setup, physics, contacts, shifts }
+    return { samples, setup, tcMode, absMode, physics, contacts, shifts }
 }
 
 function crossing(rows, start, threshold, direction) {
@@ -230,8 +253,10 @@ function simulate(samples, setup, Dynamics, end, coast, diagnose) {
     return simulated
 }
 
-function compare(directory, profile, Dynamics, diagnose) {
-    const { samples, setup, physics, contacts, shifts } = readSession(directory, profile, diagnose)
+function compare(directory, profile, Dynamics, normalizeSetup, diagnose) {
+    const session = readSession(directory, profile, diagnose)
+    const { samples, tcMode, absMode, physics, contacts, shifts } = session
+    const setup = normalizeSetup(session.setup)
     const start = samples.find(row => row.command.throttle > .05)?.time
     const braking = samples.find(row => row.time > start && row.command.brake > .9)?.time
     if (braking === undefined) throw new Error('Нет разгона и последующего торможения')
@@ -248,7 +273,9 @@ function compare(directory, profile, Dynamics, diagnose) {
     const simulated = simulate(samples, setup, Dynamics, end, coast, diagnose)
     const model = durations(simulated, start, release, neutral ? Infinity : braking)
     console.log(directory, profile.revision, profile.front.tire.compound?.name,
-        setup.pressure.toFixed(1), 'кПа', setup.tc ? 'TC' : 'без TC', setup.abs ? 'ABS' : 'без ABS')
+        setup.pressure.toFixed(1), 'кПа')
+    console.log(describeAssist('TC', tcMode, !!profile.brakes.tc, setup.tc && setup.tcStrength > 0))
+    console.log(describeAssist('ABS', absMode, !!profile.brakes.abs, setup.abs))
     console.log(physics)
     console.log(contacts)
     console.table(Object.keys(ac).map(range => ({
@@ -285,7 +312,8 @@ try {
     const { vehicleProfile } = await vite.ssrLoadModule('/src/vehicle/coupe.ts')
     if (vehicleProfile.revision !== profile.revision) throw new Error('Не удалось загрузить профиль')
     const { Dynamics } = await vite.ssrLoadModule('/src/physics/dynamics.ts')
-    for (const directory of directories) compare(directory, profile, Dynamics, diagnose)
+    const { normalizeSetup } = await vite.ssrLoadModule('/src/vehicle/setup.ts')
+    for (const directory of directories) compare(directory, profile, Dynamics, normalizeSetup, diagnose)
 } finally {
     await vite.close()
 }

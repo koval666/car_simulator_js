@@ -13,14 +13,28 @@ import { readSound } from './sound.mjs'
 function readBrakes(data) {
     const brakes = data.ini('brakes.ini').section('DATA')
     const electronics = data.optional('electronics.ini')
-    const abs = electronics?.optional('ABS')
+    const legacyAbs = electronics?.optional('ABS')
+    const absV2 = electronics?.optional('ABS_V2')
     const tc = electronics?.optional('TRACTION_CONTROL')
+    const provenance = {}
+    let abs
+    if (legacyAbs?.flag('PRESENT')) abs = legacyAbs
+    if (absV2?.flag('PRESENT')) {
+        if (abs) throw new Error('В electronics.ini одновременно установлены ABS и ABS_V2')
+        if (absV2.number('CHANNELS') !== 4) throw new Error('Для ABS_V2 поддерживается только CHANNELS=4')
+        abs = absV2
+        provenance['brakes.abs'] = {
+            kind: 'estimate',
+            detail: 'electronics.ini ABS_V2, CHANNELS=4. Порог SLIP_RATIO_LIMIT и частота RATE_HZ применены к собственному регулятору каждого колеса. Алгоритм AC не воспроизведён'
+        }
+    }
+
     const profile = {
         torque: 2 * brakes.number('MAX_TORQUE'),
         frontShare: brakes.number('FRONT_SHARE'),
         handbrakePerWheel: brakes.number('HANDBRAKE_TORQUE')
     }
-    if (abs?.flag('PRESENT')) profile.abs = { slip: abs.number('SLIP_RATIO_LIMIT'), frequency: abs.number('RATE_HZ') }
+    if (abs) profile.abs = { slip: abs.number('SLIP_RATIO_LIMIT'), frequency: abs.number('RATE_HZ') }
     if (tc?.flag('PRESENT')) {
         profile.tc = {
             slip: tc.number('SLIP_RATIO_LIMIT'),
@@ -28,8 +42,16 @@ function readBrakes(data) {
             minSpeed: tc.number('MIN_SPEED_KMH') / 3.6
         }
     }
+    for (const [name, section] of [['abs', abs], ['tc', tc]]) {
+        if (!profile[name] || !section.text('CURVE', '')) continue
+        provenance['brakes.' + name + '.slip'] = {
+            kind: 'estimate',
+            detail: section.source + ' CURVE=' + section.text('CURVE') + ' не применяется. Для всех уровней принят SLIP_RATIO_LIMIT'
+        }
+    }
     return {
         brakes: profile,
+        provenance,
         setup: { abs: !!profile.abs && abs.flag('ACTIVE'), tc: !!profile.tc && tc.flag('ACTIVE'), tcStrength: 1 }
     }
 }
@@ -130,6 +152,7 @@ export function importVehicle(dataDirectory, options = {}) {
         sourceSetup: { compoundIndex: chassis.index, fuelLitres: chassis.litres },
         provenance: {
             ...provenance(describeFiles(data.files, car, tyres), chassis, engineData.section('HEADER').text('COAST_CURVE')),
+            ...stopping.provenance,
             ...audio.provenance
         },
         sound: audio.sound,

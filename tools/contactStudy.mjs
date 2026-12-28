@@ -3,13 +3,19 @@ import { writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { contactSupports } from './contactSupports.mjs'
 
-const variants = ['A', 'B', 'C', 'D']
+const variants = {
+    A: { supports: 9, combined: false },
+    B: { supports: 9, combined: true },
+    C: { supports: 5, combined: true },
+    D: { supports: 1, combined: true },
+    E: { supports: 5, combined: false }
+}
 
-async function bundle(name) {
+async function bundle({ supports, combined }) {
     const entry = 'virtual:contact-study'
     const source = `
         import { measureRuns, createDrive } from '/tools/contactRuns.ts'
-        ${name === 'A' ? '' : "import { installCombinedContact } from '/tools/contactModel.ts'; installCombinedContact()"}
+        ${combined ? "import { installCombinedContact } from '/tools/contactModel.ts'; installCombinedContact()" : ''}
         self.onmessage = ({ data }) => {
             if (data === 'measure') return self.postMessage(measureRuns())
             const step = createDrive(data.surface)
@@ -25,7 +31,7 @@ async function bundle(name) {
         configFile: false,
         publicDir: false,
         logLevel: 'error',
-        plugins: [contactSupports(name), {
+        plugins: [contactSupports(supports), {
             name: 'contact-study',
             resolveId(id) { if (id === entry) return '\0' + entry },
             load(id) { if (id === '\0' + entry) return source }
@@ -95,7 +101,7 @@ async function compare(sources) {
 }
 
 const sources = {}
-for (const name of variants) sources[name] = await bundle(name)
+for (const [name, variant] of Object.entries(variants)) sources[name] = await bundle(variant)
 
 if (process.argv[2] === '--html') {
     const data = JSON.stringify(sources).replaceAll('<', '\\u003c')
@@ -122,11 +128,12 @@ td:first-child,th:first-child{text-align:left}a{color:#77e8cc}summary{cursor:poi
 const status = document.querySelector('#status')
 try {
     const report = await (${compare})(${data})
-    const labels = { A:'9 / 9', B:'9 / 1', C:'5 / 1', D:'1 / 1' }
+    const variants = ${JSON.stringify(variants)}
     const { flat, parking } = report.microsecondsPerStep
-    for (const name of Object.keys(labels)) {
+    for (const [name, { supports, combined }] of Object.entries(variants)) {
         const row = document.querySelector('tbody').insertRow()
-        for (const value of [name + ' · ' + labels[name], flat[name].median.toFixed(2), parking[name].median.toFixed(2)]) {
+        const label = name + ' · ' + supports + ' / ' + (combined ? 1 : supports)
+        for (const value of [label, flat[name].median.toFixed(2), parking[name].median.toFixed(2)]) {
             row.insertCell().textContent = value
         }
     }

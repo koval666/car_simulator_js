@@ -26,11 +26,11 @@ function normalLoad(deflection: number, rate: number) {
 `
 }
 
-export function contactSupports(variant) {
-    if (variant === 'A' || variant === 'B') return null
-    if (variant !== 'C' && variant !== 'D') throw new Error(`Неизвестный вариант опор: ${variant}`)
+export function contactSupports(count) {
+    if (count === 9) return null
+    if (count !== 5 && count !== 1) throw new Error(`Неизвестное число опор: ${count}`)
 
-    const indices = variant === 'C' ? [0, 2, 4, 6, 8] : [4]
+    const indices = count === 5 ? [0, 2, 4, 6, 8] : [4]
     let patchChanged = false
     let wheelChanged = false
     return {
@@ -51,7 +51,7 @@ export function contactSupports(variant) {
         },
         buildEnd(error) {
             if (!error && (!patchChanged || !wheelChanged)) {
-                throw new Error(`Не удалось переключить геометрию пятна контакта для варианта ${variant}`)
+                throw new Error(`Не удалось переключить геометрию пятна контакта для ${count} опор`)
             }
         }
     }

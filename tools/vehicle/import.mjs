@@ -105,6 +105,12 @@ function provenance(files, { index, litres, axleHeights, toeOut, sourceCamber, r
     const source = detail => ({ kind: 'source', detail })
     const derived = detail => ({ kind: 'derived', detail })
     const estimate = detail => ({ kind: 'estimate', detail })
+    const rollingSlip = front.tire.compound.rollingFlexGain !== undefined || rear.tire.compound.rollingFlexGain !== undefined
+        ? 'При наличии FLEX_GAIN в секции шины tyres.ini он записан в rollingFlexGain без пересчёта. '
+            + 'По выбегу CSP вклад ROLLING_RESISTANCE_SLIP оценён через нормированное скольжение с развалом и нагрузкой. '
+            + 'Граница 20 рад/с по модулю и насыщение единицей приближённые. Точное соответствие NdSlip, большие углы и задний ход не проверены. '
+            + 'На оси без FLEX_GAIN остаётся оценка по углу увода.'
+        : 'Вклад увода оценочный.'
     const camber = 'suspensions.ini STATIC_CAMBER спереди и сзади в градусах ' + sourceCamber.front + ' / ' + sourceCamber.rear
     return {
         files: source(files),
@@ -137,7 +143,7 @@ function provenance(files, { index, litres, axleHeights, toeOut, sourceCamber, r
                 + 'DWB, HEAVE, упоры и DAMP рассчитываются по ходу и скорости колеса. Пороги DAMP_FAST в м/с, ARB в Н/м'
             : 'В динамике SPRING_RATE и DAMP заданы на колесе, прогрессия отсчитывается от положения покоя без статического сжатия и передаточного отношения стойки. Пороги DAMP_FAST приняты в м/с, ARB в Н/м'),
         'front.tire,rear.tire': source('tyres.ini, индекс ' + index + ', пары FRONT/REAR и THERMAL, давление psi → кПа, исходное холодное давление из PRESSURE_STATIC'),
-        'tire.compound': estimate('По статической телеметрии RATE при PRESSURE_STATIC, поправка PRESSURE_SPRING_GAIN на каждый psi отклонения. По выбегу базовая и скоростная части качения в тысячных умножаются на 1 + PRESSURE_RR_GAIN × (PRESSURE_IDEAL / давление − 1). Скорость по свободному радиусу. Вклад увода оценочный. Износ в км и процентах → доли, температура в °C'),
+        'tire.compound': estimate('По статической телеметрии RATE при PRESSURE_STATIC, поправка PRESSURE_SPRING_GAIN на каждый psi отклонения. По выбегу базовая и скоростная части качения в тысячных умножаются на 1 + PRESSURE_RR_GAIN × (PRESSURE_IDEAL / давление − 1). Скорость по свободному радиусу. ' + rollingSlip + ' Износ в км и процентах → доли, температура в °C'),
         'tire.halfPatchWidth,tire.halfPatchLength': estimate('75% ширины и 80% длины хорды при статической нагрузке и номинальной жёсткости'),
         'engine': source('engine.ini ENGINE_DATA, HEADER.POWER_CURVE и TURBO. Момент без дополнительных потерь'),
         'engine.coast': coastMode === 'FROM_COAST_REF'

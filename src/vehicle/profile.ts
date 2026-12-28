@@ -85,6 +85,7 @@ export type TireProfile = {
         pressureRolling: number
         rollingSpeed: number
         rollingSlip: number
+        rollingFlexGain?: number
         wear: Curve
         temperature: Curve
     }
@@ -379,6 +380,7 @@ function validateAxle(axle: AxleProfile) {
         'relaxationLength', 'limitAngle', 'loadExponentX', 'loadExponentY'], Number.EPSILON)
     numbers(model, ['speedSensitivity', 'camberGain', 'camberLinear', 'camberQuadratic', 'falloffLevel',
         'falloffSpeed', 'pressureRate', 'pressureGrip', 'pressureRolling', 'rollingSpeed', 'rollingSlip'])
+    if (model.rollingFlexGain !== undefined) numbers(model, ['rollingFlexGain'], 0)
     curve(model.wear)
     curve(model.temperature)
     requireValue(model.limitAngle < Math.PI / 2 && model.falloffLevel >= 0 && model.falloffLevel <= 1

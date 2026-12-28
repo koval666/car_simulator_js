@@ -42,6 +42,7 @@ function readTire(tyres, name) {
             pressureRolling: tire.number('PRESSURE_RR_GAIN') / kPaPerPsi,
             rollingSpeed: tire.number('ROLLING_RESISTANCE_1') / 1000,
             rollingSlip: tire.number('ROLLING_RESISTANCE_SLIP') / 1000,
+            ...(tire.fields.has('FLEX_GAIN') && { rollingFlexGain: tire.number('FLEX_GAIN') }),
             wear: tire.curve('WEAR_CURVE').map(([distance, percent]) => [distance, percent / 100]),
             temperature: thermal.curve('PERFORMANCE_CURVE')
         }

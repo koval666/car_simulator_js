@@ -1,5 +1,7 @@
 import { coupe, gravity, verticalRate, type wheelAxles } from '../../vehicle/coupe'
+import { longitudinalSlipRatio } from './traction'
 
+const rollingSlipThreshold = 20
 const ambient = 20
 const atmosphere = 101.325
 const referenceLoad = coupe.mass * gravity / 4
@@ -67,6 +69,19 @@ export class Tire {
             const pressureRatio = compound.idealPressure / this.pressure
             const pressureGain = Math.max(0, 1 + compound.rollingPressureGain * (pressureRatio - 1))
             const base = this.axle.tire.rollingResistance + compound.rollingPerOmegaSquared * omega ** 2
+            if (compound.rollingFlexGain !== undefined) {
+                const baseMoment = load * Math.max(0, pressureGain * base * this.axle.tire.radius)
+                if (Math.abs(omega) < rollingSlipThreshold) return baseMoment
+
+                const limit = compound.limitSlip * (1 + compound.rollingFlexGain * (relativeLoad - 1))
+                if (!(limit > 0) || !Number.isFinite(limit)) return baseMoment
+
+                const longitudinalSlip = longitudinalSlipRatio(rim, vx)
+                const lateralSlip = vy / Math.max(.1, Math.abs(vx)) + compound.camberGain * camber
+                const normalizedSlip = Math.min(1, Math.hypot(longitudinalSlip, lateralSlip) / limit)
+                return baseMoment * Math.max(0, 1 + compound.rollingSlip * pressureGain * normalizedSlip)
+            }
+
             const lateralSlip = vy / Math.max(1, speed)
             const lateralResistance = compound.rollingSlip * lateralSlip ** 2
             return load * Math.max(0, pressureGain * base * this.axle.tire.radius + lateralResistance * rollingRadius)

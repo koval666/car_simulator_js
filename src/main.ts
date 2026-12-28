@@ -3,6 +3,7 @@ import { createVibration } from './app/vibration'
 import { setupVibrationSettings } from './ui/vibrationSettings'
 import { simulationEvents } from './app/simulationEvents'
 import { createDriveDisplay } from './app/driveDisplay'
+import { embeddedVehicle, notifyVehicleHost } from './app/vehicleMenu'
 import { createDriveController } from './app/driveController'
 import { createNavigation } from './app/navigation'
 import { setupKeyboardShortcuts } from './app/keyboardShortcuts'
@@ -349,7 +350,14 @@ try {
     client.start(receive, failWorker)
     updateInput()
     showHome()
-    void revealHome(mainMenu, canvas, cameraControls.loadExterior(), stand.showroom.draw)
+    const loading = cameraControls.loadExterior()
+    const readyHome = embeddedVehicle ? loading.then(loaded => {
+        mainMenu.classList.remove('startup')
+        mainMenu.inert = false
+        if (loaded) stand.showroom.draw()
+        notifyVehicleHost(loaded)
+    }) : revealHome(mainMenu, canvas, loading, stand.showroom.draw)
+    void readyHome
         .then(() => {
             if (!start.hidden) enableMultiplayer()
             requestAnimationFrame(render)

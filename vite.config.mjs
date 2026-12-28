@@ -114,9 +114,12 @@ export default defineConfig(({ mode, command, isPreview }) => {
         name: 'simulator-markup',
         transformIndexHtml: {
             order: 'pre',
-            handler(html) {
-                return html.replace(/^ +<template data-fragment="([a-zA-Z]+)"><\/template>/gm, (_, name) =>
+            handler(html, context) {
+                const page = html.replace(/^ +<template data-fragment="([a-zA-Z]+)"><\/template>/gm, (_, name) =>
                     readFileSync('src/ui/markup/' + name + '.html', 'utf8').trimEnd())
+                // Chrome блокирует автофокус во вложенном документе другого порта.
+                const embedded = context.originalUrl && new URL(context.originalUrl, 'http://localhost').searchParams.has('vehicleHost')
+                return embedded ? page.replaceAll(' autofocus>', '>') : page
             }
         }
     }

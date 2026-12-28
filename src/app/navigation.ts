@@ -4,29 +4,9 @@ import type { createStand } from '../rendering/scene'
 import { changeQuality, type Choice } from './trackLoader'
 import { displayTrackButton, locationName, requestTrackChoice, saveQuality, showPersonalRecords } from '../ui/tracks/trackMenu'
 import { setupSettingsNavigation } from '../ui/settingsNavigation'
+import { setupVehicleMenu } from './vehicleMenu'
 
 const element = (id: string) => document.getElementById(id)!
-
-declare const __VEHICLE_STANDS__: { port: number, name: string }[]
-
-function createVehicleMenu(choice: Choice) {
-    const menu = document.createElement('select')
-    menu.id = 'vehicle-menu'
-    menu.title = 'Сменить автомобиль'
-    const current = Number(location.port)
-    for (const { port, name } of __VEHICLE_STANDS__) {
-        menu.add(new Option(name, String(port), port === current, port === current))
-    }
-    menu.onchange = () => {
-        const target = new URL(location.origin)
-        target.port = menu.value
-        menu.value = String(current)
-        if (target.origin === location.origin) return
-        target.searchParams.set('track', choice.position === 'parking' ? 'parking' : choice.position.slug)
-        location.assign(target)
-    }
-    return menu
-}
 
 type Navigation = {
     readonly diagnostics: boolean
@@ -52,10 +32,7 @@ export function createNavigation(session: Session,
     const engineeringRuns = element('engineering-runs')
     const settings = document.querySelector<HTMLDialogElement>('#settings')!
 
-    if (import.meta.env.DEV && __VEHICLE_STANDS__.length > 1
-        && __VEHICLE_STANDS__.some(entry => entry.port === Number(location.port))) {
-        mainMenu.querySelector('.build-version')!.before(createVehicleMenu(choice))
-    }
+    if (import.meta.env.DEV) setupVehicleMenu(mainMenu, choice)
 
     const quality = settings.querySelector<HTMLSelectElement>('#graphics select')!
     quality.value = choice.quality

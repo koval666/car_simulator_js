@@ -3,9 +3,12 @@ import { paintHex, type PaintId } from '../../profile'
 import { createBodyGroup } from './body'
 import { createBodyPaint } from './gr86'
 import { hubs } from '../../vehicle/coupe'
+import { vehicleScale } from './dimensions'
 import { setupPaddockLighting } from './studio'
 
 export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
+    const { span, height, tire } = vehicleScale
+    const centerHeight = .64 * height
     const scene = new T.Scene()
     const camera = new T.PerspectiveCamera(31, 1, .1, 100)
     const illuminate = setupPaddockLighting(renderer, scene)
@@ -17,7 +20,7 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
     vehicle.add(contact)
     for (const [x, , z] of hubs) {
         const patch = contact.clone()
-        patch.scale.set(.2, 1, .13)
+        patch.scale.set(.2, 1, .13 * tire / span)
         patch.position.set(x, .006, z)
         vehicle.add(patch)
     }
@@ -29,7 +32,7 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
     const inspection = document.getElementById('garage-view')!
     const rearWheel = new T.Vector3(...hubs[3])
     let homeAngle: number | undefined
-    let view = { angle: -.82, zoom: 1, x: 0, y: .64 }
+    let view = { angle: -.82, zoom: 1, x: 0, y: centerHeight }
     let motion: { start: number, from: typeof view, to: typeof view } | undefined
     let drag: { id: number, x: number, angle: number } | undefined
 
@@ -39,16 +42,16 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
         const target = part === 'rear' ? Math.PI - .42 : part === 'wheel' ? 1.78 : -.88
         const rotation = angle + Math.atan2(Math.sin(target - angle), Math.cos(target - angle))
         const wheelX = rearWheel.x * Math.cos(target) + rearWheel.z * Math.sin(target)
-        const to = part === 'wheel' ? { angle: rotation, zoom: 2.65, x: wheelX, y: .39 }
-            : part === 'rear' ? { angle: rotation, zoom: 1.38, x: .48, y: .57 }
-            : { angle: rotation, zoom: 1, x: 0, y: .64 }
+        const to = part === 'wheel' ? { angle: rotation, zoom: 2.65, x: wheelX, y: .39 * tire }
+            : part === 'rear' ? { angle: rotation, zoom: 1.38, x: .48 * span, y: .57 * height }
+            : { angle: rotation, zoom: 1, x: 0, y: centerHeight }
         motion = { start: performance.now(), from: view, to }
         invalidate()
     }
 
     function endInspection() {
         if (homeAngle === undefined) return
-        view = { angle: homeAngle, zoom: 1, x: 0, y: .64 }
+        view = { angle: homeAngle, zoom: 1, x: 0, y: centerHeight }
         homeAngle = motion = drag = undefined
         invalidate()
     }
@@ -147,10 +150,10 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
         lightLevel = light
         illuminate(light)
         dirty = false
-        const distance = 7.4
+        const distance = 7.4 * Math.max(span, height * .88)
         const halfWidth = inspecting ? Math.max(2.75 * w / box.width, 1.15 * w / box.height) / view.zoom
             : Math.max(2.6, Math.min(2.83, 1.58 * w / h), 1.02 * w / box.height)
-        camera.fov = 2 * Math.atan(halfWidth * h / (distance * w)) * 180 / Math.PI
+        camera.fov = 2 * Math.atan(halfWidth * h / (7.4 * w)) * 180 / Math.PI
         const { angle, x } = view
         const sin = Math.sin(angle)
         const cos = Math.cos(angle)

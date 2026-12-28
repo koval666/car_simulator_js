@@ -64,6 +64,25 @@ function localVehicle(path, development) {
     return profile
 }
 
+function localCarModel(profile) {
+    if (!profile || !/^[a-z0-9_-]+$/i.test(profile.id)) return null
+    const directory = 'references/models/' + profile.id + '/'
+    const metadata = directory + 'view.json'
+    if (!existsSync(metadata)) return null
+    const { id, revision, eye, pitch } = JSON.parse(readFileSync(metadata, 'utf8'))
+    if (id !== profile.id || revision !== profile.revision) {
+        console.warn('Модель не соответствует профилю, повторите конвертацию ' + profile.id)
+        return null
+    }
+    if (!Array.isArray(eye) || eye.length !== 3 || !eye.every(Number.isFinite) || !Number.isFinite(pitch)) {
+        throw new Error('Некорректная камера водителя в ' + metadata)
+    }
+    for (const part of ['exterior', 'interior', 'distant', 'far']) {
+        if (!existsSync(directory + part + '.glb')) throw new Error('Нет части модели ' + directory + part)
+    }
+    return { directory, eye, pitch }
+}
+
 function vehicleStands(development) {
     const file = 'references/vehicle-stands.json'
     if (!development || !existsSync(file)) return []
@@ -164,6 +183,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
             __VEHICLE_SOUND__: JSON.stringify(vehicle?.sound ?? null),
             __VEHICLE_HASH__: JSON.stringify(vehicleHash),
             'import.meta.env.VITE_LOCAL_VEHICLE': JSON.stringify(vehicle ? '1' : '0'),
+            __LOCAL_CAR_MODEL__: JSON.stringify(localCarModel(vehicle)),
             __GR86_PATH__: JSON.stringify(model.directory),
             'import.meta.env.VITE_GAME_VERSION': JSON.stringify(version),
             'import.meta.env.VITE_ROOM_TRACKS': JSON.stringify(multiplayerTracks()),

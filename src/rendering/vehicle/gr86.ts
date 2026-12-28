@@ -5,6 +5,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { createPanelPaint } from './body'
 
 declare const __GR86_PATH__: string
+declare const __LOCAL_CAR_MODEL__: { directory: string, eye: [number, number, number], pitch: number } | null
+
+export const localCarModel = typeof __LOCAL_CAR_MODEL__ === 'undefined' ? null : __LOCAL_CAR_MODEL__
 
 class ModelError extends Error {
     constructor(message: string, readonly retryable = false) {
@@ -53,7 +56,7 @@ async function download(url: string, report: ModelProgress, retry: boolean) {
 }
 
 async function loadPart(file: string, report: ModelProgress, refresh: boolean) {
-    const url = `${import.meta.env.BASE_URL}${__GR86_PATH__}${file}.glb`
+    const url = `${import.meta.env.BASE_URL}${localCarModel?.directory ?? __GR86_PATH__}${file}.glb`
     let retry = refresh
     while (true) {
         report(0, 0, retry)
@@ -172,8 +175,8 @@ function configureMaterials(root: T.Object3D, reflections: T.Texture) {
         if (!(material instanceof T.MeshStandardMaterial)) return
         material.envMap = reflections
         material.envMapIntensity = .55
-        // Вдали шаг буфера глубины превышает зазор между номером и кузовом.
-        if (material.name === 'ext_plate') {
+        // На расстоянии шаг буфера глубины превышает зазор между наклейкой и её основанием.
+        if (material.name === 'ext_plate' || material.name === 'Stickers' || material.name === 'Volant_stickers') {
             material.polygonOffset = true
             material.polygonOffsetFactor = -1
             material.polygonOffsetUnits = -2
@@ -221,7 +224,7 @@ export function copyWheel({ hub, wheel }: RollingModel['wheels'][number]) {
     return { carrier, wheel: carrier.children[hub.children.indexOf(wheel)] }
 }
 
-export async function loadGR86(renderer: T.WebGLRenderer,
+export async function loadVehicleModel(renderer: T.WebGLRenderer,
     road: T.Plane,
     report: ModelProgress,
     refresh: boolean) {
@@ -234,7 +237,7 @@ export async function loadGR86(renderer: T.WebGLRenderer,
 
     const reflections = createReflections(renderer)
     const brakeLights = configureMaterials(exterior, reflections)
-    if (!brakeLights.size) throw new ModelError('В модели отсутствуют стоп-сигналы.')
+    if (!localCarModel && !brakeLights.size) throw new ModelError('В модели отсутствуют стоп-сигналы.')
 
     const materials = new Map<string, T.Material>()
     forEachMaterial(exterior, material => materials.set(material.name, material))
@@ -243,7 +246,7 @@ export async function loadGR86(renderer: T.WebGLRenderer,
         model.traverse(node => {
             if (!(node instanceof T.Mesh)) return
             const material = materials.get(node.material.name)
-            if (!material) throw new ModelError('Нет материала GR86: ' + node.material.name)
+            if (!material) throw new ModelError('Нет материала кузова: ' + node.material.name)
             node.material = material
         })
         return model
@@ -261,7 +264,7 @@ export async function loadGR86(renderer: T.WebGLRenderer,
         const interior = await loadPart('interior', report, refresh)
         const high = cockpit(interior, 'HR')
         configureMaterials(interior, reflections)
-        return { ...high, setRpm: createTachometer(high.cabin) }
+        return { ...high, setRpm: localCarModel ? undefined : createTachometer(high.cabin) }
     }
 
     function setBraking(braking: boolean) {

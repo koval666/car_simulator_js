@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { shadowLength, shadowWidth } from '../vehicle/dimensions'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import wrapper from 'three/examples/jsm/libs/basis/basis_transcoder.js?url'
@@ -68,7 +69,7 @@ export function projectContactShadow(shader: T.WebGLProgramParametersWithUniform
         `)
     shader.fragmentShader = varyings + `
         float contactShade(vec4 point) {
-            float radius = length(point.xz / vec2(1.625, 3.0));
+            float radius = length(point.xz / vec2(${shadowWidth / 2}, ${shadowLength / 2}));
             float shade = mix(0.813, 0.667, min(radius / 0.65, 1.0));
             shade *= 1.0 - smoothstep(0.65, 1.0, radius);
             shade *= 1.0 - smoothstep(0.25, 0.65, abs(point.y));

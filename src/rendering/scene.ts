@@ -9,10 +9,11 @@ import type { Multiplayer } from '../simulation/simulationProtocol'
 import type { OpponentPose } from '../multiplayer/types'
 
 import { createShowroom } from './vehicle/showroom'
+import { shadowLength, shadowWidth } from './vehicle/dimensions'
 import { buildBody, createBodyGroup } from './vehicle/body'
 import { buildCabin } from './vehicle/cabin'
 import { buildOpenWheel, buildSlick, openWheel } from './vehicle/openWheel'
-import { copyWheel, createBodyPaint, loadGR86, setBrakeLights, type ModelProgress, type RollingModel } from './vehicle/gr86'
+import { copyWheel, createBodyPaint, loadVehicleModel, localCarModel, setBrakeLights, type ModelProgress, type RollingModel } from './vehicle/gr86'
 import type { Quality } from '../world/tracks/trackPackage'
 import { createOpponent } from './vehicle/opponent'
 import { createChase } from './chase'
@@ -22,7 +23,7 @@ import { createMarket } from './world/market'
 import { heightAt as parkingHeight, storeBox } from '../world/parking/parking'
 import type { TrackScene } from './world/trackScene'
 
-type Exterior = Awaited<ReturnType<typeof loadGR86>>
+type Exterior = Awaited<ReturnType<typeof loadVehicleModel>>
 export type DriveScene = Pick<TrackScene, 'mesh' | 'heightAt' | 'limitCamera' | 'walls' | 'quality' | 'updateContactShadow' | 'dispose'>
 type HeightAt = (x: number, z: number) => number
 const flatHeight = () => 0
@@ -150,7 +151,7 @@ function createWheelView([x,y,z]: typeof hubs[number], index: number) {
     let detailed = openWheel
     function replaceWheel(model: Exterior['wheels'][number]) {
         const reference = (index < 2 ? gr86.front : gr86.rear).tire
-        if (tire.radius !== reference.radius || tire.width !== reference.width) return
+        if (!localCarModel && (tire.radius !== reference.radius || tire.width !== reference.width)) return
         assembly.remove(carrier)
         const copy = copyWheel(model)
         carrier = copy.carrier
@@ -325,7 +326,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     gradient.addColorStop(1,'#0000')
     c.fillStyle = gradient
     c.fillRect(0,0,128,128)
-    const shadow = new T.Mesh(new T.PlaneGeometry(3.25,6,8,20).rotateX(-Math.PI/2),
+    const shadow = new T.Mesh(new T.PlaneGeometry(shadowWidth, shadowLength, 8, 20).rotateX(-Math.PI/2),
         new T.MeshBasicMaterial({ map: new T.CanvasTexture(shade), transparent: true, depthWrite: false }))
     scene.add(shadow)
     const showroom = createShowroom(renderer, shadow)
@@ -382,19 +383,20 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
 
     function showCockpit() {
         const inside = view === 'driver'
-        cabin.visible = !!singleSeater || (inside && !interior)
-        body.visible = !!singleSeater || (!inside && !exterior)
+        const schematic = !!singleSeater && !exterior
+        cabin.visible = schematic || (inside && !interior && !localCarModel)
+        body.visible = schematic || (!inside && !exterior)
         chase.fov = inside ? (interior ? 65 : 72) : 53
         chase.updateProjectionMatrix()
 
         if (!playerModel) return
         playerModel.body.visible = !cabin.visible
-        playerModel.low.cabin.visible = !inside
+        playerModel.low.cabin.visible = !inside || (!!localCarModel && !interior)
         if (interior) interior.cabin.visible = inside
     }
 
     async function loadInterior(report: ModelProgress, refresh: boolean) {
-        if (!exterior) throw new Error('Сначала загрузите кузов GR86.')
+        if (!exterior) throw new Error('Сначала загрузите кузов.')
         interior = await exterior.loadInterior(report, refresh)
         interior.cabin.visible = false
         bodyGroup.remove(cabin)
@@ -403,8 +405,8 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     }
 
     async function loadExterior(report: ModelProgress, refresh: boolean) {
-        if (singleSeater) return showFallback()
-        exterior = await loadGR86(renderer, road, report, refresh)
+        if (singleSeater && !localCarModel) return showFallback()
+        exterior = await loadVehicleModel(renderer, road, report, refresh)
         showroom.displayCar(exterior.body, exterior.low.cabin, exterior.wheels.map(item => item.hub))
         exterior.setPaint(bodyColor)
         bodyGroup.remove(body)
@@ -612,7 +614,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
             selectPlayerModel()
             for (const opponent of opponents) opponent?.addCompactModel(compactModel)
         } catch (error) {
-            console.warn('Сохранена подробная модель GR86.', error)
+            console.warn('Сохранена подробная модель.', error)
         } finally {
             loadingCompact = false
         }
@@ -626,7 +628,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
             farModel = await exterior.loadFar()
             for (const opponent of opponents) opponent?.addFarModel(farModel)
         } catch (error) {
-            console.warn('Не удалось загрузить дальнюю GR86.', error)
+            console.warn('Не удалось загрузить дальнюю модель.', error)
         } finally {
             loadingFar = false
         }
@@ -671,7 +673,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         let totalTravel = 0
         for (let i = 0; i < wheels.length; i++) {
             wheels[i].update(pose, pose.wheels[i], heightAt)
-            singleSeater?.arms[i](wheels[i].assembly.position, pose.wheels[i].travel, wheels[i].hubRotation)
+            if (!exterior) singleSeater?.arms[i](wheels[i].assembly.position, pose.wheels[i].travel, wheels[i].hubRotation)
             totalTravel += pose.wheels[i].travel
         }
         center.position.y = massCenter[1] + totalTravel * coupe.wheelMass / coupe.mass
@@ -681,14 +683,14 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         const inside = view === 'driver'
         const steering = pose.steering * T.MathUtils.degToRad(steeringLock)
         exterior?.setBraking(pose.brake > 0)
-        if (singleSeater) {
+        if (singleSeater && !exterior) {
             setBrakeLights(singleSeater.lights, pose.brake > 0)
             singleSeater.setRpm(pose.rpm)
             rim.rotation.z = steering
-        } else if (!inside) playerModel?.low.steer(steering)
+        } else if (!inside || (localCarModel && !interior)) playerModel?.low.steer(steering)
         else if (interior) {
             interior.steer(steering)
-            interior.setRpm(pose.rpm)
+            interior.setRpm?.(pose.rpm)
         } else rim.rotation.z = steering
 
         let active: T.Camera = chase
@@ -696,12 +698,14 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
             target.y += .56
             chase.lookAt(target)
         } else if (inside) {
-            if (singleSeater) chase.position.copy(singleSeater.eyes)
+            const model = exterior && localCarModel
+            if (model) chase.position.fromArray(model.eye)
+            else if (singleSeater) chase.position.copy(singleSeater.eyes)
             else if (interior) chase.position.set(-.36, 1.02, .255)
             else chase.position.set(-.36, 1.11, .19)
             chase.position.applyMatrix4(bodyGroup.matrix).applyQuaternion(pose.orientation).add(car.position)
             chase.quaternion.copy(pose.orientation).multiply(bodyGroup.quaternion)
-            chase.rotateX(singleSeater ? -.158 : interior ? -.145 : -.085)
+            chase.rotateX(model?.pitch ?? (singleSeater ? -.158 : interior ? -.145 : -.085))
         } else if (view === 'chase') {
             follow.position(chase.position,target,forward,lot.visible,stepsAgo)
             track?.limitCamera(chase.position,car.position)

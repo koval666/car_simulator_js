@@ -1,4 +1,6 @@
 import { Buffer } from 'node:buffer'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { MeshoptEncoder } from 'meshoptimizer'
 import { Box3 } from 'three'
 
@@ -118,5 +120,31 @@ export class Glb {
         const binaryLength = this.#binary.byteLength
         const header = words(0x46546c67, 2, 28 + jsonLength + binaryLength, jsonLength, 0x4e4f534a)
         return Buffer.concat([header, json, pad, words(binaryLength, 0x004e4942), ...this.#chunks])
+    }
+}
+
+export function saveModels(target, models) {
+    mkdirSync(target, {recursive: true})
+    const staging = mkdtempSync(resolve(target, '.export-'))
+    const files = models.map(({name, data}, i) => ({path: resolve(target, name), data, temp: resolve(staging, String(i))}))
+    const replaced = new Map()
+    try {
+        for (const {temp, data} of files) writeFileSync(temp, data)
+        for (const {temp, path} of files) {
+            const previous = existsSync(path) ? readFileSync(path) : null
+            renameSync(temp, path)
+            replaced.set(path, previous)
+        }
+    } catch (error) {
+        for (const [path, previous] of replaced) {
+            if (previous) writeFileSync(path, previous)
+            else unlinkSync(path)
+        }
+        throw error
+    } finally {
+        for (const {temp} of files) {
+            if (existsSync(temp)) unlinkSync(temp)
+        }
+        rmdirSync(staging)
     }
 }

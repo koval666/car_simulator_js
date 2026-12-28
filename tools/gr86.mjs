@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { Box3, Matrix3, Matrix4, Quaternion, Vector3 } from 'three'
+import { Box3, Matrix4, Quaternion, Vector3 } from 'three'
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer'
 import { readKn5 } from './kn5.mjs'
-import { Glb } from './glb.mjs'
+import { Glb, saveModels } from './glb.mjs'
+import { merge as mergeGeometry, optimize, positionPrecision, removeDuplicateFaces } from './vehicle/geometry.mjs'
 import { createMaterials, materialName, tachometerMaterial } from './gr86-materials.mjs'
 
 const source = resolve('references/tbb_toyota_gr86_premium')
@@ -13,7 +14,6 @@ const sides = ['LF', 'RF', 'LR', 'RR']
 const turn = new Matrix4().makeRotationY(Math.PI)
 const toCar = new Matrix4().makeTranslation(0, -.012, .0129).multiply(turn)
 const hidden = new Set(['int_windshield', 'int_dash_lights'])
-const positionPrecision = 65536
 
 function readRpmThresholds() {
     const ini = readFileSync(resolve(source, 'extension/digital.ini'), 'utf8')
@@ -117,96 +117,13 @@ function tireTransform(mesh, fromWorld, tolerance) {
     return new Matrix4().makeScale(1, scale, scale).multiply(fromWorld)
 }
 
-function tangentSigns(indices, uv) {
-    const signs = new Int8Array(uv.length / 2)
-    for (let i = 0; i < indices.length; i += 3) {
-        const a = indices[i] * 2
-        const b = indices[i + 1] * 2
-        const c = indices[i + 2] * 2
-        const determinant = (uv[b] - uv[a]) * (uv[c + 1] - uv[a + 1])
-            - (uv[c] - uv[a]) * (uv[b + 1] - uv[a + 1])
-        if (determinant) signs[a / 2] = signs[b / 2] = signs[c / 2] = Math.sign(determinant)
-    }
-    return signs
-}
-
 function merge(meshes, fromWorld, normalMap, tireTolerance = 0) {
-    const count = meshes.reduce((sum, m) => sum + m.vertices.length / 3, 0)
-    const positions = new Float32Array(count * 3)
-    const normals = new Float32Array(count * 4)
-    const tangents = normalMap && new Float32Array(count * 4)
-    const uv = new Float32Array(count * 2)
-    const indices = new Uint32Array(meshes.reduce((sum, m) => sum + m.indices.length, 0))
-    const v = new Vector3()
-    const n = new Vector3()
-    let start = 0
-    let index = 0
-    for (const mesh of meshes) {
-        const local = tireTolerance && mesh.material.name === 'ext_tyre'
-            ? tireTransform(mesh, fromWorld, tireTolerance)
-            : fromWorld
-        const basis = local.clone().multiply(mesh.transform)
-        const normalMatrix = new Matrix3().getNormalMatrix(basis)
-        const signs = tangents && tangentSigns(mesh.indices, mesh.uv)
-        for (let i = 0; i < mesh.vertices.length; i += 3) {
-            const j = start + i / 3
-            v.fromArray(mesh.vertices, i).applyMatrix4(local).toArray(positions, j * 3)
-            n.fromArray(mesh.normals, i).applyNormalMatrix(normalMatrix).toArray(normals, j * 4)
-            if (tangents) {
-                v.fromArray(mesh.tangents, i).transformDirection(basis)
-                v.addScaledVector(n, -v.dot(n))
-                if (!(v.lengthSq() > 1e-12)) {
-                    // В упрощённых KN5 на вырожденных UV встречаются касательные с NaN.
-                    if (Math.abs(n.x) < .9) v.set(1, 0, 0)
-                    else v.set(0, 1, 0)
-                    v.cross(n)
-                }
-                v.normalize().toArray(tangents, j * 4)
-                tangents[j * 4 + 3] = signs[i / 3] || 1
-            }
-        }
-        uv.set(mesh.uv, start * 2)
-        for (const i of mesh.indices) indices[index++] = start + i
-        start += mesh.vertices.length / 3
-    }
-    for (const array of [positions, normals, tangents, uv]) {
-        if (array && !array.every(Number.isFinite)) throw new Error('Нечисловые данные геометрии')
-    }
-    return {positions, normals, tangents, uv, indices}
-}
-
-function optimize(geometry, interior) {
-    const {positions, normals, tangents, uv} = geometry
-    let {indices} = geometry
-    if (interior && indices.length > 12000) {
-        const target = Math.floor(indices.length * .25 / 3) * 3
-        const [simplified] = MeshoptSimplifier.simplifyWithAttributes(
-            indices, positions, 3, normals, 4, [.002, .002, .002, 0], null,
-            target, .001, ['ErrorAbsolute', 'LockBorder']
-        )
-        indices = simplified
-    }
-    const [remap, count] = MeshoptEncoder.reorderMesh(indices, true, true)
-    if (!count || indices.some(i => i >= count)) throw new Error('Неверные индексы после оптимизации')
-
-    function compact(array, width, precision = 0) {
-        const result = new Float32Array(count * width)
-        for (let i = 0; i < remap.length; i++) {
-            if (remap[i] >= count) continue
-            for (let k = 0; k < width; k++) {
-                const value = array[i * width + k]
-                result[remap[i] * width + k] = precision ? Math.round(value * precision) / precision : value
-            }
-        }
-        return result
-    }
-    return {
-        positions: compact(positions, 3, positionPrecision),
-        normals: compact(normals, 4),
-        tangents: tangents && compact(tangents, 4),
-        uv: compact(uv, 2, 65536),
-        indices: count <= 65535 ? new Uint16Array(indices) : indices,
-    }
+    const parts = meshes.map(mesh => ({
+        mesh,
+        local: tireTolerance && mesh.material.name === 'ext_tyre'
+            ? tireTransform(mesh, fromWorld, tireTolerance) : fromWorld
+    }))
+    return mergeGeometry(parts, normalMap)
 }
 
 function exportTachometer(glb, group, index, parts, thresholds) {
@@ -266,7 +183,9 @@ function exportModel({meshes, textures, transforms, thresholds}, interior) {
                 triangles += exportTachometer(glb, group, index, parts, thresholds)
             } else {
                 const merged = merge(parts, group.fromWorld, glb.materials[index].normalTexture, .001)
-                const geometry = optimize(merged, interior)
+                const geometry = optimize(merged, interior
+                    ? {fraction: .25, error: .001, flags: ['LockBorder'], minIndices: 12000}
+                    : undefined)
                 glb.addMesh(group.node, index, geometry)
                 triangles += geometry.indices.length / 3
             }
@@ -278,7 +197,7 @@ function exportModel({meshes, textures, transforms, thresholds}, interior) {
     if (data.length > 50 * 1024 * 1024) throw new Error('Превышен лимит размера GLB')
     const name = interior ? 'interior.glb' : 'exterior.glb'
     console.log(name, {bytes: data.length, triangles, calls, materials: materials.size})
-    return {path: resolve(target, name), data, materials: glb.materials}
+    return {name, data, materials: glb.materials}
 }
 
 function readLod(level, select) {
@@ -414,34 +333,6 @@ function selectFarMeshes(meshes, add) {
     }
 }
 
-function removeDuplicateFaces({positions, indices}) {
-    const vertices = new Map()
-    const ids = new Uint32Array(positions.length / 3)
-    for (let i = 0; i < positions.length; i += 3) {
-        const point = positions.subarray(i, i + 3)
-        const key = Array.from(point, v => Math.round(v * positionPrecision)).join(',')
-        if (!vertices.has(key)) vertices.set(key, vertices.size)
-        ids[i / 3] = vertices.get(key)
-    }
-
-    // Обратная сторона панели должна сохраниться даже при совпадении всех трёх вершин.
-    const faces = new Set()
-    let count = 0
-    for (let i = 0; i < indices.length; i += 3) {
-        const a = ids[indices[i]]
-        const b = ids[indices[i + 1]]
-        const c = ids[indices[i + 2]]
-        if (a === b || a === c || b === c) continue
-        const key = a < b && a < c ? [a, b, c] : b < c ? [b, c, a] : [c, a, b]
-        const face = key.join(',')
-        if (faces.has(face)) continue
-        faces.add(face)
-        indices.copyWithin(count, i, i + 3)
-        count += 3
-    }
-    return indices.subarray(0, count)
-}
-
 function exportLod({meshes, transforms}, exteriorMaterials, far) {
     const glb = new Glb()
     const groups = far
@@ -477,7 +368,7 @@ function exportLod({meshes, transforms}, exteriorMaterials, far) {
             const {index, normalMap} = materials.get(name)
             const merged = merge(parts, fromWorld, normalMap, far ? 0 : .005)
             merged.indices = removeDuplicateFaces(merged)
-            const geometry = optimize(merged, false)
+            const geometry = optimize(merged)
             glb.addMesh(node, index, geometry)
             triangles += geometry.indices.length / 3
             calls++
@@ -486,33 +377,7 @@ function exportLod({meshes, transforms}, exteriorMaterials, far) {
     const data = glb.serialize()
     const filename = far ? 'far.glb' : 'distant.glb'
     console.log(filename, {bytes: data.length, triangles, calls})
-    return {path: resolve(target, filename), data}
-}
-
-function save(models) {
-    mkdirSync(target, {recursive: true})
-    const staging = mkdtempSync(resolve(target, '.export-'))
-    const files = models.map(({path, data}, i) => ({path, data, temp: resolve(staging, String(i))}))
-    const replaced = new Map()
-    try {
-        for (const {temp, data} of files) writeFileSync(temp, data)
-        for (const {temp, path} of files) {
-            const previous = existsSync(path) ? readFileSync(path) : null
-            renameSync(temp, path)
-            replaced.set(path, previous)
-        }
-    } catch (error) {
-        for (const [path, previous] of replaced) {
-            if (previous) writeFileSync(path, previous)
-            else unlinkSync(path)
-        }
-        throw error
-    } finally {
-        for (const {temp} of files) {
-            if (existsSync(temp)) unlinkSync(temp)
-        }
-        rmdirSync(staging)
-    }
+    return {name: filename, data}
 }
 
 await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready])
@@ -520,4 +385,4 @@ const car = readCar()
 const exterior = exportModel(car, false)
 const distant = exportLod(car, exterior.materials, false)
 const far = exportLod(car, exterior.materials, true)
-save(process.argv.includes('--distant') ? [distant, far] : [exterior, exportModel(car, true), distant, far])
+saveModels(target, process.argv.includes('--distant') ? [distant, far] : [exterior, exportModel(car, true), distant, far])

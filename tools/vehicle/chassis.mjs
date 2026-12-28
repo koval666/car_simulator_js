@@ -259,9 +259,8 @@ function openWheelShell(body, front) {
     return points
 }
 
-export function readChassis(data, car, compound, fuel, bodyStyle, measureBody) {
+export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measureBody) {
     const suspensions = data.ini('suspensions.ini')
-    const tyres = data.ini('tyres.ini')
     const index = compound ?? tyres.optional('COMPOUND_DEFAULT')?.number('INDEX') ?? 0
     if (!Number.isSafeInteger(index) || index < 0) throw new Error('Некорректный индекс состава шин')
     const suffix = index ? '_' + index : ''

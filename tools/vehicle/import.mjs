@@ -41,6 +41,16 @@ function toeOutDescription({ source, value, grid }) {
     return source + ' → ' + value + ' м (' + adjustment + ')'
 }
 
+function sourceVersion(ini) {
+    return ini.optional('HEADER')?.text('VERSION', '') || 'не указана'
+}
+
+function describeFiles(files, car, tyres) {
+    return [...files.keys()].sort().join(', ')
+        + '. car.ini HEADER.VERSION=' + sourceVersion(car)
+        + ', tyres.ini HEADER.VERSION=' + sourceVersion(tyres)
+}
+
 function provenance(files, { index, litres, axleHeights, toeOut, front, rear }, coastMode) {
     const type = axle => 'strutCar' in axle.linkage ? 'STRUT' : 'DWB'
     const frontType = type(front), rearType = type(rear)
@@ -63,7 +73,7 @@ function provenance(files, { index, litres, axleHeights, toeOut, front, rear }, 
     const derived = detail => ({ kind: 'derived', detail })
     const estimate = detail => ({ kind: 'estimate', detail })
     return {
-        files: source([...files.keys()].sort().join(', ')),
+        files: source(files),
         'name,steering.lock': source('car.ini INFO, CONTROLS.STEER_LOCK от центра'),
         'body.wheelbase': source('suspensions.ini BASIC.WHEELBASE'),
         'body.mass,body.frontWeightShare': estimate('car.ini TOTALMASS с водителем, suspensions.ini CG_LOCATION и ' + litres + ' л топлива по 0,745 кг/л в FUELTANK.POSITION. Смещение ЦМ только по Y и Z, расход отключён'),
@@ -104,8 +114,9 @@ export function importVehicle(dataDirectory, options = {}) {
     const directory = resolve(dataDirectory)
     const data = openData(directory)
     const car = data.ini('car.ini')
+    const tyres = data.ini('tyres.ini')
     const dimensions = geometry ? readDimensions(data, directory) : undefined
-    const chassis = readChassis(data, car, compound, fuel, bodyStyle, dimensions?.measureBody)
+    const chassis = readChassis(data, car, tyres, compound, fuel, bodyStyle, dimensions?.measureBody)
     const engineData = data.ini('engine.ini')
     const engine = readEngine(engineData)
     const audio = readSound(data, directory, engine, { sfx, measurements, cylinders })
@@ -118,7 +129,7 @@ export function importVehicle(dataDirectory, options = {}) {
         name: car.section('INFO').text('SCREEN_NAME'),
         sourceSetup: { compoundIndex: chassis.index, fuelLitres: chassis.litres },
         provenance: {
-            ...provenance(data.files, chassis, engineData.section('HEADER').text('COAST_CURVE')),
+            ...provenance(describeFiles(data.files, car, tyres), chassis, engineData.section('HEADER').text('COAST_CURVE')),
             ...audio.provenance
         },
         sound: audio.sound,

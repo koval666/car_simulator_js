@@ -103,7 +103,35 @@ function readShifts(forces, samples, profile, lockDeg) {
         gas: number(row, 'gas'),
         clutch: number(row, 'clutchState')
     }))
-    return detectShifts(acceleration, samples, profile)
+    return { ...detectShifts(acceleration, samples, profile), acceleration }
+}
+
+function launchCommands(samples, { acceleration, events }) {
+    const commands = directShifts(samples, events, 'decision')
+    const { decision } = events[0]
+    const end = acceleration.findIndex(frame => frame.time === decision.time)
+    // detectShifts проверяет непрерывное соответствие кадров CSP и Python на всём разгоне.
+    const offset = decision.index - end
+    let changed = 0
+    for (let i = 0; i < end; i++) {
+        const frame = acceleration[i]
+        const index = offset + i
+        const sample = samples[index]
+        const { gear, clutch, throttle, brake } = sample.command
+        if (gear !== 1 || frame.gear !== 1) continue
+        if (frame.clutch < 0 || frame.clutch > 1 || clutch < 0 || clutch > 1) {
+            throw new Error(`Сцепление вне диапазона 0–1 при трогании на ${frame.time} с`)
+        }
+        if (frame.clutch === 1 && clutch === 0) break
+        if (throttle !== 1 || frame.gas !== 1 || brake !== 0) {
+            throw new Error(`При трогании на ${frame.time} с нужен полный газ без торможения`)
+        }
+        const pedal = 1 - frame.clutch
+        if (pedal === clutch) continue
+        commands[index] = { ...sample, command: { ...sample.command, clutch: pedal } }
+        changed++
+    }
+    return { commands, changed }
 }
 
 function readAssistMode(rows, field) {
@@ -253,7 +281,7 @@ function simulate(samples, setup, Dynamics, end, coast, diagnose) {
     return simulated
 }
 
-function compare(directory, profile, Dynamics, normalizeSetup, diagnose) {
+function compare(directory, profile, Dynamics, normalizeSetup, diagnose, launchClutch) {
     const session = readSession(directory, profile, diagnose)
     const { samples, tcMode, absMode, physics, contacts, shifts } = session
     const setup = normalizeSetup(session.setup)
@@ -290,6 +318,12 @@ function compare(directory, profile, Dynamics, normalizeSetup, diagnose) {
         variants[name] = simulate(commands, setup, Dynamics, release, undefined, true)
         times[name] = durations(variants[name], start, release, Infinity)
     }
+    if (launchClutch) {
+        const { commands, changed } = launchCommands(samples, shifts)
+        console.log(`C — вариант B со сцеплением 1 − clutchState CSP при трогании на I. Изменено кадров ${changed}.`)
+        variants.C = simulate(commands, setup, Dynamics, release, undefined, true)
+        times.C = durations(variants.C, start, release, Infinity)
+    }
     reportShifts(shifts, start, variants)
     console.table(Object.keys(ac).filter(range => !range.startsWith('N') && range !== '100–0,5').map(range => {
         const row = { 'км/ч': range }
@@ -300,8 +334,11 @@ function compare(directory, profile, Dynamics, normalizeSetup, diagnose) {
 
 const args = process.argv.slice(2)
 const diagnose = args[0] === '--shifts'
-const [json, ...directories] = diagnose ? args.slice(1) : args
-if (!directories.length) throw new Error('node tools/ac/compareDrive.mjs [--shifts] <профиль.json> <папка заезда> ...')
+const launchClutch = diagnose && args[1] === '--launch-clutch'
+const [json, ...directories] = args.slice(launchClutch ? 2 : diagnose ? 1 : 0)
+if (!directories.length || json.startsWith('--') || directories.some(path => path.startsWith('--'))) {
+    throw new Error('node tools/ac/compareDrive.mjs [--shifts [--launch-clutch]] <профиль.json> <папка заезда> ...')
+}
 const profile = JSON.parse(readFileSync(json, 'utf8'))
 const vite = await createServer({
     configFile: false, envFile: false, server: { middlewareMode: true, hmr: false, watch: null },
@@ -313,7 +350,7 @@ try {
     if (vehicleProfile.revision !== profile.revision) throw new Error('Не удалось загрузить профиль')
     const { Dynamics } = await vite.ssrLoadModule('/src/physics/dynamics.ts')
     const { normalizeSetup } = await vite.ssrLoadModule('/src/vehicle/setup.ts')
-    for (const directory of directories) compare(directory, profile, Dynamics, normalizeSetup, diagnose)
+    for (const directory of directories) compare(directory, profile, Dynamics, normalizeSetup, diagnose, launchClutch)
 } finally {
     await vite.close()
 }

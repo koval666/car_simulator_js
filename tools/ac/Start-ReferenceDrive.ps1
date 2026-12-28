@@ -200,15 +200,22 @@ if ($automatic) {
             $columns += "${field}_$wheel"
         }
     }
+    $audio = [Collections.Generic.List[string]]::new()
     $forces = @(
         if (Test-Path -LiteralPath $log) {
             foreach ($line in [IO.File]::ReadLines($log)) {
                 if ($line -match "ReferenceForces $runId (.+)$" -and ($Matches[1] -split ',').Count -eq $columns.Count) {
                     $Matches[1]
+                } elseif ($line -match "ReferenceAudio $runId (.+)$" -and ($Matches[1] -split ',').Count -eq 8) {
+                    $audio.Add($Matches[1])
                 }
             }
         }
     )
+    if ($audio.Count) {
+        $audio.Insert(0, 'elapsed_s,phase,rpm,gas,intRpms,intThrottle,extRpms,extThrottle')
+        [IO.File]::WriteAllLines("$session\audio-parameters.csv", $audio)
+    }
     if ($forces.Count) {
         [IO.File]::WriteAllLines("$session\forces.csv", @(($columns -join ',')) + $forces)
         Write-Output "CSP forces: $($forces.Count) samples"

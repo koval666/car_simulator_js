@@ -16,6 +16,7 @@ local stoppedFor = 0
 local endSpeed = math.clamp(config:get('REFERENCE_DRIVE', 'END_SPEED', 78), 55, 78)
 local run = config:get('REFERENCE_DRIVE', 'RUN_ID', '')
 local nextSample = 0
+local nextAudio = 0
 local pressure = config:get('REFERENCE_DRIVE', 'PRESSURE_PSI', 0)
 local compound = config:get('REFERENCE_DRIVE', 'COMPOUND', -1)
 local configured = false
@@ -69,6 +70,17 @@ local function recordForces()
     ac.log('ReferenceForces ' .. run .. ' ' .. table.concat(row, ','))
 end
 
+local function recordAudioParameters()
+    local row = {elapsed, phase, car.rpm, car.gas}
+    for _, event in ipairs({ac.CarAudioEventID.EngineInt, ac.CarAudioEventID.EngineExt}) do
+        for _, key in ipairs({'rpms', 'throttle'}) do
+            local value = ac.CarAudioTweak.getParameter(event, key)
+            row[#row + 1] = value and value == value and value or ''
+        end
+    end
+    ac.log('ReferenceAudio ' .. run .. ' ' .. table.concat(row, ','))
+end
+
 local function enter(nextPhase)
     phase, since = nextPhase, elapsed
     ac.log(string.format('ReferencePilot %s %.3f s %.2f km/h %d rpm', phase, elapsed, car.speedKmh, math.floor(car.rpm)))
@@ -91,6 +103,14 @@ function script.update(dt)
         enter('hold')
     end
     elapsed = elapsed + dt
+    if run ~= '' and elapsed >= nextAudio then
+        nextAudio = elapsed + 0.05
+        local ok, err = pcall(recordAudioParameters)
+        if not ok then
+            ac.log('ReferenceAudio unavailable: ' .. tostring(err))
+            nextAudio = math.huge
+        end
+    end
     if run ~= '' and elapsed >= nextSample then
         nextSample = elapsed + (phase == 'accelerate' and 0 or 0.05)
         local ok, err = pcall(recordForces)

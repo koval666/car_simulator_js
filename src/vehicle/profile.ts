@@ -177,6 +177,7 @@ export type VehicleProfile = typeof vehicleFormat & {
     id: string
     revision: string
     name: string
+    presentation?: { kind: 'open-wheel' }
     sound: SoundProfile
     provenance: Record<string, { kind: 'source' | 'derived' | 'estimate', detail: string }>
     body: {
@@ -190,6 +191,8 @@ export type VehicleProfile = typeof vehicleFormat & {
         massCenterHeight: number
         sprungInertia: Point
         mountHeight: number
+        floorColliders?: { center: Point, size: Point }[]
+        shellPoints?: Point[]
     }
     steering: {
         lock: number
@@ -390,6 +393,12 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
     for (const label of [profile.id, profile.revision, profile.name]) {
         requireValue(typeof label === 'string' && !!label.trim(), 'название, идентификатор и версию')
     }
+    requireValue(profile.presentation === undefined || profile.presentation?.kind === 'open-wheel', 'тип кузова')
+    if (profile.presentation?.kind === 'open-wheel') {
+        requireValue(!!profile.body?.floorColliders?.length, 'для открытых колёс нужны опоры днища из colliders.ini')
+        requireValue(!!profile.body.shellPoints?.length, 'для открытых колёс нужны точки контакта кузова')
+        requireValue(!!profile.front?.linkage && !!profile.rear?.linkage, 'для открытых колёс нужны рычаги обеих осей')
+    }
     requireValue(!!profile.provenance && Object.keys(profile.provenance).length > 0, 'источники')
     for (const record of Object.values(profile.provenance)) {
         requireValue(['source', 'derived', 'estimate'].includes(record.kind)
@@ -401,6 +410,21 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
     requireValue(body.frontOverhang + body.wheelbase <= body.length && body.massCenterHeight < body.height, 'геометрию')
     point(body.sprungInertia)
     requireValue(body.sprungInertia.every(x => x > 0), 'инерцию кузова')
+    if (body.floorColliders !== undefined) {
+        requireValue(Array.isArray(body.floorColliders) && body.floorColliders.length > 0, 'опоры днища')
+        for (const box of body.floorColliders) {
+            point(box?.center)
+            point(box?.size)
+            requireValue(box.size.every(x => x > 0) && box.center[1] > box.size[1] / 2, 'размеры и просвет днища')
+        }
+    }
+    if (body.shellPoints !== undefined) {
+        requireValue(Array.isArray(body.shellPoints) && body.shellPoints.length > 0, 'точки оболочки кузова')
+        for (const position of body.shellPoints) {
+            point(position)
+            requireValue(position[1] > 0, 'высоту точек оболочки кузова')
+        }
+    }
     validateAxle(profile.front)
     validateAxle(profile.rear)
     requireValue(body.mass * body.frontWeightShare > 2 * profile.front.wheelMass

@@ -10,7 +10,7 @@ export function createModelLoading() {
     const fallback = panel.querySelector<HTMLButtonElement>('#model-fallback')!
 
     function start(part: ModelPart): ModelProgress {
-        const name = part === 'interior' ? 'салон GR86' : 'GR86'
+        const name = part === 'interior' ? 'салон' : 'автомобиль'
         retry.hidden = fallback.hidden = true
         bar.hidden = false
         panel.hidden = false
@@ -38,7 +38,7 @@ export function createModelLoading() {
         allowFallback: boolean,
         onRetry: () => void) {
 
-        const name = part === 'interior' ? 'Салон GR86 не загружен.' : 'GR86 не загружена.'
+        const name = part === 'interior' ? 'Салон не загружен.' : 'Автомобиль не загружен.'
         status.textContent = `${name} ${reason}`
         bar.hidden = true
         retry.onclick = onRetry

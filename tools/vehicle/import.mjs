@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { validateVehicleProfile, vehicleFormat } from '../../src/vehicle/profile.ts'
 import { openData } from './data.mjs'
 import { readChassis } from './chassis.mjs'
+import { readDimensions } from './dimensions.mjs'
 import { readEngine, readTransmission } from './powertrain.mjs'
 import { readWings } from './aero.mjs'
 import { readSound } from './sound.mjs'
@@ -69,11 +70,14 @@ function provenance(files, index, litres, coastMode) {
     }
 }
 
-export function importVehicle(dataDirectory, { id, version, compound, fuel, sfx, measurements, cylinders } = {}) {
+export function importVehicle(dataDirectory, options = {}) {
+    const { id, version, compound, fuel, sfx, measurements, cylinders, bodyStyle, geometry } = options
+    if (bodyStyle !== undefined && bodyStyle !== 'open-wheel') throw new Error('Ожидается --body-style open-wheel')
     const directory = resolve(dataDirectory)
     const data = openData(directory)
     const car = data.ini('car.ini')
-    const { index, litres, shift, ...chassis } = readChassis(data, car, compound, fuel)
+    const dimensions = geometry ? readDimensions(data, directory) : undefined
+    const { index, litres, shift, ...chassis } = readChassis(data, car, compound, fuel, bodyStyle, dimensions?.measureBody)
     const engineData = data.ini('engine.ini')
     const engine = readEngine(engineData)
     const audio = readSound(data, directory, engine, { sfx, measurements, cylinders })
@@ -94,6 +98,27 @@ export function importVehicle(dataDirectory, { id, version, compound, fuel, sfx,
         wings, dragArea: 0,
         setup: { ...drive.setup, ...stopping.setup, pressure: chassis.front.tire.coldPressure }
     }
+    if (dimensions) {
+        profile.provenance['body.length,body.width,body.height,body.frontOverhang'] = {
+            kind: 'estimate', detail: dimensions.detail
+        }
+    }
+    if (profile.body.floorColliders) {
+        profile.provenance['body.floorColliders'] = {
+            kind: 'derived',
+            detail: 'colliders.ini CENTRE и SIZE от сухого ЦМ, высота по оценке из BASEY и радиусов, положение по CG_LOCATION и WHEELBASE'
+        }
+    }
+    if (profile.body.shellPoints) {
+        profile.provenance['body.shellPoints'] = {
+            kind: 'estimate',
+            detail: 'Точки контакта расчётного кузова по размерам и типу кузова'
+        }
+    }
+    if (bodyStyle) {
+        profile.presentation = { kind: bodyStyle }
+        profile.provenance.presentation = { kind: 'estimate', detail: 'Схематичный кузов по параметру --body-style' }
+    }
     profile.revision = version ?? createHash('sha256').update(JSON.stringify(profile)).digest('hex').slice(0, 16)
     validateVehicleProfile(profile)
     return profile
@@ -103,18 +128,19 @@ function main() {
     const { positionals, values } = parseArgs({
         options: {
             id: { type: 'string' }, version: { type: 'string' }, compound: { type: 'string' }, fuel: { type: 'string' },
-            sfx: { type: 'string' }, measurements: { type: 'string' }, cylinders: { type: 'string' }
+            sfx: { type: 'string' }, measurements: { type: 'string' }, cylinders: { type: 'string' },
+            'body-style': { type: 'string' }, geometry: { type: 'boolean' }
         },
         allowPositionals: true
     })
     const [input, output] = positionals
     if (positionals.length !== 2 || extname(output).toLowerCase() !== '.json') {
-        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--sfx PATH] [--measurements CSV] [--cylinders N]')
+        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--sfx PATH] [--measurements CSV] [--cylinders N] [--body-style open-wheel] [--geometry]')
     }
     if (values.compound !== undefined && !/^\d+$/.test(values.compound)) throw new Error('Ожидается индекс состава шин')
     const compound = values.compound === undefined ? undefined : Number(values.compound)
     const fuel = values.fuel === undefined ? undefined : Number(values.fuel.trim() || NaN)
-    const profile = importVehicle(input, { ...values, compound, fuel })
+    const profile = importVehicle(input, { ...values, compound, fuel, bodyStyle: values['body-style'] })
     mkdirSync(dirname(output), { recursive: true })
     writeFileSync(output, JSON.stringify(profile, null, 2) + '\n')
     console.log(profile.name, profile.revision, '→', output)

@@ -25,7 +25,8 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
     const imported = import.meta.env.VITE_LOCAL_VEHICLE === '1'
     const vehicleName = imported ? vehicleProfile.name : 'GR86'
     if (imported) {
-        mainMenu.querySelector('h1')!.textContent = vehicleName + ' · кузов GR86'
+        mainMenu.querySelector('h1')!.textContent = vehicleProfile.presentation?.kind === 'open-wheel'
+            ? vehicleName : vehicleName + ' · кузов GR86'
         element('site').closest('header')!.querySelector('h1')!.textContent = vehicleName
     }
     const scene = document.querySelector('section')!

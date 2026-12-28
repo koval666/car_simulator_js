@@ -1,5 +1,6 @@
 import { Vector3, Quaternion } from 'three'
 import { coupe, sprungCenter } from '../vehicle/coupe'
+import type { Point } from '../vehicle/profile'
 import { Constraint, dot, type Inertia } from './inertia'
 import type { Surface } from '../world/surface'
 import { AsphaltRay } from './tires/patch'
@@ -285,14 +286,35 @@ export class WallContacts extends BarrierContacts {
 }
 
 const groundFriction = .45
-const shell = [
-    [.75, shellBase, nose], [.75, .61, nose], [.75, .70, -1.98], [.78, .752, -1.74],
-    [halfWidth, shellBase, -coupe.wheelbase / 2], [halfWidth, .75, -coupe.wheelbase / 2],
-    [halfWidth, shellBase, coupe.wheelbase / 2], [halfWidth, .84, coupe.wheelbase / 2],
-    [.78, shellBase, tail], [.78, .916, tail],
-    [.617, 1.258, -.15], [.598, 1.297, .04], [.59, coupe.height, .34], [.601, 1.268, .75]
-].flatMap(([width, y, z]) => signs.map(side =>
-    new Vector3(width * side, y - sprungCenter[1], z - sprungCenter[2])))
+
+function coupeShell(): Point[] {
+    const base = coupe.floorColliders ? undefined : shellBase
+    const halfShell: [number, number | undefined, number][] = [
+        [.75, base, nose], [.75, .61, nose], [.75, .70, -1.98], [.78, .752, -1.74],
+        [halfWidth, base, -coupe.wheelbase / 2], [halfWidth, .75, -coupe.wheelbase / 2],
+        [halfWidth, base, coupe.wheelbase / 2], [halfWidth, .84, coupe.wheelbase / 2],
+        [.78, base, tail], [.78, .916, tail],
+        [.617, 1.258, -.15], [.598, 1.297, .04], [.59, coupe.height, .34], [.601, 1.268, .75]
+    ]
+    return halfShell.flatMap(([width, y, z]) =>
+        y === undefined ? [] : signs.map((side): Point => [width * side, y, z]))
+}
+
+function groundContactArms() {
+    const points = [...(coupe.shellPoints ?? coupeShell())]
+    for (const { center, size } of coupe.floorColliders ?? []) {
+        const bottom = center[1] - size[1] / 2
+        for (const x of [-.5, 0, .5]) {
+            for (const z of [-.5, 0, .5]) {
+                points.push([center[0] + x * size[0], bottom, center[2] + z * size[2]])
+            }
+        }
+    }
+    const origin = new Vector3().fromArray(sprungCenter)
+    return points.map(point => new Vector3().fromArray(point).sub(origin))
+}
+
+const shell = groundContactArms()
 
 class GroundContact extends ContactNormal {
     readonly across = new Constraint()

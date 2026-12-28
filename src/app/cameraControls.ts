@@ -50,7 +50,7 @@ export function createCameraControls(stand: ReturnType<typeof createStand>,
             else await stand.loadInterior(report, refresh)
         } catch (error) {
             recordGameEvent('model_load_error', { part })
-            console.error('Не удалось загрузить GR86', part, error)
+            console.error('Не удалось загрузить модель автомобиля', part, error)
             if (part === 'interior' && !waitingForInterior) return false
             modelLoading.fail(part, modelFailureReason(error), part === 'exterior', () => loadModel(part, true))
             return false

@@ -10,7 +10,8 @@ import type { OpponentPose } from '../multiplayer/types'
 import { createShowroom } from './vehicle/showroom'
 import { buildBody } from './vehicle/body'
 import { buildCabin } from './vehicle/cabin'
-import { copyWheel, createBodyPaint, loadGR86, type ModelProgress, type RollingModel } from './vehicle/gr86'
+import { buildOpenWheel, buildSlick, openWheel } from './vehicle/openWheel'
+import { copyWheel, createBodyPaint, loadGR86, setBrakeLights, type ModelProgress, type RollingModel } from './vehicle/gr86'
 import type { Quality } from '../world/tracks/trackPackage'
 import { createOpponent } from './vehicle/opponent'
 import { createChase } from './chase'
@@ -29,7 +30,9 @@ const cyan = 0x58eafa
 const green = 0x80ff9a
 const road = new T.Plane(new T.Vector3(0,1,0), 0)
 const newtonsPerMeter = 4000
-function buildWheel({ radius, width }: typeof wheelAxles[number]['tire']) {
+function buildWheel(tireProfile: typeof wheelAxles[number]['tire']) {
+    if (openWheel) return buildSlick(tireProfile, road)
+    const { radius, width } = tireProfile
     const wheel = new T.Group()
     const tire = new T.Mesh(new T.CylinderGeometry(radius, radius,
         width, 48), new T.MeshStandardMaterial({ color: 0x172331, clippingPlanes: [road] }))
@@ -143,7 +146,7 @@ function createWheelView([x,y,z]: typeof hubs[number], index: number) {
     const up = new T.Vector3()
     const right = new T.Vector3()
     const basis = new T.Matrix4()
-    let detailed = false
+    let detailed = openWheel
     function replaceWheel(model: Exterior['wheels'][number]) {
         if (kinematics) return
         assembly.remove(carrier)
@@ -205,7 +208,8 @@ function createWheelView([x,y,z]: typeof hubs[number], index: number) {
         return { carrier: copy, wheel: rolling }
     }
 
-    return { assembly, contact, update, replaceWheel, setDiagnostics, copyFallbackWheel }
+    return { assembly, contact, update, replaceWheel, setDiagnostics, copyFallbackWheel,
+        get hubRotation() { return carrier.quaternion } }
 }
 
 export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
@@ -273,7 +277,8 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         heightAt = track?.heightAt ?? (lot.visible ? parkingHeight : flatHeight)
     }
 
-    const body = buildBody()
+    const singleSeater = openWheel ? buildOpenWheel() : undefined
+    const body = singleSeater?.body ?? buildBody()
     const setPanelPaint = createBodyPaint(body)
     const ghost = body.clone()
     const tint = new T.MeshBasicMaterial({
@@ -281,7 +286,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     })
     tint.forceSinglePass = true
     const paint = tint.clone()
-    paint.vertexColors = true
+    paint.vertexColors = !singleSeater
     paint.onBeforeCompile = shader => {
         shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `
             #include <color_vertex>
@@ -300,7 +305,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     }
     ghost.visible = false
     scene.add(ghost)
-    const { cabin, rim } = buildCabin()
+    const { cabin, rim } = singleSeater ?? buildCabin()
     car.add(body,cabin)
     const shade = document.createElement('canvas')
     shade.width = shade.height = 128
@@ -368,8 +373,8 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
 
     function showCockpit() {
         const inside = view === 'driver'
-        cabin.visible = inside && !interior
-        body.visible = !inside && !exterior
+        cabin.visible = !!singleSeater || (inside && !interior)
+        body.visible = !!singleSeater || (!inside && !exterior)
         chase.fov = inside ? (interior ? 65 : 72) : 53
         chase.updateProjectionMatrix()
 
@@ -389,6 +394,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     }
 
     async function loadExterior(report: ModelProgress, refresh: boolean) {
+        if (singleSeater) return showFallback()
         exterior = await loadGR86(renderer, road, report, refresh)
         showroom.displayCar(exterior.body, exterior.low.cabin, exterior.wheels.map(item => item.hub))
         exterior.setPaint(bodyColor)
@@ -580,7 +586,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
 
     function addOpponent(index: number) {
         const copy = exterior ? exterior.wheels.map(copyWheel) : wheels.map(wheel => wheel.copyFallbackWheel())
-        const opponent = createOpponent(exterior?.body ?? body, exterior?.low.cabin, copy)
+        const opponent = createOpponent(exterior?.body ?? body, exterior?.low.cabin ?? singleSeater?.cabin, copy)
         if (compactModel) opponent.addCompactModel(compactModel)
         if (farModel) opponent.addFarModel(farModel)
         opponent.setPaint(opponentColors[index])
@@ -655,6 +661,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         let totalTravel = 0
         for (let i = 0; i < wheels.length; i++) {
             wheels[i].update(pose, pose.wheels[i], heightAt)
+            singleSeater?.arms[i](wheels[i].assembly.position, pose.wheels[i].travel, wheels[i].hubRotation)
             totalTravel += pose.wheels[i].travel
         }
         center.position.y = massCenter[1] + totalTravel * coupe.wheelMass / coupe.mass
@@ -664,24 +671,27 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         const inside = view === 'driver'
         const steering = pose.steering * T.MathUtils.degToRad(steeringLock)
         exterior?.setBraking(pose.brake > 0)
-        if (!inside) playerModel?.low.steer(steering)
-        if (inside) {
-            if (interior) {
-                interior.steer(steering)
-                interior.setRpm(pose.rpm)
-            } else rim.rotation.z = steering
-        }
+        if (singleSeater) {
+            setBrakeLights(singleSeater.lights, pose.brake > 0)
+            singleSeater.setRpm(pose.rpm)
+            rim.rotation.z = steering
+        } else if (!inside) playerModel?.low.steer(steering)
+        else if (interior) {
+            interior.steer(steering)
+            interior.setRpm(pose.rpm)
+        } else rim.rotation.z = steering
 
         let active: T.Camera = chase
         if (fixed) {
             target.y += .56
             chase.lookAt(target)
         } else if (inside) {
-            if (interior) chase.position.set(-.36, 1.02, .255)
+            if (singleSeater) chase.position.copy(singleSeater.eyes)
+            else if (interior) chase.position.set(-.36, 1.02, .255)
             else chase.position.set(-.36, 1.11, .19)
             chase.position.applyQuaternion(pose.orientation).add(car.position)
             chase.quaternion.copy(pose.orientation)
-            chase.rotateX(interior ? -.145 : -.085)
+            chase.rotateX(singleSeater ? -.158 : interior ? -.145 : -.085)
         } else if (view === 'chase') {
             follow.position(chase.position,target,forward,lot.visible,stepsAgo)
             track?.limitCamera(chase.position,car.position)

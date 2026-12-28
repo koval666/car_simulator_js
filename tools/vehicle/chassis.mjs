@@ -1,3 +1,4 @@
+import { openWheelDimensions } from '../../src/vehicle/openWheel.ts'
 import { prepareKinematics } from './kinematics.ts'
 
 const radians = Math.PI / 180
@@ -101,7 +102,14 @@ function loadTire(tire, axleMass) {
     tire.halfPatchLength = Math.sqrt(deflection * (2 * tire.radius - deflection)) * .8
 }
 
-function loadBody(car, suspensions, front, rear, fuel) {
+function readFloorColliders(ini, dryHeight, dryCenterZ) {
+    return ini.numbered('COLLIDER').map(section => {
+        const [x, y, z] = section.point('CENTRE')
+        return { center: [-x, dryHeight + y, dryCenterZ - z], size: section.point('SIZE') }
+    })
+}
+
+function loadBody(car, suspensions, front, rear, fuel, colliders) {
     const tank = car.optional('FUEL')
     const litres = fuel ?? tank?.number('FUEL') ?? 0
     if (!Number.isFinite(litres) || litres < 0 || litres > (tank?.number('MAX_FUEL') ?? 0)) {
@@ -140,10 +148,30 @@ function loadBody(car, suspensions, front, rear, fuel) {
         length, width, height: h, wheelbase, frontOverhang: (length - wheelbase) / 2,
         mass, frontWeightShare, massCenterHeight, sprungInertia, mountHeight: dryHeight + .08
     }
+    if (colliders) {
+        body.floorColliders = readFloorColliders(colliders, dryHeight, wheelbase * (.5 - dryFrontShare))
+    }
     return { body, litres, shift }
 }
 
-export function readChassis(data, car, compound, fuel) {
+function openWheelShell(body, front) {
+    const shape = openWheelDimensions(body, front)
+    const points = [
+        [0, body.height, shape.intakeZ],
+        [0, shape.noseTop, -body.wheelbase / 2]
+    ]
+    for (const side of [-1, 1]) {
+        points.push(
+            [side * shape.wingHalfWidth, shape.wingBottom, shape.nose],
+            [side * shape.cockpitHalfWidth, shape.cockpitFrontTop, shape.cockpitFrontZ],
+            [side * shape.cockpitHalfWidth, shape.cockpitRearTop, shape.cockpitRearZ],
+            [side * shape.rearWingHalfWidth, shape.rearWingTop, shape.tail]
+        )
+    }
+    return points
+}
+
+export function readChassis(data, car, compound, fuel, bodyStyle, measureBody) {
     const suspensions = data.ini('suspensions.ini')
     const tyres = data.ini('tyres.ini')
     const index = compound ?? tyres.optional('COMPOUND_DEFAULT')?.number('INDEX') ?? 0
@@ -155,7 +183,11 @@ export function readChassis(data, car, compound, fuel) {
     const front = readAxle(suspensions, 'FRONT', frontTire, controls.number('LINEAR_STEER_ROD_RATIO'))
     const rear = readAxle(suspensions, 'REAR', rearTire, 0)
 
-    const { body, litres, shift } = loadBody(car, suspensions, front, rear, fuel)
+    const colliders = data.optional('colliders.ini')
+    const { body, litres, shift } = loadBody(car, suspensions, front, rear, fuel, colliders)
+    if (measureBody) Object.assign(body, measureBody(body, front, rear))
+    if (bodyStyle === 'open-wheel') body.shellPoints = openWheelShell(body, front)
+
     loadTire(frontTire, body.mass * body.frontWeightShare)
     loadTire(rearTire, body.mass * (1 - body.frontWeightShare))
 

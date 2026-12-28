@@ -2,6 +2,7 @@ import { build } from 'vite'
 import { readFile, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { contactSupports } from './contactSupports.mjs'
+import { contactFive } from './contactFive.mjs'
 
 async function readTsukubaSection() {
     const root = new URL('../public/tracks/tsukuba/', import.meta.url)
@@ -20,21 +21,22 @@ async function readTsukubaSection() {
 }
 
 const available = {
-    A: { supports: 9, combined: false },
-    B: { supports: 9, combined: true },
-    C: { supports: 5, combined: true },
-    D: { supports: 1, combined: true },
-    E: { supports: 5, combined: false },
-    F: { supports: 5, combined: false, layout: 'staticCross' },
-    G: { supports: 5, combined: false, layout: 'loadCross' },
-    H: { supports: 5, combined: false, layout: 'limitedCross' }
+    A: { supports: 9, forces: 9 },
+    B: { supports: 9, forces: 1 },
+    C: { supports: 5, forces: 1 },
+    D: { supports: 1, forces: 1 },
+    E: { supports: 5, forces: 5 },
+    F: { supports: 5, forces: 5, layout: 'staticCross' },
+    G: { supports: 5, forces: 5, layout: 'loadCross' },
+    H: { supports: 5, forces: 5, layout: 'limitedCross' },
+    I: { supports: 9, forces: 5 }
 }
 
 function selectVariants(args) {
     const [flag, order = 'ABCDEFG'] = args
-    const comparison = args.length === 2 && flag === '--order' && ['AEG', 'AGH'].includes([...order].sort().join(''))
+    const comparison = args.length === 2 && flag === '--order' && ['AEG', 'AGH', 'AGI'].includes([...order].sort().join(''))
     if (args.length && !comparison) {
-        throw new Error('Для контрольного замера укажите --order и перестановку AEG или AGH')
+        throw new Error('Для контрольного замера укажите --order и перестановку AEG, AGH или AGI')
     }
 
     return Object.fromEntries([...order].map(name => [name, available[name]]))
@@ -47,11 +49,11 @@ if (process.argv[2] === '--html' && (!htmlPath || htmlPath === '--order')) {
 const variants = selectVariants(process.argv.slice(htmlPath ? 4 : 2))
 const tsukuba = await readTsukubaSection()
 
-async function bundle({ supports, combined, layout }) {
+async function bundle({ supports, forces, layout }) {
     const entry = 'virtual:contact-study'
     const source = `
         import { measureRuns, createDrive } from '/tools/contactRuns.ts'
-        ${combined ? "import { installCombinedContact } from '/tools/contactModel.ts'; installCombinedContact()" : ''}
+        ${forces === 1 ? "import { installCombinedContact } from '/tools/contactModel.ts'; installCombinedContact()" : ''}
         self.onmessage = ({ data }) => {
             if (data === 'measure') return self.postMessage(measureRuns())
             const step = createDrive(data.surface)
@@ -68,7 +70,7 @@ async function bundle({ supports, combined, layout }) {
         publicDir: false,
         logLevel: 'error',
         define: { __TSUKUBA__: JSON.stringify(tsukuba) },
-        plugins: [contactSupports(supports, layout), {
+        plugins: [supports === 9 && forces === 5 ? contactFive() : contactSupports(supports, layout), {
             name: 'contact-study',
             resolveId(id) { if (id === entry) return '\0' + entry },
             load(id) { if (id === '\0' + entry) return source }
@@ -160,7 +162,9 @@ td:first-child,th:first-child{text-align:left}a{color:#77e8cc}summary{cursor:poi
 <section hidden>
 <table><thead><tr><th>Опоры / силы</th><th>Плоскость</th><th>Парковка</th><th>Tsukuba</th></tr></thead><tbody></tbody></table>
 <p id="timing"></p>
-${variants.H
+${variants.I
+    ? '<p>A и I используют девять опор. У I и G по пять независимых расчётов касательных сил.</p>'
+    : variants.H
     ? '<p>G и H используют пять опор крестом. У H поправка к нагрузке центра ограничена средней реакцией продольных опор.</p>'
     : '<p>E использует центр и углы. У F и G опоры расположены крестом. У F веса постоянны, у G зависят от сжатия и его скорости.</p>'}
 <a download="contact-study.json">Сохранить JSON</a>
@@ -174,9 +178,9 @@ try {
     const { flat, parking, tsukuba } = report.microsecondsPerStep
     document.querySelector('#timing').textContent = 'Время шага в мкс по средним значениям ' +
         report.blocks + ' блоков по ' + report.stepsPerBlock + ' шагов. Без графики и звука.'
-    for (const [name, { supports, combined }] of Object.entries(variants)) {
+    for (const [name, { supports, forces }] of Object.entries(variants)) {
         const row = document.querySelector('tbody').insertRow()
-        const label = name + ' · ' + supports + ' / ' + (combined ? 1 : supports)
+        const label = name + ' · ' + supports + ' / ' + forces
         for (const value of [label, flat[name].median.toFixed(2), parking[name].median.toFixed(2), tsukuba[name].median.toFixed(2)]) {
             row.insertCell().textContent = value
         }

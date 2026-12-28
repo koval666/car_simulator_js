@@ -17,13 +17,13 @@ const coast: Command = { gear: 0, clutch: 1, brake: 0, throttle: 0, handbrake: 0
 const asphalt = { material: 'asphalt', friction: 1 } as const
 const gravel = { material: 'gravel', friction: .55 } as const
 
-function gravelEdge(offset: number, slope = 0): Surface {
+function gravelEdge(offset: number, slope = 0, startZ = -3): Surface {
     return {
         heightAt: () => 0,
         contactAt(x, z, normal) {
             normal.set(0, 1, 0)
-            const boundary = coupe.frontTrack / 2 + offset + slope * (z + 3)
-            return z < -3 && x > boundary ? gravel : asphalt
+            const boundary = coupe.frontTrack / 2 + offset + slope * (z - startZ)
+            return z < startZ && x > boundary ? gravel : asphalt
         }
     }
 }
@@ -89,8 +89,10 @@ function measure(car: Dynamics,
     let steps = 0
     let fx = 0, fy = 0, steeringSum = 0, patch = 0
     let peakSteering = 0, peakPatch = 0, peakYawRate = 0
-    let leftSlip = 0, rolling = 0
+    let leftSlip = 0, rightSlip = 0, rolling = 0
+    let mixedSteering = 0, mixedRightTorque = 0, mixedSlip = 0, mixedLooseSlip = 0
     let slip = 0, looseSlip = 0, gravelShare = 0, mixedSteps = 0, rightFx = 0
+    let maxOtherGravelShare = 0
     let minLoad = Infinity, maxLoad = 0, maxTravel = 0, unloadedSteps = 0
     let meanLoad = 0, loadVariation = 0, curbSteps = 0
 
@@ -105,12 +107,14 @@ function measure(car: Dynamics,
             rolling += wheel.rollingWork
             slip += wheel.work.slip
             looseSlip += wheel.work.looseSlip
+            if (wheel !== right) maxOtherGravelShare = Math.max(maxOtherGravelShare, wheel.work.gravelShare)
         }
 
         const moment = left.patchMoment + right.patchMoment
         patch += moment
         steeringSum += car.steeringTorque.totalNm
         leftSlip += left.work.slip
+        rightSlip += right.work.slip
         peakPatch = Math.max(peakPatch, Math.abs(moment))
         peakSteering = Math.max(peakSteering, Math.abs(car.steeringTorque.totalNm))
         peakYawRate = Math.max(peakYawRate, Math.abs(car.angular.y))
@@ -123,7 +127,13 @@ function measure(car: Dynamics,
         if (left.work.curbShare > 0) curbSteps++
         if (!left.appliedLoad) unloadedSteps++
         gravelShare += right.work.gravelShare
-        if (right.work.gravelShare > 0 && right.work.gravelShare < 1 - 1e-9) mixedSteps++
+        if (right.work.gravelShare > 0 && right.work.gravelShare < 1 - 1e-9) {
+            mixedSteps++
+            mixedSteering = Math.max(mixedSteering, Math.abs(car.steeringTorque.totalNm))
+            mixedRightTorque = Math.max(mixedRightTorque, Math.abs(car.steeringTorque.right.contributionNm))
+            mixedSlip += right.work.slip
+            mixedLooseSlip += right.work.looseSlip
+        }
         rightFx += right.fx
         if (untilStopped && Math.abs(car.speed) < .1) break
     }
@@ -142,6 +152,9 @@ function measure(car: Dynamics,
         leftFrontCurbMs: curbSteps * dt * 1000,
         leftFrontAirMs: unloadedSteps * dt * 1000, meanRightFrontFxN: rightFx / steps,
         meanRightFrontGravelShare: gravelShare / steps, rightFrontMixedMs: mixedSteps * dt * 1000,
+        maxOtherGravelShare,
+        peakAbsMixedSteeringNm: mixedSteering, peakAbsMixedRightFrontTorqueNm: mixedRightTorque,
+        rightFrontSlipJ: rightSlip, rightFrontMixedSlipJ: mixedSlip, rightFrontMixedLooseSlipJ: mixedLooseSlip,
     }
 }
 
@@ -152,8 +165,8 @@ function measurePoint(surface?: Surface) {
     return { raisedSupports, initialLeftFrontN: left.load, ...measure(car, .25) }
 }
 
-function measureReversal(speedKmh: number) {
-    return measure(start(speedKmh), 2.4, {}, time => {
+function measureReversal(car: Dynamics) {
+    return measure(car, 2.4, {}, time => {
         const phase = time / .6
         if (phase <= 1) return .65 * phase
         if (phase <= 3) return .65 * (2 - phase)
@@ -173,6 +186,8 @@ export function measureRuns() {
     const braking = { brake: .7 }
     const center = pointBump(0, 0)
     const corner = pointBump(-halfPatchWidth, -halfPatchLength)
+    const frontZ = hubs[1][2] - sprungCenter[2]
+    const transverse = gravelEdge(-coupe.frontTrack / 2, 0, frontZ - halfPatchLength / 2)
     const circuit = startTsukuba()
     for (let i = 0; i < 200; i++) circuit.step(dt, coast)
 
@@ -198,10 +213,17 @@ export function measureRuns() {
         passFlat: measure(start(5, undefined, .25, 0), .5),
         passCenter: measure(start(5, center, .25, 0), .5),
         passCorner: measure(start(5, corner, .25, 0), .5),
-        reversal3: measureReversal(3),
-        reversal8: measureReversal(8),
+        reversal3: measureReversal(start(3)),
+        reversal8: measureReversal(start(8)),
         curb60: measure(start(40, parkingSurface, -28, 0), .63),
         curbSkew: measureCurbLane(4),
         curbLeft: measureCurbLane(5),
+        reversalInPlace: measureReversal(start(0)),
+        reversalInPlaceInner: measureReversal(start(0, gravelEdge(-.03), -2.35)),
+        reversalInPlaceNearCenter: measureReversal(start(0, gravelEdge(.01), -2.35)),
+        reversalInPlaceOuter: measureReversal(start(0, gravelEdge(.07), -2.35)),
+        reversalInPlaceTransverse: measureReversal(start(0, transverse)),
+        reversal3Inner: measureReversal(start(3, gravelEdge(-.03), -2.35)),
+        reversal3Outer: measureReversal(start(3, gravelEdge(.07), -2.35)),
     }
 }

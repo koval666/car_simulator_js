@@ -1,8 +1,10 @@
 import { createServer } from 'vite'
 import { contactSupports } from './contactSupports.mjs'
+import { contactFive } from './contactFive.mjs'
 
 const variant = process.argv[2]
-if (variant !== 'A' && variant !== 'G') throw new Error('Укажите вариант A или G')
+const ports = { A: 5311, G: 5312, I: 5313 }
+if (!Object.hasOwn(ports, variant)) throw new Error('Укажите вариант A, G или I')
 
 function insertAfter(source, anchor, code) {
     if (!source.includes(anchor) || source.indexOf(anchor) !== source.lastIndexOf(anchor)) {
@@ -61,6 +63,7 @@ function gameStudy() {
                     studyChannel.postMessage({
                         step: clock.steps, time: completedMs, speed, x: center.x, z: center.z,
                         supports: wheels[0].patch.samples.length,
+                        forces: (wheels[0].solvers ?? wheels[0].traction).length,
                         durations: Array.from(durations), lags: Array.from(lags)
                     })
                 }`)
@@ -72,14 +75,14 @@ const server = await createServer({
     cacheDir: 'node_modules/.vite-contact-' + variant,
     server: {
         host: '127.0.0.1',
-        port: variant === 'A' ? 5311 : 5312,
+        port: ports[variant],
         hmr: false,
         headers: {
             'Cross-Origin-Opener-Policy': 'same-origin',
             'Cross-Origin-Embedder-Policy': 'require-corp'
         }
     },
-    plugins: [variant === 'G' && contactSupports(5, 'loadCross'), gameStudy()]
+    plugins: [variant === 'G' && contactSupports(5, 'loadCross'), variant === 'I' && contactFive(), gameStudy()]
 })
 await server.listen()
 server.printUrls()

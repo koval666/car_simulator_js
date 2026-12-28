@@ -48,7 +48,10 @@ function script.update(dt)
         if car.speedKmh >= 105 then enter(scenario)
         elseif elapsed > 22 or peak - car.speedKmh > 15 then enter('abort') end
     elseif phase == 'coast' then
-        if car.speedKmh < 78 or elapsed - since > 25 then enter('brake') end
+        if car.gear ~= 0 then ac.switchToNeutralGear() end
+        if car.speedKmh < 78 or elapsed - since > 25 then
+            enter('brake')
+        end
     else
         controls.brake = 1
         if (car.speedKmh < 0.5 and elapsed - since > 2) or elapsed - since > 8 then

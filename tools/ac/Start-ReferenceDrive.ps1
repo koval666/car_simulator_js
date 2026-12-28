@@ -183,7 +183,7 @@ if ($automatic) {
     $coasting = $false
     $braking = $false
     foreach ($sample in $samples) {
-        if (!$sample.SpeedKMH -or !$sample.Brake -or !$sample.Gas -or !$sample.Clutch) {
+        if (!$sample.SpeedKMH -or !$sample.Brake -or !$sample.Gas -or !$sample.Clutch -or !$sample.Gear) {
             throw "Missing telemetry in $($csv.FullName)"
         }
         if ($braking) { continue }
@@ -192,8 +192,10 @@ if ($automatic) {
             $reachedSpeed = $speed -ge 105
             continue
         }
-        if ($speed -ge 80 -and $speed -le 95 -and [double]$sample.Gas -lt 0.05 -and
-            [double]$sample.Brake -lt 0.05 -and [double]$sample.Clutch -lt 0.1) {
+        if ($Scenario -eq 'coast' -and $speed -ge 80 -and $speed -le 100) {
+            if ([double]$sample.Gas -ge 0.05 -or [double]$sample.Brake -ge 0.05 -or [int]$sample.Gear -ne 1) {
+                throw 'Coast requires neutral and released pedals throughout 100-80 km/h'
+            }
             $coasting = $true
         }
         if ([double]$sample.Brake -gt 0.9) {

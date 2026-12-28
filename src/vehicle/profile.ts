@@ -177,6 +177,8 @@ export type SoundProfile = {
     }
 }
 
+type ClutchRelease = { start: number, end: number } | null
+
 export type VehicleProfile = typeof vehicleFormat & {
     id: string
     revision: string
@@ -235,7 +237,6 @@ export type VehicleProfile = typeof vehicleFormat & {
         inertia: number
         upshiftDelay: number
         downshiftDelay: number
-        engagementTime: number
         cutoffTime: number
         upshiftRpm: number
         downshiftRpm: number
@@ -245,14 +246,18 @@ export type VehicleProfile = typeof vehicleFormat & {
             slipThreshold: number
             cutoffTime: number
         }
-        downshiftRelease?: number
         blip?: { rise: number, hold: number, end: number, level: number }
         lockBasis: 'transfer' | 'difference'
         torsenBiasRatio: number
         frontShare: number
         frontDifferential?: DifferentialProfile
         centerDifferential?: DifferentialProfile
-    }
+    } & ({
+        shiftClutch: { up: ClutchRelease, down: ClutchRelease }
+    } | {
+        engagementTime: number
+        downshiftRelease?: number
+    })
     brakes: {
         torque: number
         frontShare: number
@@ -457,7 +462,7 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
         numbers(turbo, ['referenceRpm', 'gamma'], Number.EPSILON)
         numbers(turbo, ['maxBoost', 'wastegate', 'adjustment', 'riseTime', 'fallTime'], 0)
     }
-    numbers(transmission, ['finalDrive', 'efficiency', 'clutchCapacity', 'engagementTime', 'upshiftRpm',
+    numbers(transmission, ['finalDrive', 'efficiency', 'clutchCapacity', 'upshiftRpm',
         'downshiftRpm', 'torsenBiasRatio'], Number.EPSILON)
     numbers(transmission, ['upshiftDelay', 'downshiftDelay', 'inertia', 'cutoffTime', 'frontShare'], 0)
     const { gearRatios, reverse, frontShare, frontDifferential, centerDifferential, automatic, blip } = transmission
@@ -467,7 +472,16 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
         requireValue(automatic.minClutchRpm < automatic.maxClutchRpm
             && automatic.maxClutchRpm < engine.revLimit && automatic.slipThreshold > 0, 'пороги автомата')
     }
-    if (transmission.downshiftRelease !== undefined) numbers(transmission, ['downshiftRelease'], 0)
+    if ('shiftClutch' in transmission) {
+        for (const release of [transmission.shiftClutch?.up, transmission.shiftClutch?.down]) {
+            if (release === null) continue
+            numbers(release, ['start', 'end'], 0)
+            requireValue(release.start < release.end, 'интервал отпускания сцепления')
+        }
+    } else {
+        numbers(transmission, ['engagementTime'], Number.EPSILON)
+        if (transmission.downshiftRelease !== undefined) numbers(transmission, ['downshiftRelease'], 0)
+    }
     if (blip) {
         numbers(blip, ['rise', 'hold', 'end', 'level'], 0)
         requireValue(blip.rise <= blip.hold && blip.hold < blip.end && blip.level <= 1, 'перегазовку')

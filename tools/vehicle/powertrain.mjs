@@ -82,6 +82,14 @@ function readDrive(ini) {
     throw new Error('Неизвестный тип привода ' + type)
 }
 
+function readClutchRelease(ini, autoClutch, key) {
+    const name = autoClutch.text(key, 'NONE')
+    if (name === 'NONE') return null
+
+    const profile = ini.section(name)
+    return { start: profile.number('POINT_1') / 1000, end: profile.number('POINT_2') / 1000 }
+}
+
 export function readTransmission(ini, engine) {
     const { adjustable, ...drive } = readDrive(ini)
     const gears = ini.section('GEARS')
@@ -93,8 +101,10 @@ export function readTransmission(ini, engine) {
     const shifter = ini.section('AUTO_SHIFTER')
     const autoClutch = ini.optional('AUTOCLUTCH')
     const blip = ini.optional('AUTOBLIP')
-    const clutch = autoClutch?.text('DOWNSHIFT_PROFILE', 'NONE') ?? 'NONE'
-    const release = clutch === 'NONE' ? undefined : ini.section(clutch)
+    const shiftClutch = autoClutch && {
+        up: readClutchRelease(ini, autoClutch, 'UPSHIFT_PROFILE'),
+        down: readClutchRelease(ini, autoClutch, 'DOWNSHIFT_PROFILE')
+    }
     const transmission = {
         ...drive,
         gearRatios: Array.from({ length: count }, (_, i) => gears.number('GEAR_' + (i + 1))),
@@ -105,7 +115,7 @@ export function readTransmission(ini, engine) {
         inertia: gearbox.number('INERTIA', .02),
         upshiftDelay: gearbox.number('CHANGE_UP_TIME') / 1000,
         downshiftDelay: gearbox.number('CHANGE_DN_TIME') / 1000,
-        engagementTime: release ? (release.number('POINT_2') - release.number('POINT_1')) / 1000 : .2,
+        ...(shiftClutch ? { shiftClutch } : { engagementTime: .2 }),
         cutoffTime: gearbox.number('AUTO_CUTOFF_TIME') / 1000,
         upshiftRpm: shifter.number('UP'),
         downshiftRpm: shifter.number('DOWN'),
@@ -115,7 +125,6 @@ export function readTransmission(ini, engine) {
             slipThreshold: shifter.number('SLIP_THRESHOLD', 1.1),
             cutoffTime: shifter.number('GAS_CUTOFF_TIME', 0)
         },
-        downshiftRelease: release && release.number('POINT_1') / 1000,
         blip: blip?.flag('ELECTRONIC') ? {
             rise: blip.number('POINT_0') / 1000,
             hold: blip.number('POINT_1') / 1000,

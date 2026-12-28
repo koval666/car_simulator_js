@@ -16,7 +16,7 @@ const { engine, transmission, brakes } = vehicleProfile
 const { inertia: engineInertia, ignitionRpm, starterTorque, torque: torqueCurve } = engine
 const radiansPerRpm = Math.PI / 30
 export const { idleRpm, revLimit } = engine
-const { clutchCapacity, efficiency: transmissionEfficiency, engagementTime } = transmission
+const { clutchCapacity, efficiency: transmissionEfficiency } = transmission
 export const { finalDrive } = transmission
 const gears = [transmission.reverse, 0, ...transmission.gearRatios].map(prepareGear)
 export const topGear = transmission.gearRatios.length
@@ -69,6 +69,33 @@ export function brakeLimit(brake: number, handbrake: number, front: boolean) {
         : serviceTorque * (1 - brakes.frontShare) / 2 + brakes.handbrakePerWheel * handbrake
 }
 
+function prepareShift(up: boolean) {
+    const delay = up ? transmission.upshiftDelay : transmission.downshiftDelay
+    const cutoff = up ? transmission.cutoffTime : 0
+    if ('shiftClutch' in transmission) {
+        const release = up ? transmission.shiftClutch.up : transmission.shiftClutch.down
+        const start = release?.start ?? delay
+        const duration = release ? release.end - start : 0
+        return { up, delay, start, duration, end: Math.max(delay, release?.end ?? 0), cutoff }
+    }
+
+    const start = up ? delay : Math.max(delay, transmission.downshiftRelease ?? 0)
+    const duration = transmission.engagementTime
+    const end = start + duration
+    return { up, delay, start, duration, end, cutoff: Math.min(cutoff, end) }
+}
+
+const upshift = prepareShift(true)
+const downshift = prepareShift(false)
+
+function clutchEngagement(shift: typeof upshift, elapsed: number) {
+    if (elapsed < shift.delay || elapsed < shift.start) return 0
+    if (elapsed >= shift.end) return 1
+
+    const phase = (elapsed - shift.start) / shift.duration
+    return phase * phase * (3 - 2 * phase)
+}
+
 export class Powertrain {
     gear = 0
     omega = idleRpm * radiansPerRpm
@@ -89,16 +116,19 @@ export class Powertrain {
     private dt = 0
     private maxImpulse = 0
     private shiftTime = 0
-    private shiftDuration = 0
-    private delay = 0
-    private upshift = false
+    private shiftDirection = 0
 
     get stalled() {
         return !this.cranking && this.omega < ignitionRpm * radiansPerRpm
     }
 
+    private get shift() {
+        return this.shiftDirection > 0 ? upshift : this.shiftDirection < 0 ? downshift : undefined
+    }
+
     get shifting() {
-        return this.shiftTime < this.shiftDuration
+        const shift = this.shift
+        return !!shift && this.shiftTime < shift.end
     }
 
     get canStartEngine() {
@@ -158,6 +188,27 @@ export class Powertrain {
         this.load = full > this.drag ? Math.max(0, Math.min(1, (this.torque - this.drag) / (full - this.drag))) : 0
     }
 
+    private applyShift(dt: number) {
+        const shift = this.shift
+        if (!shift) return 1
+
+        const engagement = clutchEngagement(shift, this.shiftTime)
+        if (shift.up) {
+            if (this.shiftTime < shift.cutoff) this.throttle = 0
+            else if (!('shiftClutch' in transmission)) this.throttle *= engagement
+        } else {
+            const blip = transmission.blip
+            if (blip && this.shiftTime < blip.end) {
+                const rise = blip.rise ? this.shiftTime / blip.rise : 1
+                const fall = (blip.end - this.shiftTime) / (blip.end - blip.hold)
+                this.throttle = Math.max(this.throttle, blip.level * Math.min(1, rise, fall))
+            }
+        }
+        this.shiftTime += dt
+        if (this.shiftTime >= shift.end && this.shiftTime >= shift.cutoff) this.shiftDirection = 0
+        return engagement
+    }
+
     begin(dt: number,
         input: DriveInput,
         speed: number,
@@ -167,33 +218,19 @@ export class Powertrain {
         this.driveline.begin(wheels, dt)
         const requested = input.gear
         const reverseAllowed = requested !== -1 || Math.abs(speed) <= directionSpeedLimit
-        const downshift = requested > 0 && requested < this.gear
-        const forwardAllowed = requested <= 0 || downshift || speed >= -directionSpeedLimit
+        const isDownshift = requested > 0 && requested < this.gear
+        const forwardAllowed = requested <= 0 || isDownshift || speed >= -directionSpeedLimit
         const validGear = Number.isInteger(requested) && requested >= -1 && requested <= topGear
         this.shifted = requested !== this.gear && validGear && reverseAllowed && forwardAllowed
         if (this.shifted) {
-            this.upshift = requested > this.gear
-            this.delay = this.upshift ? transmission.upshiftDelay
-                : Math.max(transmission.downshiftDelay, transmission.downshiftRelease ?? 0)
-            this.shiftDuration = this.delay + engagementTime
-            this.shiftTime = requested > 0 && this.gear > 0 ? 0 : this.shiftDuration
+            this.shiftDirection = requested > 0 && this.gear > 0 ? Math.sign(requested - this.gear) : 0
+            this.shiftTime = 0
             this.gear = requested
         }
 
         this.ratio = ratioFor(this.gear)
-        const phase = this.shifting ? Math.max(0, (this.shiftTime - this.delay) / engagementTime) : 1
-        const engagement = phase * phase * (3 - 2 * phase)
-        this.throttle = this.upshift ? throttle * engagement : throttle
-        if (this.shifting) {
-            if (this.upshift && this.shiftTime < transmission.cutoffTime) this.throttle = 0
-            const blip = transmission.blip
-            if (!this.upshift && blip && this.shiftTime < blip.end) {
-                const rise = blip.rise ? this.shiftTime / blip.rise : 1
-                const fall = (blip.end - this.shiftTime) / (blip.end - blip.hold)
-                this.throttle = Math.max(this.throttle, blip.level * Math.min(1, rise, fall))
-            }
-            this.shiftTime = Math.min(this.shiftDuration, this.shiftTime + dt)
-        }
+        this.throttle = throttle
+        const engagement = this.applyShift(dt)
         this.starterUnlocked = this.gear === 0 || input.clutch >= .95
         this.updateEngineTorque(!!input.startEngine)
         this.omega += this.torque * dt / engineInertia

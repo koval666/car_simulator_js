@@ -261,7 +261,7 @@ export class DriverAssists {
         if (gear !== current || throttle < .85 || brake || handbrake || axle.reliable) this.unloadTime = 0
 
         if (gear !== current) {
-            this.release = 1
+            if (gear <= 0 || current <= 0 || !('shiftClutch' in transmission)) this.release = 1
             if (requested === undefined && current > 0) {
                 this.shift = { gear, up: gear > current, elapsed: 0, blip: gear < current }
                 this.hold = .55
@@ -270,7 +270,10 @@ export class DriverAssists {
         const min = automatic?.minClutchRpm ?? idleRpm
         const max = automatic?.maxClutchRpm ?? 1600
         const opening = gear === 0 || selection === 'unload' ? 1 : Math.max(0, Math.min(1, (max - rpm) / (max - min)))
-        const rate = this.shift ? (automatic ? 1 / transmission.engagementTime : this.shift.up ? 3.6 : 5) : 2.5
+        let rate = 2.5
+        if (this.shift && !('shiftClutch' in transmission)) {
+            rate = automatic ? 1 / transmission.engagementTime : this.shift.up ? 3.6 : 5
+        }
         this.release = Math.max(opening, this.release - dt * rate)
         const gas = this.shift ? this.shiftThrottle(this.shift, dt, input, drive, axle, rpm)
             : selection === 'unload' ? 0 : throttle

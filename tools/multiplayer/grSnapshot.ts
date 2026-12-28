@@ -2,15 +2,19 @@ import type { Dynamics } from '../../src/physics/dynamics'
 
 export type GrState = Float64Array
 
+const controlNumbers = ['throttle', 'absElapsed', 'tcElapsed'] as const
 const driveNumbers = [
-    'gear', 'omega', 'clutchSlip', 'ratio', 'throttle', 'load', 'torque', 'drag',
-    'dt', 'impulse', 'axleImpulse', 'lockingImpulse', 'shiftTime',
+    'gear', 'omega', 'ratio', 'throttle', 'load', 'torque', 'drag', 'dt', 'shiftTime', 'shiftDirection',
+    'boost', 'limitTime',
 ] as const
-const driveFlags = ['limiting', 'shifted', 'firing', 'cranking', 'starterUnlocked', 'upshift'] as const
+const driveFlags = ['limiting', 'shifted', 'firing', 'cranking', 'starterUnlocked'] as const
+const drivelineNumbers = ['clutchSlip', 'dt', 'impulse', 'transmitted', 'front', 'rear', 'center'] as const
 const wheelNumbers = [
     'travel', 'speed', 'steer', 'steeringRate', 'omega', 'spin', 'appliedLoad', 'slipRatio',
     'contactSpeed', 'rimSpeed', 'load', 'rollingRadius',
 ] as const
+const hubNumbers = ['offsetX', 'offsetZ'] as const
+const tireNumbers = ['temperature', 'pressure', 'wear', 'rate', 'distanceKm'] as const
 const torqueNumbers = [
     'steerRad', 'steeringRateRadPerSec', 'appliedLoadN', 'armXM', 'armZM', 'mechanicalTrailM',
     'fxN', 'fyN', 'patchMomentNm', 'casterContributionNm', 'forceContributionNm',
@@ -20,10 +24,11 @@ const front = ['left', 'right'] as const
 
 function allocate(car: Dynamics) {
     const body = 3 + 4 + 3 + 3 + 1 + 1 + 3
-    const control = car.wheels.length + 3
-    const drive = driveNumbers.length + driveFlags.length
+    const control = car['slipControl']['brakes'].length + controlNumbers.length + 2
+    const drive = driveNumbers.length + driveFlags.length + drivelineNumbers.length + car.drive['pressures'].length
     const torque = 1 + front.length * (torqueNumbers.length + 1)
-    const wheels = car.wheels.reduce((sum, wheel) => sum + wheelNumbers.length + 5 + 3 * wheel.traction.length, 0)
+    const wheelSize = wheelNumbers.length + hubNumbers.length + tireNumbers.length + 2
+    const wheels = car.wheels.reduce((sum, wheel) => sum + wheelSize + 3 * wheel.traction.length, 0)
     return new Float64Array(body + control + drive + torque + wheels)
 }
 
@@ -46,11 +51,13 @@ export function captureGrState(car: Dynamics, reuse?: GrState): GrState {
 
     const control = car['slipControl']
     for (const brake of control['brakes']) data[i++] = brake
-    data[i++] = control['throttle']
+    for (const field of controlNumbers) data[i++] = control[field]
     data[i++] = Number(control.absActive)
     data[i++] = Number(control.tcActive)
     for (const field of driveNumbers) data[i++] = car.drive[field]
     for (const field of driveFlags) data[i++] = Number(car.drive[field])
+    for (const field of drivelineNumbers) data[i++] = car.drive.driveline[field]
+    for (const pressure of car.drive['pressures']) data[i++] = pressure
 
     data[i++] = car.steeringTorque.totalNm
     for (const side of front) {
@@ -63,9 +70,8 @@ export function captureGrState(car: Dynamics, reuse?: GrState): GrState {
         for (const field of wheelNumbers) data[i++] = wheel[field]
         data[i++] = wheel.forward.impulse
         data[i++] = wheel.left.impulse
-        data[i++] = wheel.tire.temperature
-        data[i++] = wheel.tire.pressure
-        data[i++] = wheel.tire.wear
+        for (const field of hubNumbers) data[i++] = wheel.hub[field]
+        for (const field of tireNumbers) data[i++] = wheel.tire[field]
         for (const part of wheel.traction) {
             data[i++] = part.impulseX
             data[i++] = part.impulseY
@@ -89,11 +95,14 @@ export function restoreGrState(car: Dynamics, data: GrState) {
     const control = car['slipControl']
     const brakes = control['brakes']
     for (let j = 0; j < brakes.length; j++) brakes[j] = data[i++]
-    control['throttle'] = data[i++]
+    for (const field of controlNumbers) control[field] = data[i++]
     control.absActive = !!data[i++]
     control.tcActive = !!data[i++]
     for (const field of driveNumbers) car.drive[field] = data[i++]
     for (const field of driveFlags) car.drive[field] = !!data[i++]
+    for (const field of drivelineNumbers) car.drive.driveline[field] = data[i++]
+    const pressures = car.drive['pressures']
+    for (let j = 0; j < pressures.length; j++) pressures[j] = data[i++]
 
     car.steeringTorque.totalNm = data[i++]
     for (const side of front) {
@@ -106,9 +115,8 @@ export function restoreGrState(car: Dynamics, data: GrState) {
         for (const field of wheelNumbers) wheel[field] = data[i++]
         wheel.forward.impulse = data[i++]
         wheel.left.impulse = data[i++]
-        wheel.tire.temperature = data[i++]
-        wheel.tire.pressure = data[i++]
-        wheel.tire.wear = data[i++]
+        for (const field of hubNumbers) wheel.hub[field] = data[i++]
+        for (const field of tireNumbers) wheel.tire[field] = data[i++]
         for (const part of wheel.traction) {
             part.impulseX = data[i++]
             part.impulseY = data[i++]

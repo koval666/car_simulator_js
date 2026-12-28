@@ -82,7 +82,7 @@ async function inspect() {
     const surface = new TrackSurface(data.surface, materials, data.walls, data.manifest.kerbs)
     if (data.manifest.kerbs) get('guides').nextSibling.textContent += ' и гребни'
     const renderer = new T.WebGLRenderer({canvas, antialias: true})
-    const track = await createTrackScene(data, surface, renderer, quality, new AbortController().signal)
+    const track = await createTrackScene(data, surface, renderer, quality, new AbortController().signal, entry.cutawayHeight)
     const camera = new T.PerspectiveCamera(62, 1, .1, 550)
     const scene = new T.Scene()
     scene.background = new T.Color(0xb6dcfa)
@@ -172,6 +172,7 @@ async function inspect() {
         direction.y -= h / 22
         camera.lookAt(direction.multiplyScalar(22).add(camera.position))
         guides.visible = get('guides').checked
+        renderer.clippingPlanes = track.cutaway && camera.position.y >= entry.cutawayHeight ? track.cutaway.planes : []
         renderer.render(scene, camera)
         slider.value = distance
         status.textContent = 'Камера · ' + distance.toFixed(2) + ' / ' + length.toFixed(1) + ' м · ' + material +

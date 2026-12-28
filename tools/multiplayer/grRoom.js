@@ -1,4 +1,7 @@
 import { botProfiles, isPaintId, validNickname } from '../../src/profile'
+import { selectedVehicle } from '../../src/vehicle/catalog'
+import { allowsVehicle } from '../../src/world/tracks/access'
+import { networkTrack } from '../../src/multiplayer/availability'
 import { validBotState } from '../../src/multiplayer/botDrive'
 import { assignBots } from './grRoomBots.js'
 import { createCouncil } from './grRoomCouncil.js'
@@ -47,6 +50,10 @@ function waitForEntry(signal) {
 
 export async function openRoom(settings, signal, listing, observer) {
     const drive = driveSettings(settings)
+    const dedicatedPits = networkTrack(drive.track).pitCount
+    if (dedicatedPits !== undefined && settings.pitCount !== dedicatedPits) {
+        throw new Error('Число мест в питах не совпадает с каталогом трасс')
+    }
     const pitCount = settings.pitCount ?? drive.limit
     if (!Number.isSafeInteger(pitCount) || pitCount < 1) throw new Error('Для комнаты нужны места в питах')
     const onRelay = relayReporter(observer, signal)
@@ -647,6 +654,10 @@ export async function openRoom(settings, signal, listing, observer) {
             }
             if (attempts.size >= 64 || attempts.has(envelope.attempt)) return
             attempts.set(envelope.attempt, now + 30)
+            if (!allowsVehicle(drive.track, message.vehicleId)) {
+                catalog.send(sender, id, envelope.attempt, { type: 'vehicleDenied' }).catch(() => {})
+                return
+            }
             if (message.pitCount !== room.pitCount) {
                 catalog.send(sender, id, envelope.attempt, { type: 'incompatible' }).catch(() => {})
                 return
@@ -671,6 +682,7 @@ export async function openRoom(settings, signal, listing, observer) {
         }
 
         if (!entry || slot !== undefined || sender !== previous.host || envelope.attempt !== attempt) return
+        if (message.type === 'vehicleDenied') entry.reject(new Error('На этой трассе выбранный автомобиль недоступен'))
         if (message.type === 'incompatible') entry.reject(new Error('Число мест в питах не совпадает с трассой хоста'))
         if (message.type === 'recovering') entry.reject(new Error('В комнате восстанавливается связь. Повторите вход позже'))
         if (message.type === 'full') entry.reject(new Error('Комната заполнена'))
@@ -1069,7 +1081,7 @@ export async function openRoom(settings, signal, listing, observer) {
             entry = waitForEntry(signal)
             catalog.send(previous.host, id, attempt, {
                 type: 'enter', generation: room.chain.length, physics: drive.physics, trackVersion: drive.trackVersion,
-                pitCount: room.pitCount,
+                pitCount: room.pitCount, vehicleId: dedicatedPits === undefined ? undefined : selectedVehicle.id,
             }).catch(entry.reject)
             await entry.promise
             established = true

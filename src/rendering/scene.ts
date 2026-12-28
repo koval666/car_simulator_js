@@ -33,7 +33,7 @@ type Models = {
     loadingFar?: boolean
     retryAt?: number
 }
-export type DriveScene = Pick<TrackScene, 'mesh' | 'heightAt' | 'limitCamera' | 'walls' | 'quality' | 'updateContactShadow' | 'dispose'>
+export type DriveScene = Pick<TrackScene, 'mesh' | 'heightAt' | 'limitCamera' | 'walls' | 'quality' | 'updateContactShadow' | 'dispose'> & Partial<Pick<TrackScene, 'cutaway'>>
 type HeightAt = (x: number, z: number) => number
 const flatHeight = () => 0
 
@@ -793,6 +793,10 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         } else if (view === 'chase') {
             follow.position(chase.position,target,forward,lot.visible,stepsAgo)
             track?.limitCamera(chase.position,car.position)
+            if (track?.cutaway) {
+                const nearWall = 1 - T.MathUtils.smoothstep(chase.position.distanceTo(car.position), 1.9, 3.65)
+                target.lerp(car.position, .65 * nearWall)
+            }
             chase.lookAt(target)
         } else {
             target.y += .56
@@ -809,8 +813,17 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
             smoke.updateOpponent(i, remotes[i], opponent, active, elapsed)
         }
         showGhost(active.position, reference)
+        const cutaway = track?.cutaway
+        const previousPlanes = renderer.clippingPlanes
+        if (cutaway) {
+            // Изменение числа плоскостей при переключении камеры заставляет WebGL пересобирать шейдеры во время заезда.
+            const clipRoof = active === camera || fixed && chase.position.y >= cutaway.height
+            cutaway.planes[0].constant = clipRoof ? cutaway.height : cutaway.height + chase.far
+            renderer.clippingPlanes = cutaway.planes
+        }
         if (!fixed && view === 'side') renderSideView()
         else renderer.render(scene, active)
+        if (cutaway) renderer.clippingPlanes = previousPlanes
         if (firstFrame) {
             firstFrame = false
             if ('fenceSync' in gl) {

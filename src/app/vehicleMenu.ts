@@ -1,3 +1,4 @@
+import { allowsVehicle } from '../world/tracks/access'
 import type { Choice } from './trackLoader'
 import { displayTrackButton, trackPosition } from '../ui/tracks/trackMenu'
 import { selectedVehicle, vehicles, vehicleTitle } from '../vehicle/catalog'
@@ -137,7 +138,8 @@ export function setupVehicleMenu(home: HTMLDialogElement,
     menu.onchange = async () => {
         const id = menu.value
         if (id === here || !names.has(id)) return
-        const track = choice.position === 'parking' ? 'parking' : choice.position.slug
+        const track = choice.position === 'parking' || !allowsVehicle(choice.position.slug, id)
+            ? 'parking' : choice.position.slug
         menu.value = here
         if (hasDrive() && !await confirmChange(id)) return
         title.textContent = names.get(id)!

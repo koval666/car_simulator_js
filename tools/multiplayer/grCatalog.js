@@ -1,6 +1,6 @@
 import { validBotRoster } from './grRoomBots.js'
 import { botTracks } from '../../src/multiplayer/botLine'
-import { networkPhysics, networkTrack } from '../../src/multiplayer/availability'
+import { networkPhysics, networkTrack, roomCapacity } from '../../src/multiplayer/availability'
 import { findRoom, refreshSeconds, roomProtocol, roomTag, signListing, ttlSeconds, validRoomLimit, validRoomName } from './directory.js'
 import { pairRoute, publicRelays } from './grChannelSignal'
 import { nowSeconds, openSignalPeer, readListings } from './nostr.js'
@@ -18,20 +18,21 @@ const unavailable = {
 }
 
 export function driveSettings({ name, limit, track, botRoster }) {
-    const configuration = networkTrack(track)
-    if (!configuration || botRoster && !botTracks.includes(track)) throw new Error('Трасса недоступна')
+    const entry = networkTrack(track)
+    if (!entry || botRoster && !botTracks.includes(track)) throw new Error('Трасса недоступна')
     if (!validBotRoster(botRoster, limit)) throw new Error('Недопустимый состав ботов для комнаты')
-    if (!validRoomLimit(limit)) throw new Error('Выберите от 2 до 16 мест')
+    const capacity = roomCapacity(track)
+    if (!validRoomLimit(limit) || limit > capacity) throw new Error(`Выберите от 2 до ${capacity} мест`)
     if (!validRoomName(name)) throw new Error('Укажите название комнаты от 1 до 40 символов')
     return {
-        name, limit, track, botRoster, ...configuration,
+        name, limit, track, botRoster, configuration: entry.configuration, trackVersion: entry.trackVersion,
         physics: networkPhysics, protocol: roomProtocol,
     }
 }
 
 function compatible(data) {
     const track = networkTrack(data.track)
-    return track && (!data.botRoster || botTracks.includes(data.track))
+    return track && data.limit <= roomCapacity(data.track) && (!data.botRoster || botTracks.includes(data.track))
         && data.configuration === track.configuration && data.trackVersion === track.trackVersion
         && data.physics === networkPhysics
 }

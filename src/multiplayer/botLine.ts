@@ -1,6 +1,7 @@
 import { TrackLimits } from '../timing/lapTimer'
 import { bodyGeometry } from '../vehicle/bodyGeometry'
 import { vehicles } from '../vehicle/catalog'
+import { allowsVehicle } from '../world/tracks/access'
 import type { Course } from '../world/tracks/course'
 import type { TrackSurface } from '../world/tracks/trackSurface'
 
@@ -11,7 +12,7 @@ const { hubs, sprungCenter } = bodyGeometry(botVehicle)
 export const botTracks = [
     'tsukuba', 'tsukuba-short', 'kazan', 'moscow', 'moscow-race', 'moscow-sprint',
     'togliatti', 'togliatti-chicane', 'sochi', 'sochi-short'
-]
+].filter(slug => allowsVehicle(slug, botVehicle.id))
 
 export async function loadBotLine(slug: string) {
     if (!botTracks.includes(slug)) throw new Error('Для этой трассы нет траектории AI')

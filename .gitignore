@@ -6,6 +6,11 @@ dist-track/
 dist-multiplayer/
 /reports/multiplayer/
 /references/
+/public/tracks/elrio-samara/*
+!/public/tracks/elrio-samara/manifest.json
+!/public/tracks/elrio-samara/*.bin
+!/public/tracks/elrio-samara/*.jpg
+!/public/tracks/elrio-samara/*.ktx2
 /public/tracks/togliatti*/*
 !/public/tracks/togliatti*/manifest.json
 !/public/tracks/togliatti*/*.bin

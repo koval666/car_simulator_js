@@ -11,7 +11,7 @@ export const tracks = catalog.map(track => ({
     }))
 }))
 
-export type Configuration = typeof tracks[number]['configurations'][number]
+export type Configuration = typeof tracks[number]['configurations'][number] & { cutawayHeight?: number }
 export const bridge: Configuration = {
     id: 'bridge', slug: 'bridge', name: 'Мост', length: 610,
     trackId: 'bridge', trackName: 'Восьмёрка', title: 'Восьмёрка: Мост'

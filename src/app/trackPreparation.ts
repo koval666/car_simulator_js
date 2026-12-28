@@ -37,7 +37,7 @@ export async function prepareTrack(entry: Configuration,
     const { materials, course, kerbs } = data.manifest
     const surface = new TrackSurface(data.surface, materials, data.walls, kerbs)
     await showStage('scene', signal)
-    const view = await createTrackScene(data, surface, renderer, quality, signal)
+    const view = await createTrackScene(data, surface, renderer, quality, signal, entry.cutawayHeight)
     try {
         await showStage('ready', signal)
     } catch (error) {

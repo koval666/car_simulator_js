@@ -1,4 +1,4 @@
-import { canStartRooms, networkTrack } from '../multiplayer/availability'
+import { canStartRooms, networkTrack, roomCapacity } from '../multiplayer/availability'
 import { botTracks, loadBotLine } from '../multiplayer/botLine'
 import { maxRoomSize } from '../multiplayer/groupTypes'
 import { botDrivers } from '../profile'
@@ -59,7 +59,7 @@ function featuredRoom(now: number): RoomSettings | undefined {
         while (index === before || index === after) index = (index + 1) % count
     }
     const track = tracks[index]
-    return { name: roomName(track, 100 + rotationIndex(interval, 900)), track, limit: maxRoomSize, botRoster: featuredBots(interval) }
+    return { name: roomName(track, 100 + rotationIndex(interval, 900)), track, limit: roomCapacity(track), botRoster: featuredBots(interval) }
 }
 
 const refreshMs = 15_000
@@ -102,7 +102,7 @@ export function setupRoomMenu(client: SimulationClient,
     setupDriverButton('rooms-driver')
     const open = document.querySelector<HTMLButtonElement>('#rooms-open')!
     const menu = document.querySelector<HTMLDialogElement>('#rooms-menu')!
-    document.getElementById('rooms-capacity')!.textContent = 'до ' + maxRoomSize + ' игроков'
+    const capacity = document.getElementById('rooms-capacity')!
     const back = document.querySelector<HTMLButtonElement>('#rooms-back')!
     const controls = menu.querySelector('fieldset')!
     const status = document.getElementById('rooms-status')!
@@ -116,6 +116,7 @@ export function setupRoomMenu(client: SimulationClient,
     const list = document.getElementById('room-list')!
     const creation = document.querySelector<HTMLDialogElement>('#room-creation')!
     const form = document.querySelector<HTMLFormElement>('#room-form')!
+    const submit = document.getElementById('room-create')!
     const name = document.querySelector<HTMLInputElement>('#room-name')!
     const route = document.querySelector<HTMLSelectElement>('#room-track')!
 
@@ -175,6 +176,8 @@ export function setupRoomMenu(client: SimulationClient,
     function showRooms() {
         clearTimeout(expiry)
         if (!active || !menu.open || document.hidden) return
+        const limit = filter.value === 'all' ? maxRoomSize : roomCapacity(filter.value)
+        capacity.textContent = 'до ' + limit + ' игроков'
         const now = Date.now()
         entries = entries.filter(room => room.expires * 1000 > now)
         const offer = confirmed && !entries.length && featuredRoom(now)
@@ -386,9 +389,11 @@ export function setupRoomMenu(client: SimulationClient,
         resumeCatalog()
     }
 
-    function suggestRoomName() {
+    function updateRoomDefaults() {
         const number = Math.floor(100 + Math.random() * 900)
         name.placeholder = roomName(route.value, number)
+        const limit = roomCapacity(route.value)
+        submit.textContent = limit === maxRoomSize ? 'Создать и выехать' : `Создать · до ${limit} игроков`
     }
 
     if (canStartRooms()) {
@@ -442,11 +447,11 @@ export function setupRoomMenu(client: SimulationClient,
     document.getElementById('room-cancel')!.onclick = cancelAdmission
     refresh.onclick = () => updateCatalog(true)
     filter.onchange = available.onchange = showRooms
-    route.onchange = suggestRoomName
+    route.onchange = updateRoomDefaults
     document.getElementById('room-new')!.onclick = () => {
         pausePolling()
         name.value = ''
-        suggestRoomName()
+        updateRoomDefaults()
         name.setCustomValidity('')
         creation.showModal()
     }
@@ -460,7 +465,7 @@ export function setupRoomMenu(client: SimulationClient,
             name.reportValidity()
             return
         }
-        create({ name: title, track: route.value, limit: maxRoomSize })
+        create({ name: title, track: route.value, limit: roomCapacity(route.value) })
     }
 
     function enable() {

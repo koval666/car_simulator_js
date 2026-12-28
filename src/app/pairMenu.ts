@@ -1,4 +1,4 @@
-import { canStartPair, createGroupInvitation, createPairInvitation, invitedGroup, invitedPair } from '../multiplayer/availability'
+import { canStartPair, createGroupInvitation, createPairInvitation, invitedGroup, invitedPair, networkTrack } from '../multiplayer/availability'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
 import { selectedVehicle, vehicleTitle } from '../vehicle/catalog'
 import { createTrackDayPanel } from '../ui/trackDayPanel'
@@ -109,6 +109,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
         else if (track === 'bridge') details.textContent = group
             ? '610 м. №1 и №3 стартуют под мостом, №2 на верхней дороге.'
             : '610 м. Хост стартует под мостом, гость на верхней дороге.'
+        else if (networkTrack(track)?.pitCount !== undefined) details.textContent = position.length + ' м. Старт из питов.'
         else details.textContent = position.length + ' м. Старт на прямой с интервалом 12 м.'
         second.hidden = !!guest
         third.hidden = !group || !!guest

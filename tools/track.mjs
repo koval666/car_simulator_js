@@ -3,7 +3,7 @@ import { inspectWalls } from './inspectWalls.mjs'
 
 const layout = process.argv[2] ?? 'full'
 const layouts = ['full', 'short', 'kazan', 'kazan-winter', 'moscow', 'moscow-race', 'moscow-sprint',
-    'togliatti', 'togliatti-chicane', 'sochi', 'sochi-short']
+    'togliatti', 'togliatti-chicane', 'sochi', 'sochi-short', 'elrio-samara']
 if (process.argv.length > 3 || !(layouts.includes(layout) || layout === '--walls')) {
     throw new Error('Укажите --walls или конфигурацию из списка ' + layouts.join(', '))
 }
@@ -20,4 +20,5 @@ if (layout === '--walls') {
 else if (layout.startsWith('moscow')) await import('./moscow.mjs')
 else if (layout.startsWith('togliatti')) await import('./togliatti.mjs')
 else if (layout.startsWith('sochi')) await import('./sochi.mjs')
+else if (layout === 'elrio-samara') await import('./elrio.mjs')
 else await import('./tsukuba.mjs')

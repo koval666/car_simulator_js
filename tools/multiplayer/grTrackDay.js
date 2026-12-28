@@ -1,9 +1,9 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { botProfiles } from '../../src/profile'
-import { selectedVehicle, vehicles } from '../../src/vehicle/catalog'
+import { selectedVehicle } from '../../src/vehicle/catalog'
 import { botVehicle } from '../../src/multiplayer/botLine'
-import { TrackDayTable, validStanding } from '../../src/multiplayer/trackDay'
+import { TrackDayTable } from '../../src/multiplayer/trackDay'
 import { nowMs } from '../../src/simulation/clock'
 import { supportsLapTiming } from '../../src/world/tracks/course'
 
@@ -28,7 +28,7 @@ function driverId(roomId, secret, vehicleId) {
 }
 
 export function createTrackDay(room, slot, channels, profile, interrupt) {
-    const table = new TrackDayTable()
+    const table = new TrackDayTable(room.drive.track)
     const waiting = new Map()
     let confirmed = 0
     let proposed
@@ -81,7 +81,7 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
     function register(peer, data) {
         const driver = profile(peer)
         if (!driver || typeof data.secret !== 'string' || !ticket.test(data.secret)
-            || !vehicles.some(vehicle => vehicle.id === data.vehicleId)) return
+            || !table.validVehicle(data.vehicleId)) return
         if (proposed?.row.slot === peer) {
             if (data.generation > proposed.row.generation) proposed.restart = true
             return
@@ -123,7 +123,7 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
     function saveFinish(message) {
         const { revision, version, row } = message
         if (revision !== room.revision || version !== confirmed + 1 || !room.canServe()
-            || !room.coordinators.includes(slot) || !validStanding(row) || row.slot === null
+            || !room.coordinators.includes(slot) || !table.validStanding(row) || row.slot === null
             || !row.last) return
 
         proposed = { version, revision, row }

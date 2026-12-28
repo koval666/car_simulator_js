@@ -1,3 +1,5 @@
+import { allowsVehicle } from '../../world/tracks/access'
+import { selectedVehicle } from '../../vehicle/catalog'
 import { readText, trySaveText } from '../../storage/preferences'
 import { bridge, tracks, type Position } from '../../world/tracks/trackChoice'
 import { LapRecord, lapTime } from '../../timing/lapRecord'
@@ -8,7 +10,7 @@ const previews: Record<string, Preview> = JSON.parse(document.getElementById('tr
 const preference = 'yaGonka.track'
 const qualityPreference = 'yaGonka.quality'
 const layouts = tracks.map(track => ({
-    ...track, configurations: track.configurations.filter(item => previews[item.slug])
+    ...track, configurations: track.configurations.filter(item => previews[item.slug] && allowsVehicle(item.slug, selectedVehicle.id))
 })).filter(track => track.configurations.length)
 const configurations = [bridge, ...layouts.flatMap(track => track.configurations)]
 

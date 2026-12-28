@@ -1,18 +1,31 @@
-import { catalogHash } from '../vehicle/catalog'
+import { catalogHash, selectedVehicle } from '../vehicle/catalog'
+import { allowsVehicle } from '../world/tracks/access'
+import { maxRoomSize } from './groupTypes'
 import type { PairTrack } from './types'
 
 const invitation = /^#drive-v3\/([a-z0-9-]+)\/([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/
 export const networkPhysics = [import.meta.env.VITE_GAME_VERSION, catalogHash].join('.')
 
-const versions: Record<string, { configuration: string, trackVersion: string }> = import.meta.env.VITE_ROOM_TRACKS
+type NetworkTrack = { configuration: string, trackVersion: string, pitCount?: number }
+const versions: Record<string, NetworkTrack> = import.meta.env.VITE_ROOM_TRACKS
 
 export function networkTrack(slug: string) {
-    return Object.hasOwn(versions, slug) ? versions[slug] : undefined
+    if (Object.hasOwn(versions, slug) && allowsVehicle(slug, selectedVehicle.id)) return versions[slug]
+}
+
+export function roomCapacity(slug: string) {
+    const track = networkTrack(slug)
+    return track ? Math.min(track.pitCount ?? maxRoomSize, maxRoomSize) : 0
+}
+
+function requireNetworkTrack(slug: string) {
+    const track = networkTrack(slug)
+    if (!track) throw new Error('Трасса для заезда недоступна')
+    return track
 }
 
 export function driveRoute(slug: string, room: string) {
-    const track = networkTrack(slug)
-    if (!track) throw new Error('Трасса для заезда недоступна')
+    const track = requireNetworkTrack(slug)
     return [track.configuration, track.trackVersion, networkPhysics, room].join(':')
 }
 
@@ -32,6 +45,7 @@ export function canStartRooms() {
 }
 
 export function createPairInvitation(track: PairTrack) {
+    requireNetworkTrack(track)
     const room = crypto.randomUUID()
     const url = new URL(location.pathname, location.origin)
     url.hash = 'drive-v3/' + track + '/' + room
@@ -45,6 +59,7 @@ export function invitedPair(hash: string): { room: string, track: PairTrack } | 
 }
 
 export function createGroupInvitation(track: PairTrack) {
+    requireNetworkTrack(track)
     const room = crypto.randomUUID()
     function address(slot: 1 | 2) {
         const url = new URL(location.pathname, location.origin)

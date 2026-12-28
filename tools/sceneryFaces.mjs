@@ -1,7 +1,6 @@
 import { Box3, Plane, Triangle, Vector2, Vector3 } from 'three'
 
 const tolerance = .0002
-const cellSize = 6
 
 function split(polygon, plane) {
     const inside = [], outside = []
@@ -41,10 +40,15 @@ function subtract(polygon, face) {
 }
 
 export class SceneryFaces {
+    constructor(cellSize = 6) {
+        this.cellSize = cellSize
+    }
+
     cells = new Map()
     clipped = 0
 
     candidates(face) {
+        const {cellSize} = this
         const {min, max} = face.bounds
         const nearby = new Set()
         for (let x = Math.floor(min.x / cellSize); x <= Math.floor(max.x / cellSize); x++) {

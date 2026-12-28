@@ -34,8 +34,9 @@ export function writePackage(target, id, output, materials, {start, gridStart, p
     const scenery = output.textures.encodeScenery()
     const [wear, grain, normal] = output.textures.asphaltMaps
     const [grass, gravel] = output.textures.groundMaps
-    const foliageStart = Array.from(output.textures.layers.values()).findIndex(layer => layer.foliage)
-    if (!grass || !gravel || foliageStart < 0) throw new Error('Нет текстур обочин или деревьев')
+    const layers = Array.from(output.textures.layers.values())
+    const foliageStart = layers.find(layer => layer.foliage)?.index ?? layers.length
+    if (!grass || !gravel) throw new Error('Нет текстур обочин')
     const files = {
         surface: writeBinary(target, 'surface.bin', output.surface),
         walls: writeBinary(target, 'walls.bin', walls),

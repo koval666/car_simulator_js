@@ -20,7 +20,14 @@ for (const { id, name, configurations } of tracks) {
 const configurations = tracks.flatMap(track => track.configurations)
 const ids = new Set(reserved)
 const slugs = new Set(reserved)
-for (const { id, slug, name, length } of configurations) {
+for (const { id, slug, name, length, allowedVehicles, cutawayHeight } of configurations) {
+    if (cutawayHeight !== undefined && !Number.isFinite(cutawayHeight)) {
+        throw new Error('Проверьте высоту среза для ' + slug)
+    }
+    if (allowedVehicles !== undefined && (!Array.isArray(allowedVehicles) || !allowedVehicles.length ||
+        allowedVehicles.some(key => !vehicles.some(profile => profile.id === key)))) {
+        throw new Error('Проверьте допуск машин для ' + slug)
+    }
     if (!Number.isFinite(length) || length <= 0 || !slug || !/^[a-z0-9-]+$/.test(slug) || !id || !name || ids.has(id) || slugs.has(slug)) {
         throw new Error('Некорректная запись каталога трасс ' + slug)
     }
@@ -32,12 +39,15 @@ function multiplayerTracks() {
         parking: { configuration: 'parking', trackVersion: 'parking-1' },
         bridge: { configuration: 'bridge', trackVersion: 'bridge-1' },
     }
-    for (const { id, slug } of configurations) {
+    for (const { id, slug, allowedVehicles } of configurations) {
         const path = 'public/tracks/' + slug + '/manifest.json'
         if (!existsSync(path)) continue
         const manifest = JSON.parse(readFileSync(path, 'utf8'))
         if (manifest.id !== id) throw new Error('Неверный пакет для ' + slug)
-        versions[slug] = { configuration: id, trackVersion: manifest.physicsVersion }
+        versions[slug] = {
+            configuration: id, trackVersion: manifest.physicsVersion,
+            ...(allowedVehicles && { pitCount: manifest.pitStarts.length })
+        }
     }
     return versions
 }

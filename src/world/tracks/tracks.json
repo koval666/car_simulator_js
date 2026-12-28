@@ -39,5 +39,15 @@
             { "slug": "sochi", "id": "sochi-race", "name": "Race", "length": 5783 },
             { "slug": "sochi-short", "id": "sochi-short", "name": "Short", "length": 2286 }
         ]
+    },
+    {
+        "id": "elrio-samara",
+        "name": "El Rio Samara",
+        "configurations": [
+            {
+                "slug": "elrio-samara", "id": "elrio-samara", "name": "Картинг", "length": 339,
+                "allowedVehicles": ["ad_sodi_rt10"], "cutawayHeight": 2.1
+            }
+        ]
     }
 ]

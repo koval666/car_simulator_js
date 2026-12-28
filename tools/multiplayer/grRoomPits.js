@@ -28,6 +28,7 @@ export function validPits(previous, { occupants, pits }, pitCount) {
             || !Number.isInteger(pit) || pit < 0 || pit >= pitCount) return false
         seen.add(slot)
     }
+    if (pitCount >= occupants.length && new Set(pits.map(([, pit]) => pit)).size !== pits.length) return false
     return !previous || previous.pits.every(([slot, pit]) => occupants[slot] !== previous.occupants[slot]
         || pits.some(([peer, assigned]) => peer === slot && assigned === pit))
 }

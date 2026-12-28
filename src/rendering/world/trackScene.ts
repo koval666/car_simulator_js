@@ -407,7 +407,9 @@ export async function createTrackScene(data: TrackPackage,
     surface: TrackSurface,
     renderer: T.WebGLRenderer,
     quality: Quality,
-    signal: AbortSignal) {
+    signal: AbortSignal,
+    cutawayHeight?: number) {
+
     const { plain, road, indices, scenery } = await decodeGeometry(data.scene)
     signal.throwIfAborted()
     const maps = await decodeScenery(data.scenery, renderer)
@@ -463,10 +465,19 @@ export async function createTrackScene(data: TrackPackage,
     const hits: T.Intersection[] = []
     const heightAt = surface.heightAt.bind(surface)
 
+    const cutaway = cutawayHeight === undefined ? undefined : {
+        height: cutawayHeight,
+        planes: [new T.Plane(new T.Vector3(0, -1, 0), cutawayHeight)]
+    }
+
     function limitCamera(eye: T.Vector3, target: T.Vector3) {
         const { origin, direction } = caster.ray
         origin.copy(target)
         origin.y += .56
+        if (cutawayHeight !== undefined) {
+            eye.lerp(origin, .37)
+            eye.y = Math.min(cutawayHeight - .25, origin.y + (eye.y - origin.y) * 1.45)
+        }
         direction.subVectors(eye, origin)
         caster.far = direction.length()
         direction.normalize()
@@ -478,10 +489,11 @@ export async function createTrackScene(data: TrackPackage,
             eye.y = origin.y + Math.sqrt(caster.far ** 2 - reach ** 2 * (1 - direction.y ** 2))
         }
         eye.y = Math.max(eye.y, heightAt(eye.x, eye.z) + .3)
+        if (cutawayHeight !== undefined) eye.y = Math.min(eye.y, cutawayHeight - .25)
     }
 
     return {
-        mesh, heightAt, limitCamera, walls: surface.walls, quality,
+        mesh, heightAt, limitCamera, cutaway, walls: surface.walls, quality,
         updateContactShadow: shadows.update,
         replaceScenery(next: T.CompressedArrayTexture, level: Quality) {
             surroundings.sampler.value.dispose()

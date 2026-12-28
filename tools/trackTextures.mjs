@@ -11,12 +11,14 @@ import { PNG } from 'pngjs'
 
 const size = 256
 
-function decode(bytes) {
+function decode(bytes, level = 0) {
     if (bytes[0] === 255 && bytes[1] === 216) return jpeg.decode(bytes)
     if (bytes[0] === 137) return PNG.sync.read(bytes)
     const info = parseDDSHeader(bytes)
     if (!info) throw new Error('Неподдерживаемый формат текстуры KN5')
-    return {...info.shape, data: decodeImage(bytes, info.format, info.layers[0])}
+    const layer = info.layers[level]
+    if (!layer) throw new Error('Нет уровня DDS ' + level)
+    return {...layer.shape, data: decodeImage(bytes, info.format, layer)}
 }
 
 function fitImage(image, limit) {
@@ -38,8 +40,9 @@ function fitImage(image, limit) {
 }
 
 export class TrackTextures {
-    constructor({asphaltLimit = Infinity, adjustMap} = {}) {
+    constructor({asphaltLimit = Infinity, wearLevel = 0, adjustMap} = {}) {
         this.asphaltLimit = asphaltLimit
+        this.wearLevel = wearLevel
         this.adjustMap = adjustMap
     }
 
@@ -88,7 +91,7 @@ export class TrackTextures {
             this.asphaltMaps = this.asphaltNames.map((name, i) => {
                 const bytes = textures.get(name)
                 if (!bytes) throw new Error('Нет карты асфальта ' + name)
-                const image = fitImage(decode(bytes), this.asphaltLimit)
+                const image = fitImage(decode(bytes, i === 0 ? this.wearLevel : 0), this.asphaltLimit)
                 this.adjustMap?.(name, image.data)
                 return jpeg.encode(image, [94, 85, 92][i]).data
             })

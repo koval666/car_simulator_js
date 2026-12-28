@@ -1,6 +1,7 @@
 import { isPaintId, validNickname, type DriverProfile } from '../profile'
 import type { CompletedLap } from '../timing/lapTimer'
 import { vehicles } from '../vehicle/catalog'
+import { allowsVehicle } from '../world/tracks/access'
 import { slots, type GroupSlot } from './groupTypes'
 
 export type TrackDayEntry = DriverProfile & {
@@ -33,20 +34,26 @@ function duration(value: number) {
     return Number.isFinite(value) && value > 0
 }
 
-export function validStanding(row: Standing) {
-    return !!row && typeof row.id === 'string' && /^[a-f0-9]{64}$/.test(row.id)
-        && vehicles.some(vehicle => vehicle.id === row.vehicleId)
-        && validNickname(row.nickname) && isPaintId(row.color)
-        && (row.slot === null || slots.includes(row.slot)) && (row.best === null || duration(row.best))
-        && counter(row.generation)
-        && (row.last === null || !!row.last && counter(row.last.lap) && duration(row.last.time)
-            && row.best !== null && row.best <= row.last.time)
-}
-
 export class TrackDayTable {
     private readonly rows = new Map<string, Standing>()
     private readonly active = new Map<GroupSlot, Standing>()
     private entries?: TrackDayEntry[]
+
+    constructor(private readonly track: string) {}
+
+    validVehicle(vehicleId: string) {
+        return vehicles.some(vehicle => vehicle.id === vehicleId) && allowsVehicle(this.track, vehicleId)
+    }
+
+    validStanding(row: Standing) {
+        return !!row && typeof row.id === 'string' && /^[a-f0-9]{64}$/.test(row.id)
+            && this.validVehicle(row.vehicleId)
+            && validNickname(row.nickname) && isPaintId(row.color)
+            && (row.slot === null || slots.includes(row.slot)) && (row.best === null || duration(row.best))
+            && counter(row.generation)
+            && (row.last === null || !!row.last && counter(row.last.lap) && duration(row.last.time)
+                && row.best !== null && row.best <= row.last.time)
+    }
 
     standings(mine: string) {
         return this.entries ??= Array.from(this.rows.values(), ({ id, vehicleId, nickname, color, slot, best }) =>
@@ -60,7 +67,7 @@ export class TrackDayTable {
     }
 
     restore(row: Standing) {
-        if (!validStanding(row)) return
+        if (!this.validStanding(row)) return
         const previous = this.rows.get(row.id)
         if (previous?.slot != null) this.active.delete(previous.slot)
         if (row.slot !== null) {
@@ -83,7 +90,7 @@ export class TrackDayTable {
         generation: number,
         profile: DriverProfile,
         vehicleId: string) {
-        if (!counter(generation) || this.occupied(id, slot)) return
+        if (!this.validVehicle(vehicleId) || !counter(generation) || this.occupied(id, slot)) return
         const active = this.active.get(slot)
         if (active && (active.id !== id || active.generation > generation)) return
         if (active?.generation === generation) return active

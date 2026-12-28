@@ -1,3 +1,5 @@
+import { allowsVehicle } from '../world/tracks/access'
+import { selectedVehicle } from '../vehicle/catalog'
 import { openTrackLoading } from '../ui/tracks/trackLoadingDialog'
 import { prepareTrack, replaceScenery, type Prepared } from './trackPreparation'
 import type { WebGLRenderer } from 'three'
@@ -42,6 +44,7 @@ export async function prepareArea({ position, quality }: Choice,
     renderer: WebGLRenderer,
     current?: Prepared) {
     if (position === 'parking') return { position, track: undefined, quality }
+    if (!allowsVehicle(position.slug, selectedVehicle.id)) throw new Error('Трасса недоступна для выбранной машины')
     const prepared = current?.entry === position && current.view.quality === quality ? current :
         await loadTrack(position, (dialog, signal) => prepareTrack(position, quality, renderer, dialog, signal))
     if (!prepared) return

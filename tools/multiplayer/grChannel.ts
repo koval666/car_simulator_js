@@ -98,7 +98,7 @@ export function startGrChannel(options: ChannelOptions<DriveSnapshot, DriveEvent
 
 export function startTrackChannel(options: PairCallbacks): PairChannel {
     const room = driveRoute(options.track, options.room)
-    return startChannel({ ...options, profiles: true, room }, trackProtocol)
+    return startChannel({ ...options, profiles: true, room }, trackProtocol(options.track))
 }
 
 export function startChannel<S extends SnapshotHeader, E extends object>(options: ChannelOptions<S, E>,

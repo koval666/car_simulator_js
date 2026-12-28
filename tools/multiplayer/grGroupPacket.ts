@@ -1,4 +1,5 @@
 import { driveRoute } from '../../src/multiplayer/availability'
+import { allowsVehicle } from '../../src/world/tracks/access'
 import type { DriverProfile } from '../../src/profile'
 import {
     pairIndex, slots, trioSlots, type GroupCallbacks, type GroupChannel,
@@ -142,13 +143,14 @@ export function startGroupChannel(options: GroupCallbacks & RoomLink): Channel {
         snapshotBytes,
         writeSnapshot(packet, snapshot) {
             if (!relay && snapshot.slot !== slot) return false
-            return writeGroupPacket(packet, snapshot, peer, seats)
+            return allowsVehicle(track, snapshot.vehicleId) && writeGroupPacket(packet, snapshot, peer, seats)
         },
         readSnapshot(data) {
             if (!(data instanceof ArrayBuffer)) return null
             if (data.byteLength !== snapshotBytes && (!relay || data.byteLength !== forwardBytes)) return null
             const snapshot = readGroupPacket(new DataView(data), slot, seats)
-            return relay || snapshot?.slot === peer ? snapshot : null
+            if (!snapshot || !allowsVehicle(track, snapshot.vehicleId)) return null
+            return relay || snapshot.slot === peer ? snapshot : null
         },
         isDriveEvent(value): value is GroupSignal {
             const event = value as GroupSignal

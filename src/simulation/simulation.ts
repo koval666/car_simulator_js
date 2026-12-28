@@ -4,7 +4,9 @@ import { BoxContacts, WallContacts } from '../physics/collision'
 import { bounds, parkingSurface, storeBox } from '../world/parking/parking'
 import { Dynamics } from '../physics/dynamics'
 import { LivePair } from '../multiplayer/livePair'
-import { BotLine } from '../multiplayer/botLine'
+import { BotLine, botVehicle } from '../multiplayer/botLine'
+import { selectedVehicle } from '../vehicle/catalog'
+import { allowsVehicle, restrictedTrackSlug } from '../world/tracks/access'
 import { LiveGroup } from '../multiplayer/liveGroup'
 import type { GroupMessage } from '../multiplayer/groupTypes'
 import { DriverAssists, Keyboard } from './driver'
@@ -35,7 +37,22 @@ function multiplayerStart(track: TrackStart | undefined,
         return { x: Math.floor(index / 4) * -6, y: 0, z: index % 4 * 12, yaw: 0 }
     }
     if (!surface) throw new Error('Для сетевого заезда нужна поверхность трассы')
-    if ('pit' in multiplayer) return track.pitStarts[multiplayer.pit]
+
+    const restricted = restrictedTrackSlug(track.id)
+    if (restricted) {
+        if (!allowsVehicle(restricted, selectedVehicle.id)) throw new Error('Этот автомобиль недоступен на трассе')
+        if ('pit' in multiplayer) {
+            if (multiplayer.limit > track.pitStarts.length) throw new Error('В питах недостаточно мест')
+            if (multiplayer.botLine && !allowsVehicle(restricted, botVehicle.id)) {
+                throw new Error('Автомобиль бота недоступен на трассе')
+            }
+        }
+    }
+    if (restricted || 'pit' in multiplayer) {
+        const start = track.pitStarts['pit' in multiplayer ? multiplayer.pit : slot]
+        if (!start) throw new Error('Стартовое место в питах недоступно')
+        return start
+    }
 
     const first = surface.multiLevel && slot % 2 === 0 ? track.start : track.gridStart
     const index = surface.multiLevel ? Math.floor(slot / 2) : slot

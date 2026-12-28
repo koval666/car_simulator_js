@@ -1,4 +1,5 @@
 import { vehicles } from '../../src/vehicle/catalog'
+import { allowsVehicle } from '../../src/world/tracks/access'
 import { isDriveEvent, type DriveSnapshot } from './grDriveTypes'
 import type { DriveEvent as TrackEvent, DriveSnapshot as TrackSnapshot } from '../../src/multiplayer/types'
 
@@ -92,16 +93,21 @@ function isTrackEvent(value: unknown): value is TrackEvent {
     return true
 }
 
-export const trackProtocol = {
-    invitation: 'drive-v3:',
-    snapshotBytes: trackBytes,
-    isDriveEvent: isTrackEvent,
-    writeSnapshot(packet: DataView, snapshot: TrackSnapshot) {
-        return writeTrackPacket(packet, snapshot, 3)
-    },
-    readSnapshot(data: unknown): TrackSnapshot | null {
-        if (!(data instanceof ArrayBuffer) || data.byteLength !== trackBytes) return null
-        return readTrackPacket(new DataView(data), 3)
+export function trackProtocol(track: string) {
+    return {
+        invitation: 'drive-v3:',
+        snapshotBytes: trackBytes,
+        isDriveEvent(value: unknown): value is TrackEvent {
+            return isTrackEvent(value) && (value.type !== 'claim' || allowsVehicle(track, value.vehicleId))
+        },
+        writeSnapshot(packet: DataView, snapshot: TrackSnapshot) {
+            return allowsVehicle(track, snapshot.vehicleId) && writeTrackPacket(packet, snapshot, 3)
+        },
+        readSnapshot(data: unknown): TrackSnapshot | null {
+            if (!(data instanceof ArrayBuffer) || data.byteLength !== trackBytes) return null
+            const snapshot = readTrackPacket(new DataView(data), 3)
+            return snapshot && allowsVehicle(track, snapshot.vehicleId) ? snapshot : null
+        }
     }
 }
 

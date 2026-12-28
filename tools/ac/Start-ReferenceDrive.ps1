@@ -379,6 +379,38 @@ if ($samples[0].car -ne $Car -or $samples[0].track -ne $Track -or $samples[0].la
 }
 $peak = ($samples | ForEach-Object { [double]$_.SpeedKMH } | Measure-Object -Maximum).Maximum
 Write-Output "$($csv.FullName), $($samples.Count) samples, peak $peak km/h"
+function Join-ReferenceTelemetryRows($Forces,
+    $Rows,
+    [string[]]$Fields,
+    [string]$Name,
+    [switch]$CheckSequence) {
+
+    if ($Rows.Count -ne $Forces.Count) {
+        throw "Telemetry mismatch. Found $($Forces.Count) force and $($Rows.Count) $Name rows"
+    }
+    $previousTime = 0
+    $number = 0.0
+    for ($i = 0; $i -lt $Forces.Count; $i++) {
+        $parts = $Rows[$i] -split ','
+        $time = $parts[0]
+        if ($time -cne ($Forces[$i] -split ',', 2)[0] -or $parts.Count -ne ($Fields.Count + 1)) {
+            throw "Missing or misaligned $Name data at row $($i + 1)"
+        }
+        if ($CheckSequence -and $parts[1] -cne [string]($i + 1)) {
+            throw "Unexpected $Name sample $($parts[1]) at row $($i + 1)"
+        }
+        foreach ($part in $parts) {
+            if (![double]::TryParse($part, [Globalization.NumberStyles]::Float,
+                [Globalization.CultureInfo]::InvariantCulture, [ref]$number) -or ![double]::IsFinite($number)) {
+                throw "Invalid $Name number '$part' at row $($i + 1)"
+            }
+        }
+        if ([double]$time -le $previousTime) { throw "Non-increasing $Name time at row $($i + 1)" }
+        $previousTime = [double]$time
+        $Forces[$i] + $Rows[$i].Substring($time.Length)
+    }
+}
+
 function Export-ReferenceTelemetry {
     $log = Join-Path $documents 'logs\custom_shaders_patch.log'
     $columns = 'elapsed_s,phase,kmh,gear,rpm,mass,fuel,windKmh,airDensity,wings,cdArea,clArea,drivetrainTorque,abs,tc,rideFront,rideRear,ballast,restrictor,compound,tcMode,absMode,limiter,gas,clutchState,steerLock,steer' -split ','
@@ -393,6 +425,8 @@ function Export-ReferenceTelemetry {
         $columns += @('brake', 'handbrake', 'isInPitlane', 'isInPit', 'gravity', 'settleResult')
         $balance = [Collections.Generic.List[string]]::new()
     }
+    $rollingTelemetry = $Scenario -in 'coast','settle'
+    if ($rollingTelemetry) { $rolling = [Collections.Generic.List[string]]::new() }
     $audio = [Collections.Generic.List[string]]::new()
     $forces = @(
         if (Test-Path -LiteralPath $log) {
@@ -401,6 +435,10 @@ function Export-ReferenceTelemetry {
                     $Matches[1]
                 } elseif ($Scenario -eq 'settle' -and $line -match "ReferenceBalance $runId (.+)$") {
                     $balance.Add($Matches[1])
+                } elseif ($rollingTelemetry -and $line -match "ReferenceRolling $runId (.+)$") {
+                    $rolling.Add($Matches[1])
+                } elseif ($rollingTelemetry -and $line -match "ReferenceRollingGap $runId (.+)$") {
+                    throw "Missing physics telemetry at $($Matches[1]) s"
                 } elseif ($line -match "ReferenceAudio $runId (.+)$" -and ($Matches[1] -split ',').Count -eq 8) {
                     $audio.Add($Matches[1])
                 }
@@ -418,27 +456,17 @@ function Export-ReferenceTelemetry {
             }
             $fields += @("hubVelocityY_$wheel", "tyreLoadedRadius_$wheel")
         }
-        if ($balance.Count -ne $forces.Count) {
-            throw "Settle telemetry mismatch. Found $($forces.Count) force and $($balance.Count) balance rows"
-        }
-        $previousTime = 0
-        $number = 0.0
-        for ($i = 0; $i -lt $forces.Count; $i++) {
-            $parts = $balance[$i] -split ','
-            $time = $parts[0]
-            if ($time -cne ($forces[$i] -split ',', 2)[0] -or $parts.Count -ne ($fields.Count + 1)) {
-                throw "Missing or misaligned balance data at settle row $($i + 1)"
+        $forces = @(Join-ReferenceTelemetryRows $forces $balance $fields 'balance')
+        $columns += $fields
+    }
+    if ($rollingTelemetry) {
+        $fields = @('rollingSample', 'airPressureKPa', 'ambientTemperatureC')
+        foreach ($wheel in 'FL','FR','RL','RR') {
+            foreach ($field in 'feedbackTorque','shaftVelocity','shaftInertia','handbrakeTorque','electricTorque','angularSpeed') {
+                $fields += "${field}_$wheel"
             }
-            foreach ($part in $parts) {
-                if (![double]::TryParse($part, [Globalization.NumberStyles]::Float,
-                    [Globalization.CultureInfo]::InvariantCulture, [ref]$number) -or ![double]::IsFinite($number)) {
-                    throw "Invalid balance number '$part' at settle row $($i + 1)"
-                }
-            }
-            if ([double]$time -le $previousTime) { throw "Non-increasing settle time at row $($i + 1)" }
-            $previousTime = [double]$time
-            $forces[$i] += $balance[$i].Substring($time.Length)
         }
+        $forces = @(Join-ReferenceTelemetryRows $forces $rolling $fields 'rolling' -CheckSequence)
         $columns += $fields
     }
     if ($audio.Count) {

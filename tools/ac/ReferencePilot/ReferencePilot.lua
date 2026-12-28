@@ -13,6 +13,8 @@ if not manual and (ac.getTrackID() ~= 'ks_drag' or ac.getTrackLayout() ~= 'drag2
 local car = ac.getCar(0)
 local controls
 local straight = scenario == 'brake' or scenario == 'coast'
+local rollingTelemetry = scenario == 'coast' or settling
+local rollingSample = 0
 local startZ
 local collisionCount = 0
 local collisionRejected = false
@@ -107,9 +109,27 @@ local function recordBalance()
     ac.log('ReferenceBalance ' .. run .. ' ' .. table.concat(row, ','))
 end
 
+local function recordRolling(state)
+    rollingSample = rollingSample + 1
+    local row = {elapsed, rollingSample, ac.getAirPressure(car.position), sim.ambientTemperature}
+    for i = 0, 3 do
+        local wheel = state.wheels[i]
+        row[#row + 1] = wheel.feedbackTorque
+        row[#row + 1] = wheel.shaftVelocity
+        row[#row + 1] = wheel.shaftInertia
+        row[#row + 1] = wheel.handbrakeTorque
+        row[#row + 1] = wheel.electricTorque
+        row[#row + 1] = car.wheels[i].angularSpeed
+    end
+    ac.log('ReferenceRolling ' .. run .. ' ' .. table.concat(row, ','))
+end
+
 local function recordForces(correction, headingErrorDeg, settleResult)
     local state = ac.getCarPhysics(0)
     if not state or not state.isAvailable then
+        if phase == 'coast' or phase == 'roll' then
+            ac.log('ReferenceRollingGap ' .. run .. ' ' .. phase .. ' ' .. elapsed)
+        end
         if unloadGrip then error('Grip probe requires physics telemetry') end
         return
     end
@@ -161,6 +181,7 @@ local function recordForces(correction, headingErrorDeg, settleResult)
     end
     ac.log('ReferenceForces ' .. run .. ' ' .. table.concat(row, ','))
     if settling then recordBalance() end
+    if rollingTelemetry then recordRolling(state) end
 end
 
 local function recordAudioParameters()
@@ -320,7 +341,8 @@ local function updatePilot(dt)
         end
     end
     if run ~= '' and elapsed >= nextSample then
-        nextSample = elapsed + (phase == 'accelerate' and 0 or 0.05)
+        local everyFrame = phase == 'accelerate' or phase == 'coast' or phase == 'roll'
+        nextSample = elapsed + (everyFrame and 0 or 0.05)
         local ok, err = pcall(recordForces, correction, headingErrorDeg, settleResult)
         if not ok then
             ac.log('ReferenceForces unavailable: ' .. tostring(err))

@@ -149,7 +149,7 @@ ID машины, трассы и конфигурации допускают л�
 
 ### Вертикальный баланс после остановки
 
-Новые записи settle содержат 168 столбцов forces.csv. В исходных записях §§67–69 их 97. Добавлены следующие величины из локального SDK CSP ac_apps/lib.lua.
+Новые записи settle содержат 195 столбцов forces.csv. В исходных записях §§67–69 их 97, в §§70–75 встречаются 168. Добавлены следующие величины из локального SDK CSP ac_apps/lib.lua.
 
 - physicsTimestampMs — время состояния машины в мс. Проверяйте его при вычислении интервалов. Отсчёты пилота используют состояние последнего графического кадра, быстрые колебания между ними могут быть пропущены.
 - carVelocityY — вертикальная составляющая скорости в мире в м/с. carAccGY — локальная компонента ускорения в единицах g. У них разные системы координат.
@@ -178,7 +178,12 @@ Lua пишет ReferenceForces и ReferenceBalance за один вызов. Э�
 - AccG, LocalVelocity, LocalAngularVelocity, WorldPosition разбиты по x/y/z. Для прямой контролируем изменение X и Z, боковую скорость и рыскание.
 - Для FL, FR, RL, RR записаны угловые скорости, нагруженные радиусы, давление, ход подвески, Load, SlipRatio, SlipAngle, NdSlip, CamberDeg, ToeInDeg и температура. Порядок угловых индексов Python и имена регуляторов настройки различаются.
 
-**forces.csv.** Lua читает `ac.getCarPhysics(0)`, `car.wheels[i]`, `state.wheels[i]`, `state.wings` и пишет строки через `ac.log`. PowerShell после заезда выбирает `ReferenceForces RUN_ID` из `Documents\Assetto Corsa\logs\custom_shaders_patch.log` и проверяет число столбцов. В разгоне запись идёт на обновлениях приложения, в других фазах целевой шаг около 0,05 с. Это не фиксированная частота физики AC.
+**forces.csv.** Lua читает `ac.getCarPhysics(0)`, `car.wheels[i]`, `state.wheels[i]`, `state.wings` и пишет строки через `ac.log`. PowerShell после заезда выбирает `ReferenceForces RUN_ID` из `Documents\Assetto Corsa\logs\custom_shaders_patch.log` и проверяет число столбцов. В фазах accelerate, coast и roll запись идёт на каждом обновлении приложения, в других фазах целевой шаг около 0,05 с. Это не фиксированная частота физики AC.
+
+Сценарии coast и settle добавляют 27 числовых столбцов после прежних 91 и 168 соответственно. Итого 118 для coast и 195 для settle. Экспортёр соединяет строки ReferenceRolling с остальными по порядку и elapsed_s внутри текущего RUN_ID. Счётчик rollingSample начинается с единицы. Разрывы счётчика, отсутствие физического состояния в coast или roll, разное число строк и неконечные числа в дополнении приводят к отказу. Сверяйте также фактические границы нужного интервала с drive. Счётчик сам по себе не выявляет потерю общего конца журнала.
+
+- airPressureKPa — показание ac.getAirPressure в позиции кузова, ambientTemperatureC — температура воздуха sim.ambientTemperature.
+- У каждого колеса в порядке FL, FR, RL, RR записаны feedbackTorque, shaftVelocity, shaftInertia, handbrakeTorque, electricTorque и angularSpeed. Последнее берётся из car.wheels, остальные из state.wheels. Проверяйте знак и связь с угловым ускорением до использования в балансе. Не складывайте оценку по силе контакта и момент из SDK без проверки их физического смысла.
 
 - Контролируйте phase, kmh, gear, mass, fuel, ballast, compound, tcMode, absMode, tc, abs, windKmh, airDensity, cdArea и clArea. car.mass в наших сессиях оставалась неизменной при разных заправках и балласте.
 - На каждом колесе есть load, fx, fy в ньютонах, brakeTorque, surfaceDamping, staticPsi, dynamicPsi, angularInertia, travel и hubHeight. Длины в метрах умножайте на 1000 для перевода в миллиметры. Давление в psi умножайте на 6,894757293 для кПа.

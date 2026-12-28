@@ -26,15 +26,15 @@ const available = {
     D: { supports: 1, combined: true },
     E: { supports: 5, combined: false },
     F: { supports: 5, combined: false, layout: 'staticCross' },
-    G: { supports: 5, combined: false, layout: 'loadCross' }
+    G: { supports: 5, combined: false, layout: 'loadCross' },
+    H: { supports: 5, combined: false, layout: 'limitedCross' }
 }
 
 function selectVariants(args) {
-    if (!args.length) return available
-
-    const [flag, order] = args
-    if (args.length !== 2 || flag !== '--order' || [...order].sort().join('') !== 'AEG') {
-        throw new Error('Для контрольного замера укажите --order и перестановку AEG')
+    const [flag, order = 'ABCDEFG'] = args
+    const comparison = args.length === 2 && flag === '--order' && ['AEG', 'AGH'].includes([...order].sort().join(''))
+    if (args.length && !comparison) {
+        throw new Error('Для контрольного замера укажите --order и перестановку AEG или AGH')
     }
 
     return Object.fromEntries([...order].map(name => [name, available[name]]))
@@ -160,7 +160,9 @@ td:first-child,th:first-child{text-align:left}a{color:#77e8cc}summary{cursor:poi
 <section hidden>
 <table><thead><tr><th>Опоры / силы</th><th>Плоскость</th><th>Парковка</th><th>Tsukuba</th></tr></thead><tbody></tbody></table>
 <p id="timing"></p>
-<p>E использует центр и углы. У F и G опоры расположены крестом. У F веса постоянны, у G зависят от сжатия и его скорости.</p>
+${variants.H
+    ? '<p>G и H используют пять опор крестом. У H поправка к нагрузке центра ограничена средней реакцией продольных опор.</p>'
+    : '<p>E использует центр и углы. У F и G опоры расположены крестом. У F веса постоянны, у G зависят от сжатия и его скорости.</p>'}
 <a download="contact-study.json">Сохранить JSON</a>
 <details><summary>Данные заездов</summary><pre></pre></details>
 </section>

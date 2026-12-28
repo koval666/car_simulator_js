@@ -1,5 +1,6 @@
 import { Dynamics, type Command } from '../src/physics/dynamics'
-import { coupe } from '../src/vehicle/coupe'
+import { coupe, halfPatchLength, halfPatchWidth, hubs, sprungCenter } from '../src/vehicle/coupe'
+import { startLane } from '../src/world/parking/lanes'
 import { parkingSurface } from '../src/world/parking/parking'
 import type { Surface } from '../src/world/surface'
 import { TrackSurface } from '../src/world/tracks/trackSurface'
@@ -23,6 +24,27 @@ function gravelEdge(offset: number, slope = 0): Surface {
             normal.set(0, 1, 0)
             const boundary = coupe.frontTrack / 2 + offset + slope * (z + 3)
             return z < -3 && x > boundary ? gravel : asphalt
+        }
+    }
+}
+
+function pointBump(lateral: number, longitudinal: number): Surface {
+    const x0 = hubs[0][0] - sprungCenter[0] + lateral
+    const z0 = hubs[0][2] - sprungCenter[2] + longitudinal
+    const height = .002
+    const radiusSquared = .02 ** 2
+
+    function profile(x: number, z: number) {
+        return Math.max(0, 1 - ((x - x0) ** 2 + (z - z0) ** 2) / radiusSquared)
+    }
+
+    return {
+        staticContacts: true,
+        heightAt: (x, z) => height * profile(x, z) ** 2,
+        contactAt(x, z, normal) {
+            const scale = 4 * height * profile(x, z) / radiusSquared
+            normal.set((x - x0) * scale, 1, (z - z0) * scale).normalize()
+            return asphalt
         }
     }
 }
@@ -55,35 +77,40 @@ export function createDrive(surfaceMode: 'flat' | 'parking' | 'tsukuba' = 'flat'
 function measure(car: Dynamics,
     seconds: number,
     input: Partial<Command> = {},
-    rampSeconds = 0,
+    steering: number | ((seconds: number) => number) = 0,
     untilStopped = false) {
 
     const command = { ...coast, ...input }
     const [left, right] = car.wheels
     const initialZ = car.center.z
+    const initialLeftTemperature = left.tire.temperature
     const initialTemperature = Math.max(...car.wheels.map(wheel => wheel.tire.temperature))
     const target = command.steering
     let steps = 0
-    let fx = 0, fy = 0, steering = 0, patch = 0
+    let fx = 0, fy = 0, steeringSum = 0, patch = 0
     let peakSteering = 0, peakPatch = 0, peakYawRate = 0
+    let leftSlip = 0, rolling = 0
     let slip = 0, looseSlip = 0, gravelShare = 0, mixedSteps = 0, rightFx = 0
     let minLoad = Infinity, maxLoad = 0, maxTravel = 0, unloadedSteps = 0
     let meanLoad = 0, loadVariation = 0, curbSteps = 0
 
     while (steps < Math.round(seconds / dt)) {
         steps++
-        if (rampSeconds) command.steering = target * Math.min(1, steps * dt / rampSeconds)
+        if (typeof steering === 'function') command.steering = steering(steps * dt)
+        else if (steering) command.steering = target * Math.min(1, steps * dt / steering)
         car.step(dt, command)
         for (const wheel of car.wheels) {
             fx += wheel.fx
             fy += wheel.fy
+            rolling += wheel.rollingWork
             slip += wheel.work.slip
             looseSlip += wheel.work.looseSlip
         }
 
         const moment = left.patchMoment + right.patchMoment
         patch += moment
-        steering += car.steeringTorque.totalNm
+        steeringSum += car.steeringTorque.totalNm
+        leftSlip += left.work.slip
         peakPatch = Math.max(peakPatch, Math.abs(moment))
         peakSteering = Math.max(peakSteering, Math.abs(car.steeringTorque.totalNm))
         peakYawRate = Math.max(peakYawRate, Math.abs(car.angular.y))
@@ -105,9 +132,10 @@ function measure(car: Dynamics,
         durationS: steps * dt, endKmh: car.speed * 3.6, endXM: car.center.x, forwardZM: initialZ - car.center.z,
         peakAbsYawRadS: peakYawRate, endYawRadS: car.angular.y,
         meanSumFxN: fx / steps, meanSumFyN: fy / steps,
-        meanSteeringNm: steering / steps, peakAbsSteeringNm: peakSteering, endSteeringNm: car.steeringTorque.totalNm,
+        meanSteeringNm: steeringSum / steps, peakAbsSteeringNm: peakSteering, endSteeringNm: car.steeringTorque.totalNm,
         meanFrontPatchNm: patch / steps, peakAbsFrontPatchNm: peakPatch,
-        slipJ: slip, looseSlipJ: looseSlip,
+        slipJ: slip, looseSlipJ: looseSlip, rollingJ: rolling, leftFrontSlipJ: leftSlip,
+        leftFrontTempChangeC: left.tire.temperature - initialLeftTemperature,
         maxTempChangeC: Math.max(...car.wheels.map(wheel => wheel.tire.temperature)) - initialTemperature,
         minLeftFrontN: minLoad, maxLeftFrontN: maxLoad, maxLeftFrontTravelMm: maxTravel * 1000,
         leftFrontLoadStdN: Math.sqrt(loadVariation / steps),
@@ -117,10 +145,34 @@ function measure(car: Dynamics,
     }
 }
 
+function measurePoint(surface?: Surface) {
+    const car = start(0, surface)
+    const left = car.wheels[0]
+    const raisedSupports = left.patch.samples.filter(part => part.ray.point.y > 1e-8).length
+    return { raisedSupports, initialLeftFrontN: left.load, ...measure(car, .25) }
+}
+
+function measureReversal(speedKmh: number) {
+    return measure(start(speedKmh), 2.4, {}, time => {
+        const phase = time / .6
+        if (phase <= 1) return .65 * phase
+        if (phase <= 3) return .65 * (2 - phase)
+        return .65 * (phase - 4)
+    })
+}
+
+function measureCurbLane(index: number) {
+    const car = new Dynamics(0, 0, 0, undefined, { surface: parkingSurface })
+    startLane(car, index, 40)
+    return measure(car, 2.2)
+}
+
 export function measureRuns() {
     const parking = start(0)
     const turn = start(80)
     const braking = { brake: .7 }
+    const center = pointBump(0, 0)
+    const corner = pointBump(-halfPatchWidth, -halfPatchLength)
     const circuit = startTsukuba()
     for (let i = 0; i < 200; i++) circuit.step(dt, coast)
 
@@ -140,5 +192,16 @@ export function measureRuns() {
         gravelInnerBraking: measure(start(72, gravelEdge(-.03)), .45, braking),
         gravelDiagonalBraking: measure(start(72, gravelEdge(.11, .035)), .45, braking),
         tsukubaCurb: measure(circuit, 1.6),
+        pointFlat: measurePoint(),
+        pointCenter: measurePoint(center),
+        pointCorner: measurePoint(corner),
+        passFlat: measure(start(5, undefined, .25, 0), .5),
+        passCenter: measure(start(5, center, .25, 0), .5),
+        passCorner: measure(start(5, corner, .25, 0), .5),
+        reversal3: measureReversal(3),
+        reversal8: measureReversal(8),
+        curb60: measure(start(40, parkingSurface, -28, 0), .63),
+        curbSkew: measureCurbLane(4),
+        curbLeft: measureCurbLane(5),
     }
 }

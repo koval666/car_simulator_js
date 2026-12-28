@@ -24,15 +24,24 @@ function sample(index: number)`)
 
     const reaction = `const damping = coupe.tireDamping * Math.min(1, part.deflection / .003)
             part.load = part.weight * Math.max(0, coupe.tireRate * part.deflection + damping * rate)`
-    const load = layout === 'loadCross'
+    const limitCenter = layout === 'limitedCross'
+    const load = layout === 'loadCross' || limitCenter
         ? `const local = normalLoad(part.deflection, rate)
             if (part.longitudinal !== 0) {
-                part.load = .25 * local
+                part.load = .25 * local${limitCenter ? '\n                endLoad += .5 * local' : ''}
             } else {
                 const shoulder = normalLoad(part.deflection - shoulderGap, rate)
-                part.load = part.lateral !== 0 ? .125 * (local + shoulder) : .25 * Math.max(0, local - shoulder)
+                part.load = part.lateral !== 0 ? .125 * (local + shoulder) : .25 * Math.max(0, local - ${limitCenter ? 'Math.min(shoulder, endLoad)' : 'shoulder'})
             }`
         : 'part.load = .5 * (normalLoad(part.deflection, rate) + normalLoad(part.deflection - shoulderGap, rate))'
+    if (limitCenter) {
+        source = replaceOnce(source, 'readonly pressureCenter = new Vector3()', `private readonly loadOrder = [this.samples[0], this.samples[4], this.samples[1], this.samples[2], this.samples[3]]
+    readonly pressureCenter = new Vector3()`)
+        source = replaceOnce(source, 'const angular = this.pointVelocity.fromArray(velocity, 3)', `const angular = this.pointVelocity.fromArray(velocity, 3)
+        let endLoad = 0`)
+        source = replaceOnce(source.replaceAll('\r\n', '\n'), 'for (const part of this.samples) {\n            part.load = 0',
+            'for (const part of this.loadOrder) {\n            part.load = 0')
+    }
     source = replaceOnce(source, weight + ',', '')
     source = replaceOnce(source.replaceAll('\r\n', '\n'), reaction, load)
     return source + `
@@ -48,7 +57,7 @@ export function contactSupports(count, layout = count === 1 ? 'center' : 'corner
     if (count === 9) return null
     if (count !== 5 && count !== 1) throw new Error(`Неизвестное число опор: ${count}`)
 
-    const cross = layout === 'staticCross' || layout === 'loadCross'
+    const cross = layout === 'staticCross' || layout === 'loadCross' || layout === 'limitedCross'
     if (count === 1 ? layout !== 'center' : !cross && layout !== 'corners') {
         throw new Error(`Неизвестная схема для ${count} опор: ${layout}`)
     }

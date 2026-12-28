@@ -379,6 +379,7 @@ function Export-ReferenceTelemetry {
     $columns += @('collisionCount', 'collisionDepth', 'collisionRejected', 'steerCorrection', 'headingErrorDeg', 'lateralOffsetM')
     if ($Scenario -eq 'settle') {
         $columns += @('brake', 'handbrake', 'isInPitlane', 'isInPit', 'gravity', 'settleResult')
+        $balance = [Collections.Generic.List[string]]::new()
     }
     $audio = [Collections.Generic.List[string]]::new()
     $forces = @(
@@ -386,12 +387,48 @@ function Export-ReferenceTelemetry {
             foreach ($line in [IO.File]::ReadLines($log)) {
                 if ($line -match "ReferenceForces $runId (.+)$" -and ($Matches[1] -split ',').Count -eq $columns.Count) {
                     $Matches[1]
+                } elseif ($Scenario -eq 'settle' -and $line -match "ReferenceBalance $runId (.+)$") {
+                    $balance.Add($Matches[1])
                 } elseif ($line -match "ReferenceAudio $runId (.+)$" -and ($Matches[1] -split ',').Count -eq 8) {
                     $audio.Add($Matches[1])
                 }
             }
         }
     )
+    if ($Scenario -eq 'settle') {
+        $fields = @('physicsTimestampMs', 'carVelocityY', 'carAccGY')
+        foreach ($vector in 'carPosition','transformPosition','carLook','carUp') {
+            $fields += @("${vector}X", "${vector}Y", "${vector}Z")
+        }
+        foreach ($wheel in 'FL','FR','RL','RR') {
+            foreach ($vector in 'contactPoint','contactNormal','hubPosition','outside') {
+                $fields += @("${vector}X_$wheel", "${vector}Y_$wheel", "${vector}Z_$wheel")
+            }
+            $fields += @("hubVelocityY_$wheel", "tyreLoadedRadius_$wheel")
+        }
+        if ($balance.Count -ne $forces.Count) {
+            throw "Settle telemetry mismatch. Found $($forces.Count) force and $($balance.Count) balance rows"
+        }
+        $previousTime = 0
+        $number = 0.0
+        for ($i = 0; $i -lt $forces.Count; $i++) {
+            $parts = $balance[$i] -split ','
+            $time = $parts[0]
+            if ($time -cne ($forces[$i] -split ',', 2)[0] -or $parts.Count -ne ($fields.Count + 1)) {
+                throw "Missing or misaligned balance data at settle row $($i + 1)"
+            }
+            foreach ($part in $parts) {
+                if (![double]::TryParse($part, [Globalization.NumberStyles]::Float,
+                    [Globalization.CultureInfo]::InvariantCulture, [ref]$number) -or ![double]::IsFinite($number)) {
+                    throw "Invalid balance number '$part' at settle row $($i + 1)"
+                }
+            }
+            if ([double]$time -le $previousTime) { throw "Non-increasing settle time at row $($i + 1)" }
+            $previousTime = [double]$time
+            $forces[$i] += $balance[$i].Substring($time.Length)
+        }
+        $columns += $fields
+    }
     if ($audio.Count) {
         $audio.Insert(0, 'elapsed_s,phase,rpm,gas,intRpms,intThrottle,extRpms,extThrottle')
         [IO.File]::WriteAllLines("$session\audio-parameters.csv", $audio)

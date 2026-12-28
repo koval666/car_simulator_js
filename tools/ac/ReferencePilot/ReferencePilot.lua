@@ -80,6 +80,30 @@ local function trySetBallast()
     return ok
 end
 
+local function appendVector(row, vector)
+    row[#row + 1] = vector and vector.x or ''
+    row[#row + 1] = vector and vector.y or ''
+    row[#row + 1] = vector and vector.z or ''
+end
+
+local function recordBalance()
+    local row = {elapsed, car.timestamp, car.velocity.y, car.acceleration.y}
+    appendVector(row, car.position)
+    appendVector(row, car.transform.position)
+    appendVector(row, car.look)
+    appendVector(row, car.up)
+    for i = 0, 3 do
+        local wheel = car.wheels[i]
+        appendVector(row, wheel.contactPoint)
+        appendVector(row, wheel.contactNormal)
+        appendVector(row, wheel.position)
+        appendVector(row, wheel.outside)
+        row[#row + 1] = wheel.velocity.y
+        row[#row + 1] = wheel.tyreLoadedRadius
+    end
+    ac.log('ReferenceBalance ' .. run .. ' ' .. table.concat(row, ','))
+end
+
 local function recordForces(correction, headingErrorDeg, settleResult)
     local state = ac.getCarPhysics(0)
     if not state or not state.isAvailable then return end
@@ -130,6 +154,7 @@ local function recordForces(correction, headingErrorDeg, settleResult)
         row[#row + 1] = settleResult or 'running'
     end
     ac.log('ReferenceForces ' .. run .. ' ' .. table.concat(row, ','))
+    if settling then recordBalance() end
 end
 
 local function recordAudioParameters()

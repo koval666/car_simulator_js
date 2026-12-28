@@ -57,10 +57,13 @@ function readBrakes(data) {
 }
 
 function toeOutDescription({ source, value, grid }) {
-    const adjustment = grid
-        ? 'сетка MIN/STEP/MAX ' + [grid.min, grid.step, grid.max].join('/')
-        : 'без регулировки'
-    return source + ' → ' + value + ' м (' + adjustment + ')'
+    if (!grid) return source + ' м без регулировки'
+    const adjustment = 'сетка MIN/STEP/MAX ' + [grid.min, grid.step, grid.max].join('/')
+        + ', расчётный индекс ' + grid.index + ', номинал ' + grid.nominal + ' м'
+    const reason = grid.preserveSource
+        ? ', неполная сетка, штатная позиция неоднозначна, принято исходное значение'
+        : ''
+    return source + ' → ' + value + ' м (' + adjustment + reason + ')'
 }
 
 function sourceVersion(ini) {
@@ -73,7 +76,7 @@ function describeFiles(files, car, tyres) {
         + ', tyres.ini HEADER.VERSION=' + sourceVersion(tyres)
 }
 
-function provenance(files, { index, litres, axleHeights, toeOut, body, front, rear }, coastMode) {
+function provenance(files, { index, litres, axleHeights, toeOut, sourceCamber, recordedCamber, body, front, rear }, coastMode) {
     const type = axle => 'strutCar' in axle.linkage ? 'STRUT' : 'DWB'
     const frontType = type(front), rearType = type(rear)
     const suspension = frontType === rearType ? frontType : frontType + ' спереди и ' + rearType + ' сзади'
@@ -102,6 +105,7 @@ function provenance(files, { index, litres, axleHeights, toeOut, body, front, re
     const source = detail => ({ kind: 'source', detail })
     const derived = detail => ({ kind: 'derived', detail })
     const estimate = detail => ({ kind: 'estimate', detail })
+    const camber = 'suspensions.ini STATIC_CAMBER спереди и сзади в градусах ' + sourceCamber.front + ' / ' + sourceCamber.rear
     return {
         files: source(files),
         'name,steering.lock': source('car.ini INFO, CONTROLS.STEER_LOCK от центра'),
@@ -117,12 +121,16 @@ function provenance(files, { index, litres, axleHeights, toeOut, body, front, re
         'body.massCenterHeight,body.mountHeight': estimate(height + '. Высоты взвешены по CG_LOCATION для центра масс сухого кузова. Крепление на 80 мм выше. Общий ЦМ учитывает топливо и высоты ступиц по пятну контакта с развалом'),
         'steering.centerAngle,steering.caster': derived('STEER_LOCK / |STEER_RATIO|, наклон оси WBTYRE_BOTTOM → ' + steeringAxis),
         'steering.torqueShare': estimate('Полный момент без усилителя'),
-        'front,rear': source('suspensions.ini FRONT, REAR, ARB и HEAVE при наличии. Точки ' + suspension + ' от ступицы, X внутрь, Y вверх, Z вперёд. Из X каждой точки вычитается RIM_OFFSET, при отсутствии принято 0. TOE_OUT в м, STATIC_CAMBER из градусов в рад'),
-        'front.linkage.toeOut,rear.linkage.toeOut': estimate('TOE_OUT прибавляется к длине тяги со своим знаком. '
-            + 'Ближайшее положение от MIN в setup.ini в единицах 0,01 мм, середина шага округляется вверх. '
+        'front,rear': source('suspensions.ini FRONT, REAR, ARB и HEAVE при наличии. Точки ' + suspension + ' от ступицы, X внутрь, Y вверх, Z вперёд. Из X каждой точки вычитается RIM_OFFSET, при отсутствии принято 0'),
+        'front.linkage.staticCamber,rear.linkage.staticCamber': recordedCamber
+            ? derived(camber + '. Для штатного положения взяты CAMBER из alignment.csv с расширенной физикой CSP, initial = prepared = defaultValue, '
+                + 'шкала 0,1° за единицу, спереди и сзади ' + recordedCamber.front + '° / ' + recordedCamber.rear + '°, перевод в рад')
+            : source(camber + ', перевод в рад'),
+        'front.linkage.toeOut,rear.linkage.toeOut': estimate('TOE_OUT вычитается из X внутреннего крепления при исходной длине тяги. '
+            + 'Номинал от MIN в setup.ini в единицах 0,01 мм, ближайшая ступень, середина шага округляется вверх. '
             + 'Спереди ' + toeOutDescription(toeOut.front) + ', сзади ' + toeOutDescription(toeOut.rear)),
         'front.bump,rear.bump,front.droop,rear.droop': estimate('Ход до BUMPSTOP плюс 20 мм. Нулевая поправка плеча и развала поверх геометрии ' + suspension),
-        'front.kinematics,rear.kinematics': estimate(arms + '. Направление движения рейки по плечу рулевой тяги, LINEAR_STEER_ROD_RATIO в м на градус среднего колеса. Таблица левой ступицы X вправо, Z назад, поворот и развал в рад'),
+        'front.kinematics,rear.kinematics': estimate(arms + '. Направление движения рейки по плечу рулевой тяги, LINEAR_STEER_ROD_RATIO в м на градус среднего колеса. Таблица левой ступицы X вправо, Z назад, поворот и развал в рад по оси колеса с локальным статическим развалом до поворотов кулака'),
         'front.spring,rear.spring,front.heave,rear.heave': estimate(front.springForceDelta || rear.springForceDelta
             ? 'Для обычной пружины STRUT таблица springForceDelta даёт изменение силы на колесе в Н по ходу от покоя в м. '
                 + 'Учтены полное сжатие, прогрессия и передаточное отношение при прямой рейке. Преднатяг добавляется один раз. '
@@ -151,11 +159,13 @@ export function importVehicle(dataDirectory, options = {}) {
     const { id, version, compound, fuel, sfx, measurements, cylinders, bodyStyle, geometry } = options
     if (bodyStyle !== undefined && bodyStyle !== 'open-wheel') throw new Error('Ожидается --body-style open-wheel')
     const directory = resolve(dataDirectory)
+    const carId = basename(basename(directory).toLowerCase() === 'data' ? dirname(directory) : directory)
+    const alignment = options.alignment === undefined ? undefined : { directory: options.alignment, car: carId }
     const data = openData(directory)
     const car = data.ini('car.ini')
     const tyres = data.ini('tyres.ini')
     const dimensions = geometry ? readDimensions(data, directory) : undefined
-    const chassis = readChassis(data, car, tyres, compound, fuel, bodyStyle, dimensions?.measureBody)
+    const chassis = readChassis(data, car, tyres, compound, fuel, bodyStyle, dimensions?.measureBody, alignment)
     const engineData = data.ini('engine.ini')
     const engine = readEngine(engineData)
     const audio = readSound(data, directory, engine, { sfx, measurements, cylinders })
@@ -164,7 +174,7 @@ export function importVehicle(dataDirectory, options = {}) {
     const wings = readWings(data.ini('aero.ini'), chassis.centerShift, chassis.body.pose.pitch)
     const profile = {
         ...vehicleFormat,
-        id: id ?? basename(basename(directory).toLowerCase() === 'data' ? dirname(directory) : directory),
+        id: id ?? carId,
         name: car.section('INFO').text('SCREEN_NAME'),
         sourceSetup: { compoundIndex: chassis.index, fuelLitres: chassis.litres },
         provenance: {
@@ -216,18 +226,20 @@ function main() {
         options: {
             id: { type: 'string' }, version: { type: 'string' }, compound: { type: 'string' }, fuel: { type: 'string' },
             sfx: { type: 'string' }, measurements: { type: 'string' }, cylinders: { type: 'string' },
-            'body-style': { type: 'string' }, geometry: { type: 'boolean' }
+            'body-style': { type: 'string' }, geometry: { type: 'boolean' }, alignment: { type: 'string', multiple: true }
         },
         allowPositionals: true
     })
     const [input, output] = positionals
     if (positionals.length !== 2 || extname(output).toLowerCase() !== '.json') {
-        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--sfx PATH] [--measurements CSV] [--cylinders N] [--body-style open-wheel] [--geometry]')
+        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--sfx PATH] [--measurements CSV] [--cylinders N] [--body-style open-wheel] [--geometry] [--alignment SESSION]')
     }
     if (values.compound !== undefined && !/^\d+$/.test(values.compound)) throw new Error('Ожидается индекс состава шин')
     const compound = values.compound === undefined ? undefined : Number(values.compound)
     const fuel = values.fuel === undefined ? undefined : Number(values.fuel.trim() || NaN)
-    const profile = importVehicle(input, { ...values, compound, fuel, bodyStyle: values['body-style'] })
+    if (values.alignment?.length > 1) throw new Error('Для --alignment укажите только одну сессию')
+    const alignment = values.alignment?.[0]
+    const profile = importVehicle(input, { ...values, compound, fuel, alignment, bodyStyle: values['body-style'] })
     mkdirSync(dirname(output), { recursive: true })
     writeFileSync(output, JSON.stringify(profile, null, 2) + '\n')
     console.log(profile.name, profile.revision, '→', output)

@@ -10,8 +10,8 @@ type Geometry = {
     upper: { front: Rod, rear: Rod } | { top: Point, base: Point, slopeX: number, slopeZ: number }
 }
 
-function rod(fixed: Point, upright: Point, correction = 0): Rod {
-    const length = Math.hypot(fixed[0] - upright[0], fixed[1] - upright[1], fixed[2] - upright[2]) + correction
+function rod(fixed: Point, upright: Point): Rod {
+    const length = Math.hypot(fixed[0] - upright[0], fixed[1] - upright[1], fixed[2] - upright[2])
     if (!(length > 0)) throw new Error('Нулевая или отрицательная длина тяги подвески')
     return { fixed, upright, length }
 }
@@ -133,10 +133,12 @@ function prepareGeometry(linkage: Linkage) {
     const arm = tieRod[2] - lowerJoint[2] - fraction * (upperJoint[2] - lowerJoint[2])
     if (!Number.isFinite(arm) || Math.abs(arm) < 1e-5) throw new Error('Нет плеча рулевой тяги подвески')
     const sign = Math.sign(arm)
+    const steering = rod(rack, tieRod)
+    steering.fixed = [rack[0] - linkage.toeOut, rack[1], rack[2]]
     const geometry: Geometry = {
         lowerFront: rod(linkage.lowerFront, lowerJoint),
         lowerRear: rod(linkage.lowerRear, lowerJoint),
-        steering: rod(rack, tieRod, linkage.toeOut),
+        steering,
         upper: upperConstraint(linkage)
     }
     return { geometry, sign }
@@ -152,6 +154,18 @@ export function prepareStrutLength(linkage: Linkage) {
         const [x, y, z] = strutTopInUpright(upper.top, travel, pose)
         const { base } = upper
         return Math.hypot(x - base[0], y - base[1], z - base[2])
+    }
+}
+
+function wheelAngles(yaw: number, roll: number, pitch: number, staticCamber: number) {
+    const inward = Math.cos(staticCamber)
+    const up = Math.sin(staticCamber) * Math.cos(pitch)
+    const forward = -Math.sin(staticCamber) * Math.sin(pitch)
+    const x = Math.cos(roll) * inward + Math.sin(roll) * up
+    const y = Math.cos(roll) * up - Math.sin(roll) * inward
+    return {
+        steer: yaw + Math.atan2(forward, x),
+        camber: Math.atan2(-y, Math.hypot(x, forward))
     }
 }
 
@@ -177,10 +191,10 @@ export function prepareKinematics(linkage: Linkage,
                     if (spacing === 1 && i % 2 === 0 && j % 2 === 0) continue
 
                     const command = steeringSteps ? j / steeringSteps - 1 : 0
-                    const [hubX, hubZ, steer, roll] = solvePose(geometry, travel, command * rackLimit, table)
+                    const [hubX, hubZ, yaw, roll, pitch] = solvePose(geometry, travel, command * rackLimit, table)
                     const x = hubX - x0
                     const z = hubZ - z0
-                    const camber = roll - linkage.staticCamber
+                    const { steer, camber } = wheelAngles(yaw, roll, pitch, linkage.staticCamber)
                     if (Math.abs(steer) >= Math.PI / 2 || Math.abs(camber) >= Math.PI / 2) {
                         throw new Error('Недопустимый поворот ступицы подвески')
                     }

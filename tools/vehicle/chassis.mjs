@@ -2,6 +2,7 @@ import { openWheelDimensions } from '../../src/vehicle/openWheel.ts'
 import { staticHubGeometry } from '../../src/vehicle/kinematics.ts'
 import { kPaPerPsi, rotateBodyVector, verticalRate } from '../../src/vehicle/profile.ts'
 import { prepareKinematics, prepareStrutLength } from './kinematics.ts'
+import { readStockCamber } from './alignment.mjs'
 
 const radians = Math.PI / 180
 
@@ -85,10 +86,12 @@ function readToeOut(section, setup, left, right) {
     const roundingError = Math.abs(units) * Number.EPSILON
     const nearest = Math.round((units - min + roundingError) / step)
     const index = Math.max(0, Math.min(last, nearest))
-    return { source, value: (min + index * step) / 100000, grid: { min, max, step } }
+    const nominal = (min + index * step) / 100000
+    const preserveSource = (max - min) % step !== 0 && source >= min / 100000 && source <= max / 100000
+    return { source, value: preserveSource ? source : nominal, grid: { min, max, step, index, nominal, preserveSource } }
 }
 
-function readLinkage(section, rackTravelPerDegree, toeOut) {
+function readLinkage(section, rackTravelPerDegree, toeOut, camber) {
     const type = section.text('TYPE')
     if (type !== 'DWB' && type !== 'STRUT') throw new Error('Ожидается DWB или STRUT в ' + section.source)
 
@@ -114,12 +117,12 @@ function readLinkage(section, rackTravelPerDegree, toeOut) {
         rack: readHubPoint('WBCAR_STEER'),
         tieRod: readHubPoint('WBTYRE_STEER'),
         toeOut,
-        staticCamber: section.number('STATIC_CAMBER') * radians,
+        staticCamber: camber * radians,
         rackTravelPerDegree
     }
 }
 
-function readAxle(suspensions, name, tire, rackTravelPerDegree, toeOut) {
+function readAxle(suspensions, name, tire, rackTravelPerDegree, toeOut, camber) {
     const section = suspensions.section(name)
     const heave = suspensions.optional('HEAVE_' + name)
     const spring = readForces(section)
@@ -134,7 +137,7 @@ function readAxle(suspensions, name, tire, rackTravelPerDegree, toeOut) {
         spring,
         heave: heave && readForces(heave),
         tire,
-        linkage: readLinkage(section, rackTravelPerDegree, toeOut)
+        linkage: readLinkage(section, rackTravelPerDegree, toeOut, camber)
     }
 }
 
@@ -356,7 +359,7 @@ function openWheelShell(body, front) {
     return points
 }
 
-export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measureBody) {
+export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measureBody, alignment) {
     const suspensions = data.ini('suspensions.ini')
     const index = compound ?? tyres.optional('COMPOUND_DEFAULT')?.number('INDEX') ?? 0
     if (!Number.isSafeInteger(index) || index < 0) throw new Error('Некорректный индекс состава шин')
@@ -364,16 +367,21 @@ export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measure
     const controls = car.section('CONTROLS')
     const frontTire = readTire(tyres, 'FRONT' + suffix)
     const rearTire = readTire(tyres, 'REAR' + suffix)
-    const setup = data.optional('setup.ini', {
-        includeSections: ['TOE_OUT_LF', 'TOE_OUT_RF', 'TOE_OUT_LR', 'TOE_OUT_RR'],
-        separator: /^\/{2,}$/
-    })
+    const includeSections = ['TOE_OUT_LF', 'TOE_OUT_RF', 'TOE_OUT_LR', 'TOE_OUT_RR']
+    if (alignment) includeSections.push('CAMBER_LF', 'CAMBER_RF', 'CAMBER_LR', 'CAMBER_RR')
+    const setup = data.optional('setup.ini', { includeSections, separator: /^\/{2,}$/ })
     const toeOut = {
         front: readToeOut(suspensions.section('FRONT'), setup, 'LF', 'RF'),
         rear: readToeOut(suspensions.section('REAR'), setup, 'LR', 'RR')
     }
-    const front = readAxle(suspensions, 'FRONT', frontTire, controls.number('LINEAR_STEER_ROD_RATIO'), toeOut.front.value)
-    const rear = readAxle(suspensions, 'REAR', rearTire, 0, toeOut.rear.value)
+    const sourceCamber = {
+        front: suspensions.section('FRONT').number('STATIC_CAMBER'),
+        rear: suspensions.section('REAR').number('STATIC_CAMBER')
+    }
+    const recordedCamber = alignment && readStockCamber(alignment, setup, toeOut)
+    const camber = recordedCamber ?? sourceCamber
+    const front = readAxle(suspensions, 'FRONT', frontTire, controls.number('LINEAR_STEER_ROD_RATIO'), toeOut.front.value, camber.front)
+    const rear = readAxle(suspensions, 'REAR', rearTire, 0, toeOut.rear.value, camber.rear)
 
     const lock = controls.number('STEER_LOCK')
     const ratio = Math.abs(controls.number('STEER_RATIO'))
@@ -393,5 +401,5 @@ export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measure
     const { body, litres, centerShift, axleHeights } = loadBody(car, suspensions, front, rear, fuel, colliders)
     if (measureBody) Object.assign(body, measureBody(body, front, rear))
     if (bodyStyle === 'open-wheel') body.shellPoints = openWheelShell(body, front)
-    return { index, litres, centerShift, axleHeights, toeOut, body, steering, front, rear }
+    return { index, litres, centerShift, axleHeights, toeOut, sourceCamber, recordedCamber, body, steering, front, rear }
 }

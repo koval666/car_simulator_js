@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createHubPose, sampleHub } from '../vehicle/kinematics'
+import { gr86 } from '../vehicle/gr86'
 import { coupe, hubs, massCenter, mountHeight, steeringLock, wheelAxles } from '../vehicle/coupe'
 import type { Run } from '../simulation/recording'
 import type { Pose } from './poses'
@@ -148,7 +149,8 @@ function createWheelView([x,y,z]: typeof hubs[number], index: number) {
     const basis = new T.Matrix4()
     let detailed = openWheel
     function replaceWheel(model: Exterior['wheels'][number]) {
-        if (kinematics) return
+        const reference = (index < 2 ? gr86.front : gr86.rear).tire
+        if (tire.radius !== reference.radius || tire.width !== reference.width) return
         assembly.remove(carrier)
         const copy = copyWheel(model)
         carrier = copy.carrier

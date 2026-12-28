@@ -3,27 +3,56 @@ import { sampleHub, createHubPose } from '../../src/vehicle/kinematics.ts'
 
 type Rod = { fixed: Point, upright: Point, length: number }
 
+type Geometry = {
+    lowerFront: Rod
+    lowerRear: Rod
+    steering: Rod
+    upper: { front: Rod, rear: Rod } | { top: Point, base: Point, slopeX: number, slopeZ: number }
+}
+
 function rod(fixed: Point, upright: Point, correction = 0): Rod {
     const length = Math.hypot(fixed[0] - upright[0], fixed[1] - upright[1], fixed[2] - upright[2]) + correction
-    if (!(length > 0)) throw new Error('Нулевая или отрицательная длина тяги DWB')
+    if (!(length > 0)) throw new Error('Нулевая или отрицательная длина тяги подвески')
     return { fixed, upright, length }
 }
 
-function residuals(rods: Rod[], travel: number, rack: number, pose: number[]) {
+function residuals(geometry: Geometry, travel: number, rack: number, pose: number[]) {
     const [x, z, steer, camber, pitch] = pose
     const s = Math.sin(steer), c = Math.cos(steer)
     const sc = Math.sin(camber), cc = Math.cos(camber)
     const sp = Math.sin(pitch), cp = Math.cos(pitch)
-    return rods.map(({ fixed, upright, length }, index) => {
+    function rodError({ fixed, upright, length }: Rod, shift = 0) {
         const [rx, ry, rz] = upright
         const y = ry * cp + rz * sp
         const back = ry * sp - rz * cp
         const right = cc * rx + sc * y
-        const dx = x + c * right + s * back - fixed[0] - (index === 4 ? rack : 0)
+        const dx = x + c * right + s * back - fixed[0] - shift
         const dy = travel + cc * y - sc * rx - fixed[1]
         const dz = z + c * back - s * right + fixed[2]
         return Math.hypot(dx, dy, dz) - length
-    })
+    }
+
+    const { lowerFront, lowerRear, steering, upper } = geometry
+    const errors = []
+    if ('front' in upper) {
+        errors.push(rodError(upper.front), rodError(upper.rear))
+    } else {
+        const { top, base, slopeX, slopeZ } = upper
+        const dx = top[0] - x
+        const dy = top[1] - travel
+        const dz = -top[2] - z
+        const right = c * dx - s * dz
+        const back = s * dx + c * dz
+        const y = sc * right + cc * dy
+        const localX = cc * right - sc * dy
+        const localY = cp * y + sp * back
+        const localZ = sp * y - cp * back
+        const height = localY - base[1]
+        if (height <= 0) throw new Error('Нулевая или отрицательная высота стойки STRUT')
+        errors.push(localX - base[0] - height * slopeX, localZ - base[2] - height * slopeZ)
+    }
+    errors.push(rodError(lowerFront), rodError(lowerRear), rodError(steering, rack))
+    return errors
 }
 
 function solveCorrection(matrix: number[][], rhs: number[]) {
@@ -33,7 +62,7 @@ function solveCorrection(matrix: number[][], rhs: number[]) {
             if (Math.abs(matrix[i][k]) > Math.abs(matrix[pivot][k])) pivot = i
         }
         const row = matrix[pivot]
-        if (Math.abs(row[k]) < 1e-10) throw new Error('Вырожденная геометрия рычагов DWB')
+        if (Math.abs(row[k]) < 1e-10) throw new Error('Вырожденная геометрия рычагов подвески')
         matrix[pivot] = matrix[k]
         matrix[k] = row
         const value = rhs[pivot]
@@ -51,11 +80,11 @@ function solveCorrection(matrix: number[][], rhs: number[]) {
     }
 }
 
-function solvePose(rods: Rod[], travel: number, rack: number, table: Kinematics) {
+function solvePose(geometry: Geometry, travel: number, rack: number, table: Kinematics) {
     const pose = [0, 0, 0, 0, 0]
     const step = 1e-6
     for (let iteration = 0; iteration < 16; iteration++) {
-        const errors = residuals(rods, travel, rack, pose)
+        const errors = residuals(geometry, travel, rack, pose)
         const residual = Math.max(...errors.map(Math.abs))
         if (residual < 1e-10) {
             table.maxResidual = Math.max(table.maxResidual, residual)
@@ -65,14 +94,27 @@ function solvePose(rods: Rod[], travel: number, rack: number, table: Kinematics)
         for (let i = 0; i < 5; i++) {
             const previous = pose[i]
             pose[i] += step
-            const next = residuals(rods, travel, rack, pose)
+            const next = residuals(geometry, travel, rack, pose)
             pose[i] = previous
             for (let j = 0; j < 5; j++) jacobian[j][i] = (next[j] - errors[j]) / step
         }
         solveCorrection(jacobian, errors)
         for (let i = 0; i < 5; i++) pose[i] -= errors[i]
     }
-    throw new Error(`Не сходится геометрия DWB при ходе ${travel} м и смещении рейки ${rack} м`)
+    throw new Error(`Не сходится геометрия подвески при ходе ${travel} м и смещении рейки ${rack} м`)
+}
+
+function upperConstraint(linkage: Linkage): Geometry['upper'] {
+    if ('strutCar' in linkage) {
+        const { strutCar: top, strutTyre: base } = linkage
+        const height = top[1] - base[1]
+        if (!(height > 0)) throw new Error('Нулевая или отрицательная высота стойки STRUT')
+        return { top, base, slopeX: (top[0] - base[0]) / height, slopeZ: (top[2] - base[2]) / height }
+    }
+    return {
+        front: rod(linkage.upperFront, linkage.upperJoint),
+        rear: rod(linkage.upperRear, linkage.upperJoint)
+    }
 }
 
 export function prepareKinematics(linkage: Linkage,
@@ -80,17 +122,19 @@ export function prepareKinematics(linkage: Linkage,
     droop: number,
     centerAngle: number): Kinematics {
 
-    const { upperJoint, lowerJoint, tieRod, rack, rackTravelPerDegree } = linkage
+    const { lowerJoint, tieRod, rack, rackTravelPerDegree } = linkage
+    const upperJoint = 'strutCar' in linkage ? linkage.strutCar : linkage.upperJoint
     const fraction = (tieRod[1] - lowerJoint[1]) / (upperJoint[1] - lowerJoint[1])
     const arm = tieRod[2] - lowerJoint[2] - fraction * (upperJoint[2] - lowerJoint[2])
-    if (!Number.isFinite(arm) || Math.abs(arm) < 1e-5) throw new Error('Нет плеча рулевой тяги DWB')
+    if (!Number.isFinite(arm) || Math.abs(arm) < 1e-5) throw new Error('Нет плеча рулевой тяги подвески')
     const sign = Math.sign(arm)
     const rackLimit = -sign * Math.abs(rackTravelPerDegree) * centerAngle
-    const rods = [
-        rod(linkage.upperFront, upperJoint), rod(linkage.upperRear, upperJoint),
-        rod(linkage.lowerFront, lowerJoint), rod(linkage.lowerRear, lowerJoint),
-        rod(rack, tieRod, sign * linkage.toeOut)
-    ]
+    const geometry: Geometry = {
+        lowerFront: rod(linkage.lowerFront, lowerJoint),
+        lowerRear: rod(linkage.lowerRear, lowerJoint),
+        steering: rod(rack, tieRod, sign * linkage.toeOut),
+        upper: upperConstraint(linkage)
+    }
     const pose = createHubPose()
     for (let steps = 16; steps <= 64; steps *= 2) {
         const steeringSteps = rackLimit ? steps : 0
@@ -98,7 +142,7 @@ export function prepareKinematics(linkage: Linkage,
             travelSteps: steps, steeringSteps, samples: [],
             maxResidual: 0, maxPositionError: 0, maxAngleError: 0
         }
-        const [x0, z0] = solvePose(rods, 0, 0, table)
+        const [x0, z0] = solvePose(geometry, 0, 0, table)
         for (const spacing of [2, 1]) {
             for (let i = 0; i <= 2 * steps; i += spacing) {
                 const travel = (i / steps - 1) * (i < steps ? droop : bump)
@@ -106,19 +150,19 @@ export function prepareKinematics(linkage: Linkage,
                     if (spacing === 1 && i % 2 === 0 && j % 2 === 0) continue
 
                     const command = steeringSteps ? j / steeringSteps - 1 : 0
-                    const [hubX, hubZ, steer, roll] = solvePose(rods, travel, command * rackLimit, table)
+                    const [hubX, hubZ, steer, roll] = solvePose(geometry, travel, command * rackLimit, table)
                     const x = hubX - x0
                     const z = hubZ - z0
                     const camber = roll - linkage.staticCamber
                     if (Math.abs(steer) >= Math.PI / 2 || Math.abs(camber) >= Math.PI / 2) {
-                        throw new Error('Недопустимый поворот ступицы DWB')
+                        throw new Error('Недопустимый поворот ступицы подвески')
                     }
                     if (spacing === 2) {
                         table.samples.push(x, z, steer, camber)
                         continue
                     }
                     sampleHub(pose, table, bump, droop, travel, command, false)
-                    if (steeringSteps && pose.steeringGain <= 0) throw new Error('Рулевая тяга DWB проходит мёртвую точку')
+                    if (steeringSteps && pose.steeringGain <= 0) throw new Error('Рулевая тяга подвески проходит мёртвую точку')
                     table.maxPositionError = Math.max(table.maxPositionError, Math.hypot(pose.offsetX - x, pose.offsetZ - z))
                     table.maxAngleError = Math.max(table.maxAngleError, Math.abs(pose.steer - steer), Math.abs(pose.camber - camber))
                 }
@@ -126,5 +170,5 @@ export function prepareKinematics(linkage: Linkage,
         }
         if (table.maxPositionError <= .00005 && table.maxAngleError <= .025 * Math.PI / 180) return table
     }
-    throw new Error('Погрешность интерполяции DWB выше 0,05 мм или 0,025° на сетке 64 × 64')
+    throw new Error('Погрешность интерполяции подвески выше 0,05 мм или 0,025° на сетке 64 × 64')
 }

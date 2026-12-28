@@ -109,7 +109,7 @@ function suspension(body: T.Group, material: T.Material) {
     const delta = new T.Vector3()
     return hubs.map(([x,y,z], index) => {
         const { linkage } = wheelAxles[index]
-        if (!linkage) throw new Error('Для изображения рычагов нужны точки крепления')
+        if (!linkage || 'strutCar' in linkage) throw new Error('Для открытых колёс нужны точки крепления DWB')
         const side = Math.sign(x)
         const origin = new T.Vector3(x,y,z)
         const offset = ([inward, vertical, forward]: Point) => new T.Vector3(-side * inward, vertical, -forward)

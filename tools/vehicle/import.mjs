@@ -34,7 +34,18 @@ function readBrakes(data) {
     }
 }
 
-function provenance(files, index, litres, coastMode) {
+function provenance(files, { index, litres, baseYSign, front, rear }, coastMode) {
+    const type = axle => 'strutCar' in axle.linkage ? 'STRUT' : 'DWB'
+    const frontType = type(front), rearType = type(rear)
+    const suspension = frontType === rearType ? frontType : frontType + ' спереди и ' + rearType + ' сзади'
+    const height = baseYSign === -1
+        ? 'Среднее RADIUS − BASEY без просадки. При сложении обе точки RIDE и низ днища оказались бы под дорогой'
+        : 'Среднее RADIUS + BASEY без просадки'
+    const steeringAxis = frontType === 'STRUT' ? 'STRUT_CAR' : 'WBTYRE_TOP'
+    const arms = frontType === 'STRUT' || rearType === 'STRUT'
+        ? 'Жёсткие рычаги и тяга, скользящая стойка STRUT. Знак перемещения рейки по плечу тяги'
+        : 'Жёсткие рычаги и тяга DWB'
+
     const source = detail => ({ kind: 'source', detail })
     const derived = detail => ({ kind: 'derived', detail })
     const estimate = detail => ({ kind: 'estimate', detail })
@@ -45,12 +56,12 @@ function provenance(files, index, litres, coastMode) {
         'body.mass,body.frontWeightShare': estimate('car.ini TOTALMASS с водителем, suspensions.ini CG_LOCATION и ' + litres + ' л топлива по 0,745 кг/л в FUELTANK.POSITION. Смещение ЦМ только по Y и Z, расход отключён'),
         'body.sprungInertia': estimate('Параллелепипед INERTIA с массой TOTALMASS минус четыре HUB_MASS, топливо как точечная масса, перенос осей к общему центру подрессоренной массы'),
         'body.length,body.width,body.height,body.frontOverhang': estimate('Габариты INERTIA с поправкой на крайние точки шин, равные свесы'),
-        'body.massCenterHeight,body.mountHeight': estimate('Среднее RADIUS + BASEY без просадки, крепление на 80 мм выше сухого центра, ЦМ с поправкой на топливо'),
-        'steering.centerAngle,steering.caster': derived('STEER_LOCK / STEER_RATIO, наклон оси WBTYRE_BOTTOM → WBTYRE_TOP'),
+        'body.massCenterHeight,body.mountHeight': estimate(height + '. Крепление на 80 мм выше сухого центра, ЦМ с поправкой на топливо'),
+        'steering.centerAngle,steering.caster': derived('STEER_LOCK / |STEER_RATIO|, наклон оси WBTYRE_BOTTOM → ' + steeringAxis),
         'steering.torqueShare': estimate('Полный момент без усилителя'),
-        'front,rear': source('suspensions.ini FRONT, REAR, ARB, HEAVE. Точки DWB от ступицы, X внутрь, Y вверх, Z вперёд. TOE_OUT в м, STATIC_CAMBER в рад'),
-        'front.bump,rear.bump,front.droop,rear.droop': estimate('Ход до BUMPSTOP плюс 20 мм. Нулевая поправка плеча и развала поверх геометрии DWB'),
-        'front.kinematics,rear.kinematics': estimate('Жёсткие рычаги и тяга DWB, TOE_OUT как поправка длины к расхождению, LINEAR_STEER_ROD_RATIO в м на градус среднего колеса. Таблица левой ступицы X вправо, Z назад, поворот и развал в рад'),
+        'front,rear': source('suspensions.ini FRONT, REAR, ARB и HEAVE при наличии. Точки ' + suspension + ' от ступицы, X внутрь, Y вверх, Z вперёд. TOE_OUT в м, STATIC_CAMBER из градусов в рад'),
+        'front.bump,rear.bump,front.droop,rear.droop': estimate('Ход до BUMPSTOP плюс 20 мм. Нулевая поправка плеча и развала поверх геометрии ' + suspension),
+        'front.kinematics,rear.kinematics': estimate(arms + '. TOE_OUT как поправка длины к расхождению, LINEAR_STEER_ROD_RATIO в м на градус среднего колеса. Таблица левой ступицы X вправо, Z назад, поворот и развал в рад'),
         'front.spring,rear.spring,front.heave,rear.heave': estimate('SPRING_RATE и DAMP на колесе. Пороги DAMP_FAST приняты в м/с, ARB в Н/м'),
         'front.tire,rear.tire': source('tyres.ini, индекс ' + index + ', пары FRONT/REAR и THERMAL, давление psi → кПа, опорное 26 psi по SDK'),
         'tire.compound': estimate('Сопротивление качению в тысячных, износ в км и процентах → доли, температура в °C'),
@@ -77,23 +88,24 @@ export function importVehicle(dataDirectory, options = {}) {
     const data = openData(directory)
     const car = data.ini('car.ini')
     const dimensions = geometry ? readDimensions(data, directory) : undefined
-    const { index, litres, shift, ...chassis } = readChassis(data, car, compound, fuel, bodyStyle, dimensions?.measureBody)
+    const chassis = readChassis(data, car, compound, fuel, bodyStyle, dimensions?.measureBody)
     const engineData = data.ini('engine.ini')
     const engine = readEngine(engineData)
     const audio = readSound(data, directory, engine, { sfx, measurements, cylinders })
     const drive = readTransmission(data.ini('drivetrain.ini'), engine)
     const stopping = readBrakes(data)
-    const wings = readWings(data.ini('aero.ini'), shift)
+    const wings = readWings(data.ini('aero.ini'), chassis.shift)
     const profile = {
         ...vehicleFormat,
         id: id ?? basename(basename(directory).toLowerCase() === 'data' ? dirname(directory) : directory),
         name: car.section('INFO').text('SCREEN_NAME'),
         provenance: {
-            ...provenance(data.files, index, litres, engineData.section('HEADER').text('COAST_CURVE')),
+            ...provenance(data.files, chassis, engineData.section('HEADER').text('COAST_CURVE')),
             ...audio.provenance
         },
         sound: audio.sound,
-        ...chassis,
+        body: chassis.body, steering: chassis.steering,
+        front: chassis.front, rear: chassis.rear,
         engine, transmission: drive.transmission, brakes: stopping.brakes,
         wings, dragArea: 0,
         setup: { ...drive.setup, ...stopping.setup, pressure: chassis.front.tire.coldPressure }

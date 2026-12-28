@@ -62,13 +62,20 @@ function readForces(section) {
 }
 
 function readLinkage(section, rackTravelPerDegree) {
-    if (section.text('TYPE') !== 'DWB') throw new Error('Поддерживается только DWB в ' + section.source)
-    return {
+    const type = section.text('TYPE')
+    if (type !== 'DWB' && type !== 'STRUT') throw new Error('Ожидается DWB или STRUT в ' + section.source)
+    const upper = type === 'STRUT' ? {
+        strutCar: section.point('STRUT_CAR'),
+        strutTyre: section.point('STRUT_TYRE')
+    } : {
         upperFront: section.point('WBCAR_TOP_FRONT'),
         upperRear: section.point('WBCAR_TOP_REAR'),
+        upperJoint: section.point('WBTYRE_TOP')
+    }
+    return {
+        ...upper,
         lowerFront: section.point('WBCAR_BOTTOM_FRONT'),
         lowerRear: section.point('WBCAR_BOTTOM_REAR'),
-        upperJoint: section.point('WBTYRE_TOP'),
         lowerJoint: section.point('WBTYRE_BOTTOM'),
         rack: section.point('WBCAR_STEER'),
         tieRod: section.point('WBTYRE_STEER'),
@@ -102,11 +109,34 @@ function loadTire(tire, axleMass) {
     tire.halfPatchLength = Math.sqrt(deflection * (2 * tire.radius - deflection)) * .8
 }
 
-function readFloorColliders(ini, dryHeight, dryCenterZ) {
+function readFloorColliders(ini, dryCenterZ) {
     return ini.numbered('COLLIDER').map(section => {
         const [x, y, z] = section.point('CENTRE')
-        return { center: [-x, dryHeight + y, dryCenterZ - z], size: section.point('SIZE') }
+        return { center: [-x, y, dryCenterZ - z], size: section.point('SIZE') }
     })
+}
+
+function estimateDryHeight(suspensions, front, rear, dryFrontShare, ride, floorColliders) {
+    const frontY = suspensions.section('FRONT').number('BASEY')
+    const rearY = suspensions.section('REAR').number('BASEY')
+    function height(sign) {
+        return (front.tire.radius + sign * frontY) * dryFrontShare
+            + (rear.tire.radius + sign * rearY) * (1 - dryFrontShare)
+    }
+
+    const dryHeight = height(1)
+    if (floorColliders?.length && ride?.fields.has('PICKUP_FRONT_HEIGHT') && ride.fields.has('PICKUP_REAR_HEIGHT')) {
+        const offsets = [
+            ride.number('PICKUP_FRONT_HEIGHT'),
+            ride.number('PICKUP_REAR_HEIGHT'),
+            Math.min(...floorColliders.map(box => box.center[1] - box.size[1] / 2))
+        ]
+        const oppositeHeight = height(-1)
+        if (offsets.every(y => dryHeight + y < 0) && offsets.every(y => oppositeHeight + y > 0)) {
+            return { dryHeight: oppositeHeight, baseYSign: -1 }
+        }
+    }
+    return { dryHeight, baseYSign: 1 }
 }
 
 function loadBody(car, suspensions, front, rear, fuel, colliders) {
@@ -123,9 +153,9 @@ function loadBody(car, suspensions, front, rear, fuel, colliders) {
     const wheelbase = suspensions.section('BASIC').number('WHEELBASE')
     const dryFrontShare = suspensions.section('BASIC').number('CG_LOCATION')
     const frontWeightShare = dryFrontShare - shift[2] / wheelbase
-    const frontHeight = front.tire.radius + suspensions.section('FRONT').number('BASEY')
-    const rearHeight = rear.tire.radius + suspensions.section('REAR').number('BASEY')
-    const dryHeight = frontHeight * dryFrontShare + rearHeight * (1 - dryFrontShare)
+    const floorColliders = colliders && readFloorColliders(colliders, wheelbase * (.5 - dryFrontShare))
+    const { dryHeight, baseYSign } = estimateDryHeight(suspensions, front, rear,
+        dryFrontShare, car.optional('RIDE'), floorColliders)
     const massCenterHeight = dryHeight + shift[1]
 
     const [w, h, l] = car.section('BASIC').point('INERTIA')
@@ -148,10 +178,11 @@ function loadBody(car, suspensions, front, rear, fuel, colliders) {
         length, width, height: h, wheelbase, frontOverhang: (length - wheelbase) / 2,
         mass, frontWeightShare, massCenterHeight, sprungInertia, mountHeight: dryHeight + .08
     }
-    if (colliders) {
-        body.floorColliders = readFloorColliders(colliders, dryHeight, wheelbase * (.5 - dryFrontShare))
+    if (floorColliders) {
+        for (const box of floorColliders) box.center[1] += dryHeight
+        body.floorColliders = floorColliders
     }
-    return { body, litres, shift }
+    return { body, litres, shift, baseYSign }
 }
 
 function openWheelShell(body, front) {
@@ -184,7 +215,7 @@ export function readChassis(data, car, compound, fuel, bodyStyle, measureBody) {
     const rear = readAxle(suspensions, 'REAR', rearTire, 0)
 
     const colliders = data.optional('colliders.ini')
-    const { body, litres, shift } = loadBody(car, suspensions, front, rear, fuel, colliders)
+    const { body, litres, shift, baseYSign } = loadBody(car, suspensions, front, rear, fuel, colliders)
     if (measureBody) Object.assign(body, measureBody(body, front, rear))
     if (bodyStyle === 'open-wheel') body.shellPoints = openWheelShell(body, front)
 
@@ -192,14 +223,17 @@ export function readChassis(data, car, compound, fuel, bodyStyle, measureBody) {
     loadTire(rearTire, body.mass * (1 - body.frontWeightShare))
 
     const lock = controls.number('STEER_LOCK')
-    const { upperJoint, lowerJoint } = front.linkage
+    const ratio = Math.abs(controls.number('STEER_RATIO'))
+    if (!ratio || lock <= 0 || lock / ratio >= 90) throw new Error('Проверьте STEER_LOCK и STEER_RATIO в car.ini')
+    const { lowerJoint, strutCar, upperJoint } = front.linkage
+    const top = strutCar ?? upperJoint
     const steering = {
-        lock, centerAngle: lock / controls.number('STEER_RATIO'),
-        caster: Math.atan2(lowerJoint[2] - upperJoint[2], upperJoint[1] - lowerJoint[1]),
+        lock, centerAngle: lock / ratio,
+        caster: Math.atan2(lowerJoint[2] - top[2], top[1] - lowerJoint[1]),
         torqueShare: 1
     }
     for (const axle of [front, rear]) {
         axle.kinematics = prepareKinematics(axle.linkage, axle.bump, axle.droop, steering.centerAngle)
     }
-    return { index, litres, shift, body, steering, front, rear }
+    return { index, litres, shift, baseYSign, body, steering, front, rear }
 }

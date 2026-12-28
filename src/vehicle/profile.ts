@@ -10,18 +10,22 @@ export type Point = readonly [number, number, number]
 export type Curve = readonly (readonly [number, number])[]
 
 export type Linkage = {
-    upperFront: Point
-    upperRear: Point
     lowerFront: Point
     lowerRear: Point
-    upperJoint: Point
     lowerJoint: Point
     rack: Point
     tieRod: Point
     toeOut: number
     staticCamber: number
     rackTravelPerDegree: number
-}
+} & ({
+    upperFront: Point
+    upperRear: Point
+    upperJoint: Point
+} | {
+    strutCar: Point
+    strutTyre: Point
+})
 
 export type Kinematics = {
     travelSteps: number
@@ -309,8 +313,16 @@ function validateAxle(axle: AxleProfile) {
     }
     requireValue(spring.rate > 0 || (heave?.rate ?? 0) > 0, 'жёсткость подвески')
     if (linkage) {
-        for (const p of [linkage.upperFront, linkage.upperRear, linkage.lowerFront, linkage.lowerRear,
-            linkage.upperJoint, linkage.lowerJoint, linkage.rack, linkage.tieRod]) point(p)
+        if ('strutCar' in linkage) {
+            point(linkage.strutCar)
+            point(linkage.strutTyre)
+            requireValue(linkage.strutCar[1] > linkage.strutTyre[1], 'высоту стойки STRUT')
+        } else {
+            point(linkage.upperFront)
+            point(linkage.upperRear)
+            point(linkage.upperJoint)
+        }
+        for (const p of [linkage.lowerFront, linkage.lowerRear, linkage.lowerJoint, linkage.rack, linkage.tieRod]) point(p)
         numbers(linkage, ['toeOut', 'staticCamber', 'rackTravelPerDegree'])
     }
 
@@ -397,7 +409,8 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
     if (profile.presentation?.kind === 'open-wheel') {
         requireValue(!!profile.body?.floorColliders?.length, 'для открытых колёс нужны опоры днища из colliders.ini')
         requireValue(!!profile.body.shellPoints?.length, 'для открытых колёс нужны точки контакта кузова')
-        requireValue(!!profile.front?.linkage && !!profile.rear?.linkage, 'для открытых колёс нужны рычаги обеих осей')
+        requireValue([profile.front, profile.rear].every(axle => axle?.linkage && !('strutCar' in axle.linkage)),
+            'для открытых колёс нужны рычаги DWB обеих осей')
     }
     requireValue(!!profile.provenance && Object.keys(profile.provenance).length > 0, 'источники')
     for (const record of Object.values(profile.provenance)) {

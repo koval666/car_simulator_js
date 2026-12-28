@@ -112,7 +112,11 @@ function provenance(files, { index, litres, axleHeights, toeOut, front, rear }, 
             + 'Спереди ' + toeOutDescription(toeOut.front) + ', сзади ' + toeOutDescription(toeOut.rear)),
         'front.bump,rear.bump,front.droop,rear.droop': estimate('Ход до BUMPSTOP плюс 20 мм. Нулевая поправка плеча и развала поверх геометрии ' + suspension),
         'front.kinematics,rear.kinematics': estimate(arms + '. Направление движения рейки по плечу рулевой тяги, LINEAR_STEER_ROD_RATIO в м на градус среднего колеса. Таблица левой ступицы X вправо, Z назад, поворот и развал в рад'),
-        'front.spring,rear.spring,front.heave,rear.heave': estimate('В динамике SPRING_RATE и DAMP заданы на колесе, прогрессия отсчитывается от положения покоя без статического сжатия и передаточного отношения стойки. Пороги DAMP_FAST приняты в м/с, ARB в Н/м'),
+        'front.spring,rear.spring,front.heave,rear.heave': estimate(front.springForceDelta || rear.springForceDelta
+            ? 'Для обычной пружины STRUT таблица springForceDelta даёт изменение силы на колесе в Н по ходу от покоя в м. '
+                + 'Учтены полное сжатие, прогрессия и передаточное отношение при прямой рейке. Преднатяг добавляется один раз. '
+                + 'DWB, HEAVE, упоры и DAMP рассчитываются по ходу и скорости колеса. Пороги DAMP_FAST в м/с, ARB в Н/м'
+            : 'В динамике SPRING_RATE и DAMP заданы на колесе, прогрессия отсчитывается от положения покоя без статического сжатия и передаточного отношения стойки. Пороги DAMP_FAST приняты в м/с, ARB в Н/м'),
         'front.tire,rear.tire': source('tyres.ini, индекс ' + index + ', пары FRONT/REAR и THERMAL, давление psi → кПа, исходное холодное давление из PRESSURE_STATIC'),
         'tire.compound': estimate('По статической телеметрии RATE при PRESSURE_STATIC, поправка PRESSURE_SPRING_GAIN на каждый psi отклонения. По выбегу базовая и скоростная части качения в тысячных умножаются на 1 + PRESSURE_RR_GAIN × (PRESSURE_IDEAL / давление − 1). Скорость по свободному радиусу. Вклад увода оценочный. Износ в км и процентах → доли, температура в °C'),
         'tire.halfPatchWidth,tire.halfPatchLength': estimate('75% ширины и 80% длины хорды при статической нагрузке и номинальной жёсткости'),

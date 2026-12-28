@@ -99,6 +99,7 @@ export type AxleProfile = {
     leverageGain: number
     camberGain: number
     spring: SuspensionForces
+    springForceDelta?: Curve
     heave?: SuspensionForces
     tire: TireProfile
     linkage?: Linkage
@@ -312,7 +313,7 @@ function validateAxle(axle: AxleProfile) {
     numbers(axle, ['track', 'wheelMass', 'bump', 'droop'], Number.EPSILON)
     numbers(axle, ['antiRollRate'], 0)
     numbers(axle, ['leverageGain', 'camberGain'])
-    const { tire, linkage, kinematics, spring, heave } = axle
+    const { tire, linkage, kinematics, spring, springForceDelta, heave } = axle
     requireValue(!!linkage === !!kinematics, 'геометрию и таблицу кинематики')
     if (kinematics) {
         const { travelSteps, steeringSteps, samples } = kinematics
@@ -330,6 +331,15 @@ function validateAxle(axle: AxleProfile) {
         if (force.progressiveStopRate !== undefined) numbers(force, ['progressiveStopRate'], 0)
     }
     requireValue(spring.rate > 0 || (heave?.rate ?? 0) > 0, 'жёсткость подвески')
+    if (springForceDelta !== undefined) {
+        curve(springForceDelta)
+        requireValue(spring.rate > 0 && axle.leverageGain === 0, 'приведённую силу пружины')
+        requireValue(springForceDelta[0][0] <= -axle.droop
+            && springForceDelta[springForceDelta.length - 1][0] >= axle.bump, 'диапазон хода пружины')
+        requireValue(springForceDelta.some(([travel, force]) => travel === 0 && force === 0)
+            && springForceDelta.every(([travel, force]) => Math.sign(travel) === Math.sign(force)),
+            'ноль и направление изменения силы пружины')
+    }
     if (linkage) {
         if ('strutCar' in linkage) {
             point(linkage.strutCar)

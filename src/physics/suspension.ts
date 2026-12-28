@@ -23,9 +23,14 @@ function stop(profile: SuspensionForces, travel: number) {
 function measureWheel(wheel: Wheel, tune: typeof front | typeof rear, side: number) {
     const { travel, speed, preload } = wheel
     const ratio = 1 + tune.leverageGain * travel
-    const stroke = travel * (1 + ratio) / 2
-    const rate = tune.springRate + tune.spring.progressiveRate * Math.abs(stroke)
-    wheel.spring = (preload + rate * stroke) * ratio
+    if (tune.springForceDeltaAt) {
+        wheel.spring = preload + tune.springForceDeltaAt(travel)
+    } else {
+        const stroke = travel * (1 + ratio) / 2
+        const rate = tune.springRate + tune.spring.progressiveRate * Math.abs(stroke)
+        wheel.spring = (preload + rate * stroke) * ratio
+    }
+
     wheel.damper = damper(tune.spring, speed) * ratio ** 2
     wheel.camber = -side * tune.camberGain * travel
     wheel.stopForce = stop(tune.spring, travel)

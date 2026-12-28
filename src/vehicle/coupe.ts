@@ -35,6 +35,7 @@ function prepareAxle(axle: AxleProfile, load: number) {
     const preload = load - wheelMass * gravity
     return {
         ...axle, hubHeight, shoulderGap, preload, compound,
+        ...(axle.springForceDelta && { springForceDeltaAt: prepareCurve(axle.springForceDelta) }),
         springRate: axle.spring.rate - preload * axle.leverageGain
     }
 }

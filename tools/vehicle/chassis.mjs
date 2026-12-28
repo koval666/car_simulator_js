@@ -145,23 +145,26 @@ function readFloorColliders(ini, referenceHeight, drySprungCenterZ) {
     })
 }
 
-function estimateStrutTravel(axle, sprungLoad, rod, heaveRod) {
+function prepareStrutForce(axle, rod) {
     const length = prepareStrutLength(axle.linkage)
     const initialLength = length(0)
-    const heaveRate = axle.heave?.rate ?? 0
 
-    function force(travel) {
+    return travel => {
         const step = 1e-4
-        const before = Math.max(-axle.droop, travel - step)
-        const after = Math.min(axle.bump, travel + step)
+        const before = travel - step
+        const after = travel + step
         const motionRatio = (length(before) - length(after)) / (after - before)
         if (!(motionRatio > 0)) throw new Error('Стойка STRUT не сжимается при подъёме ступицы')
 
         const compression = rod + initialLength - length(travel)
         const rate = axle.spring.rate + axle.spring.progressiveRate * Math.max(0, compression)
-        return rate * compression * motionRatio + heaveRate * (heaveRod + travel)
+        return rate * compression * motionRatio
     }
+}
 
+function estimateStrutTravel(axle, sprungLoad, springForce, heaveRod) {
+    const heaveRate = axle.heave?.rate ?? 0
+    const force = travel => springForce(travel) + heaveRate * (heaveRod + travel)
     let low = -axle.droop, high = axle.bump
     if (force(low) > sprungLoad || force(high) < sprungLoad) {
         throw new Error('Равновесие STRUT вне диапазона хода подвески')
@@ -175,6 +178,39 @@ function estimateStrutTravel(axle, sprungLoad, rod, heaveRod) {
         else low = travel
     }
     throw new Error('Не сходится статическое равновесие STRUT')
+}
+
+function buildSpringForceDelta(axle, restTravel, springForce) {
+    const restForce = springForce(restTravel)
+    const delta = travel => springForce(restTravel + travel) - restForce
+    const step = Math.min(1e-4, axle.droop, axle.bump)
+    const stiffness = (delta(step) - delta(-step)) / (2 * step)
+    if (!(stiffness > 0)) throw new Error('Неположительная жёсткость стойки в покое')
+
+    let points = [[-axle.droop, delta(-axle.droop)], [0, 0], [axle.bump, delta(axle.bump)]]
+    for (let steps = 1; ; steps *= 2) {
+        const refined = [points[0]]
+        let forceError = 0
+        let stiffnessError = 0
+        for (let i = 1; i < points.length; i++) {
+            const [x0, y0] = points[i - 1]
+            const [x1, y1] = points[i]
+            const travel = (x0 + x1) / 2
+            const force = delta(travel)
+            refined.push([travel, force], points[i])
+            forceError = Math.max(forceError, Math.abs(force - (y0 + y1) / 2))
+            if (x0 === 0 || x1 === 0) {
+                const slope = (y1 - y0) / (x1 - x0)
+                stiffnessError = Math.max(stiffnessError, Math.abs(slope / stiffness - 1))
+            }
+        }
+
+        if (steps >= 16 && forceError <= .25 && stiffnessError <= .01) return points
+        if (steps === 128) {
+            throw new Error(`Погрешность силы в таблице ${forceError} Н, жёсткости в покое ${100 * stiffnessError}%`)
+        }
+        points = refined
+    }
 }
 
 function loadAxle(suspensions, name, axle, axleMass) {
@@ -194,9 +230,19 @@ function loadAxle(suspensions, name, axle, axleMass) {
     const rod = section.number('ROD_LENGTH', 0)
     const heaveRod = heave ? suspensions.section('HEAVE_' + name).number('ROD_LENGTH', 0) : 0
     const sprungLoad = load - wheelMass * 9.81
-    const travel = 'strutCar' in axle.linkage && spring.rate > 0
-        ? estimateStrutTravel(axle, sprungLoad, rod, heaveRod)
-        : (sprungLoad - spring.rate * rod - heaveRate * heaveRod) / rate
+    let travel
+    if ('strutCar' in axle.linkage && spring.rate > 0) {
+        try {
+            const springForce = prepareStrutForce(axle, rod)
+            travel = estimateStrutTravel(axle, sprungLoad, springForce, heaveRod)
+            axle.springForceDelta = buildSpringForceDelta(axle, travel, springForce)
+        } catch (error) {
+            throw new Error(name + ' STRUT. ' + error.message, { cause: error })
+        }
+    } else {
+        travel = (sprungLoad - spring.rate * rod - heaveRate * heaveRod) / rate
+    }
+
     const height = loadedRadius - section.number('BASEY') - travel
     return { loadedRadius, travel, height, hubHeight }
 }

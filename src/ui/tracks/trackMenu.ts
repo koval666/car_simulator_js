@@ -1,7 +1,7 @@
 import { allowsVehicle } from '../../world/tracks/access'
 import { selectedVehicle } from '../../vehicle/catalog'
 import { readText, trySaveText } from '../../storage/preferences'
-import { bridge, tracks, type Position } from '../../world/tracks/trackChoice'
+import { bridge, findConfiguration, tracks, type Position } from '../../world/tracks/trackChoice'
 import { LapRecord, lapTime } from '../../timing/lapRecord'
 import type { Choice } from '../../app/trackLoader'
 
@@ -9,21 +9,33 @@ type Preview = { physicsVersion: string, path: string, viewBox: string, x: numbe
 const previews: Record<string, Preview> = JSON.parse(document.getElementById('track-previews')!.textContent!)
 const preference = 'yaGonka.track'
 const qualityPreference = 'yaGonka.quality'
-const layouts = tracks.map(track => ({
-    ...track, configurations: track.configurations.filter(item => previews[item.slug] && allowsVehicle(item.slug, selectedVehicle.id))
+const installed = tracks.map(track => ({
+    ...track, configurations: track.configurations.filter(item => previews[item.slug])
+}))
+const layouts = installed.map(track => ({
+    ...track, configurations: track.configurations.filter(item => allowsVehicle(item.slug, selectedVehicle.id))
 })).filter(track => track.configurations.length)
 const configurations = [bridge, ...layouts.flatMap(track => track.configurations)]
 
 export function trackPosition(slug: string): Position {
     if (slug === 'parking') return 'parking'
-    const entry = configurations.find(item => item.slug === slug)
-    if (!entry) throw new Error('Трасса недоступна в этой сборке')
+    if (slug === bridge.slug) return bridge
+    const entry = findConfiguration(slug)
+    if (!entry || !previews[slug]) throw new Error('Трасса недоступна в этой сборке')
     return entry
 }
 
-export function addTrackOptions(select: HTMLSelectElement, preferred?: string) {
+function appendOptions(select: HTMLSelectElement, entries: typeof configurations) {
     select.add(new Option('Парковка', 'parking'))
-    for (const entry of configurations) select.add(new Option(entry.title, entry.slug))
+    for (const entry of entries) select.add(new Option(entry.title, entry.slug))
+}
+
+export function addTrackFilterOptions(select: HTMLSelectElement) {
+    appendOptions(select, [bridge, ...installed.flatMap(track => track.configurations)])
+}
+
+export function addTrackOptions(select: HTMLSelectElement, preferred?: string) {
+    appendOptions(select, configurations)
     if (preferred && configurations.some(entry => entry.slug === preferred)) select.value = preferred
 }
 

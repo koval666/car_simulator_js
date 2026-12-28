@@ -15,6 +15,7 @@
 }
 :is(#rooms-menu, #room-creation) button { max-width: none; flex: none }
 #rooms-menu button:disabled { opacity: .6; cursor: default }
+#room-list li[inert] { opacity: .7; cursor: default }
 :is(#rooms-menu, #room-creation) select { max-width: none; width: 100% }
 #rooms-menu #room-new, #room-form #room-create { font-size: 18px; padding-inline: 18px }
 .rooms-notice { color: var(--secondary); line-height: 1.4; margin: 10px 0; font-size: 13px }

@@ -3,7 +3,9 @@ import { botTracks, loadBotLine } from '../multiplayer/botLine'
 import { maxRoomSize } from '../multiplayer/groupTypes'
 import { botDrivers } from '../profile'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
-import { addTrackOptions, createRouteMap, locationName, trackPosition, venueName } from '../ui/tracks/trackMenu'
+import { addTrackFilterOptions, addTrackOptions, createRouteMap, locationName, trackPosition, venueName } from '../ui/tracks/trackMenu'
+import { selectedVehicle, vehicles, vehicleTitle } from '../vehicle/catalog'
+import { allowsVehicle } from '../world/tracks/access'
 import type { RoomListing, RoomSession, RoomSettings } from '../multiplayer/roomSession'
 import type { PairTrack } from '../multiplayer/types'
 import type { Session } from './session'
@@ -72,6 +74,10 @@ function roomRow(track: PairTrack) {
     const details = document.createTextNode('')
     const button = document.createElement('button')
     const position = trackPosition(track)
+    const allowed = allowsVehicle(track, selectedVehicle.id)
+    row.inert = !allowed
+    const restriction = allowed ? '' : ' · Только ' + vehicles.filter(vehicle => allowsVehicle(track, vehicle.id))
+        .map(vehicle => vehicle.id === 'ad_sodi_rt10' ? 'Sodi RT10' : vehicleTitle(vehicle)).join(', ')
     summary.append(name, details)
     row.append(createRouteMap(position), summary, button)
 
@@ -83,14 +89,15 @@ function roomRow(track: PairTrack) {
         const players = 'slots' in room ? room.slots.length : 0
         const bots = 'slots' in room ? room.botCount : room.botRoster?.length ?? 0
         const latency = ping == null ? '' : ': ' + Math.round(ping) + ' мс'
-        const text = locationName(position) + ': ' + (players + bots) + '/' + room.limit + latency
+        const text = locationName(position) + ': ' + (players + bots) + '/' + room.limit + latency + restriction
         const full = players >= room.limit
+        const disabled = current || full || !allowed
         const action = current ? 'Вы здесь' : full ? 'Нет мест' : 'Войти'
         if (name.textContent !== room.name) name.textContent = room.name
         if (details.data !== text) details.data = text
-        if (button.disabled !== (current || full)) button.disabled = current || full
+        if (button.disabled !== disabled) button.disabled = disabled
         if (button.textContent !== action) button.textContent = action
-        button.onclick = join
+        button.onclick = disabled ? null : join
     }
 
     return { row, update }
@@ -120,7 +127,7 @@ export function setupRoomMenu(client: SimulationClient,
     const name = document.querySelector<HTMLInputElement>('#room-name')!
     const route = document.querySelector<HTMLSelectElement>('#room-track')!
 
-    addTrackOptions(filter)
+    addTrackFilterOptions(filter)
     addTrackOptions(route, 'kazan')
 
     let entries: RoomListing[] = []

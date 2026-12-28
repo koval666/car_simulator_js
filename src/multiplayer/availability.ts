@@ -9,12 +9,16 @@ export const networkPhysics = [import.meta.env.VITE_GAME_VERSION, catalogHash].j
 type NetworkTrack = { configuration: string, trackVersion: string, pitCount?: number }
 const versions: Record<string, NetworkTrack> = import.meta.env.VITE_ROOM_TRACKS
 
+export function catalogTrack(slug: string) {
+    if (Object.hasOwn(versions, slug)) return versions[slug]
+}
+
 export function networkTrack(slug: string) {
-    if (Object.hasOwn(versions, slug) && allowsVehicle(slug, selectedVehicle.id)) return versions[slug]
+    if (allowsVehicle(slug, selectedVehicle.id)) return catalogTrack(slug)
 }
 
 export function roomCapacity(slug: string) {
-    const track = networkTrack(slug)
+    const track = catalogTrack(slug)
     return track ? Math.min(track.pitCount ?? maxRoomSize, maxRoomSize) : 0
 }
 

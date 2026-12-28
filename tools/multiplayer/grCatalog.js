@@ -1,6 +1,6 @@
 import { validBotRoster } from './grRoomBots.js'
 import { botTracks } from '../../src/multiplayer/botLine'
-import { networkPhysics, networkTrack, roomCapacity } from '../../src/multiplayer/availability'
+import { catalogTrack, networkPhysics, networkTrack, roomCapacity } from '../../src/multiplayer/availability'
 import { findRoom, refreshSeconds, roomProtocol, roomTag, signListing, ttlSeconds, validRoomLimit, validRoomName } from './directory.js'
 import { pairRoute, publicRelays } from './grChannelSignal'
 import { nowSeconds, openSignalPeer, readListings } from './nostr.js'
@@ -31,7 +31,7 @@ export function driveSettings({ name, limit, track, botRoster }) {
 }
 
 function compatible(data) {
-    const track = networkTrack(data.track)
+    const track = catalogTrack(data.track)
     return track && data.limit <= roomCapacity(data.track) && (!data.botRoster || botTracks.includes(data.track))
         && data.configuration === track.configuration && data.trackVersion === track.trackVersion
         && data.physics === networkPhysics

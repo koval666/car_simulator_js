@@ -4,7 +4,8 @@ param(
     [string]$Track = 'ks_drag',
     [string]$Layout = 'drag2000',
     [ValidateSet('manual','brake','coast')][string]$Scenario = 'manual',
-    [ValidateRange(10,3600)][int]$Seconds = 60
+    [ValidateRange(10,3600)][int]$Seconds = 60,
+    [ValidateRange(55,78)][int]$CoastEndKmh = 78
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,7 +36,8 @@ if (!$skin -or $skin -notmatch '^[a-zA-Z0-9_-]+$') { throw 'Missing or unsupport
 foreach ($file in @($exe, $source, "$Game\content\tracks\$Track\$Layout\data\surfaces.ini")) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
 }
-$session = Join-Path $env:USERPROFILE ('ReferenceDrive\' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$runId = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+$session = Join-Path $env:USERPROFILE "ReferenceDrive\$runId"
 $backup = Join-Path $session 'original'
 New-Item -ItemType Directory -Path $backup | Out-Null
 $temporary = @{}
@@ -96,6 +98,8 @@ RANDOMNESS=0
 LAP_GAIN=1
 [REFERENCE_DRIVE]
 SCENARIO=$Scenario
+RUN_ID=$runId
+END_SPEED=$CoastEndKmh
 "@
 $video = [IO.File]::ReadAllText("$cfg\video.ini")
 $video = $video -replace '(?im)^(WIDTH|HEIGHT|FULLSCREEN|FPS_CAP_MS|VSYNC)=.*\n?', ''
@@ -179,6 +183,28 @@ if ($samples[0].car -ne $Car -or $samples[0].track -ne $Track -or $samples[0].la
 $peak = ($samples | ForEach-Object { [double]$_.SpeedKMH } | Measure-Object -Maximum).Maximum
 Write-Output "$($csv.FullName), $($samples.Count) samples, peak $peak km/h"
 if ($automatic) {
+    $log = Join-Path $documents 'logs\custom_shaders_patch.log'
+    $columns = 'elapsed_s,phase,kmh,gear,rpm,mass,fuel,windKmh,airDensity,wings,cdArea,clArea,drivetrainTorque,abs,tc,rideFront,rideRear' -split ','
+    foreach ($wheel in 'FL','FR','RL','RR') {
+        foreach ($field in 'load','fx','fy','toeIn','brakeTorque','surfaceDamping') {
+            $columns += "${field}_$wheel"
+        }
+    }
+    $forces = @(
+        if (Test-Path -LiteralPath $log) {
+            foreach ($line in [IO.File]::ReadLines($log)) {
+                if ($line -match "ReferenceForces $runId (.+)$" -and ($Matches[1] -split ',').Count -eq $columns.Count) {
+                    $Matches[1]
+                }
+            }
+        }
+    )
+    if ($forces.Count) {
+        [IO.File]::WriteAllLines("$session\forces.csv", @(($columns -join ',')) + $forces)
+        Write-Output "CSP forces: $($forces.Count) samples"
+    } else {
+        Write-Warning 'No CSP force samples. Check custom_shaders_patch.log'
+    }
     $reachedSpeed = $false
     $coasting = $false
     $braking = $false
@@ -192,14 +218,15 @@ if ($automatic) {
             $reachedSpeed = $speed -ge 105
             continue
         }
-        if ($Scenario -eq 'coast' -and $speed -ge 80 -and $speed -le 100) {
+        if ($Scenario -eq 'coast' -and $speed -ge ($CoastEndKmh + 2) -and $speed -le 100) {
             if ([double]$sample.Gas -ge 0.05 -or [double]$sample.Brake -ge 0.05 -or [int]$sample.Gear -ne 1) {
-                throw 'Coast requires neutral and released pedals throughout 100-80 km/h'
+                throw 'Coast requires neutral and released pedals throughout the measured interval'
             }
             $coasting = $true
         }
         if ([double]$sample.Brake -gt 0.9) {
-            if (($Scenario -eq 'brake' -and $speed -lt 95) -or $speed -le 50) {
+            if (($Scenario -eq 'brake' -and $speed -lt 95) -or
+                ($Scenario -eq 'coast' -and [Math]::Abs($speed - $CoastEndKmh) -gt 2)) {
                 throw "Unexpected brake onset at $speed km/h"
             }
             $braking = $true

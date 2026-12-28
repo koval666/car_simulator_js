@@ -12,6 +12,33 @@ local phase = 'ready'
 local since = 0
 local peak = 0
 local shift = 0
+local endSpeed = math.clamp(config:get('REFERENCE_DRIVE', 'END_SPEED', 78), 55, 78)
+local run = config:get('REFERENCE_DRIVE', 'RUN_ID', '')
+local nextSample = 0
+
+local function recordForces()
+    local state = ac.getCarPhysics(0)
+    if not state or not state.isAvailable then return end
+    local cd, cl = 0, 0
+    for i = 0, #state.wings - 1 do
+        local wing = state.wings[i]
+        cd, cl = cd + wing.cd, cl + wing.cl
+    end
+    local row = {elapsed, phase, car.speedKmh, car.gear, car.rpm, car.mass, car.fuel,
+        sim.windSpeedKmh, state.airDensity, #state.wings, cd, cl, car.drivetrainTorque,
+        car.absInAction and 1 or 0, car.tractionControlInAction and 1 or 0,
+        car.rideHeight[0], car.rideHeight[1]}
+    for i = 0, 3 do
+        local wheel = car.wheels[i]
+        row[#row + 1] = wheel.load
+        row[#row + 1] = wheel.fx
+        row[#row + 1] = wheel.fy
+        row[#row + 1] = wheel.toeIn
+        row[#row + 1] = state.wheels[i].brakeTorque
+        row[#row + 1] = wheel.surfaceDamping
+    end
+    ac.log('ReferenceForces ' .. run .. ' ' .. table.concat(row, ','))
+end
 
 local function enter(nextPhase)
     phase, since = nextPhase, elapsed
@@ -32,6 +59,14 @@ function script.update(dt)
         enter('hold')
     end
     elapsed = elapsed + dt
+    if run ~= '' and elapsed >= nextSample then
+        nextSample = elapsed + 0.05
+        local ok, err = pcall(recordForces)
+        if not ok then
+            ac.log('ReferenceForces unavailable: ' .. tostring(err))
+            run = ''
+        end
+    end
     peak = math.max(peak, car.speedKmh)
     controls.steer, controls.handbrake = 0, 0
     controls.gas, controls.brake, controls.clutch = 0, 0, 0
@@ -49,7 +84,7 @@ function script.update(dt)
         elseif elapsed > 22 or peak - car.speedKmh > 15 then enter('abort') end
     elseif phase == 'coast' then
         if car.gear ~= 0 then ac.switchToNeutralGear() end
-        if car.speedKmh < 78 or elapsed - since > 25 then
+        if car.speedKmh < endSpeed or elapsed - since > 65 then
             enter('brake')
         end
     else

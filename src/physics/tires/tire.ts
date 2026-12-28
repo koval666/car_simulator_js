@@ -1,8 +1,8 @@
 import { coupe, gravity, verticalRate, type wheelAxles } from '../../vehicle/coupe'
+import { ambientTemperature } from '../environment'
 import { longitudinalSlipRatio } from './traction'
 
 const rollingSlipThreshold = 20
-const ambient = 20
 const atmosphere = 101.325
 const referenceLoad = coupe.mass * gravity / 4
 const heatCapacity = 7500
@@ -11,7 +11,7 @@ const wearEnergy = 60e6
 export class Tire {
     private readonly coldPressure: number
     private readonly absoluteColdPressure: number
-    temperature = ambient
+    temperature = ambientTemperature
     pressure: number
     wear = 0
     grip = 1
@@ -100,7 +100,7 @@ export class Tire {
     }
 
     update(slipWork: number, rollingWork: number, speed: number, dt: number, loaded: boolean) {
-        const cooling = (22 + 2.5 * speed) * (this.temperature - ambient) * dt
+        const cooling = (22 + 2.5 * speed) * (this.temperature - ambientTemperature) * dt
         const heat = .65 * slipWork + .45 * rollingWork
         this.temperature = Math.min(200, this.temperature + (heat - cooling) / heatCapacity)
 
@@ -112,9 +112,9 @@ export class Tire {
             const overheating = Math.max(0, this.temperature - 90)
             this.wear = Math.min(1, this.wear + slipWork * (1 + overheating / 40) / wearEnergy)
         }
-        const temperatureRise = this.temperature - ambient
+        const temperatureRise = this.temperature - ambientTemperature
         const gasRise = compound ? temperatureRise : .55 * temperatureRise
-        this.pressure = this.coldPressure + this.absoluteColdPressure * gasRise / (ambient + 273.15)
+        this.pressure = this.coldPressure + this.absoluteColdPressure * gasRise / (ambientTemperature + 273.15)
         if (compound) this.rate = verticalRate(this.axle.tire, this.pressure)
     }
 }

@@ -27,7 +27,7 @@ function allocate(car: Dynamics) {
     const control = car['slipControl']['brakes'].length + controlNumbers.length + 2
     const drive = driveNumbers.length + driveFlags.length + drivelineNumbers.length + car.drive['pressures'].length
     const torque = 1 + front.length * (torqueNumbers.length + 1)
-    const wheelSize = wheelNumbers.length + hubNumbers.length + tireNumbers.length + 2
+    const wheelSize = wheelNumbers.length + hubNumbers.length + tireNumbers.length + 3
     const wheels = car.wheels.reduce((sum, wheel) => sum + wheelSize + 3 * wheel.traction.length, 0)
     return new Float64Array(body + control + drive + torque + wheels)
 }
@@ -70,6 +70,7 @@ export function captureGrState(car: Dynamics, reuse?: GrState): GrState {
         for (const field of wheelNumbers) data[i++] = wheel[field]
         data[i++] = wheel.forward.impulse
         data[i++] = wheel.left.impulse
+        data[i++] = wheel.brake.temperature
         for (const field of hubNumbers) data[i++] = wheel.hub[field]
         for (const field of tireNumbers) data[i++] = wheel.tire[field]
         for (const part of wheel.traction) {
@@ -115,6 +116,7 @@ export function restoreGrState(car: Dynamics, data: GrState) {
         for (const field of wheelNumbers) wheel[field] = data[i++]
         wheel.forward.impulse = data[i++]
         wheel.left.impulse = data[i++]
+        wheel.brake.temperature = data[i++]
         for (const field of hubNumbers) wheel.hub[field] = data[i++]
         for (const field of tireNumbers) wheel.tire[field] = data[i++]
         for (const part of wheel.traction) {

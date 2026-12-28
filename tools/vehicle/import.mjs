@@ -10,8 +10,18 @@ import { readEngine, readTransmission } from './powertrain.mjs'
 import { readWings } from './aero.mjs'
 import { readSound } from './sound.mjs'
 
+function readBrakeThermal(section) {
+    return {
+        torqueK: section.number('TORQUE_K'),
+        coolTransfer: section.number('COOL_TRANSFER'),
+        coolSpeedFactor: section.number('COOL_SPEED_FACTOR'),
+        performance: section.curve('PERF_CURVE')
+    }
+}
+
 function readBrakes(data) {
-    const brakes = data.ini('brakes.ini').section('DATA')
+    const ini = data.ini('brakes.ini')
+    const brakes = ini.section('DATA')
     const electronics = data.optional('electronics.ini')
     const legacyAbs = electronics?.optional('ABS')
     const absV2 = electronics?.optional('ABS_V2')
@@ -33,6 +43,16 @@ function readBrakes(data) {
         torque: 2 * brakes.number('MAX_TORQUE'),
         frontShare: brakes.number('FRONT_SHARE'),
         handbrakePerWheel: brakes.number('HANDBRAKE_TORQUE')
+    }
+    if (ini.optional('TEMPS_FRONT') || ini.optional('TEMPS_REAR')) {
+        profile.thermal = {
+            front: readBrakeThermal(ini.section('TEMPS_FRONT')),
+            rear: readBrakeThermal(ini.section('TEMPS_REAR'))
+        }
+        provenance['brakes.thermal'] = {
+            kind: 'estimate',
+            detail: 'brakes.ini TEMPS_FRONT и TEMPS_REAR. PERF_CURVE ограничивает рабочий момент. Нагрев от мощности торможения и охлаждение потоком оценочные. TRANSFER к шинам не применяется'
+        }
     }
     if (abs) profile.abs = { slip: abs.number('SLIP_RATIO_LIMIT'), frequency: abs.number('RATE_HZ') }
     if (tc?.flag('PRESENT')) {

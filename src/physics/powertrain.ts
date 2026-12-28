@@ -12,7 +12,7 @@ export type DriveInput = {
     handbrake: number
 }
 
-const { engine, transmission, brakes } = vehicleProfile
+const { engine, transmission } = vehicleProfile
 const { inertia: engineInertia, ignitionRpm, starterTorque, torque: torqueCurve } = engine
 const radiansPerRpm = Math.PI / 30
 export const { idleRpm, revLimit } = engine
@@ -61,12 +61,6 @@ function fullThrottleTorque(rpm: number) {
         return lower + (upper - lower) * (rpm - start) / (end - start)
     }
     return 0
-}
-
-export function brakeLimit(brake: number, handbrake: number, front: boolean) {
-    const serviceTorque = brakes.torque * brake
-    return front ? serviceTorque * brakes.frontShare / 2
-        : serviceTorque * (1 - brakes.frontShare) / 2 + brakes.handbrakePerWheel * handbrake
 }
 
 function prepareShift(up: boolean) {

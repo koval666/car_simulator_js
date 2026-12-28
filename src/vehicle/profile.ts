@@ -184,6 +184,13 @@ export type SoundProfile = {
 
 type ClutchRelease = { start: number, end: number } | null
 
+export type BrakeThermal = {
+    torqueK: number
+    coolTransfer: number
+    coolSpeedFactor: number
+    performance: Curve
+}
+
 export type VehicleProfile = typeof vehicleFormat & {
     id: string
     revision: string
@@ -271,6 +278,7 @@ export type VehicleProfile = typeof vehicleFormat & {
         torque: number
         frontShare: number
         handbrakePerWheel: number
+        thermal?: { front: BrakeThermal, rear: BrakeThermal }
         abs?: { slip: number, frequency: number }
         tc?: { slip: number, frequency: number, minSpeed: number }
     }
@@ -570,6 +578,13 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
     }
     numbers(brakes, ['torque', 'frontShare', 'handbrakePerWheel'], 0)
     requireValue(brakes.frontShare <= 1, 'баланс тормозов')
+    if (brakes.thermal !== undefined) {
+        for (const axle of [brakes.thermal?.front, brakes.thermal?.rear]) {
+            numbers(axle, ['torqueK', 'coolTransfer', 'coolSpeedFactor'], 0)
+            curve(axle.performance)
+            requireValue(axle.performance.every(([, factor]) => factor >= 0), 'эффективность тормозов')
+        }
+    }
     if (brakes.abs) numbers(brakes.abs, ['slip', 'frequency'], Number.EPSILON)
     if (brakes.tc) {
         numbers(brakes.tc, ['slip', 'frequency'], Number.EPSILON)

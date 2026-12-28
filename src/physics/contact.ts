@@ -4,6 +4,7 @@ import { createHubPose, sampleHub } from '../vehicle/kinematics'
 import { addScaled, Constraint, dot, Inertia } from './inertia'
 import type { SurfaceFriction, Surface } from '../world/surface'
 import { ContactPatch } from './tires/patch'
+import { WheelBrake } from './brakes'
 import { Tire } from './tires/tire'
 import { type ContactWork, longitudinalSlipRatio, Traction } from './tires/traction'
 
@@ -34,6 +35,7 @@ export function steeringAngle(command: number, index: number, travel = 0) {
 
 export class Wheel {
     readonly index: number
+    readonly brake: WheelBrake
     readonly tire: Tire
     readonly patch: ContactPatch
     readonly traction: Traction[]
@@ -119,6 +121,7 @@ export class Wheel {
         surface?: Surface,
         coldPressure?: number) {
         resetWork(this.work)
+        this.brake = new WheelBrake(index < 2)
         this.tire = new Tire(wheelAxles[index], coldPressure)
         this.patch = new ContactPatch(wheelAxles[index], frictionAt, surface)
         this.traction = this.patch.samples.map(sample => new Traction(sample))
@@ -185,6 +188,7 @@ export class Wheel {
 
     finishStep(velocity: Float64Array, speed: number, dt: number) {
         this.brakeTorque = this.brakeImpulse / dt
+        this.brake.finishStep(this.brakeTorque, this.omega, speed, dt)
         if (this.impulseLimit > 0) {
             this.fx = this.forward.impulse / dt
             this.fy = this.left.impulse / dt

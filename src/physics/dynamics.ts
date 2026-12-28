@@ -9,7 +9,7 @@ import { Wheel } from './contact'
 import { captureSteeringTorque } from './steeringTorque'
 import { coupe, gravity, hubs, sprungCenter, sprungInertia, sprungInertiaYZ, vehicleProfile, wheelAxles } from '../vehicle/coupe'
 import { addScaled, Inertia } from './inertia'
-import { brakeLimit, Powertrain, type DriveInput } from './powertrain'
+import { Powertrain, type DriveInput } from './powertrain'
 
 export type Command = DriveInput & { steering: number }
 const neutral: Command = { steering: 0, gear: 0, clutch: 1, throttle: 0, brake: 0, handbrake: 0 }
@@ -128,7 +128,7 @@ export class Dynamics {
     private solveContacts(dt: number, input: Command) {
         for (const wheel of this.wheels) {
             const brake = this.slipControl.serviceBrake(input, wheel.index)
-            const limit = brakeLimit(brake, input.handbrake, wheel.index < 2)
+            const limit = wheel.brake.prepareLimit(brake, input.handbrake)
             wheel.prepare(this.inertia, this.velocity, dt, limit, this.rollingResistance)
         }
         this.ground.prepare(this.center, this.orientation, this.inverse, this.inertia, dt)

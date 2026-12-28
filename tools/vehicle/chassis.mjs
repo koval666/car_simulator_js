@@ -91,21 +91,28 @@ function readToeOut(section, setup, left, right) {
 function readLinkage(section, rackTravelPerDegree, toeOut) {
     const type = section.text('TYPE')
     if (type !== 'DWB' && type !== 'STRUT') throw new Error('Ожидается DWB или STRUT в ' + section.source)
+
+    const rimOffset = section.number('RIM_OFFSET', 0)
+    function readHubPoint(name) {
+        const [x, y, z] = section.point(name)
+        return [x - rimOffset, y, z]
+    }
+
     const upper = type === 'STRUT' ? {
-        strutCar: section.point('STRUT_CAR'),
-        strutTyre: section.point('STRUT_TYRE')
+        strutCar: readHubPoint('STRUT_CAR'),
+        strutTyre: readHubPoint('STRUT_TYRE')
     } : {
-        upperFront: section.point('WBCAR_TOP_FRONT'),
-        upperRear: section.point('WBCAR_TOP_REAR'),
-        upperJoint: section.point('WBTYRE_TOP')
+        upperFront: readHubPoint('WBCAR_TOP_FRONT'),
+        upperRear: readHubPoint('WBCAR_TOP_REAR'),
+        upperJoint: readHubPoint('WBTYRE_TOP')
     }
     return {
         ...upper,
-        lowerFront: section.point('WBCAR_BOTTOM_FRONT'),
-        lowerRear: section.point('WBCAR_BOTTOM_REAR'),
-        lowerJoint: section.point('WBTYRE_BOTTOM'),
-        rack: section.point('WBCAR_STEER'),
-        tieRod: section.point('WBTYRE_STEER'),
+        lowerFront: readHubPoint('WBCAR_BOTTOM_FRONT'),
+        lowerRear: readHubPoint('WBCAR_BOTTOM_REAR'),
+        lowerJoint: readHubPoint('WBTYRE_BOTTOM'),
+        rack: readHubPoint('WBCAR_STEER'),
+        tieRod: readHubPoint('WBTYRE_STEER'),
         toeOut,
         staticCamber: section.number('STATIC_CAMBER') * radians,
         rackTravelPerDegree
@@ -151,7 +158,8 @@ function estimateStrutTravel(axle, sprungLoad, rod, heaveRod) {
         if (!(motionRatio > 0)) throw new Error('Стойка STRUT не сжимается при подъёме ступицы')
 
         const compression = rod + initialLength - length(travel)
-        return axle.spring.rate * compression * motionRatio + heaveRate * (heaveRod + travel)
+        const rate = axle.spring.rate + axle.spring.progressiveRate * Math.max(0, compression)
+        return rate * compression * motionRatio + heaveRate * (heaveRod + travel)
     }
 
     let low = -axle.droop, high = axle.bump

@@ -81,10 +81,12 @@ function provenance(files, { index, litres, axleHeights, toeOut, front, rear }, 
     const axleHeight = ({ loadedRadius, travel, height }) =>
         [loadedRadius, travel, height].map(millimeters).join(' / ')
     const height = 'Нагруженный радиус при холодном давлении минус BASEY и ход ступицы от проектного нуля. '
-        + 'По подрессоренной нагрузке на колесо, линейным SPRING_RATE и ROD_LENGTH обычной пружины и HEAVE на колесо. '
+        + 'По подрессоренной нагрузке, SPRING_RATE и ROD_LENGTH обычной пружины и HEAVE на колесо. '
         + (frontType === 'STRUT' || rearType === 'STRUT'
-            ? 'Для STRUT ход и сила пружины приведены по изменению длины стойки при прямом руле. ' : '')
-        + 'При отсутствии ROD_LENGTH принято 0. Без прогрессии, упоров и тангажа. '
+            ? 'Для STRUT при прямом руле сила пружины приведена по изменению длины стойки. '
+                + 'При положительном сжатии к SPRING_RATE добавлено произведение PROGRESSIVE_SPRING_RATE на полное сжатие стойки в метрах. '
+            : '')
+        + 'При отсутствии ROD_LENGTH принято 0. Без прогрессии DWB и HEAVE, упоров и тангажа. '
         + 'Радиус / ход / высота в мм спереди ' + axleHeight(axleHeights.front) + ', сзади ' + axleHeight(axleHeights.rear)
     const steeringAxis = frontType === 'STRUT' ? 'STRUT_CAR' : 'WBTYRE_TOP'
     const arms = frontType === 'STRUT' || rearType === 'STRUT'
@@ -104,13 +106,13 @@ function provenance(files, { index, litres, axleHeights, toeOut, front, rear }, 
         'body.massCenterHeight,body.mountHeight': estimate(height + '. Высоты взвешены по CG_LOCATION для центра масс сухого кузова. Крепление на 80 мм выше. Общий ЦМ учитывает топливо и высоты ступиц по пятну контакта с развалом'),
         'steering.centerAngle,steering.caster': derived('STEER_LOCK / |STEER_RATIO|, наклон оси WBTYRE_BOTTOM → ' + steeringAxis),
         'steering.torqueShare': estimate('Полный момент без усилителя'),
-        'front,rear': source('suspensions.ini FRONT, REAR, ARB и HEAVE при наличии. Точки ' + suspension + ' от ступицы, X внутрь, Y вверх, Z вперёд. TOE_OUT в м, STATIC_CAMBER из градусов в рад'),
+        'front,rear': source('suspensions.ini FRONT, REAR, ARB и HEAVE при наличии. Точки ' + suspension + ' от ступицы, X внутрь, Y вверх, Z вперёд. Из X каждой точки вычитается RIM_OFFSET, при отсутствии принято 0. TOE_OUT в м, STATIC_CAMBER из градусов в рад'),
         'front.linkage.toeOut,rear.linkage.toeOut': estimate('TOE_OUT прибавляется к длине тяги со своим знаком. '
             + 'Ближайшее положение от MIN в setup.ini в единицах 0,01 мм, середина шага округляется вверх. '
             + 'Спереди ' + toeOutDescription(toeOut.front) + ', сзади ' + toeOutDescription(toeOut.rear)),
         'front.bump,rear.bump,front.droop,rear.droop': estimate('Ход до BUMPSTOP плюс 20 мм. Нулевая поправка плеча и развала поверх геометрии ' + suspension),
         'front.kinematics,rear.kinematics': estimate(arms + '. Направление движения рейки по плечу рулевой тяги, LINEAR_STEER_ROD_RATIO в м на градус среднего колеса. Таблица левой ступицы X вправо, Z назад, поворот и развал в рад'),
-        'front.spring,rear.spring,front.heave,rear.heave': estimate('SPRING_RATE и DAMP на колесе. Пороги DAMP_FAST приняты в м/с, ARB в Н/м'),
+        'front.spring,rear.spring,front.heave,rear.heave': estimate('В динамике SPRING_RATE и DAMP заданы на колесе, прогрессия отсчитывается от положения покоя без статического сжатия и передаточного отношения стойки. Пороги DAMP_FAST приняты в м/с, ARB в Н/м'),
         'front.tire,rear.tire': source('tyres.ini, индекс ' + index + ', пары FRONT/REAR и THERMAL, давление psi → кПа, исходное холодное давление из PRESSURE_STATIC'),
         'tire.compound': estimate('По статической телеметрии RATE при PRESSURE_STATIC, поправка PRESSURE_SPRING_GAIN на каждый psi отклонения. По выбегу базовая и скоростная части качения в тысячных умножаются на 1 + PRESSURE_RR_GAIN × (PRESSURE_IDEAL / давление − 1). Скорость по свободному радиусу. Вклад увода оценочный. Износ в км и процентах → доли, температура в °C'),
         'tire.halfPatchWidth,tire.halfPatchLength': estimate('75% ширины и 80% длины хорды при статической нагрузке и номинальной жёсткости'),

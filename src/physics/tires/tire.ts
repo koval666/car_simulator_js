@@ -8,6 +8,7 @@ const wearEnergy = 60e6
 
 export class Tire {
     private readonly coldPressure: number
+    private readonly absoluteColdPressure: number
     temperature = ambient
     pressure: number
     wear = 0
@@ -27,6 +28,7 @@ export class Tire {
 
     constructor(private readonly axle: typeof wheelAxles[number], coldPressure = axle.tire.coldPressure) {
         this.coldPressure = coldPressure
+        this.absoluteColdPressure = coldPressure + atmosphere
         this.pressure = coldPressure
         this.rate = verticalRate(axle.tire, coldPressure)
         this.rollingResistance = axle.tire.rollingResistance
@@ -88,8 +90,9 @@ export class Tire {
             const overheating = Math.max(0, this.temperature - 90)
             this.wear = Math.min(1, this.wear + slipWork * (1 + overheating / 40) / wearEnergy)
         }
-        const gasRise = .55 * (this.temperature - ambient)
-        this.pressure = this.coldPressure + (this.coldPressure + atmosphere) * gasRise / (ambient + 273.15)
+        const temperatureRise = this.temperature - ambient
+        const gasRise = compound ? temperatureRise : .55 * temperatureRise
+        this.pressure = this.coldPressure + this.absoluteColdPressure * gasRise / (ambient + 273.15)
         if (compound) this.rate = verticalRate(this.axle.tire, this.pressure)
     }
 }

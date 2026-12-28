@@ -214,8 +214,10 @@ npm.cmd run vehicle:import -- "$data" .\references\gr86-usdm.json --geometry --f
 
 ```powershell
 $data = 'C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content\cars\ad_sodi_rt10\data'
-node tools/vehicle/import.mjs $data references/sodi-6823.json --final-drive 68/23 --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5
+node tools/vehicle/import.mjs $data references/sodi-6823.json --final-drive 68/23 --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2
 ```
+
+С 2026.34.0 выбираем Slicks Soft по индексу 2 на обеих осях, включая температурную кривую и износ. Без `--compound 2` мод выбирает Slicks Medium по индексу 1, как в §99. После переноса профиля в сборку сверяйте его ревизию с `public/cars/ad_sodi_rt10/view.json`.
 
 Ключ `--reverse-like-first` задаёт игровую R = −1 для симметричного разгона по просьбе владельца. Исходное отношение −6,3195 сохраняется в provenance. Для сравнения с оригиналом уберите ключ. Этот режим увеличивает также предельную скорость заднего хода.
 

@@ -28,6 +28,7 @@ export type RoomSession = {
     setDriverProfile(profile: DriverProfile): void
     opponentProfile(slot: GroupSlot): DriverProfile | undefined
     stats(): GroupStats
+    tryCloseIfAlone(): Promise<void> | undefined
     close(): Promise<void>
 }
 
@@ -71,4 +72,66 @@ export async function createRoom(settings: RoomSettings, signal: AbortSignal, pi
 
 export async function joinRoom(room: RoomListing, signal: AbortSignal, pitCount?: number) {
     return (await transport()).openRoom({ ...room, pitCount }, signal, room, relayObserver)
+}
+
+function availableRooms(rooms: RoomListing[], track: PairTrack, skipped: Set<string>) {
+    const now = Date.now()
+    return rooms.filter(room => room.track === track && !room.botRoster && room.expires * 1000 > now
+        && room.slots.length < room.limit && !skipped.has(room.id))
+        .sort((a, b) => b.slots.length - a.slots.length || a.id.localeCompare(b.id))
+}
+
+export async function findOrCreateRoom(settings: RoomSettings,
+    signal: AbortSignal,
+    pitCount: number | undefined,
+    showAttempt: (action: 'join' | 'create', name: string) => void) {
+
+    const skipped = new Set<string>()
+    async function tryJoin(rooms: RoomListing[]) {
+        for (const room of rooms) {
+            signal.throwIfAborted()
+            if (room.expires * 1000 <= Date.now()) continue
+            showAttempt('join', room.name)
+            try {
+                return await joinRoom(room, signal, pitCount)
+            } catch {
+                signal.throwIfAborted()
+                skipped.add(room.id)
+            }
+        }
+    }
+
+    signal.throwIfAborted()
+    const rooms = await listRooms()
+    const joined = await tryJoin(availableRooms(rooms, settings.track, skipped))
+    if (joined) return joined
+
+    signal.throwIfAborted()
+    showAttempt('create', settings.name)
+    const created = await createRoom(settings, signal, pitCount)
+    skipped.add(created.room.id)
+    const cancel = () => void created.close()
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+        // Даём реле время показать объявления, опубликованные одновременно с нашим.
+        await new Promise(resolve => setTimeout(resolve, 500))
+        signal.throwIfAborted()
+        const current = await listRooms().catch(() => [])
+        signal.throwIfAborted()
+        const preferred = availableRooms(current, settings.track, skipped)
+            .filter(room => room.slots.length > 1 || room.id < created.room.id)
+        if (!preferred.length) return created
+
+        const closing = created.tryCloseIfAlone()
+        if (!closing) return created
+        await closing
+        const winner = await tryJoin(preferred)
+        if (winner) return winner
+
+        signal.throwIfAborted()
+        showAttempt('create', settings.name)
+        return createRoom(settings, signal, pitCount)
+    } finally {
+        signal.removeEventListener('abort', cancel)
+    }
 }

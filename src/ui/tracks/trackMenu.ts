@@ -1,5 +1,5 @@
 import { allowsVehicle } from '../../world/tracks/access'
-import { selectedVehicle } from '../../vehicle/catalog'
+import { selectedVehicle, elRioPromo } from '../../vehicle/catalog'
 import { readText, trySaveText } from '../../storage/preferences'
 import { bridge, findConfiguration, tracks, type Position } from '../../world/tracks/trackChoice'
 import { LapRecord, lapTime } from '../../timing/lapRecord'
@@ -16,6 +16,13 @@ const layouts = installed.map(track => ({
     ...track, configurations: track.configurations.filter(item => allowsVehicle(item.slug, selectedVehicle.id))
 })).filter(track => track.configurations.length)
 const configurations = [bridge, ...layouts.flatMap(track => track.configurations)]
+export const kartTrack = 'elrio-samara'
+
+export function trackForVehicle(position: Position, vehicleId: string) {
+    if (vehicleId === 'ad_sodi_rt10' && previews[kartTrack]) return kartTrack
+    if (position === 'parking' || !allowsVehicle(position.slug, vehicleId)) return 'parking'
+    return position.slug
+}
 
 export function trackPosition(slug: string): Position {
     if (slug === 'parking') return 'parking'
@@ -110,7 +117,7 @@ export function saveQuality(quality: Choice['quality']) {
 
 export function initialChoice(): Choice {
     const query = new URLSearchParams(location.search)
-    const slug = query.get('track') ?? readText(preference) ?? 'tsukuba'
+    const slug = elRioPromo ? kartTrack : query.get('track') ?? readText(preference) ?? 'tsukuba'
     return {
         position: configurations.find(entry => entry.slug === slug) ?? 'parking',
         quality: initialQuality()
@@ -124,6 +131,7 @@ export function savePosition(position: Position) {
     if (position !== 'parking') url.searchParams.set('track', slug)
     else url.searchParams.delete('track')
     url.searchParams.delete('start')
+    url.searchParams.delete('promo')
     if (url.href !== location.href) history.replaceState(history.state, '', url)
 }
 

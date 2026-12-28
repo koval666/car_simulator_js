@@ -1090,7 +1090,10 @@ export async function openRoom(settings, signal, listing, observer) {
             firstEndpoint = createEndpoint()
             info.expires = await catalog.publish(room, info.slots)
         }
-        signal.throwIfAborted()
+        if (signal.aborted) {
+            await close()
+            signal.throwIfAborted()
+        }
     } catch (error) {
         dispose()
         throw error
@@ -1109,6 +1112,10 @@ export async function openRoom(settings, signal, listing, observer) {
             attach()
         },
         attach, close, send, adjustBots,
+        tryCloseIfAlone() {
+            if (closing || slot !== room.host || info.slots.length !== 1 || links.size) return
+            return close()
+        },
         clearCurrentPerformance() {
             performanceHistory.clearCurrent()
             cancelRotation()

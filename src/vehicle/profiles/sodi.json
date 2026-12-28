@@ -5,13 +5,13 @@
   "id": "ad_sodi_rt10",
   "name": "Sodi RT10 GX270",
   "sourceSetup": {
-    "compoundIndex": 1,
+    "compoundIndex": 2,
     "fuelLitres": 5
   },
   "provenance": {
     "files": {
       "kind": "source",
-      "detail": "F3medium_front.lut, F3medium_rear.lut, aero.ini, brakes.ini, car.ini, drivetrain.ini, electronics.ini, empty.lut, engine.ini, final.rto, lods.ini, power.lut, setup.ini, sounds.ini, suspensions.ini, tcurve_F3medium.lut, tyres.ini, wing_body_AOA_CD.lut, wing_body_AOA_CL.lut, wing_brake.lut, wing_front_AOA_CD.lut, wing_front_AOA_CL.lut, wing_gas.lut, wing_rear_AOA_CD.lut, wing_rear_AOA_CL.lut. car.ini HEADER.VERSION=1, tyres.ini HEADER.VERSION=10"
+      "detail": "F3soft_front.lut, F3soft_rear.lut, aero.ini, brakes.ini, car.ini, drivetrain.ini, electronics.ini, empty.lut, engine.ini, final.rto, lods.ini, power.lut, setup.ini, sounds.ini, suspensions.ini, tcurve_F3soft.lut, tyres.ini, wing_body_AOA_CD.lut, wing_body_AOA_CL.lut, wing_brake.lut, wing_front_AOA_CD.lut, wing_front_AOA_CL.lut, wing_gas.lut, wing_rear_AOA_CD.lut, wing_rear_AOA_CL.lut. car.ini HEADER.VERSION=1, tyres.ini HEADER.VERSION=10"
     },
     "name,steering.lock": {
       "kind": "source",
@@ -75,7 +75,7 @@
     },
     "front.tire,rear.tire": {
       "kind": "source",
-      "detail": "tyres.ini, индекс 1, пары FRONT/REAR и THERMAL, давление psi → кПа, исходное холодное давление из PRESSURE_STATIC"
+      "detail": "tyres.ini, индекс 2, пары FRONT/REAR и THERMAL, давление psi → кПа, исходное холодное давление из PRESSURE_STATIC"
     },
     "tire.compound": {
       "kind": "estimate",
@@ -407,10 +407,10 @@
       "rollingResistance": 0.006,
       "coldPressure": 82.737087516,
       "compound": {
-        "name": "Slicks Medium",
+        "name": "Slicks Soft",
         "referenceLoad": 230,
-        "gripX": 1.75,
-        "gripY": 1.75,
+        "gripX": 1.8,
+        "gripY": 1.8,
         "loadExponentX": 0.9,
         "loadExponentY": 0.9,
         "relaxationLength": 0.03852,
@@ -432,7 +432,7 @@
         "wear": [
           [
             0,
-            0.995
+            0.98
           ],
           [
             0.3,
@@ -440,27 +440,27 @@
           ],
           [
             0.6,
-            1
+            0.99
           ],
           [
             1,
-            0.98
+            0.96
           ],
           [
             2,
-            0.95
-          ],
-          [
-            4,
             0.9
           ],
           [
+            4,
+            0.8
+          ],
+          [
             8,
-            0.84
+            0.74
           ],
           [
             11,
-            0.8
+            0.72
           ],
           [
             12,
@@ -470,23 +470,23 @@
         "temperature": [
           [
             0,
-            0.83
+            0.85
           ],
           [
             20,
-            0.88
+            0.9
           ],
           [
             40,
-            0.92
+            0.94
           ],
           [
             50,
-            0.95
+            0.97
           ],
           [
             60,
-            0.98
+            0.99
           ],
           [
             70,
@@ -17502,10 +17502,10 @@
       "rollingResistance": 0.006,
       "coldPressure": 82.737087516,
       "compound": {
-        "name": "Slicks Medium",
+        "name": "Slicks Soft",
         "referenceLoad": 310,
-        "gripX": 1.75,
-        "gripY": 1.75,
+        "gripX": 1.8,
+        "gripY": 1.8,
         "loadExponentX": 0.9,
         "loadExponentY": 0.9,
         "relaxationLength": 0.03304,
@@ -17527,7 +17527,7 @@
         "wear": [
           [
             0,
-            0.995
+            0.98
           ],
           [
             0.3,
@@ -17535,27 +17535,27 @@
           ],
           [
             0.6,
-            1
+            0.99
           ],
           [
             1,
-            0.98
+            0.96
           ],
           [
             2,
-            0.95
-          ],
-          [
-            4,
             0.9
           ],
           [
+            4,
+            0.8
+          ],
+          [
             8,
-            0.84
+            0.74
           ],
           [
             11,
-            0.8
+            0.72
           ],
           [
             12,
@@ -17565,23 +17565,23 @@
         "temperature": [
           [
             0,
-            0.83
+            0.85
           ],
           [
             20,
-            0.88
+            0.9
           ],
           [
             40,
-            0.92
+            0.94
           ],
           [
             50,
-            0.95
+            0.97
           ],
           [
             60,
-            0.98
+            0.99
           ],
           [
             70,
@@ -18341,5 +18341,5 @@
   "presentation": {
     "kind": "open-wheel"
   },
-  "revision": "000a3a0976f50248"
+  "revision": "0fad865e78761206"
 }

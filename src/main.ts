@@ -27,7 +27,8 @@ import { nowMs } from './simulation/clock'
 import { FrameHistory } from './app/frameHistory'
 import { updateInstruments } from './ui/instruments'
 import { createStand } from './rendering/scene'
-import { initialChoice, locationName, savePosition, trackPosition } from './ui/tracks/trackMenu'
+import { initialChoice, kartTrack, locationName, savePosition, trackPosition } from './ui/tracks/trackMenu'
+import { elRioPromo } from './vehicle/catalog'
 import { setupMultiplayerMenu } from './app/pairMenu'
 import { setupRoomMenu } from './app/roomMenu'
 import { onDriverChange, refreshDriver } from './storage/driver'
@@ -295,9 +296,14 @@ const roomMenu = setupRoomMenu(client, session, (slug, enter) => {
     return launch({ kind: 'drive' }, locationName(position), position, enter)
 })
 
+let promoPending = elRioPromo
 function enableMultiplayer() {
     multiplayerMenu.enable()
     roomMenu.enable()
+    if (promoPending && session.canLaunch) {
+        promoPending = false
+        roomMenu.startPromo(kartTrack)
+    }
 }
 
 setupKeyboardShortcuts(session, {

@@ -2,6 +2,7 @@ import { canStartRooms, networkTrack, roomCapacity } from '../multiplayer/availa
 import { botTracks, loadBotLine } from '../multiplayer/botLine'
 import { maxRoomSize } from '../multiplayer/groupTypes'
 import { botDrivers } from '../profile'
+import { driverProfile } from '../storage/driver'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
 import { addTrackFilterOptions, addTrackOptions, createRouteMap, locationName, trackPosition, venueName } from '../ui/tracks/trackMenu'
 import { selectedVehicle, vehicles, vehicleTitle } from '../vehicle/catalog'
@@ -330,8 +331,12 @@ export function setupRoomMenu(client: SimulationClient,
         })
     }
 
-    async function enter(settings: RoomSettings,
-        action: 'create' | 'join',
+    function enter(settings: RoomSettings, action: 'create' | 'join', admit: Admission) {
+        withNickname(() => void startAdmission(settings, action, admit))
+    }
+
+    async function startAdmission(settings: RoomSettings,
+        action: 'create' | 'join' | 'promo',
         admit: Admission) {
 
         if (!canStartRooms() || attempt?.action === 'enter' || !session.canLaunch) return
@@ -349,8 +354,7 @@ export function setupRoomMenu(client: SimulationClient,
                 signal.throwIfAborted()
                 phase = 'connection'
                 status.textContent = ''
-                stage.textContent = action === 'create' ? 'Создаём комнату…' : 'Подключаемся к комнате…'
-                details.textContent = name + ': ' + locationName(trackPosition(track))
+                showAttempt(action, name, track)
                 loading.showModal()
                 const room = await admit(signal, pitCount)
                 if (signal.aborted) {
@@ -369,7 +373,10 @@ export function setupRoomMenu(client: SimulationClient,
             }
         } catch (error) {
             if (signal.aborted) return
-            finish(error instanceof Error ? error.message : 'Не удалось подключиться. Обновите список комнат.')
+            const message = error instanceof Error ? error.message : 'Не удалось подключиться. Обновите список комнат.'
+            finish(action === 'promo' && phase === 'connection'
+                ? 'Не удалось войти в комнату. Проверьте подключение и нажмите «Обновить» или вернитесь назад.'
+                : message)
         } finally {
             if (!signal.aborted && menu.open) {
                 showRooms()
@@ -401,6 +408,44 @@ export function setupRoomMenu(client: SimulationClient,
         name.placeholder = roomName(route.value, number)
         const limit = roomCapacity(route.value)
         submit.textContent = limit === maxRoomSize ? 'Создать и выехать' : `Создать · до ${limit} игроков`
+    }
+
+    function openCatalog() {
+        menu.showModal()
+        menu.scrollTop = 0
+        online.hidden = true
+    }
+
+    function showAttempt(action: 'create' | 'join' | 'promo', name: string, track: PairTrack) {
+        const location = locationName(trackPosition(track))
+        if (action === 'promo') {
+            stage.textContent = 'Ищем свободную комнату…'
+            details.textContent = location
+            return
+        }
+
+        stage.textContent = action === 'create' ? 'Создаём комнату…' : 'Подключаемся к комнате…'
+        details.textContent = name + ': ' + location
+    }
+
+    function startPromo(track: PairTrack) {
+        if (!active || !canStartRooms() || !session.canLaunch || menu.open || !networkTrack(track)) return
+        filter.value = track
+        openCatalog()
+        const name = roomName(track, Math.floor(100 + Math.random() * 900))
+        const settings = { name, track, limit: roomCapacity(track) }
+        void startAdmission(settings, 'promo', async (signal, pitCount) => {
+            const { findOrCreateRoom } = await import('../multiplayer/roomSession')
+            if (pending) await pending.promise.catch(() => undefined)
+            signal.throwIfAborted()
+            const room = await findOrCreateRoom(settings, signal, pitCount,
+                (action, title) => showAttempt(action, title, track))
+            if (!driverProfile.nickname && !signal.aborted) {
+                const nickname = 'Пилот ' + Math.floor(1000 + Math.random() * 9000)
+                room.setDriverProfile({ ...driverProfile, nickname })
+            }
+            return room
+        })
     }
 
     if (canStartRooms()) {
@@ -436,9 +481,7 @@ export function setupRoomMenu(client: SimulationClient,
         if (!canStartRooms() || !session.canLaunch || menu.open) return
         withNickname(() => {
             if (!session.canLaunch || menu.open) return
-            menu.showModal()
-            menu.scrollTop = 0
-            online.hidden = true
+            openCatalog()
             void updateCatalog(true)
         })
     }
@@ -479,5 +522,5 @@ export function setupRoomMenu(client: SimulationClient,
         open.hidden = !canStartRooms()
     }
 
-    return { enable }
+    return { enable, startPromo }
 }

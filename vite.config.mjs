@@ -148,7 +148,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
                 const { course, physicsVersion } = manifest
                 const [x, z, u, v] = course.gates[0]
                 previews[slug] = {
-                    ...courseMap(course, Math.max(1, Math.floor(course.corridor.length / 1200))),
+                    ...courseMap(course),
                     physicsVersion, x: (x + u) / 2, z: (z + v) / 2
                 }
             }

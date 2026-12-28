@@ -1,6 +1,5 @@
-import { allowsVehicle } from '../world/tracks/access'
 import type { Choice } from './trackLoader'
-import { displayTrackButton, trackPosition } from '../ui/tracks/trackMenu'
+import { displayTrackButton, trackForVehicle, trackPosition } from '../ui/tracks/trackMenu'
 import { selectedVehicle, vehicles, vehicleTitle } from '../vehicle/catalog'
 
 const names = new Map(vehicles.map(profile => [profile.id, vehicleTitle(profile)]))
@@ -25,6 +24,7 @@ type Stage = { dialog: HTMLDialogElement, frame: HTMLIFrameElement }
 
 function createStage(id: string, track: string): Stage {
     const url = new URL(location.href)
+    url.searchParams.delete('promo')
     url.searchParams.set('vehicleHost', '1')
     url.searchParams.set('vehicle', id)
     url.searchParams.set('track', track)
@@ -100,6 +100,7 @@ export function setupVehicleMenu(home: HTMLDialogElement,
         active = id
         setVehicleActive(active === here)
         const address = new URL(location.href)
+        address.searchParams.delete('promo')
         address.searchParams.set('vehicle', id)
         address.searchParams.set('track', track)
         history.replaceState(history.state, '', address)
@@ -138,8 +139,7 @@ export function setupVehicleMenu(home: HTMLDialogElement,
     menu.onchange = async () => {
         const id = menu.value
         if (id === here || !names.has(id)) return
-        const track = choice.position === 'parking' || !allowsVehicle(choice.position.slug, id)
-            ? 'parking' : choice.position.slug
+        const track = trackForVehicle(choice.position, id)
         menu.value = here
         if (hasDrive() && !await confirmChange(id)) return
         title.textContent = names.get(id)!

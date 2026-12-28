@@ -34,7 +34,14 @@ function readBrakes(data) {
     }
 }
 
-function provenance(files, { index, litres, axleHeights, front, rear }, coastMode) {
+function toeOutDescription({ source, value, grid }) {
+    const adjustment = grid
+        ? 'сетка MIN/STEP/MAX ' + [grid.min, grid.step, grid.max].join('/')
+        : 'без регулировки'
+    return source + ' → ' + value + ' м (' + adjustment + ')'
+}
+
+function provenance(files, { index, litres, axleHeights, toeOut, front, rear }, coastMode) {
     const type = axle => 'strutCar' in axle.linkage ? 'STRUT' : 'DWB'
     const frontType = type(front), rearType = type(rear)
     const suspension = frontType === rearType ? frontType : frontType + ' спереди и ' + rearType + ' сзади'
@@ -66,8 +73,11 @@ function provenance(files, { index, litres, axleHeights, front, rear }, coastMod
         'steering.centerAngle,steering.caster': derived('STEER_LOCK / |STEER_RATIO|, наклон оси WBTYRE_BOTTOM → ' + steeringAxis),
         'steering.torqueShare': estimate('Полный момент без усилителя'),
         'front,rear': source('suspensions.ini FRONT, REAR, ARB и HEAVE при наличии. Точки ' + suspension + ' от ступицы, X внутрь, Y вверх, Z вперёд. TOE_OUT в м, STATIC_CAMBER из градусов в рад'),
+        'front.linkage.toeOut,rear.linkage.toeOut': estimate('TOE_OUT прибавляется к длине тяги со своим знаком. '
+            + 'Ближайшее положение от MIN в setup.ini в единицах 0,01 мм, середина шага округляется вверх. '
+            + 'Спереди ' + toeOutDescription(toeOut.front) + ', сзади ' + toeOutDescription(toeOut.rear)),
         'front.bump,rear.bump,front.droop,rear.droop': estimate('Ход до BUMPSTOP плюс 20 мм. Нулевая поправка плеча и развала поверх геометрии ' + suspension),
-        'front.kinematics,rear.kinematics': estimate(arms + '. TOE_OUT как поправка длины к расхождению, LINEAR_STEER_ROD_RATIO в м на градус среднего колеса. Таблица левой ступицы X вправо, Z назад, поворот и развал в рад'),
+        'front.kinematics,rear.kinematics': estimate(arms + '. Направление движения рейки по плечу рулевой тяги, LINEAR_STEER_ROD_RATIO в м на градус среднего колеса. Таблица левой ступицы X вправо, Z назад, поворот и развал в рад'),
         'front.spring,rear.spring,front.heave,rear.heave': estimate('SPRING_RATE и DAMP на колесе. Пороги DAMP_FAST приняты в м/с, ARB в Н/м'),
         'front.tire,rear.tire': source('tyres.ini, индекс ' + index + ', пары FRONT/REAR и THERMAL, давление psi → кПа, опорное 26 psi по SDK'),
         'tire.compound': estimate('Качение в тысячных, уменьшение базового сопротивления по PRESSURE_RR_GAIN в процентах на psi выше 26 psi. Масштаб и опора оценочные. Износ в км и процентах → доли, температура в °C'),

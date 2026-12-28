@@ -62,7 +62,32 @@ function readForces(section) {
     }
 }
 
-function readLinkage(section, rackTravelPerDegree) {
+function readToeOut(section, setup, left, right) {
+    const source = section.number('TOE_OUT')
+    const a = setup?.optional('TOE_OUT_' + left)
+    const b = setup?.optional('TOE_OUT_' + right)
+    if (!a && !b) return { source, value: source }
+    if (!a || !b) throw new Error('Для симметричного схождения нужны обе настройки TOE_OUT_' + left + ' и TOE_OUT_' + right)
+
+    const min = a.number('MIN')
+    const max = a.number('MAX')
+    const step = a.number('STEP')
+    if (min !== b.number('MIN') || max !== b.number('MAX') || step !== b.number('STEP')) {
+        throw new Error('Разные диапазоны схождения в ' + a.source + ' и ' + b.source + ' не поддерживаются')
+    }
+    if (![min, max, step].every(Number.isSafeInteger) || min > max || step <= 0) {
+        throw new Error('Проверьте целые MIN, MAX и положительный STEP в ' + a.source + ' и ' + b.source)
+    }
+
+    const last = Math.floor((max - min) / step)
+    const units = source * 100000
+    const roundingError = Math.abs(units) * Number.EPSILON
+    const nearest = Math.round((units - min + roundingError) / step)
+    const index = Math.max(0, Math.min(last, nearest))
+    return { source, value: (min + index * step) / 100000, grid: { min, max, step } }
+}
+
+function readLinkage(section, rackTravelPerDegree, toeOut) {
     const type = section.text('TYPE')
     if (type !== 'DWB' && type !== 'STRUT') throw new Error('Ожидается DWB или STRUT в ' + section.source)
     const upper = type === 'STRUT' ? {
@@ -80,13 +105,13 @@ function readLinkage(section, rackTravelPerDegree) {
         lowerJoint: section.point('WBTYRE_BOTTOM'),
         rack: section.point('WBCAR_STEER'),
         tieRod: section.point('WBTYRE_STEER'),
-        toeOut: section.number('TOE_OUT'),
+        toeOut,
         staticCamber: section.number('STATIC_CAMBER') * radians,
         rackTravelPerDegree
     }
 }
 
-function readAxle(suspensions, name, tire, rackTravelPerDegree) {
+function readAxle(suspensions, name, tire, rackTravelPerDegree, toeOut) {
     const section = suspensions.section(name)
     const heave = suspensions.optional('HEAVE_' + name)
     const spring = readForces(section)
@@ -101,7 +126,7 @@ function readAxle(suspensions, name, tire, rackTravelPerDegree) {
         spring,
         heave: heave && readForces(heave),
         tire,
-        linkage: readLinkage(section, rackTravelPerDegree)
+        linkage: readLinkage(section, rackTravelPerDegree, toeOut)
     }
 }
 
@@ -243,8 +268,16 @@ export function readChassis(data, car, compound, fuel, bodyStyle, measureBody) {
     const controls = car.section('CONTROLS')
     const frontTire = readTire(tyres, 'FRONT' + suffix)
     const rearTire = readTire(tyres, 'REAR' + suffix)
-    const front = readAxle(suspensions, 'FRONT', frontTire, controls.number('LINEAR_STEER_ROD_RATIO'))
-    const rear = readAxle(suspensions, 'REAR', rearTire, 0)
+    const setup = data.optional('setup.ini', {
+        includeSections: ['TOE_OUT_LF', 'TOE_OUT_RF', 'TOE_OUT_LR', 'TOE_OUT_RR'],
+        separator: /^\/{2,}$/
+    })
+    const toeOut = {
+        front: readToeOut(suspensions.section('FRONT'), setup, 'LF', 'RF'),
+        rear: readToeOut(suspensions.section('REAR'), setup, 'LR', 'RR')
+    }
+    const front = readAxle(suspensions, 'FRONT', frontTire, controls.number('LINEAR_STEER_ROD_RATIO'), toeOut.front.value)
+    const rear = readAxle(suspensions, 'REAR', rearTire, 0, toeOut.rear.value)
 
     const colliders = data.optional('colliders.ini')
     const { body, litres, shift, axleHeights } = loadBody(car, suspensions, front, rear, fuel, colliders)
@@ -267,5 +300,5 @@ export function readChassis(data, car, compound, fuel, bodyStyle, measureBody) {
     for (const axle of [front, rear]) {
         axle.kinematics = prepareKinematics(axle.linkage, axle.bump, axle.droop, steering.centerAngle)
     }
-    return { index, litres, shift, axleHeights, body, steering, front, rear }
+    return { index, litres, shift, axleHeights, toeOut, body, steering, front, rear }
 }

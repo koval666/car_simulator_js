@@ -136,7 +136,7 @@ function prepareGeometry(linkage: Linkage) {
     const geometry: Geometry = {
         lowerFront: rod(linkage.lowerFront, lowerJoint),
         lowerRear: rod(linkage.lowerRear, lowerJoint),
-        steering: rod(rack, tieRod, sign * linkage.toeOut),
+        steering: rod(rack, tieRod, linkage.toeOut),
         upper: upperConstraint(linkage)
     }
     return { geometry, sign }

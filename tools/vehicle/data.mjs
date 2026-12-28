@@ -75,19 +75,24 @@ class Section {
     }
 }
 
-export function parseIni(file, read) {
+export function parseIni(file, read, { includeSections, separator } = {}) {
     const sections = new Map()
     let current
     for (const [i, line] of lines(read(file)).entries()) {
-        if (!line) continue
+        if (!line || separator?.test(line)) continue
         const header = line.match(/^\[([^\]]+)]$/)
         if (header) {
             const name = header[1].trim().toUpperCase()
+            if (includeSections && !includeSections.includes(name)) {
+                current = undefined
+                continue
+            }
             if (sections.has(name)) throw new Error('Повтор секции ' + file + ' [' + name + ']')
             current = new Section(file + ' [' + name + ']', read)
             sections.set(name, current)
             continue
         }
+        if (includeSections && !current) continue
         const split = line.indexOf('=')
         if (!current || split <= 0) throw new Error('Ошибка в ' + file + ', строка ' + (i + 1))
         const key = line.slice(0, split).trim().toUpperCase()
@@ -127,7 +132,7 @@ export function openData(directory) {
 
     return {
         ini: name => parseIni(name, read),
-        optional: name => names.has(name) ? parseIni(name, read) : undefined,
+        optional: (name, options) => names.has(name) ? parseIni(name, read, options) : undefined,
         files
     }
 }

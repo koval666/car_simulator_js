@@ -301,7 +301,7 @@ export function verticalRate(tire: TireProfile, pressure: number) {
     if (!(pressure > 0)) throw new Error('Давление в шине должно быть положительным')
     const model = tire.compound
     if (!model) return tire.rate
-    const rate = tire.rate + model.pressureRate * (pressure - model.referencePressure)
+    const rate = tire.rate + model.pressureRate * (pressure - tire.coldPressure)
     if (!(rate > 0)) throw new Error('При выбранном давлении вертикальная жёсткость шины неположительна')
     return rate
 }

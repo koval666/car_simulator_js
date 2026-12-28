@@ -16,7 +16,7 @@ export const defaultSetup: Readonly<VehicleSetup> = Object.freeze(vehicleProfile
 export const minimumColdPressure = Math.max(...[vehicleProfile.front, vehicleProfile.rear].map(({ tire }) => {
     const { compound, coldPressure } = tire
     const boundary = compound && compound.pressureRate > 0
-        ? Math.max(0, compound.referencePressure - tire.rate / compound.pressureRate) : 0
+        ? Math.max(0, coldPressure - tire.rate / compound.pressureRate) : 0
     const minimum = Math.min(coldPressure, Math.floor(boundary) + 1)
     return defaultSetup.pressure - (coldPressure - minimum)
 }))

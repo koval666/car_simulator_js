@@ -172,13 +172,26 @@ main:not(.clean) #playback #play-hide { display: none }
     pointer-events: none; left: var(--left); transform: none;
     max-width: min(750px,100cqw - 340px); padding: 9px 13px; border-radius: 5px; background: #07111dc9;
 }
+#promo-status:not([hidden]) {
+    position: absolute; bottom: var(--bottom); left: var(--left);
+    display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 6px;
+    background: #06111cde; color: #d6eef8; font: 500 13px/1.35 system-ui; pointer-events: none;
+}
+#promo-retry { color: var(--accent); pointer-events: auto; padding: 5px 9px; font-size: 13px }
+.touch-mode #promo-status {
+    bottom: auto; left: 50%; transform: translateX(-50%); top: calc(var(--top) + 70px);
+    width: max-content; max-width: calc(100cqw - 24px); text-align: center;
+}
+@container (width < 640px) {
+    .touch-mode #promo-status { top: auto; bottom: calc(var(--bottom) + 220px) }
+}
 #room-join-hint {
     position: absolute; bottom: var(--bottom); left: var(--left); pointer-events: none;
     width: min(470px, 100cqw - 340px); padding: 9px 13px; border-radius: 6px;
     background: #06111cde; color: #d6eef8; font: 500 14px/1.35 system-ui;
 }
 #room-join-hint::first-line { color: var(--accent) }
-#key-hint:has(+ #room-join-hint:not([hidden])) { visibility: hidden }
+#key-hint:has(~ :is(#room-join-hint, #promo-status):not([hidden])) { visibility: hidden }
 :where(.touch-mode) #room-join-hint {
     left: 50%; transform: translateX(-50%); top: calc(var(--top) + 68px); bottom: auto;
     width: min(470px, 100cqw - 344px);

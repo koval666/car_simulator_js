@@ -16,6 +16,11 @@ import {
 } from './groupTypes'
 
 const idleMs = 60_000
+const entryProtectionSteps = 3 * stepsPerSecond
+
+function separated(a: DriveSample, b: DriveSample) {
+    return !nearby(a, b) || new PairContact(a, b).gap > .1
+}
 const wakeHz = 60
 const publishHz = 60
 const publishMs = 1000 / publishHz
@@ -45,6 +50,7 @@ export class LiveGroup {
     private readonly grants: number[]
     private readonly active = new Set<number>()
     private flags = 0
+    private protectionSteps?: number
 
     constructor(private readonly slot: GroupSlot,
         private car: Dynamics,
@@ -60,6 +66,26 @@ export class LiveGroup {
         this.localPairs = this.pairs.filter(pair => pair.a === slot || pair.b === slot)
         this.grants = this.pairs.map(() => 0)
         this.since = this.members.map(() => Infinity)
+    }
+
+    protectEntry() {
+        this.protectionSteps = entryProtectionSteps
+    }
+
+    private entryClear(poses: DriveSample[]) {
+        const own = poses[this.slot]
+        for (const peer of this.peers) {
+            if (!peer.connected) {
+                if (peer.slot === this.host) return false
+                continue
+            }
+            if (peer.stopped) continue
+            const other = poses[peer.slot]
+            if (own === other || !peer.latest) return false
+            if (!peer.fresh && (peer.latest.hz !== 2 || this.time - peer.latest.time > 500 || nearby(own, other))) return false
+            if (!separated(own, other)) return false
+        }
+        return true
     }
 
     get dragReduction() { return this.slipstream?.reduction ?? 0 }
@@ -214,7 +240,8 @@ export class LiveGroup {
     }
 
     private updateAdmission(poses: DriveSample[]) {
-        const moving = !this.stopped && this.time - this.drivingSince >= recoveryMs
+        if (this.protectionSteps === 0 && !this.stopped && this.entryClear(poses)) this.protectionSteps = undefined
+        const moving = this.protectionSteps === undefined && !this.stopped && this.time - this.drivingSince >= recoveryMs
             && this.time - this.movedAt < idleMs
         this.flags = moving ? 1 << this.slot : 0
         if (moving) {
@@ -260,8 +287,7 @@ export class LiveGroup {
         const grant = coordinator ? previous || this.groupStep : host.latest!.grants[index]
         const active = this.active.has(index)
         if (active && coordinator && !this.confirmed(pair, grant)) return 0
-        if ((!active || grant !== previous) && nearby(poses[a], poses[b])
-            && new PairContact(poses[a], poses[b]).gap <= .1) return 0
+        if ((!active || grant !== previous) && !separated(poses[a], poses[b])) return 0
         return grant
     }
 
@@ -273,7 +299,9 @@ export class LiveGroup {
 
     step(step: number, dueMs: number, brake: number, driving = true) {
         if (this.stopped) return
+        if (driving && this.protectionSteps) this.protectionSteps--
         if (this.advanceTimeIfAlone(dueMs)) {
+            if (this.protectionSteps === 0 && this.slot === this.host) this.protectionSteps = undefined
             this.slipstream?.step(dt, true)
             return
         }
@@ -415,7 +443,7 @@ export class LiveGroup {
     display(): GroupDisplay {
         const own = this.sampler.capture(this.car, this.time, 0)
         return {
-            host: this.host,
+            host: this.host, protected: this.protectionSteps !== undefined,
             opponents: this.peers.map(peer => peer.display(own, this.canContact(peer))),
         }
     }

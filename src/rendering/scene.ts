@@ -6,7 +6,6 @@ import type { VehicleProfile } from '../vehicle/profile'
 import { coupe, hubs, massCenter, mountHeight, steeringLock, wheelAxles } from '../vehicle/coupe'
 import type { Run } from '../simulation/recording'
 import type { Pose } from './poses'
-import type { Multiplayer } from '../simulation/simulationProtocol'
 import type { OpponentPose } from '../multiplayer/types'
 
 import { createShowroom } from './vehicle/showroom'
@@ -702,14 +701,16 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         void loadFarModel(profile, versions)
     }
 
-    function prepareOpponents(multiplayer?: Multiplayer) {
+    function prepareOpponents(multiplayer = false, protectEntry = false) {
+        releaseEntryMaterials()
         for (const opponent of opponents) opponent?.update(undefined, 0)
-        if (!multiplayer) return
+        if (!multiplayer && !protectEntry) return
 
         const sample = opponents[0] ?? addOpponent(0, selectedVehicle)
         void loadCompactModel(selectedVehicle, playerModels)
         void loadFarModel(selectedVehicle, playerModels)
         sample.prepare(renderer, chase, scene)
+        prepareEntryFrame = protectEntry
         if (renderer.localClippingEnabled && !clippedWheelsPrepared) {
             sample.prepareClippedWheels(renderer, scene)
             clippedWheelsPrepared = true
@@ -742,12 +743,68 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         }
     }
 
+    const transparentMaterials = new Map<T.Material, T.Material>()
+    const originals = new Map<T.Mesh, T.Mesh['material']>()
+
+    function transparentCopy(source: T.Material) {
+        let copy = transparentMaterials.get(source)
+        if (!copy) {
+            copy = source.clone()
+            copy.transparent = true
+            copy.depthWrite = false
+            copy.opacity *= .46
+            copy.alphaTest *= .46
+            transparentMaterials.set(source, copy)
+        }
+        return copy
+    }
+
+    function showProtectedCar(node: T.Object3D) {
+        if (!(node instanceof T.Mesh)) return
+        const source = node.material
+        originals.set(node, source)
+        node.material = Array.isArray(source) ? source.map(transparentCopy) : transparentCopy(source)
+    }
+
+    function restoreCarMaterials() {
+        for (const [mesh, material] of originals) mesh.material = material
+        originals.clear()
+    }
+
+    let prepareEntryFrame = false
+    let showingProtectedCar = false
+
+    function warmEntryMaterials(camera: T.Camera) {
+        // compile не учитывает отсечение в реальном кадре. Прогреваем этот вариант до начала опроса ввода.
+        const region = renderer.getScissor(new T.Vector4())
+        const enabled = renderer.getScissorTest()
+        renderer.setScissor(0, 0, 0, 0)
+        renderer.setScissorTest(true)
+        try {
+            car.traverse(showProtectedCar)
+            renderer.render(scene, camera)
+        } finally {
+            restoreCarMaterials()
+            renderer.setScissor(region)
+            renderer.setScissorTest(enabled)
+            prepareEntryFrame = false
+        }
+    }
+
+    function releaseEntryMaterials() {
+        prepareEntryFrame = false
+        for (const material of transparentMaterials.values()) material.dispose()
+        transparentMaterials.clear()
+        showingProtectedCar = false
+    }
+
     let lastOpponentTime = 0
     function draw(pose: Pose,
         stepsAgo: number,
         reference?: Pick<Pose, 'position' | 'orientation'>,
         remotes: (OpponentPose | undefined)[] = [],
-        time = 0) {
+        time = 0,
+        protectedEntry = false) {
 
         const { exterior } = playerModels
         updateOpponents(remotes, time)
@@ -821,8 +878,13 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
             cutaway.planes[0].constant = clipRoof ? cutaway.height : cutaway.height + chase.far
             renderer.clippingPlanes = cutaway.planes
         }
+        if (prepareEntryFrame) warmEntryMaterials(active)
+        if (protectedEntry) car.traverse(showProtectedCar)
+        else if (showingProtectedCar) releaseEntryMaterials()
+        showingProtectedCar = protectedEntry
         if (!fixed && view === 'side') renderSideView()
         else renderer.render(scene, active)
+        if (protectedEntry) restoreCarMaterials()
         if (cutaway) renderer.clippingPlanes = previousPlanes
         if (firstFrame) {
             firstFrame = false
@@ -836,7 +898,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
     return {
         renderer, showroom, showFallback, resize, loadExterior, loadInterior, needsInterior, setView, toggleFixedCamera,
         get cameraView() { return fixed ? 'fixed' : view },
-        resetCamera, draw, setDiagnostics, setArea, setQuality, setBodyColor, setOpponentColor, prepareOpponents,
+        resetCamera, draw, setDiagnostics, setArea, setQuality, setBodyColor, setOpponentColor, prepareOpponents, releaseEntryMaterials,
         waitingForFirstFrame, stepChase: follow.step,
         updateSmoke: smoke.update, resetSmoke: smoke.reset
     }

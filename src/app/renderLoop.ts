@@ -116,7 +116,7 @@ export function createRenderLoop(session: Session,
         }
         profiles.length = histories.length
         circuitMap.update(displayPose, frame.instruments.speed, opponents, time)
-        const { camera, inside, fixed } = stand.draw(displayPose, stepsAgo, ghost, opponents, step * dt)
+        const { camera, inside, fixed } = stand.draw(displayPose, stepsAgo, ghost, opponents, step * dt, frame.group?.protected)
         updateNames(camera, opponents, profiles, frame.group)
         showCockpit(inside)
         sound.view(camera, inside, fixed)

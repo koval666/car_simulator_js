@@ -1,6 +1,6 @@
 import { facade } from '../world/parking/parking'
 import { supportsLapTiming } from '../world/tracks/course'
-import type { Input, Mode, Request } from '../simulation/simulationProtocol'
+import type { Input, Mode, Request, RoomDrive } from '../simulation/simulationProtocol'
 import type { VehicleSetup } from '../vehicle/setup'
 import type { prepareArea } from './trackLoader'
 import type { SimulationClient } from './simulationClient'
@@ -84,6 +84,11 @@ export class Session {
 
     get canResume() {
         return !this.transition && this.phase === 'paused'
+    }
+
+    attachRoom(multiplayer: RoomDrive) {
+        this.mode = { kind: 'drive', multiplayer }
+        this.send({ type: 'attachRoom', slot: multiplayer.slot, limit: multiplayer.limit })
     }
 
     beginSelection() {

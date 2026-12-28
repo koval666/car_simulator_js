@@ -9,7 +9,7 @@ import { selectedVehicle } from '../vehicle/catalog'
 import { normalizeElectronics, type Electronics } from '../vehicle/setup'
 import { allowsVehicle, restrictedTrackSlug } from '../world/tracks/access'
 import { LiveGroup } from '../multiplayer/liveGroup'
-import type { GroupMessage } from '../multiplayer/groupTypes'
+import type { GroupMessage, GroupSlot } from '../multiplayer/groupTypes'
 import { DriverAssists, Keyboard } from './driver'
 import { SteeringAssist } from '../assists/steeringAssist'
 import { SteeringGyro } from '../assists/steeringGyro'
@@ -189,16 +189,16 @@ export class Simulation {
     readonly controls = new Controls()
     readonly car: Dynamics
     readonly pair?: LivePair
-    readonly group?: LiveGroup
-    readonly inRoom: boolean
+    group?: LiveGroup
+    inRoom: boolean
     get multiplayer() { return this.group ?? this.pair }
     readonly recording: Recording
     readonly replay?: Replay
     readonly title: string
     private readonly mode: Mode['kind']
     private pendingElectronics?: Electronics
-    private readonly timer?: LapTimer
-    private readonly trace?: LapTrace
+    private timer?: LapTimer
+    private trace?: LapTrace
     private readonly surface?: TrackSurface
     private readonly measurement?: Measurement
     private readonly audio = new Signals()
@@ -265,6 +265,18 @@ export class Simulation {
             this.measurement = new Measurement(run)
         }
         this.previous = this.current = { pose: capturePose(this.car), step: 0, dueMs: nowMs() }
+    }
+
+    attachRoom(slot: GroupSlot,
+        limit: number,
+        circuit: { surface: TrackSurface, course: Course },
+        send: (message: GroupMessage | TrackDayMessage) => void) {
+
+        this.group = new LiveGroup(slot, this.car, 1, send, limit)
+        this.group.protectEntry()
+        this.inRoom = true
+        this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center, event => send({ type: 'trackDay', event }))
+        this.trace = new LapTrace()
     }
 
     get driverPaused() { return this.clock.paused || this.controls.inMenu }

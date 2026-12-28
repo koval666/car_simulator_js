@@ -317,6 +317,13 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
     const run = simulation
     if (!run || message.generation !== generation) return
     switch (message.type) {
+        case 'attachRoom':
+            if (!track || run.multiplayer || run.replay) return
+            run.attachRoom(message.slot, message.limit, track, send)
+            resetRoomPerformance()
+            if (run.clock.paused) run.group?.stop()
+            publish(run)
+            break
         case 'lapInterrupted':
             run.interruptRoomLap('Потеря связи')
             if (run.clock.paused) publish(run)

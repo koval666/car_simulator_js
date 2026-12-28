@@ -28,6 +28,10 @@ export class GroupPeer {
 
     constructor(readonly slot: GroupSlot) {}
 
+    get stopped() {
+        return this.latest ? this.latest.paused : this.stoppedGeneration > 0
+    }
+
     link(connected: boolean, offset: number, bot: boolean, time: number) {
         if (this.connected !== connected || this.bot !== bot) {
             const retiring = this.bot && !bot && !connected

@@ -13,9 +13,10 @@ import type { GroupDisplay, GroupInput, GroupMessage, GroupSlot } from '../multi
 
 export type TrackGeometry = Pick<TrackPackage, 'surface' | 'walls'> & Pick<TrackPackage['manifest'], 'materials' | 'course' | 'kerbs'> & { multiLevel?: boolean }
 export type TrackStart = Pick<TrackPackage['manifest'], 'id' | 'physicsVersion' | 'start' | 'gridStart' | 'pitStarts'>
+export type RoomDrive = { slot: GroupSlot, limit: number, pit: number, botLine?: Float32Array }
 export type Multiplayer = Pick<PairOptions, 'role'>
     | { slot: GroupSlot, limit?: never }
-    | { slot: GroupSlot, limit: number, pit: number, botLine?: Float32Array }
+    | RoomDrive
 
 export type Mode =
     | { kind: 'drive', roll?: number, lift?: number, multiplayer?: Multiplayer }
@@ -90,6 +91,7 @@ export type TrackDayMessage = { type: 'trackDay', event: LapEvent }
 export type Request =
     | GroupInput
     | PairMessage
+    | { type: 'attachRoom', slot: GroupSlot, limit: number }
     | { type: 'lapInterrupted' }
     | { type: 'pairLink', connected: boolean, offsetMs: number }
     | ({ type: 'electronics' } & Electronics)

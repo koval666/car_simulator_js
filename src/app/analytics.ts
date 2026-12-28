@@ -214,7 +214,8 @@ class DriveStats {
     private invalidLaps = 0
     private interruptions = 0
 
-    constructor(settings: DriveSettings, admission?: RoomSession) {
+    constructor(settings: DriveSettings, admission?: RoomSession, initialDistance = 0) {
+        this.previousDistance = -initialDistance
         const { track, input, quality, shift, clutch, setup } = settings
         const key = (admission ? 'room:' : 'solo:') + track
         this.initial = { track, input, quality, repeat: Number(started.has(key)) }
@@ -301,10 +302,10 @@ class DriveStats {
 
 export let currentDrive: DriveStats | undefined
 
-export function startDriveStats(settings: DriveSettings, room?: RoomSession) {
+export function startDriveStats(settings: DriveSettings, room?: RoomSession, initialDistance = 0) {
     if (!tracker) return
     endDriveStats('replace')
-    currentDrive = new DriveStats(settings, room)
+    currentDrive = new DriveStats(settings, room, initialDistance)
 }
 
 export function endDriveStats(reason: 'leave' | 'pagehide' | 'worker_error' | 'replace' | 'replay' | 'trial') {

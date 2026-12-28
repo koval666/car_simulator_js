@@ -25,6 +25,7 @@ type DriveActions = {
     closePauseMenu(): void
     displayPauseMenu(): void
     displayClock(): void
+    cancelRoomEntry(): void
     resetTiming(): void
 }
 
@@ -85,6 +86,7 @@ export function createDriveController(session: Session,
 
         if (next.kind === 'replay' && session.multiplayer) return
         if (!session.canLaunch) return
+        actions.cancelRoomEntry()
         if (session.generation) pause()
         session.prepare(next, location, vehicle, continueDriving, mainMenu.open, room)
         cancelPreparation.hidden = false
@@ -250,5 +252,6 @@ export function createDriveController(session: Session,
     }
 
     return { pause, pauseForInterruption, resume, togglePause, restart, reset, launch,
-        applySetup, displayReplayElectronics, discardPreparation, preparation, cancelPreparation }
+        applySetup, displayReplayElectronics, discardPreparation, preparation, cancelPreparation,
+        get setup() { return activeSetup } }
 }

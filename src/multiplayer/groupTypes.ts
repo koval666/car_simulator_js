@@ -86,6 +86,7 @@ export type GroupInput = GroupMessage
     | { type: 'groupLink', peer: GroupSlot, connected: boolean, offsetMs: number, host: GroupSlot, bot?: BotLink, release?: string }
 
 export type GroupDisplay = {
+    protected?: boolean
     host: GroupSlot
     opponents: {
         slot: GroupSlot

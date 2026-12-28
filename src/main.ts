@@ -31,6 +31,8 @@ import { initialChoice, kartTrack, locationName, savePosition, trackPosition } f
 import { elRioPromo } from './vehicle/catalog'
 import { setupMultiplayerMenu } from './app/pairMenu'
 import { setupRoomMenu } from './app/roomMenu'
+import { setupPromoRoom } from './app/promoRoom'
+import type { RoomSession } from './multiplayer/roomSession'
 import { onDriverChange, refreshDriver } from './storage/driver'
 import { paintHex } from './profile'
 
@@ -145,6 +147,7 @@ const cameraControls = createCameraControls(stand, canvas, cameras, restoreInter
 }, () => start.click())
 const { cancelInteriorView } = cameraControls
 function acceptDisplay(data: Display) {
+    if (session.inRoom && !data.group) data = { ...data, results: undefined, timing: undefined, completedLap: undefined }
     currentDrive?.accept(data)
     if (data.replayElectronics) drive.displayReplayElectronics(data.replayElectronics)
     const finishStart = data.results ? nowMs() : undefined
@@ -162,6 +165,14 @@ function acceptDisplay(data: Display) {
     }
 }
 
+function startStats(room?: RoomSession, initialDistance = 0) {
+    const track = session.track
+    startDriveStats({
+        track: track?.entry.slug ?? 'parking', input: steeringSource(), quality: track?.view.quality ?? 'default',
+        shift: input.autoShift, clutch: input.autoClutch, setup: drive.setup
+    }, room, initialDistance)
+}
+
 function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     const transition = session.accept(message.generation)
     if (!transition) return
@@ -171,27 +182,24 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     cancelInteriorView()
     updateInput()
     const track = session.track
+    drive.applySetup(message.setup)
     if (session.mode.kind === 'drive') {
         const slug = track?.entry.slug ?? 'parking'
         void recordFirstTrackLoad(slug)
         if (session.multiplayer && !session.inRoom) endDriveStats('replace')
-        else if (fromMenu || !currentDrive) {
-            startDriveStats({
-                track: slug, input: steeringSource(), quality: track?.view.quality ?? 'default',
-                shift: input.autoShift, clutch: input.autoClutch, setup: message.setup
-            }, transition.room)
-        } else currentDrive.restart()
+        else if (fromMenu || !currentDrive) startStats(transition.room)
+        else currentDrive.restart()
     } else endDriveStats(session.mode.kind === 'replay' ? 'replay' : 'trial')
     const parking = session.parking
-    drive.applySetup(message.setup)
     renderLoop.resetMap()
     if (session.inRoom) timeAttack.start(session.timedTrack, fromMenu ? 'trackDay' : 'resetTrackDay')
     else timeAttack.start(session.multiplayer ? undefined : session.timedTrack)
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
-    stand.prepareOpponents(session.multiplayer)
+    const promoStart = fromMenu && session.mode === promoDrive
+    stand.prepareOpponents(!!session.multiplayer, promoStart)
     multiplayerMenu.ready(fromMenu, transition.room)
     if (oldView && oldView !== session.area.track?.view) oldView.dispose()
-    if (session.mode.kind === 'drive' && !session.multiplayer) savePosition(session.area.position)
+    if (session.mode.kind === 'drive' && !session.multiplayer && !promoStart) savePosition(session.area.position)
     display.start(message)
     sound.reset()
     vibration?.stop()
@@ -212,6 +220,7 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     }
     if (fromMenu) leaveMenu()
     displayClock()
+    if (promoStart) promo.start()
 }
 
 function showError(reason: string,
@@ -237,6 +246,7 @@ function showError(reason: string,
 
 function failWorker() {
     if (session.failed) return
+    promo.cancel()
     endDriveStats('worker_error')
     session.fail()
     pauseForInterruption()
@@ -249,6 +259,16 @@ function failWorker() {
     showError('Не удалось продолжить симуляцию. Перезагрузите страницу для повторного запуска.', 'ОШИБКА СИМУЛЯЦИИ')
 }
 
+const promoDrive = { kind: 'drive' } as const
+const promo = setupPromoRoom(session, stand.releaseEntryMaterials, room => {
+    const { slot, pit } = room.options
+    session.attachRoom({ slot, pit, limit: room.room.limit })
+    multiplayerMenu.ready(true, room)
+    startStats(room, frame?.distance)
+    timeAttack.start(session.timedTrack, 'trackDay')
+    display.displayDriveMode()
+})
+
 const drive = createDriveController(session, choice, garage, stand, sound, {
     get diagnostics() { return engineering.active },
     get recordedSteps() { return frame?.recordedSteps ?? 0 },
@@ -257,6 +277,7 @@ const drive = createDriveController(session, choice, garage, stand, sound, {
     sampleInput, clearInput, stopForce: liveForce.stop, stopTorque,
     preventPanelResume: engineering.preventPanelResume,
     restoreInterface, toggleInterface, openPauseMenu, closePauseMenu, displayPauseMenu, displayClock,
+    cancelRoomEntry: promo.cancel,
     resetTiming() {
         frameHistory.reset()
         renderLoop.resetTiming()
@@ -269,7 +290,7 @@ const navigation = createNavigation(session, stand, choice, {
     get diagnostics() { return engineering.active },
     get rideName() { return display.rideName },
     monitor: mixer.monitor, describeInput: input.describe, pauseForInterruption,
-    cancelInteriorView, displayPauseMenu, togglePause, endDrive,
+    cancelInteriorView, displayPauseMenu, togglePause, endDrive, cancelRoomEntry: promo.cancel,
     startDrive: title => void launch({ kind: 'drive' }, title)
 })
 const { leaveMenu, describeSettings, showHome } = navigation
@@ -303,7 +324,8 @@ function enableMultiplayer() {
     roomMenu.enable()
     if (promoPending && session.canLaunch) {
         promoPending = false
-        roomMenu.startPromo(kartTrack)
+        const position = trackPosition(kartTrack)
+        void launch(promoDrive, locationName(position), position)
     }
 }
 
@@ -362,6 +384,7 @@ try {
     updateInput()
     showHome()
     const loading = cameraControls.loadExterior()
+    if (elRioPromo) promo.prepare()
     const readyHome = embeddedVehicle ? loading.then(loaded => {
         mainMenu.classList.remove('startup')
         mainMenu.inert = false

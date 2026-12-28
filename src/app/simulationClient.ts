@@ -56,8 +56,8 @@ export class SimulationClient {
                 previous.clearCurrentPerformance()
             }
             receive(data)
-            if (data.type === 'ready') {
-                if (this.network === previous) previous?.attach()
+            if (data.type === 'ready' && this.network === previous) {
+                previous?.attach()
                 this.timing?.begin(this.generation)
             }
         }
@@ -101,6 +101,7 @@ export class SimulationClient {
         }, message => {
             if (this.network === room) onStatus(message)
         })
+        room.trackDay.begin(this.generation)
     }
 
     private get timing() {

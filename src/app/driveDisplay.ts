@@ -125,6 +125,22 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
         ].join('\n')
     }
 
+    function displayDriveMode() {
+        const replay = session.mode.kind === 'replay'
+        const multiplayer = session.multiplayer
+        if (multiplayer) {
+            const mode = session.inRoom ? session.timedTrack ? 'Track Day' : 'Комната'
+                : 'slot' in multiplayer ? 'Втроём' : 'Вдвоём'
+            rideName = mode + ': ' + rideName
+        }
+        replayButton.hidden = !!multiplayer
+        element('reset').textContent = replay ? 'За руль' : multiplayer ? 'Вернуться на старт' : 'Начать заново'
+        element('home').hidden = !!multiplayer
+        const trackDay = !!session.timedTrack && session.inRoom
+        scene.classList.toggle('track-day', trackDay)
+        laps.start(rideName, !!session.timedTrack && !multiplayer, replay, trackDay)
+    }
+
     function start(message: Extract<FromSimulation, { type: 'ready' }>) {
         menuRequested = false
         const { track, parking } = session
@@ -137,17 +153,7 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
         const title = free ? locationName(session.area.position) : message.title
         const names = { trial: 'Испытание', maneuver: 'Манёвр', replay: 'Повтор' }
         rideName = session.mode.kind === 'drive' ? title : names[session.mode.kind] + ': ' + title
-        if (session.multiplayer) {
-            const mode = session.inRoom ? session.timedTrack ? 'Track Day' : 'Комната'
-                : message.data.group ? 'Втроём' : 'Вдвоём'
-            rideName = mode + ': ' + rideName
-        }
-        replayButton.hidden = !!session.multiplayer
-        element('reset').textContent = replay ? 'За руль' : session.multiplayer ? 'Вернуться на старт' : 'Начать заново'
-        element('home').hidden = !!session.multiplayer
-        const trackDay = !!session.timedTrack && session.inRoom
-        scene.classList.toggle('track-day', trackDay)
-        laps.start(rideName, !!session.timedTrack && !session.multiplayer, replay, trackDay)
+        displayDriveMode()
         element('site').textContent = track?.entry.title.toUpperCase() ?? (parking ? 'ПАРКОВКА: 120 × 120 М' : 'СЕТКА: 1 М')
         element('size').textContent = session.mode.kind === 'trial' ? message.title
             : (track ? track.entry.title : parking ? 'Парковка' : 'Сетка 1 м') + ': ' + dimensions
@@ -158,7 +164,7 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
     }
 
     return {
-        start, cameras, laps, displayTrip, displayClock, displayPauseMenu, requestEngineStart,
+        start, displayDriveMode, cameras, laps, displayTrip, displayClock, displayPauseMenu, requestEngineStart,
         toggleInterface, restoreInterface, closePauseMenu, openPauseMenu,
         get rideName() { return rideName },
         get starterVisible() { return !starter.hidden }

@@ -18,6 +18,7 @@ type Navigation = {
     displayPauseMenu(): void
     togglePause(): void
     startDrive(title: string): void
+    cancelRoomEntry(): void
     endDrive(): void
 }
 
@@ -86,6 +87,7 @@ export function createNavigation(session: Session,
 
     function showHome() {
         if (session.pending || session.failed) return
+        actions.cancelRoomEntry()
         pauseForInterruption()
         cancelInteriorView()
         mainMenu.showModal()

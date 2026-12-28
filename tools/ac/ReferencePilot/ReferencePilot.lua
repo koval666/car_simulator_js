@@ -32,6 +32,12 @@ local pressure = config:get('REFERENCE_DRIVE', 'PRESSURE_PSI', 0)
 local compound = config:get('REFERENCE_DRIVE', 'COMPOUND', -1)
 local fuel = config:get('REFERENCE_DRIVE', 'FUEL_LITRES', -1)
 local ballast = config:get('REFERENCE_DRIVE', 'BALLAST_KG', -1)
+local alignmentSpinner = config:get('REFERENCE_DRIVE', 'ALIGNMENT_SPINNER', '')
+local alignmentValue = config:get('REFERENCE_DRIVE', 'ALIGNMENT_VALUE', 0)
+local returnAlignment = config:get('REFERENCE_DRIVE', 'RETURN_ALIGNMENT', 0) == 1
+local initialAlignment
+local preparedAlignment
+local pendingAlignment
 local configured = false
 local gripResetPending = false
 local gripStartX, gripStartZ
@@ -60,9 +66,81 @@ local function setSpinner(key, value)
     return false
 end
 
-local function prepareSetup()
+local function isAlignmentSpinner(name)
+    return name:match('^CAMBER_[LR][FR]$') or name:match('^TOE_OUT_[LR][FR]$')
+end
+
+local function readAlignment(stage)
+    local entries = {}
+    for _, item in ipairs(ac.getSetupSpinners()) do
+        if isAlignmentSpinner(item.name) then
+            local current = ac.getSetupSpinnerValue(item.name, -2147483648)
+            local row = {stage, item.name, current, item.min, item.max, item.step,
+                item.displayMultiplier or '', item.readOnly and 1 or 0, item.defaultValue or '',
+                item.showClicksMode or '', item.value}
+            ac.log('ReferenceAlignment ' .. run .. ' ' .. table.concat(row, ','))
+            entries[item.name] = {name = item.name, min = item.min, max = item.max, step = item.step,
+                value = item.value, current = current, readOnly = item.readOnly}
+        end
+    end
+    return entries
+end
+
+local function recordAlignment(stage)
+    local ok, entries = pcall(readAlignment, stage)
+    if ok then return entries end
+    ac.log('ReferencePilot alignment unavailable: ' .. tostring(entries))
+    return {}
+end
+
+local function rejectAlignment(reason)
+    ac.log('ReferencePilot alignment rejected: ' .. reason)
+    phase = 'done'
+    ac.shutdownAssettoCorsa()
+    return false
+end
+
+local function advanceAlignmentProbe()
+    if not settling or not run:match('%-alignment$') or sim.carsCount ~= 1
+        or config:get('SESSION_0', 'TYPE', 0) ~= 1 or not isAlignmentSpinner(alignmentSpinner) then
+        return rejectAlignment('invalid session')
+    end
+    local item = preparedAlignment[alignmentSpinner]
+    local original = initialAlignment[alignmentSpinner]
+    if not item or not original or item.readOnly or original.value ~= item.value
+        or original.current ~= original.value or item.current ~= item.value then
+        return rejectAlignment('missing, read-only or changed spinner')
+    end
+    if not pendingAlignment then
+        if alignmentValue == item.value or alignmentValue < item.min or alignmentValue > item.max
+            or item.step <= 0 or (alignmentValue - item.min) % item.step ~= 0 then
+            return rejectAlignment('invalid starting position or target')
+        end
+        pendingAlignment = {stage = 'applied', value = alignmentValue, frames = 1}
+    else
+        if ac.getSetupSpinnerValue(item.name, -2147483648) ~= pendingAlignment.value then
+            if pendingAlignment.frames >= 120 then return rejectAlignment('position not confirmed') end
+            pendingAlignment.frames = pendingAlignment.frames + 1
+            return false
+        end
+        local snapshot = recordAlignment(pendingAlignment.stage)
+        for name, previous in pairs(preparedAlignment) do
+            local expected = name == item.name and pendingAlignment.value or previous.value
+            if not snapshot[name] or snapshot[name].value ~= expected or snapshot[name].current ~= expected then
+                return rejectAlignment('unexpected position of ' .. name)
+            end
+        end
+        if not returnAlignment or pendingAlignment.stage == 'returned' then return true end
+        pendingAlignment = {stage = 'returned', value = original.value, frames = 1}
+    end
+    if not ac.setSetupSpinnerValue(item.name, pendingAlignment.value) then
+        return rejectAlignment('write failed')
+    end
+    return false
+end
+
+local function prepareDrivingSetup()
     if pressure == 0 and compound < 0 and fuel < 0 then return true end
-    if not ac.isSetupAvailableToEdit() then return false end
     if compound >= 0 and not setSpinner('COMPOUND', compound) then return false end
     if fuel >= 0 and not setSpinner('FUEL', fuel) then return false end
     if pressure == 0 then return true end
@@ -70,6 +148,20 @@ local function prepareSetup()
         if not setSpinner('PRESSURE_' .. corner, pressure) then return false end
     end
     return true
+end
+
+local function prepareSetup()
+    if (alignmentSpinner ~= '' or pressure > 0 or compound >= 0 or fuel >= 0)
+        and not ac.isSetupAvailableToEdit() then return false end
+    initialAlignment = initialAlignment or recordAlignment('initial')
+    if not preparedAlignment then
+        if not prepareDrivingSetup() then return false end
+        preparedAlignment = recordAlignment('prepared')
+    end
+    if alignmentSpinner == '' then return true end
+    local ok, ready = pcall(advanceAlignmentProbe)
+    if not ok then return rejectAlignment(tostring(ready)) end
+    return ready
 end
 
 local function trySetBallast()
@@ -308,6 +400,10 @@ local function updatePilot(dt)
     end
     if (not manual and not sim.isLive) or dt <= 0 then return end
     if not manual and not controls then
+        if alignmentSpinner ~= '' and not configured then
+            rejectAlignment('session started before confirmation')
+            return
+        end
         controls = ac.overrideCarControls(0)
         if not controls then return end
         if not trySetBallast() then
@@ -317,6 +413,8 @@ local function updatePilot(dt)
         end
         if straight or settling then startZ = car.position.z end
         enter('hold')
+    elseif manual and elapsed == 0 then
+        recordAlignment('live')
     end
     elapsed = elapsed + dt
     peak = math.max(peak, car.speedKmh)

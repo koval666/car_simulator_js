@@ -13,11 +13,23 @@ param(
     [switch]$DisableTC,
     [switch]$NativePhysics,
     [switch]$SdkFormula,
-    [switch]$UnloadGrip
+    [switch]$UnloadGrip,
+    [ValidateSet('CAMBER_LF','CAMBER_RF','CAMBER_LR','CAMBER_RR','TOE_OUT_LF','TOE_OUT_RF','TOE_OUT_LR','TOE_OUT_RR')]
+    [string]$AlignmentSpinner,
+    [int]$AlignmentValue,
+    [switch]$ReturnAlignment
 )
 
 $ErrorActionPreference = 'Stop'
 if ($UnloadGrip -and $Scenario -ne 'settle') { throw '-UnloadGrip requires -Scenario settle' }
+$probeAlignment = $PSBoundParameters.ContainsKey('AlignmentSpinner')
+if ($probeAlignment -ne $PSBoundParameters.ContainsKey('AlignmentValue') -or ($ReturnAlignment -and !$probeAlignment)) {
+    throw 'Specify both -AlignmentSpinner and -AlignmentValue for an alignment probe'
+}
+if ($probeAlignment) {
+    if ($Scenario -ne 'settle') { throw 'Alignment probes require -Scenario settle' }
+    $AlignmentSpinner = $AlignmentSpinner.ToUpperInvariant()
+}
 $Game = (Resolve-Path -LiteralPath $Game).Path
 $documents = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Assetto Corsa'
 $cfg = Join-Path $documents 'cfg'
@@ -40,7 +52,7 @@ if ($SdkFormula) {
     if (Get-Item -Force -LiteralPath $carPath -ErrorAction SilentlyContinue) { throw "Existing car at $carPath" }
 }
 $setBallast = $PSBoundParameters.ContainsKey('BallastKg')
-$changedSetup = $PressurePsi -or $Compound -ge 0 -or $DisableTC -or $FuelLitres -ge 0 -or $setBallast
+$changedSetup = $PressurePsi -or $Compound -ge 0 -or $DisableTC -or $FuelLitres -ge 0 -or $setBallast -or $probeAlignment
 if ($changedSetup -and !$automatic) { throw 'Setup changes require the automatic pilot' }
 $pilotFiles = @('manifest.ini', 'ReferencePilot.lua')
 $exe = Join-Path $Game 'acs.exe'
@@ -66,6 +78,9 @@ $pilotScenario = $Scenario
 if ($UnloadGrip) {
     $pilotScenario = 'settleUnloadGrip'
     $runId += '-unload-grip'
+}
+if ($probeAlignment) { $runId += '-alignment' }
+if ($UnloadGrip -or $probeAlignment) {
     $session = Join-Path $env:USERPROFILE "ReferenceDriveDiagnostics\$runId"
 } else {
     $session = Join-Path $env:USERPROFILE "ReferenceDrive\$runId"
@@ -252,6 +267,9 @@ PRESSURE_PSI=$PressurePsi
 COMPOUND=$Compound
 FUEL_LITRES=$FuelLitres
 BALLAST_KG=$(if ($setBallast) { $BallastKg } else { -1 })
+ALIGNMENT_SPINNER=$AlignmentSpinner
+ALIGNMENT_VALUE=$AlignmentValue
+RETURN_ALIGNMENT=$([int]$ReturnAlignment.IsPresent)
 "@
 $video = [IO.File]::ReadAllText("$cfg\video.ini")
 $video = $video -replace '(?im)^(WIDTH|HEIGHT|FULLSCREEN|FPS_CAP_MS|VSYNC)=.*\n?', ''
@@ -411,6 +429,34 @@ function Join-ReferenceTelemetryRows($Forces,
     }
 }
 
+function Export-AlignmentTelemetry([Collections.Generic.List[string]]$Rows) {
+    if (!$Rows.Count) {
+        if ($probeAlignment) { throw 'Missing alignment probe data. Check custom_shaders_patch.log' }
+        Write-Warning 'No CAMBER or TOE_OUT spinners reported by CSP'
+        return
+    }
+    $path = Join-Path $session 'alignment.csv'
+    $Rows.Insert(0, 'stage,name,value,min,max,step,displayMultiplier,readOnly,defaultValue,showClicksMode,listedValue')
+    [IO.File]::WriteAllLines($path, $Rows)
+    if (!$probeAlignment) { return }
+
+    $entries = @(Import-Csv -LiteralPath $path)
+    $initial = @($entries | Where-Object { $_.stage -eq 'initial' -and $_.name -eq $AlignmentSpinner })
+    if ($initial.Count -ne 1 -or !$initial[0].value -or [int]$initial[0].value -eq $AlignmentValue) {
+        throw "Missing or unchanged initial position of $AlignmentSpinner in $path"
+    }
+    $positions = [ordered]@{ initial = $initial[0].value; prepared = $initial[0].value; applied = [string]$AlignmentValue }
+    if ($ReturnAlignment) { $positions.returned = $initial[0].value }
+    foreach ($stage in $positions.Keys) {
+        $observed = @($entries | Where-Object { $_.stage -eq $stage -and $_.name -eq $AlignmentSpinner })
+        if ($observed.Count -ne 1 -or $observed[0].value -cne $positions[$stage] -or
+            $observed[0].listedValue -cne $positions[$stage]) {
+            throw "Unconfirmed $stage position of $AlignmentSpinner in $path"
+        }
+    }
+    Write-Host "Diagnostic only. $AlignmentSpinner positions $($positions.Values -join ' -> '). See $path"
+}
+
 function Export-ReferenceTelemetry {
     $log = Join-Path $documents 'logs\custom_shaders_patch.log'
     $columns = 'elapsed_s,phase,kmh,gear,rpm,mass,fuel,windKmh,airDensity,wings,cdArea,clArea,drivetrainTorque,abs,tc,rideFront,rideRear,ballast,restrictor,compound,tcMode,absMode,limiter,gas,clutchState,steerLock,steer' -split ','
@@ -428,6 +474,7 @@ function Export-ReferenceTelemetry {
     $rollingTelemetry = $Scenario -in 'coast','settle'
     if ($rollingTelemetry) { $rolling = [Collections.Generic.List[string]]::new() }
     $audio = [Collections.Generic.List[string]]::new()
+    $alignment = [Collections.Generic.List[string]]::new()
     $forces = @(
         if (Test-Path -LiteralPath $log) {
             foreach ($line in [IO.File]::ReadLines($log)) {
@@ -441,10 +488,13 @@ function Export-ReferenceTelemetry {
                     throw "Missing physics telemetry at $($Matches[1]) s"
                 } elseif ($line -match "ReferenceAudio $runId (.+)$" -and ($Matches[1] -split ',').Count -eq 8) {
                     $audio.Add($Matches[1])
+                } elseif ($line -match "ReferenceAlignment $runId (.+)$") {
+                    $alignment.Add($Matches[1].Trim())
                 }
             }
         }
     )
+    Export-AlignmentTelemetry $alignment
     if ($Scenario -eq 'settle') {
         $fields = @('physicsTimestampMs', 'carVelocityY', 'carAccGY')
         foreach ($vector in 'carPosition','transformPosition','carLook','carUp') {

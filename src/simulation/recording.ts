@@ -1,4 +1,4 @@
-import { defaultSetup, normalizeSetup, type VehicleSetup } from '../vehicle/setup'
+import { defaultSetup, normalizeSetup, type Electronics, type VehicleSetup } from '../vehicle/setup'
 import type { Command } from '../physics/dynamics'
 import type { TrackPackage } from '../world/tracks/trackPackage'
 import { vehicleProfile } from '../vehicle/coupe'
@@ -22,6 +22,7 @@ export class Recording implements Run {
     readonly lift: number
     steps = 0
     changes: Run['changes'] = []
+    readonly electronicsChanges = new Map<number, Electronics>()
 
     constructor(roll = 0,
         lift = 0,
@@ -54,7 +55,8 @@ export class Recording implements Run {
         }
     }
 
-    append(command: Command) {
+    append(command: Command, electronics?: Electronics) {
+        if (electronics) this.electronicsChanges.set(this.steps, electronics)
         const last = this.changes.at(-1)?.command
         if (!last || last.steering !== command.steering || last.gear !== command.gear ||
             last.startEngine !== command.startEngine ||

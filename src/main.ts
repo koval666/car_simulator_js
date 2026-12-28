@@ -146,6 +146,7 @@ const cameraControls = createCameraControls(stand, canvas, cameras, restoreInter
 const { cancelInteriorView } = cameraControls
 function acceptDisplay(data: Display) {
     currentDrive?.accept(data)
+    if (data.replayElectronics) drive.displayReplayElectronics(data.replayElectronics)
     const finishStart = data.results ? nowMs() : undefined
     const previous = timeAttack.personalBest
     if (session.mode.kind === 'drive') timeAttack.accept(data)

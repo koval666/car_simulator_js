@@ -117,7 +117,7 @@ export function saveQuality(quality: Choice['quality']) {
 
 export function initialChoice(): Choice {
     const query = new URLSearchParams(location.search)
-    const slug = elRioPromo ? kartTrack : query.get('track') ?? readText(preference) ?? 'tsukuba'
+    const slug = elRioPromo ? kartTrack : query.get('track') ?? readText(preference) ?? 'kazan'
     return {
         position: configurations.find(entry => entry.slug === slug) ?? 'parking',
         quality: initialQuality()

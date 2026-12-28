@@ -1,6 +1,6 @@
 import type { TiltResponse } from '../input/tiltInput'
 import type { LapSample } from '../timing/lapTrace'
-import type { VehicleSetup } from '../vehicle/setup'
+import type { Electronics, VehicleSetup } from '../vehicle/setup'
 import type { Frame } from '../audio/signals'
 import type { LapEvent, LapTimer } from '../timing/lapTimer'
 import type { TrackPackage } from '../world/tracks/trackPackage'
@@ -44,6 +44,7 @@ export type Button = { code: string, pressed: boolean }
 export type Snapshot = { pose: PoseData, step: number, dueMs: number }
 export type ChaseStep = { orientation: number[], height: number, velocity: number[], acceleration: number }
 export type Display = {
+    replayElectronics?: Electronics
     pair?: { remote: OpponentPose | null, ghost: boolean, contacts: number, gap: number | null, ageMs: number | null }
     group?: GroupDisplay
     playbackRate: number
@@ -91,6 +92,7 @@ export type Request =
     | PairMessage
     | { type: 'lapInterrupted' }
     | { type: 'pairLink', connected: boolean, offsetMs: number }
+    | ({ type: 'electronics' } & Electronics)
     | { type: 'playbackRate', rate: number }
     | { type: 'prepare', selection: Selection, geometry?: TrackGeometry }
     | { type: 'commit' | 'cancel' | 'stop' | 'received' }

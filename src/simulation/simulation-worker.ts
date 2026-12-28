@@ -345,6 +345,9 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
         case 'pairEvent':
             run.pair?.receiveEvent(message.event)
             break
+        case 'electronics':
+            run.queueElectronics(message)
+            break
         case 'playbackRate':
             if (run.replay?.run !== run.recording || !(message.rate >= .1 && message.rate <= 16)) return
             run.clock.setPlaybackRate(message.rate, nowMs())

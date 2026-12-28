@@ -107,6 +107,10 @@ export function createGarage(preview: (page: Page) => void,
     configureAssist(abs, !!vehicleProfile.brakes.abs)
     configureAssist(tc, !!vehicleProfile.brakes.tc)
 
+    const warning = document.getElementById('setup-warning')!
+    const apply = document.getElementById('apply-setup')!
+    let describeAction: () => void
+
     function read(): VehicleSetup {
         return { differential: diff.value as VehicleSetup['differential'],
             lsdPreload: preload.value, lsdDrive: drive.value / 100, lsdCoast: coast.value / 100,
@@ -119,6 +123,7 @@ export function createGarage(preview: (page: Page) => void,
         lsdSettings.hidden = mode !== 'lsd'
         tcSettings.hidden = !tc.checked
         for (const control of [pressure, preload, drive, coast, strength]) control.display()
+        describeAction()
     }
 
     function fill(setup: VehicleSetup) {
@@ -148,10 +153,17 @@ export function createGarage(preview: (page: Page) => void,
 
     for (const tab of tabs) tab.onclick = () => select(tab.dataset.page as Page)
 
-    function open(setup: VehicleSetup, inMenu: boolean, notice: string) {
+    function open(setup: VehicleSetup,
+        inMenu: boolean,
+        notice: string,
+        canContinue?: (proposed: VehicleSetup) => boolean) {
+
         dialog.classList.toggle('in-showroom', inMenu)
-        document.getElementById('setup-warning')!.textContent = notice
-        document.getElementById('apply-setup')!.textContent = inMenu ? 'Для нового заезда' : 'Начать заново'
+        describeAction = () => {
+            const continuing = canContinue?.(read())
+            warning.textContent = continuing ? 'Заезд продолжится с текущего места.' : notice
+            apply.textContent = inMenu ? 'Для нового заезда' : continuing ? 'Применить и продолжить' : 'Начать заново'
+        }
         fill(setup)
         paint.value = driverProfile.color
         dialog.returnValue = ''

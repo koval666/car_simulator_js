@@ -6,6 +6,7 @@ import { Dynamics } from '../physics/dynamics'
 import { LivePair } from '../multiplayer/livePair'
 import { BotLine, botVehicle } from '../multiplayer/botLine'
 import { selectedVehicle } from '../vehicle/catalog'
+import { normalizeElectronics, type Electronics } from '../vehicle/setup'
 import { allowsVehicle, restrictedTrackSlug } from '../world/tracks/access'
 import { LiveGroup } from '../multiplayer/liveGroup'
 import type { GroupMessage } from '../multiplayer/groupTypes'
@@ -24,7 +25,7 @@ import { supportsLapTiming, type Course } from '../world/tracks/course'
 import { LapTimer, type LapEvent } from '../timing/lapTimer'
 import type { TrackSurface } from '../world/tracks/trackSurface'
 import type {
-    ChaseStep, Display, Input, Multiplayer, PairMessage, Selection, Snapshot, ToSimulation, TrackDayMessage, TrackStart
+    ChaseStep, Display, Input, Mode, Multiplayer, PairMessage, Selection, Snapshot, ToSimulation, TrackDayMessage, TrackStart
 } from './simulationProtocol'
 
 function multiplayerStart(track: TrackStart | undefined,
@@ -194,6 +195,8 @@ export class Simulation {
     readonly recording: Recording
     readonly replay?: Replay
     readonly title: string
+    private readonly mode: Mode['kind']
+    private pendingElectronics?: Electronics
     private readonly timer?: LapTimer
     private readonly trace?: LapTrace
     private readonly surface?: TrackSurface
@@ -216,6 +219,7 @@ export class Simulation {
         this.surface = circuit?.surface
 
         const { mode, track } = selection
+        this.mode = mode.kind
         const run: Run | undefined = mode.kind === 'replay' ? previousRecording
             : mode.kind === 'maneuver' ? maneuvers[mode.index]
             : mode.kind === 'trial' ? new Trial(mode.lane, mode.speed) : undefined
@@ -226,9 +230,9 @@ export class Simulation {
             : mode.kind === 'maneuver' ? maneuvers[mode.index].name
             : run instanceof Trial ? run.title : run ? 'Повтор' : 'Свободный заезд'
         if (run) this.replay = new Replay(run)
-        const setup = this.replay?.setup ?? selection.setup
         const { roll = 0, lift = 0 } = run instanceof Recording ? run : mode.kind === 'drive' ? mode : {}
-        this.recording = run && previousRecording ? previousRecording : new Recording(roll, lift, setup, track)
+        this.recording = run && previousRecording ? previousRecording : new Recording(roll, lift, selection.setup, track)
+        const setup = this.replay ? this.replay.setup ?? selection.setup : this.recording.setup
         const friction = run?.surface === 'split' ? (x: number) => x < 0 ? .25 : 1
             : run?.surface === 'slippery' ? () => .45 : undefined
         let start = track?.start
@@ -237,7 +241,7 @@ export class Simulation {
             start = multiplayerStart(track, this.surface, multiplayer)
         }
         this.car = new Dynamics(roll, start?.y ?? lift, run instanceof Trial ? 0 : undefined, friction,
-            environment(this.surface, mode), setup)
+            environment(this.surface, mode), { ...setup })
         if (start) this.car.startRolling(start.x, start.z, start.yaw, 0)
         if (multiplayer && network) {
             if ('slot' in multiplayer) {
@@ -283,10 +287,25 @@ export class Simulation {
         return { lane, speed, title, rows: this.measurement.rows() }
     }
 
+    queueElectronics(settings: Electronics) {
+        if (this.mode !== 'drive') return
+        this.pendingElectronics = normalizeElectronics(settings)
+    }
+
     step(dueMs: number) {
         const { car, clock } = this
+        const electronics = this.mode === 'replay'
+            ? this.recording.electronicsChanges.get(clock.steps) : this.pendingElectronics
+        if (electronics) {
+            car.setup.abs = electronics.abs
+            car.setup.tc = electronics.tc
+            car.setup.tcStrength = electronics.tcStrength
+            this.pendingElectronics = undefined
+        }
+
         const command = this.replay ? this.replay.command(clock.steps) : this.controls.command(car, dueMs)
-        if (!this.replay && !this.multiplayer) this.recording.append(command)
+        if (!this.replay && !this.multiplayer) this.recording.append(command, electronics)
+
         this.handbrake = command.handbrake
         this.acceleration.copy(car.linear)
         const { x, z } = car.center
@@ -311,6 +330,7 @@ export class Simulation {
     takeDisplay(diagnostics: boolean): Display {
         const { clock, car } = this
         const data = {
+            replayElectronics: this.mode === 'replay' ? normalizeElectronics(car.setup) : undefined,
             pair: this.pair?.display(),
             group: this.group?.display(),
             previous: this.previous, current: this.current, playbackRate: clock.playbackRate,

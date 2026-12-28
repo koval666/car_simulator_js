@@ -5,7 +5,7 @@ import type { createStand } from '../rendering/scene'
 import type { createGarage } from '../ui/garage'
 import type { Sound } from '../audio/sound'
 import type { RoomSession } from '../multiplayer/roomSession'
-import { defaultSetup, type VehicleSetup } from '../vehicle/setup'
+import { defaultSetup, type Electronics, type VehicleSetup } from '../vehicle/setup'
 
 const element = (id: string) => document.getElementById(id)!
 
@@ -181,6 +181,17 @@ export function createDriveController(session: Session,
         runs.blur()
     }
 
+    function canContinueWith(setup: VehicleSetup) {
+        return session.mode.kind === 'drive' && !session.finished &&
+            setup.differential === activeSetup.differential && setup.pressure === activeSetup.pressure &&
+            setup.lsdPreload === activeSetup.lsdPreload && setup.lsdDrive === activeSetup.lsdDrive &&
+            setup.lsdCoast === activeSetup.lsdCoast
+    }
+
+    function electronicsChanged({ abs, tc, tcStrength }: Electronics) {
+        return abs !== activeSetup.abs || tc !== activeSetup.tc || tcStrength !== activeSetup.tcStrength
+    }
+
     element('next-setup').onclick = () => {
         garage.open(nextSetup, true, actions.hasFrame ? 'Цвет изменится и в текущем заезде. Настройки машины — со следующего старта.'
             : 'Настройки применятся при старте заезда.')
@@ -189,13 +200,24 @@ export function createDriveController(session: Session,
         const notice = !freeDrive(session.mode) ? 'Сценарий начнётся заново с новыми настройками.'
             : actions.recordedSteps ? 'Заезд начнётся заново. Текущая запись повтора будет заменена.'
             : 'Заезд начнётся заново с новыми настройками.'
-        garage.open(activeSetup, false, notice)
+        garage.open(activeSetup, false, notice, canContinueWith)
     }
     garage.dialog.onclose = () => {
         stand.showroom.endInspection()
         if (garage.dialog.returnValue !== 'apply') return
-        if (mainMenu.open) nextSetup = garage.read()
-        else restart(session.mode.kind === 'replay' ? { kind: 'drive' } : session.mode, session.area, true, garage.read())
+        const setup = garage.read()
+        if (mainMenu.open) {
+            nextSetup = setup
+        } else if (canContinueWith(setup)) {
+            if (electronicsChanged(setup)) {
+                const { abs, tc, tcStrength } = setup
+                session.send({ type: 'electronics', abs, tc, tcStrength })
+                applySetup(setup)
+            }
+            resume()
+        } else {
+            restart(session.mode.kind === 'replay' ? { kind: 'drive' } : session.mode, session.area, true, setup)
+        }
     }
     element('pause').onclick = togglePause
     element('open-pause').onclick = () => session.mode.kind === 'replay' ? openPauseMenu() : togglePause()
@@ -223,6 +245,10 @@ export function createDriveController(session: Session,
         garage.display(setup)
     }
 
+    function displayReplayElectronics(settings: Electronics) {
+        if (electronicsChanged(settings)) applySetup({ ...activeSetup, ...settings })
+    }
+
     return { pause, pauseForInterruption, resume, togglePause, restart, reset, launch,
-        applySetup, discardPreparation, preparation, cancelPreparation }
+        applySetup, displayReplayElectronics, discardPreparation, preparation, cancelPreparation }
 }

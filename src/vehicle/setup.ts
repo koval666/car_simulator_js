@@ -11,6 +11,8 @@ export type VehicleSetup = {
     pressure: number
 }
 
+export type Electronics = Pick<VehicleSetup, 'abs' | 'tc' | 'tcStrength'>
+
 export const defaultSetup: Readonly<VehicleSetup> = Object.freeze(vehicleProfile.setup)
 
 export const minimumColdPressure = Math.max(...[vehicleProfile.front, vehicleProfile.rear].map(({ tire }) => {
@@ -21,11 +23,13 @@ export const minimumColdPressure = Math.max(...[vehicleProfile.front, vehiclePro
     return defaultSetup.pressure - (coldPressure - minimum)
 }))
 
+export function normalizeElectronics({ abs, tc, tcStrength }: Electronics): Electronics {
+    return { abs: !!vehicleProfile.brakes.abs && abs, tc: !!vehicleProfile.brakes.tc && tc, tcStrength }
+}
+
 export function normalizeSetup(setup: Partial<VehicleSetup>): VehicleSetup {
     const normalized = { ...defaultSetup, ...setup }
     normalized.pressure = Number.isFinite(normalized.pressure)
         ? Math.max(minimumColdPressure, normalized.pressure) : defaultSetup.pressure
-    if (!vehicleProfile.brakes.abs) normalized.abs = false
-    if (!vehicleProfile.brakes.tc) normalized.tc = false
-    return normalized
+    return { ...normalized, ...normalizeElectronics(normalized) }
 }

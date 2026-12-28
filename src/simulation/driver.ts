@@ -120,6 +120,10 @@ function axleSpeed(car: Dynamics, previousSpeed: number | undefined, dt: number)
 type AxleSpeed = ReturnType<typeof axleSpeed>
 type Shift = { gear: number, up: boolean, elapsed: number, blip: boolean }
 
+function needsAutomaticDownshift(rpm: number, lowerRpm: number) {
+    return rpm < transmission.downshiftRpm && lowerRpm < transmission.upshiftRpm
+}
+
 const firstKickdownRpm = 4800
 
 function kickdown(current: number, axle: AxleSpeed, throttle: number, upshiftRpm: number) {
@@ -191,11 +195,15 @@ export class DriverAssists {
         const rpm = coupledRpm(gear, axle.omega)
         if (automatic) {
             const limit = automatic.slipThreshold > 1 ? automatic.slipThreshold - 1 : automatic.slipThreshold
-            if (gear < topGear && throttle > .08 && !brake && rpm >= transmission.upshiftRpm && axle.slip < limit) {
-                return gear + 1
+            if (gear < topGear && throttle > .08 && !brake && rpm >= transmission.upshiftRpm
+                && axle.reliable && axle.slip < limit) {
+                const nextRpm = coupledRpm(gear + 1, axle.road)
+                const roadRpm = coupledRpm(gear, axle.road)
+                if (!needsAutomaticDownshift(nextRpm, roadRpm)) return gear + 1
             }
-            if (gear > 1 && !this.hold && rpm < transmission.downshiftRpm
-                && coupledRpm(gear - 1, axle.projected) < transmission.upshiftRpm) return gear - 1
+            if (gear > 1 && !this.hold && needsAutomaticDownshift(rpm, coupledRpm(gear - 1, axle.projected))) {
+                return gear - 1
+            }
             return gear
         }
         const upshiftRpm = 3450 + (transmission.upshiftRpm - 3450) * throttle + 2200 * throttle * (1 - throttle)

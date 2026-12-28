@@ -1,7 +1,9 @@
 import { gr86 } from './gr86'
 import { prepareCurve } from './curve'
 import { createHubPose, sampleHub } from './kinematics'
-import { validateVehicleProfile, type AxleProfile, type TireProfile, type VehicleProfile } from './profile'
+import { validateVehicleProfile, verticalRate, type AxleProfile, type VehicleProfile } from './profile'
+
+export { verticalRate }
 
 declare const __VEHICLE_PROFILE__: VehicleProfile | null
 
@@ -17,15 +19,6 @@ export const sprungMass = body.mass - 2 * (front.wheelMass + rear.wheelMass)
 export function staticLoad(front: boolean) {
     const fraction = front ? body.frontWeightShare : 1 - body.frontWeightShare
     return fraction * body.mass * gravity / 2
-}
-
-export function verticalRate(tire: TireProfile, pressure: number) {
-    if (!(pressure > 0)) throw new Error('Давление в шине должно быть положительным')
-    const model = tire.compound
-    if (!model) return tire.rate
-    const rate = tire.rate + model.pressureRate * (pressure - model.referencePressure)
-    if (!(rate > 0)) throw new Error('При выбранном давлении вертикальная жёсткость шины неположительна')
-    return rate
 }
 
 function staticHubHeight(axle: AxleProfile, load: number, gap: number) {

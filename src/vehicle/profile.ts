@@ -297,6 +297,15 @@ function curve(values: Curve) {
     }
 }
 
+export function verticalRate(tire: TireProfile, pressure: number) {
+    if (!(pressure > 0)) throw new Error('Давление в шине должно быть положительным')
+    const model = tire.compound
+    if (!model) return tire.rate
+    const rate = tire.rate + model.pressureRate * (pressure - model.referencePressure)
+    if (!(rate > 0)) throw new Error('При выбранном давлении вертикальная жёсткость шины неположительна')
+    return rate
+}
+
 function validateAxle(axle: AxleProfile) {
     numbers(axle, ['track', 'wheelMass', 'bump', 'droop'], Number.EPSILON)
     numbers(axle, ['antiRollRate'], 0)
@@ -346,8 +355,8 @@ function validateAxle(axle: AxleProfile) {
     curve(model.temperature)
     requireValue(model.limitAngle < Math.PI / 2 && model.falloffLevel >= 0 && model.falloffLevel <= 1
         && model.falloffSpeed >= 0 && model.speedSensitivity >= 0 && model.pressureRate >= 0 && model.wear.at(-1)![0] > 0
-        && model.temperature.every(pair => pair[1] >= 0) && model.wear.every(pair => pair[1] >= 0)
-        && tire.rate + (tire.coldPressure - model.referencePressure) * model.pressureRate > 0, 'параметры состава')
+        && model.temperature.every(pair => pair[1] >= 0) && model.wear.every(pair => pair[1] >= 0), 'параметры состава')
+    verticalRate(tire, tire.coldPressure)
 }
 
 function validateSound(sound: SoundProfile, engine: VehicleProfile['engine']) {

@@ -34,13 +34,17 @@ function readBrakes(data) {
     }
 }
 
-function provenance(files, { index, litres, baseYSign, front, rear }, coastMode) {
+function provenance(files, { index, litres, axleHeights, front, rear }, coastMode) {
     const type = axle => 'strutCar' in axle.linkage ? 'STRUT' : 'DWB'
     const frontType = type(front), rearType = type(rear)
     const suspension = frontType === rearType ? frontType : frontType + ' спереди и ' + rearType + ' сзади'
-    const height = baseYSign === -1
-        ? 'Среднее RADIUS − BASEY без просадки. При сложении обе точки RIDE и низ днища оказались бы под дорогой'
-        : 'Среднее RADIUS + BASEY без просадки'
+    const millimeters = value => (1000 * value).toFixed(2)
+    const axleHeight = ({ loadedRadius, travel, height }) =>
+        [loadedRadius, travel, height].map(millimeters).join(' / ')
+    const height = 'Нагруженный радиус при холодном давлении минус BASEY и ход ступицы от проектного нуля. '
+        + 'По подрессоренной нагрузке на колесо, линейным SPRING_RATE и ROD_LENGTH обычной пружины и HEAVE на колесо. '
+        + 'При отсутствии ROD_LENGTH принято 0. Без прогрессии, упоров и тангажа. '
+        + 'Радиус / ход / высота в мм спереди ' + axleHeight(axleHeights.front) + ', сзади ' + axleHeight(axleHeights.rear)
     const steeringAxis = frontType === 'STRUT' ? 'STRUT_CAR' : 'WBTYRE_TOP'
     const arms = frontType === 'STRUT' || rearType === 'STRUT'
         ? 'Жёсткие рычаги и тяга, скользящая стойка STRUT. Знак перемещения рейки по плечу тяги'
@@ -56,7 +60,7 @@ function provenance(files, { index, litres, baseYSign, front, rear }, coastMode)
         'body.mass,body.frontWeightShare': estimate('car.ini TOTALMASS с водителем, suspensions.ini CG_LOCATION и ' + litres + ' л топлива по 0,745 кг/л в FUELTANK.POSITION. Смещение ЦМ только по Y и Z, расход отключён'),
         'body.sprungInertia': estimate('Параллелепипед INERTIA с массой TOTALMASS минус четыре HUB_MASS, топливо как точечная масса, перенос осей к общему центру подрессоренной массы'),
         'body.length,body.width,body.height,body.frontOverhang': estimate('Габариты INERTIA с поправкой на крайние точки шин, равные свесы'),
-        'body.massCenterHeight,body.mountHeight': estimate(height + '. Крепление на 80 мм выше сухого центра, ЦМ с поправкой на топливо'),
+        'body.massCenterHeight,body.mountHeight': estimate(height + '. Высоты взвешены по CG_LOCATION. Крепление на 80 мм выше опорной плоскости, ЦМ с поправкой на топливо'),
         'steering.centerAngle,steering.caster': derived('STEER_LOCK / |STEER_RATIO|, наклон оси WBTYRE_BOTTOM → ' + steeringAxis),
         'steering.torqueShare': estimate('Полный момент без усилителя'),
         'front,rear': source('suspensions.ini FRONT, REAR, ARB и HEAVE при наличии. Точки ' + suspension + ' от ступицы, X внутрь, Y вверх, Z вперёд. TOE_OUT в м, STATIC_CAMBER из градусов в рад'),
@@ -119,8 +123,8 @@ export function importVehicle(dataDirectory, options = {}) {
     }
     if (profile.body.floorColliders) {
         profile.provenance['body.floorColliders'] = {
-            kind: 'derived',
-            detail: 'colliders.ini CENTRE и SIZE от сухого ЦМ, высота по оценке из BASEY и радиусов, положение по CG_LOCATION и WHEELBASE'
+            kind: 'estimate',
+            detail: 'colliders.ini CENTRE и SIZE от сухого ЦМ, высота по равновесию подвески и шин, положение по CG_LOCATION и WHEELBASE'
         }
     }
     if (profile.body.shellPoints) {

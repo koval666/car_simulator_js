@@ -10,6 +10,10 @@ if not manual and (ac.getTrackID() ~= 'ks_drag' or ac.getTrackLayout() ~= 'drag2
 
 local car = ac.getCar(0)
 local controls
+local straight = scenario == 'brake' or scenario == 'coast'
+local startZ
+local collisionCount = 0
+local collisionRejected = false
 local elapsed = 0
 local phase = manual and 'manual' or 'ready'
 local since = 0
@@ -25,6 +29,19 @@ local fuel = config:get('REFERENCE_DRIVE', 'FUEL_LITRES', -1)
 local ballast = config:get('REFERENCE_DRIVE', 'BALLAST_KG', -1)
 local configured = false
 local steeringSteps = {0, 0.05, 0.25, 0.5, 1, 0.5, 0.25, 0.05, 0, -0.05, -0.25, -0.5, -1, -0.5, -0.25, -0.05, 0}
+
+ac.onCarCollision(0, function()
+    if phase == 'ready' or phase == 'done' then return end
+    collisionCount = collisionCount + 1
+    collisionRejected = true
+    nextSample = 0
+end)
+
+local function steeringCorrection(headingErrorDeg)
+    if phase ~= 'accelerate' or peak >= 95 or car.steerLock <= 0 then return 0 end
+    local gain = math.clamp((car.speedKmh - 8) / 12, 0, 1) * math.clamp((95 - car.speedKmh) / 15, 0, 1)
+    return gain * math.clamp(-2.5 * headingErrorDeg / car.steerLock, -0.025, 0.025)
+end
 
 local function setSpinner(key, value)
     if ac.getSetupSpinnerValue(key, -1) == value then return true end
@@ -61,7 +78,7 @@ local function trySetBallast()
     return ok
 end
 
-local function recordForces()
+local function recordForces(correction, headingErrorDeg)
     local state = ac.getCarPhysics(0)
     if not state or not state.isAvailable then return end
     local cd, cl = 0, 0
@@ -96,6 +113,12 @@ local function recordForces()
     end
     row[#row + 1] = car.extendedPhysics == nil and 'unknown' or (car.extendedPhysics and 1 or 0)
     row[#row + 1] = physicsMode
+    row[#row + 1] = collisionCount
+    row[#row + 1] = car.collisionDepth
+    row[#row + 1] = collisionRejected and 1 or 0
+    row[#row + 1] = correction
+    row[#row + 1] = headingErrorDeg or ''
+    row[#row + 1] = startZ and car.position.z - startZ or ''
     ac.log('ReferenceForces ' .. run .. ' ' .. table.concat(row, ','))
 end
 
@@ -134,9 +157,17 @@ function script.update(dt)
             ac.shutdownAssettoCorsa()
             return
         end
+        if straight then startZ = car.position.z end
         enter('hold')
     end
     elapsed = elapsed + dt
+    peak = math.max(peak, car.speedKmh)
+    if not collisionRejected and car.collisionDepth > 0 then
+        collisionRejected = true
+        nextSample = 0
+    end
+    local headingErrorDeg = straight and math.deg(math.atan2(car.look.z, car.look.x)) or nil
+    local correction = straight and steeringCorrection(headingErrorDeg) or 0
     if not manual and run ~= '' and elapsed >= nextAudio then
         nextAudio = elapsed + 0.05
         local ok, err = pcall(recordAudioParameters)
@@ -147,15 +178,14 @@ function script.update(dt)
     end
     if run ~= '' and elapsed >= nextSample then
         nextSample = elapsed + (phase == 'accelerate' and 0 or 0.05)
-        local ok, err = pcall(recordForces)
+        local ok, err = pcall(recordForces, correction, headingErrorDeg)
         if not ok then
             ac.log('ReferenceForces unavailable: ' .. tostring(err))
             run = ''
         end
     end
     if manual then return end
-    peak = math.max(peak, car.speedKmh)
-    controls.steer, controls.handbrake = 0, 0
+    controls.steer, controls.handbrake = correction, 0
     controls.gas, controls.brake, controls.clutch = 0, 0, 0
     if scenario == 'steering' then
         controls.brake = 1

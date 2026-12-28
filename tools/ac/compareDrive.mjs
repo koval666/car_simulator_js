@@ -13,7 +13,7 @@ function readCsv(path) {
 }
 
 function number(row, field) {
-    if (!row[field]?.trim() || !Number.isFinite(Number(row[field]))) {
+    if (typeof row[field] !== 'string' || !row[field].trim() || !Number.isFinite(Number(row[field]))) {
         throw new Error('Нет численного значения ' + field)
     }
     return Number(row[field])
@@ -39,28 +39,94 @@ function describePhysics(rows, path) {
     return `Расширенная физика CSP ${state} (запрос ${physicsMode})`
 }
 
+function validateStraight(rows, profile, path) {
+    const fields = ['collisionCount', 'collisionDepth', 'collisionRejected',
+        'steerCorrection', 'headingErrorDeg', 'lateralOffsetM']
+    if (!rows || !fields.some(field => Object.hasOwn(rows[0], field))) return
+    if (!Object.hasOwn(rows[0], 'physicsMode')) throw new Error('Нет маркеров физики в ' + path)
+
+    const lockDeg = profile.steering?.lock
+    const phases = ['hold', 'accelerate', 'coast', 'brake']
+    let phase = 0
+    let previous = -1
+    let peak = 0
+    for (const row of rows) {
+        const time = number(row, 'elapsed_s')
+        const nextPhase = phases.indexOf(row.phase)
+        if (time <= previous || nextPhase < phase) {
+            throw new Error('Проверьте время и фазу прямого заезда в ' + path)
+        }
+        previous = time
+        phase = nextPhase
+        if (row.collisionCount !== '0' || row.collisionRejected !== '0' || number(row, 'collisionDepth') > 0) {
+            throw new Error(`Контакт или неверные маркеры столкновения на ${time} с в ${path}`)
+        }
+        number(row, 'headingErrorDeg')
+        number(row, 'lateralOffsetM')
+        if (!(lockDeg > 0) || number(row, 'steerLock') !== lockDeg) {
+            throw new Error('Упор руля не совпадает с профилем в ' + path)
+        }
+
+        const accelerating = row.phase === 'accelerate'
+        // CSP записывает отклик на предыдущую команду до передачи новой команды рулю.
+        validateSteering(number(row, 'steer'), lockDeg, accelerating && peak < 95, time, path)
+        peak = Math.max(peak, number(row, 'kmh'))
+        const correction = Math.abs(number(row, 'steerCorrection'))
+        if (correction > .025 || (correction && (!accelerating || peak >= 95))) {
+            throw new Error(`Недопустимая коррекция руля на ${time} с в ${path}`)
+        }
+    }
+    const last = rows.at(-1)
+    if (peak < 95 || last.phase !== 'brake' || Math.abs(number(last, 'kmh')) > 1) {
+        throw new Error('Неполная запись разгона и остановки в ' + path)
+    }
+    return lockDeg
+}
+
+function validateSteering(angle, lockDeg, allowed, time, path) {
+    if (Math.abs(angle) > lockDeg * .025 || (angle && !allowed)) {
+        throw new Error(`Недопустимый угол руля на ${time} с в ${path}`)
+    }
+}
+
 function readSession(directory, profile) {
     const names = readdirSync(directory).filter(name => /^drive_.*\.csv$/.test(name))
     if (names.length !== 1) throw new Error('Нужен один drive_*.csv в ' + directory)
+
+    const path = join(directory, 'forces.csv')
+    const forces = existsSync(path) ? readCsv(path) : undefined
+    const physics = describePhysics(forces, path)
+    const lockDeg = validateStraight(forces, profile, path)
+    const contacts = lockDeg === undefined ? 'Контакты не проверены' : 'CSP не зарегистрировал контактов'
+
+    const drive = join(directory, names[0])
     let previous = -1
-    const samples = readCsv(join(directory, names[0])).map(row => {
+    let peak = 0
+    const samples = readCsv(drive).map(row => {
         const time = number(row, 'elapsed_s')
         if (time <= previous || row.car !== profile.id || row.track !== 'ks_drag' || row.layout !== 'drag2000') {
             throw new Error('Проверьте время, машину и конфигурацию прямой в ' + directory)
         }
         previous = time
+        const speed = number(row, 'SpeedKMH')
+        const brake = number(row, 'Brake')
+        const throttle = number(row, 'Gas')
+        let steering = 0
+        if (lockDeg !== undefined) {
+            const angle = number(row, 'Steer')
+            validateSteering(angle, lockDeg, peak < 95 && throttle > .05 && brake < .05, time, drive)
+            steering = -angle / lockDeg
+        }
+        peak = Math.max(peak, speed)
         return {
-            time, speed: number(row, 'SpeedKMH'),
+            time, speed,
             command: {
                 gear: number(row, 'Gear') - 1, clutch: 1 - number(row, 'Clutch'),
-                brake: number(row, 'Brake'), throttle: number(row, 'Gas'), handbrake: 0, steering: 0
+                brake, throttle, handbrake: 0, steering
             }
         }
     })
 
-    const path = join(directory, 'forces.csv')
-    const forces = existsSync(path) ? readCsv(path) : undefined
-    const physics = describePhysics(forces, path)
     const last = forces?.at(-1)
     const setup = { ...profile.setup }
     if (last?.compound && profile.sourceSetup) {
@@ -78,7 +144,7 @@ function readSession(directory, profile) {
         }
         setup.pressure = psi[0] * 6.894757293
     }
-    return { samples, setup, physics }
+    return { samples, setup, physics, contacts }
 }
 
 function crossing(rows, start, threshold, direction) {
@@ -120,7 +186,7 @@ function durations(rows, start, release, braking) {
 }
 
 function compare(directory, profile, Dynamics) {
-    const { samples, setup, physics } = readSession(directory, profile)
+    const { samples, setup, physics, contacts } = readSession(directory, profile)
     const start = samples.find(row => row.command.throttle > .05)?.time
     const braking = samples.find(row => row.time > start && row.command.brake > .9)?.time
     if (braking === undefined) throw new Error('Нет разгона и последующего торможения')
@@ -154,6 +220,7 @@ function compare(directory, profile, Dynamics) {
     console.log(directory, profile.revision, profile.front.tire.compound?.name,
         setup.pressure.toFixed(1), 'кПа', setup.tc ? 'TC' : 'без TC', setup.abs ? 'ABS' : 'без ABS')
     console.log(physics)
+    console.log(contacts)
     console.table(Object.keys(ac).map(range => ({
         'км/ч': range, 'AC, с': ac[range].toFixed(3), 'Модель, с': model[range]?.toFixed(3) ?? '—'
     })))

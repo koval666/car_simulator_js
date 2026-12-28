@@ -375,6 +375,7 @@ function Export-ReferenceTelemetry {
         }
     }
     $columns += @('extendedPhysics', 'physicsMode')
+    $columns += @('collisionCount', 'collisionDepth', 'collisionRejected', 'steerCorrection', 'headingErrorDeg', 'lateralOffsetM')
     $audio = [Collections.Generic.List[string]]::new()
     $forces = @(
         if (Test-Path -LiteralPath $log) {
@@ -405,6 +406,26 @@ if ($last.extendedPhysics -notin '0','1' -or ($forceSamples | Where-Object {
     $_.physicsMode -cne $physicsMode -or $_.extendedPhysics -cne $last.extendedPhysics
 })) { throw 'Missing or inconsistent CSP physics markers in forces.csv' }
 if (!$NativePhysics -and $last.extendedPhysics -ne '1') { throw 'CSP extended physics was not activated' }
+if ($Scenario -in 'brake','coast') {
+    foreach ($sample in $forceSamples) {
+        if (!$sample.collisionDepth -or !$sample.steerCorrection -or !$sample.headingErrorDeg -or !$sample.lateralOffsetM) {
+            throw 'Missing collision or direction data in forces.csv'
+        }
+        if ($sample.collisionRejected -ne '0' -or $sample.collisionCount -ne '0' -or [double]$sample.collisionDepth -gt 0) {
+            throw "Rejected $Scenario at $($sample.elapsed_s) s. Collision count $($sample.collisionCount), depth $($sample.collisionDepth) m. See forces.csv"
+        }
+        $correction = [Math]::Abs([double]$sample.steerCorrection)
+        if ($correction -gt 0.025 -or ($correction -gt 0 -and ($sample.phase -ne 'accelerate' -or [double]$sample.kmh -ge 95))) {
+            throw "Unexpected steering correction at $($sample.elapsed_s) s in forces.csv"
+        }
+        if ($sample.phase -eq 'coast' -and [double]$sample.steer -ne 0) {
+            throw "Coast requires centred steering at $($sample.elapsed_s) s in forces.csv"
+        }
+    }
+    if ($last.phase -ne 'brake' -or [double]$last.kmh -gt 1) {
+        throw 'Collision monitoring ended before the final stop. See forces.csv'
+    }
+}
 if ($automatic) {
     if ($changedSetup) {
         if ($setBallast) {

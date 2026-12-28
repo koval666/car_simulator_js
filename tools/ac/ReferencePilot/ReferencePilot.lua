@@ -12,21 +12,31 @@ local phase = 'ready'
 local since = 0
 local peak = 0
 local shift = 0
+local stoppedFor = 0
 local endSpeed = math.clamp(config:get('REFERENCE_DRIVE', 'END_SPEED', 78), 55, 78)
 local run = config:get('REFERENCE_DRIVE', 'RUN_ID', '')
 local nextSample = 0
 local pressure = config:get('REFERENCE_DRIVE', 'PRESSURE_PSI', 0)
+local compound = config:get('REFERENCE_DRIVE', 'COMPOUND', -1)
 local configured = false
 
+local function setSpinner(key, value)
+    if ac.getSetupSpinnerValue(key, -1) == value then return true end
+    if not ac.setSetupSpinnerValue(key, value) then
+        ac.log('ReferencePilot cannot set ' .. key .. ' to ' .. value)
+        phase = 'done'
+        ac.shutdownAssettoCorsa()
+    end
+    return false
+end
+
 local function prepareSetup()
-    if pressure == 0 then return true end
+    if pressure == 0 and compound < 0 then return true end
     if not ac.isSetupAvailableToEdit() then return false end
+    if compound >= 0 and not setSpinner('COMPOUND', compound) then return false end
+    if pressure == 0 then return true end
     for _, corner in ipairs({'LF', 'RF', 'LR', 'RR'}) do
-        local key = 'PRESSURE_' .. corner
-        if ac.getSetupSpinnerValue(key) ~= pressure then
-            ac.setSetupSpinnerValue(key, pressure)
-            return false
-        end
+        if not setSpinner('PRESSURE_' .. corner, pressure) then return false end
     end
     return true
 end
@@ -42,7 +52,8 @@ local function recordForces()
     local row = {elapsed, phase, car.speedKmh, car.gear, car.rpm, car.mass, car.fuel,
         sim.windSpeedKmh, state.airDensity, #state.wings, cd, cl, car.drivetrainTorque,
         car.absInAction and 1 or 0, car.tractionControlInAction and 1 or 0,
-        car.rideHeight[0], car.rideHeight[1], car.ballast, car.restrictor}
+        car.rideHeight[0], car.rideHeight[1], car.ballast, car.restrictor, car.compoundIndex,
+        car.tractionControlMode, car.absMode, car.isEngineLimiterOn and 1 or 0, car.gas, state.clutchState}
     for i = 0, 3 do
         local wheel = car.wheels[i]
         row[#row + 1] = wheel.load
@@ -81,7 +92,7 @@ function script.update(dt)
     end
     elapsed = elapsed + dt
     if run ~= '' and elapsed >= nextSample then
-        nextSample = elapsed + 0.05
+        nextSample = elapsed + (phase == 'accelerate' and 0 or 0.05)
         local ok, err = pcall(recordForces)
         if not ok then
             ac.log('ReferenceForces unavailable: ' .. tostring(err))
@@ -110,7 +121,8 @@ function script.update(dt)
         end
     else
         controls.brake = 1
-        if (car.speedKmh < 0.5 and elapsed - since > 2) or elapsed - since > 8 then
+        stoppedFor = car.speedKmh < 0.5 and stoppedFor + dt or 0
+        if stoppedFor >= 1.2 or elapsed - since > 10 then
             enter('done')
             ac.shutdownAssettoCorsa()
         end

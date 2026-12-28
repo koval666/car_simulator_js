@@ -6,7 +6,9 @@ param(
     [ValidateSet('manual','brake','coast')][string]$Scenario = 'manual',
     [ValidateRange(10,3600)][int]$Seconds = 60,
     [ValidateRange(55,78)][int]$CoastEndKmh = 78,
-    [ValidateRange(15,40)][int]$PressurePsi
+    [ValidateRange(15,40)][int]$PressurePsi,
+    [ValidateRange(-1,99)][int]$Compound = -1,
+    [switch]$DisableTC
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,7 +20,7 @@ $source = Join-Path $PSScriptRoot 'ReferenceDrive\ReferenceDrive.py'
 $target = Join-Path $python 'ReferenceDrive.py'
 $pilot = Join-Path $Game 'apps\lua\ReferencePilot'
 $automatic = $Scenario -ne 'manual'
-if ($PressurePsi -and !$automatic) { throw 'Setting pressure requires the automatic pilot' }
+if (($PressurePsi -or $Compound -ge 0 -or $DisableTC) -and !$automatic) { throw 'Setup changes require the automatic pilot' }
 $pilotFiles = @('manifest.ini', 'ReferencePilot.lua')
 $exe = Join-Path $Game 'acs.exe'
 foreach ($value in @($Car, $Track, $Layout)) {
@@ -103,6 +105,7 @@ SCENARIO=$Scenario
 RUN_ID=$runId
 END_SPEED=$CoastEndKmh
 PRESSURE_PSI=$PressurePsi
+COMPOUND=$Compound
 "@
 $video = [IO.File]::ReadAllText("$cfg\video.ini")
 $video = $video -replace '(?im)^(WIDTH|HEIGHT|FULLSCREEN|FPS_CAP_MS|VSYNC)=.*\n?', ''
@@ -130,6 +133,10 @@ try {
         $assists = [IO.File]::ReadAllText("$cfg\assists.ini")
         $assists = $assists -replace '(?im)^(AUTO_SHIFTER|AUTO_BRAKE|STABILITY_CONTROL|FUEL_RATE|TYRE_WEAR|DAMAGE)=.*', '$1=0'
         $assists = $assists -replace '(?im)^AUTO_CLUTCH=.*', 'AUTO_CLUTCH=1'
+        if ($DisableTC) {
+            if ($assists -notmatch '(?im)^TRACTION_CONTROL=') { throw 'No traction control setting' }
+            $assists = $assists -replace '(?im)^TRACTION_CONTROL=.*', 'TRACTION_CONTROL=0'
+        }
         Set-SessionConfig 'assists.ini' $assists
     }
     Set-SessionConfig 'race.ini' $race
@@ -187,7 +194,7 @@ $peak = ($samples | ForEach-Object { [double]$_.SpeedKMH } | Measure-Object -Max
 Write-Output "$($csv.FullName), $($samples.Count) samples, peak $peak km/h"
 if ($automatic) {
     $log = Join-Path $documents 'logs\custom_shaders_patch.log'
-    $columns = 'elapsed_s,phase,kmh,gear,rpm,mass,fuel,windKmh,airDensity,wings,cdArea,clArea,drivetrainTorque,abs,tc,rideFront,rideRear,ballast,restrictor' -split ','
+    $columns = 'elapsed_s,phase,kmh,gear,rpm,mass,fuel,windKmh,airDensity,wings,cdArea,clArea,drivetrainTorque,abs,tc,rideFront,rideRear,ballast,restrictor,compound,tcMode,absMode,limiter,gas,clutchState' -split ','
     foreach ($wheel in 'FL','FR','RL','RR') {
         foreach ($field in 'load','fx','fy','toeIn','brakeTorque','surfaceDamping','staticPsi','dynamicPsi','angularInertia') {
             $columns += "${field}_$wheel"
@@ -205,8 +212,12 @@ if ($automatic) {
     if ($forces.Count) {
         [IO.File]::WriteAllLines("$session\forces.csv", @(($columns -join ',')) + $forces)
         Write-Output "CSP forces: $($forces.Count) samples"
+        $last = Import-Csv -LiteralPath "$session\forces.csv" | Select-Object -Last 1
+        if ($Compound -ge 0 -and [int]$last.compound -ne $Compound) { throw 'Unexpected tyre compound' }
+        if ($DisableTC -and (Import-Csv -LiteralPath "$session\forces.csv" | Where-Object { [int]$_.tcMode -or [int]$_.tc })) {
+            throw 'Traction control was not disabled'
+        }
         if ($PressurePsi) {
-            $last = Import-Csv -LiteralPath "$session\forces.csv" | Select-Object -Last 1
             foreach ($wheel in 'FL','FR','RL','RR') {
                 if ([Math]::Abs([double]$last."staticPsi_$wheel" - $PressurePsi) -gt 0.01) {
                     throw "Unexpected static pressure on $wheel"
@@ -214,7 +225,7 @@ if ($automatic) {
             }
         }
     } else {
-        if ($PressurePsi) { throw 'Cannot verify static pressure without CSP telemetry' }
+        if ($PressurePsi -or $Compound -ge 0 -or $DisableTC) { throw 'Cannot verify setup without CSP telemetry' }
         Write-Warning 'No CSP force samples. Check custom_shaders_patch.log'
     }
     $reachedSpeed = $false

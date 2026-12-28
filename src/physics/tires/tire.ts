@@ -57,7 +57,7 @@ export class Tire {
             this.stiffnessY = 3 * load * lateral / compound.limitSlip
             this.trailScale = Math.min(1.4, Math.sqrt(relativeLoad * compound.idealPressure / this.pressure))
 
-            const pressureGain = 1 + compound.pressureRolling * (this.pressure - compound.referencePressure) / 100
+            const pressureGain = Math.max(0, 1 - compound.pressureRolling * (this.pressure - compound.referencePressure) / 100)
             const lateralSlip = vy / Math.max(1, speed)
             this.rollingResistance = Math.max(0, pressureGain * this.axle.tire.rollingResistance
                 + compound.rollingSpeed * speed ** 2 + compound.rollingSlip * lateralSlip ** 2)

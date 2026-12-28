@@ -183,6 +183,7 @@ export type VehicleProfile = typeof vehicleFormat & {
     id: string
     revision: string
     name: string
+    sourceSetup?: { compoundIndex: number, fuelLitres: number }
     presentation?: { kind: 'open-wheel' }
     sound: SoundProfile
     provenance: Record<string, { kind: 'source' | 'derived' | 'estimate', detail: string }>
@@ -411,6 +412,10 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
         requireValue(typeof label === 'string' && !!label.trim(), 'название, идентификатор и версию')
     }
     requireValue(profile.presentation === undefined || profile.presentation?.kind === 'open-wheel', 'тип кузова')
+    if (profile.sourceSetup !== undefined) {
+        numbers(profile.sourceSetup, ['compoundIndex', 'fuelLitres'], 0)
+        requireValue(Number.isSafeInteger(profile.sourceSetup.compoundIndex), 'индекс состава шин')
+    }
     if (profile.presentation?.kind === 'open-wheel') {
         requireValue(!!profile.body?.floorColliders?.length, 'для открытых колёс нужны опоры днища из colliders.ini')
         requireValue(!!profile.body.shellPoints?.length, 'для открытых колёс нужны точки контакта кузова')

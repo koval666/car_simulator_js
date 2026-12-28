@@ -64,7 +64,7 @@ function provenance(files, { index, litres, baseYSign, front, rear }, coastMode)
         'front.kinematics,rear.kinematics': estimate(arms + '. TOE_OUT как поправка длины к расхождению, LINEAR_STEER_ROD_RATIO в м на градус среднего колеса. Таблица левой ступицы X вправо, Z назад, поворот и развал в рад'),
         'front.spring,rear.spring,front.heave,rear.heave': estimate('SPRING_RATE и DAMP на колесе. Пороги DAMP_FAST приняты в м/с, ARB в Н/м'),
         'front.tire,rear.tire': source('tyres.ini, индекс ' + index + ', пары FRONT/REAR и THERMAL, давление psi → кПа, опорное 26 psi по SDK'),
-        'tire.compound': estimate('Сопротивление качению в тысячных, износ в км и процентах → доли, температура в °C'),
+        'tire.compound': estimate('Качение в тысячных, уменьшение базового сопротивления по PRESSURE_RR_GAIN в процентах на psi выше 26 psi. Масштаб и опора оценочные. Износ в км и процентах → доли, температура в °C'),
         'tire.halfPatchWidth,tire.halfPatchLength': estimate('75% ширины и 80% длины хорды при статической нагрузке и номинальной жёсткости'),
         'engine': source('engine.ini ENGINE_DATA, HEADER.POWER_CURVE и TURBO. Момент без дополнительных потерь'),
         'engine.coast': coastMode === 'FROM_COAST_REF'
@@ -100,6 +100,7 @@ export function importVehicle(dataDirectory, options = {}) {
         ...vehicleFormat,
         id: id ?? basename(basename(directory).toLowerCase() === 'data' ? dirname(directory) : directory),
         name: car.section('INFO').text('SCREEN_NAME'),
+        sourceSetup: { compoundIndex: chassis.index, fuelLitres: chassis.litres },
         provenance: {
             ...provenance(data.files, chassis, engineData.section('HEADER').text('COAST_CURVE')),
             ...audio.provenance

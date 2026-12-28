@@ -38,6 +38,14 @@ function readSession(directory, profile) {
     const forces = join(directory, 'forces.csv')
     const last = existsSync(forces) ? readCsv(forces).at(-1) : undefined
     const setup = { ...profile.setup }
+    if (last?.compound && profile.sourceSetup) {
+        if (number(last, 'compound') !== profile.sourceSetup.compoundIndex
+            || Math.abs(number(last, 'fuel') - profile.sourceSetup.fuelLitres) > .01) {
+            throw new Error('Состав шин или объём топлива не совпадает с импортом')
+        }
+    }
+    if (last?.tcMode) setup.tc = number(last, 'tcMode') > 0
+    if (last?.absMode) setup.abs = number(last, 'absMode') > 0
     if (last?.staticPsi_FL) {
         const psi = corners.map(corner => number(last, 'staticPsi_' + corner))
         if (psi.some(value => value !== psi[0]) || profile.front.tire.coldPressure !== profile.rear.tire.coldPressure) {
@@ -109,7 +117,8 @@ function compare(directory, profile, Dynamics) {
     }
     const ac = durations(samples, start, release, braking)
     const model = durations(simulated, start, release, neutral ? Infinity : braking)
-    console.log(directory, profile.revision, setup.pressure.toFixed(1), 'кПа')
+    console.log(directory, profile.revision, profile.front.tire.compound?.name,
+        setup.pressure.toFixed(1), 'кПа', setup.tc ? 'TC' : 'без TC', setup.abs ? 'ABS' : 'без ABS')
     console.table(Object.keys(ac).map(range => ({
         'км/ч': range, 'AC, с': ac[range].toFixed(3), 'Модель, с': model[range]?.toFixed(3) ?? '—'
     })))

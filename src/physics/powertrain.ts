@@ -1,3 +1,4 @@
+import { vehicleProfile } from '../vehicle/coupe'
 import type { VehicleSetup } from '../vehicle/setup'
 
 export type DriveInput = {
@@ -9,22 +10,16 @@ export type DriveInput = {
     handbrake: number
 }
 
-export const wheelInertia = 1.3
-const engineInertia = 0.22
+const { engine, transmission, brakes } = vehicleProfile
+export const wheelInertia = vehicleProfile.rear.tire.inertia
+const { inertia: engineInertia, ignitionRpm, starterTorque, torque: torqueCurve } = engine
 const radiansPerRpm = Math.PI / 30
-export const idleRpm = 850
-const ignitionRpm = 350
-const starterTorque = 45
-const clutchCapacity = 340
-const transmissionEfficiency = .93
-const torsenBiasRatio = 2
-const shiftDelay = .045
-const engagementTime = .27
+export const { idleRpm, revLimit } = engine
+const { clutchCapacity, efficiency: transmissionEfficiency, torsenBiasRatio, upshiftDelay: shiftDelay, engagementTime } = transmission
 const shiftDuration = shiftDelay + engagementTime
-export const finalDrive = 4.1
-const gearRatios = [-3.438, 0, 3.626, 2.189, 1.541, 1.213, 1, 0.767]
-export const topGear = gearRatios.length - 2
-export const revLimit = 7400
+export const { finalDrive } = transmission
+const gearRatios = [transmission.reverse, 0, ...transmission.gearRatios]
+export const topGear = transmission.gearRatios.length
 export const directionSpeedLimit = 20 / 3.6
 
 function ratioFor(gear: number) {
@@ -44,16 +39,6 @@ function engineDrag(rpm: number) {
     return -12 * Math.max(-1, Math.min(1, rpm / 350)) - 0.006 * rpm
 }
 
-const torqueCurve = [
-    [350, 45],
-    [850, 110],
-    [2000, 195],
-    [3700, 250],
-    [5500, 235],
-    [7000, 172000 / (7000 * radiansPerRpm)],
-    [revLimit, 215]
-]
-
 function fullThrottleTorque(rpm: number) {
     for (let i = 1; i < torqueCurve.length; i++) {
         const [end, upper] = torqueCurve[i]
@@ -65,8 +50,9 @@ function fullThrottleTorque(rpm: number) {
 }
 
 export function brakeLimit(brake: number, handbrake: number, front: boolean) {
-    const serviceTorque = 6000 * brake
-    return front ? serviceTorque * 0.65 / 2 : serviceTorque * 0.35 / 2 + 1200 * handbrake
+    const serviceTorque = brakes.torque * brake
+    return front ? serviceTorque * brakes.frontShare / 2
+        : serviceTorque * (1 - brakes.frontShare) / 2 + brakes.handbrakePerWheel * handbrake
 }
 
 export class Powertrain {
@@ -118,7 +104,7 @@ export class Powertrain {
     private updateEngineTorque(startEngine: boolean) {
         const rpm = this.omega / radiansPerRpm
         if (rpm >= revLimit) this.limiting = true
-        if (rpm <= 7200) this.limiting = false
+        if (rpm <= engine.resumeRpm) this.limiting = false
 
         this.drag = engineDrag(rpm)
         this.cranking = this.starterUnlocked && rpm < ignitionRpm && (this.cranking || startEngine)

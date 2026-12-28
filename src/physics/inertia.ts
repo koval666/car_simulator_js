@@ -1,5 +1,5 @@
 import { Vector3 } from 'three'
-import { coupe, sprungInertia, sprungMass } from '../vehicle/coupe'
+import { wheelAxles, sprungInertia, sprungMass } from '../vehicle/coupe'
 
 const size = 10
 export function dot(a: Float64Array, b: Float64Array) {
@@ -54,15 +54,16 @@ export class Inertia {
     }
 
     addWheel(index: number, arm: Vector3, acceleration: Vector3, force: Float64Array) {
+        const { wheelMass } = wheelAxles[index]
         const jacobian = this.row.row
         jacobian.fill(0)
         for (const axis of this.axes) {
             this.row.setPoint(arm, axis, index)
-            addScaled(force, jacobian, -coupe.wheelMass * acceleration.dot(axis))
+            addScaled(force, jacobian, -wheelMass * acceleration.dot(axis))
             for (let i = 0; i < size; i++) {
                 if (jacobian[i] === 0) continue
                 for (let j = 0; j <= i; j++) {
-                    this.lower[i * size + j] += coupe.wheelMass * jacobian[i] * jacobian[j]
+                    this.lower[i * size + j] += wheelMass * jacobian[i] * jacobian[j]
                 }
             }
         }

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { defineConfig, loadEnv } from 'vite'
 import { attachPhoneRelay, phoneRelayPath } from './tools/multiplayer/relay.js'
+import { validateVehicleProfile } from './src/vehicle/profile.ts'
 
 import tracks from './src/world/tracks/tracks.json' with { type: 'json' }
 
@@ -54,7 +55,18 @@ function gr86Package(build) {
     return { directory, files }
 }
 
+function localVehicle(path, development) {
+    if (!path) return null
+    if (!development) throw new Error('Локальный профиль автомобиля доступен только на стенде разработки')
+
+    const profile = JSON.parse(readFileSync(path, 'utf8'))
+    validateVehicleProfile(profile)
+    return profile
+}
+
 export default defineConfig(({ mode, command, isPreview }) => {
+    const vehicle = localVehicle(process.env.VEHICLE_PROFILE, command === 'serve' && !isPreview)
+    const vehicleHash = vehicle ? createHash('sha256').update(JSON.stringify(vehicle)).digest('hex').slice(0, 20) : ''
     const { DEV_ALLOWED_HOST: host } = loadEnv(mode, process.cwd(), 'DEV_ALLOWED_HOST')
     const phoneRelay = command === 'serve' && !isPreview && Boolean(host) && {
         name: 'phone-check-relay',
@@ -133,6 +145,9 @@ export default defineConfig(({ mode, command, isPreview }) => {
 
     return {
         define: {
+            __VEHICLE_PROFILE__: JSON.stringify(vehicle),
+            __VEHICLE_HASH__: JSON.stringify(vehicleHash),
+            'import.meta.env.VITE_LOCAL_VEHICLE': JSON.stringify(vehicle ? '1' : '0'),
             __GR86_PATH__: JSON.stringify(model.directory),
             'import.meta.env.VITE_GAME_VERSION': JSON.stringify(version),
             'import.meta.env.VITE_ROOM_TRACKS': JSON.stringify(multiplayerTracks()),

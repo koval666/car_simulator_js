@@ -1,56 +1,68 @@
-export const gravity = 9.81
-export const steeringLock = 450
-export const mountHeight = 0.60
-export const coupe = Object.freeze({
-    length: 4.265,
-    width: 1.775,
-    height: 1.31,
-    wheelbase: 2.575,
-    frontOverhang: 0.86,
-    frontTrack: 1.52,
-    rearTrack: 1.55,
-    caster: (5 + 55 / 60) * Math.PI / 180,
-    steeringTorqueShare: .446,
-    tireWidth: 0.215,
-    radius: 0.3146,
-    frontWeightShare: 0.53,
-    estimatedMassCenterHeight: 0.52,
-    mass: 1276,
-    wheelMass: 40,
-    tireRate: 220000,
-    tireDamping: 240,
-    rollingResistance: 0.012,
-    dragArea: 0.56,
-    bump: 0.08,
-    droop: 0.09,
-    front: Object.freeze({ rate: 32000, damping: 2600 }),
-    rear: Object.freeze({ rate: 30000, damping: 2400 })
-})
+import { gr86 } from './gr86'
+import { validateVehicleProfile, type AxleProfile, type VehicleProfile } from './profile'
 
-export const sprungMass = coupe.mass - 4 * coupe.wheelMass
-export const sprungInertia = [1750, 1900, 440] as const
+declare const __VEHICLE_PROFILE__: VehicleProfile | null
+
+export const vehicleProfile = typeof __VEHICLE_PROFILE__ === 'undefined' ? gr86 : __VEHICLE_PROFILE__ ?? gr86
+validateVehicleProfile(vehicleProfile)
+
+const { body, steering, front, rear } = vehicleProfile
+export const gravity = 9.81
+export const steeringLock = steering.lock
+export const { mountHeight, sprungInertia } = body
+export const sprungMass = body.mass - 2 * (front.wheelMass + rear.wheelMass)
 
 export function staticLoad(front: boolean) {
-    const fraction = front ? coupe.frontWeightShare : 1 - coupe.frontWeightShare
-    return fraction * coupe.mass * gravity / 2
+    const fraction = front ? body.frontWeightShare : 1 - body.frontWeightShare
+    return fraction * body.mass * gravity / 2
 }
 
-export const halfPatchLength = .055
-export const halfPatchWidth = .08
-export const shoulderGap = coupe.radius - Math.sqrt(coupe.radius ** 2 - halfPatchLength ** 2)
-const frontHeight = coupe.radius - staticLoad(true) / coupe.tireRate - shoulderGap / 2
-const rearHeight = coupe.radius - staticLoad(false) / coupe.tireRate - shoulderGap / 2
+function prepareAxle(axle: AxleProfile, load: number) {
+    const { tire, wheelMass } = axle
+    const shoulderGap = tire.radius - Math.sqrt(tire.radius ** 2 - tire.halfPatchLength ** 2)
+    const hubHeight = tire.radius - load / tire.rate - shoulderGap / 2
+    const preload = load - wheelMass * gravity
+    return {
+        ...axle, hubHeight, shoulderGap, preload,
+        springRate: axle.spring.rate - preload * axle.leverageGain
+    }
+}
+
+const frontAxle = prepareAxle(front, staticLoad(true))
+const rearAxle = prepareAxle(rear, staticLoad(false))
+export const wheelAxles = [frontAxle, frontAxle, rearAxle, rearAxle] as const
+export const coupe = Object.freeze({
+    ...body,
+    frontTrack: front.track,
+    rearTrack: rear.track,
+    caster: steering.caster,
+    steeringTorqueShare: steering.torqueShare,
+    tireWidth: front.tire.width,
+    radius: front.tire.radius,
+    wheelMass: (front.wheelMass + rear.wheelMass) / 2,
+    tireRate: front.tire.rate,
+    tireDamping: front.tire.damping,
+    rollingResistance: front.tire.rollingResistance,
+    dragArea: vehicleProfile.dragArea,
+    bump: front.bump,
+    droop: front.droop,
+    front: frontAxle,
+    rear: rearAxle
+})
+export const { halfPatchLength, halfPatchWidth } = front.tire
+export const { shoulderGap } = frontAxle
+
 export const hubs = [
-    [-coupe.frontTrack / 2, frontHeight, -coupe.wheelbase / 2],
-    [coupe.frontTrack / 2, frontHeight, -coupe.wheelbase / 2],
-    [-coupe.rearTrack / 2, rearHeight, coupe.wheelbase / 2],
-    [coupe.rearTrack / 2, rearHeight, coupe.wheelbase / 2]
+    [-front.track / 2, frontAxle.hubHeight, -body.wheelbase / 2],
+    [front.track / 2, frontAxle.hubHeight, -body.wheelbase / 2],
+    [-rear.track / 2, rearAxle.hubHeight, body.wheelbase / 2],
+    [rear.track / 2, rearAxle.hubHeight, body.wheelbase / 2]
 ] as const
 
 export const massCenter = [
-    0, coupe.estimatedMassCenterHeight, coupe.wheelbase * (0.5 - coupe.frontWeightShare)
+    0, body.massCenterHeight, body.wheelbase * (0.5 - body.frontWeightShare)
 ] as const
 
 export const sprungCenter = massCenter.map((value, axis) =>
-    (value * coupe.mass - hubs.reduce((sum, hub) => sum + hub[axis] * coupe.wheelMass, 0)) / sprungMass
+    (value * body.mass - hubs.reduce((sum, hub, i) => sum + hub[axis] * wheelAxles[i].wheelMass, 0)) / sprungMass
 )

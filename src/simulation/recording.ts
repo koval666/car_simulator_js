@@ -1,10 +1,14 @@
 import { defaultSetup, normalizeSetup, type VehicleSetup } from '../vehicle/setup'
 import type { Command } from '../physics/dynamics'
 import type { TrackPackage } from '../world/tracks/trackPackage'
-import { coupe } from '../vehicle/coupe'
+import { coupe, vehicleProfile } from '../vehicle/coupe'
 import { stepsPerSecond } from './clock'
 
-export const modelVersion = '26-v4'
+declare const __VEHICLE_HASH__: string
+const vehicleHash = typeof __VEHICLE_HASH__ === 'undefined' ? '' : __VEHICLE_HASH__
+export const modelVersion = vehicleHash
+    ? ['26-v4', vehicleProfile.id, vehicleProfile.revision, vehicleHash].join('.')
+    : '26-v4'
 
 export type Run = {
     surface?: 'split' | 'slippery'

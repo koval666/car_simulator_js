@@ -1,5 +1,5 @@
 import { Vector3, type Quaternion } from 'three'
-import { coupe, gravity, hubs, mountHeight, sprungCenter, staticLoad } from '../vehicle/coupe'
+import { coupe, hubs, mountHeight, sprungCenter, vehicleProfile, wheelAxles } from '../vehicle/coupe'
 import { addScaled, Constraint, dot, Inertia } from './inertia'
 import type { SurfaceFriction, Surface } from '../world/surface'
 import { ContactPatch } from './tires/patch'
@@ -16,7 +16,7 @@ function resetWork(work: ContactWork) {
 }
 
 export function centerSteeringAngle(command: number) {
-    return command * 35 * Math.PI / 180
+    return command * vehicleProfile.steering.centerAngle * Math.PI / 180
 }
 
 export function steeringAngle(command: number, index: number) {
@@ -113,7 +113,7 @@ export class Wheel {
         this.patch = new ContactPatch(frictionAt, surface)
         this.traction = this.patch.samples.map(sample => new Traction(sample))
         this.index = index
-        this.preload = staticLoad(index < 2) - coupe.wheelMass * gravity
+        this.preload = wheelAxles[index].preload
         this.restLength = mountHeight - hubs[index][1]
         this.stop.row[6 + index] = 1
     }

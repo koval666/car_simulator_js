@@ -1,3 +1,5 @@
+import { vehicleProfile } from './coupe'
+
 export type VehicleSetup = {
     differential: 'open' | 'torsen' | 'lsd' | 'locked'
     lsdPreload: number
@@ -9,10 +11,7 @@ export type VehicleSetup = {
     pressure: number
 }
 
-export const defaultSetup: Readonly<VehicleSetup> = Object.freeze({
-    differential: 'torsen', lsdPreload: 15, lsdDrive: .22, lsdCoast: .07,
-    abs: true, tc: false, tcStrength: 1, pressure: 230
-})
+export const defaultSetup: Readonly<VehicleSetup> = Object.freeze(vehicleProfile.setup)
 
 export function normalizeSetup(setup: Partial<VehicleSetup>): VehicleSetup {
     return { ...defaultSetup, ...setup }

@@ -1,16 +1,14 @@
 import type { Wheel } from './contact'
 import { coupe } from '../vehicle/coupe'
 
-const front = { ...coupe.front, leverageGain: .75, camberGain: .45, antiRollRate: 7500 }
-const rear = { ...coupe.rear, leverageGain: .95, camberGain: .65, antiRollRate: 4500 }
+const { front, rear } = coupe
 
 function measureWheel(wheel: Wheel, tune: typeof front | typeof rear, side: number) {
     const { travel, speed, preload } = wheel
     const ratio = 1 + tune.leverageGain * travel
     const stroke = travel * (1 + ratio) / 2
-    const springRate = tune.rate - preload * tune.leverageGain
-    wheel.spring = (preload + springRate * stroke) * ratio
-    wheel.damper = tune.damping * speed * ratio ** 2
+    wheel.spring = (preload + tune.springRate * stroke) * ratio
+    wheel.damper = tune.spring.bumpDamping * speed * ratio ** 2
     wheel.camber = -side * tune.camberGain * travel
 
     const compression = Math.max(0, travel - (coupe.bump - .02))

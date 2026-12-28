@@ -2,7 +2,7 @@ import { createPlayback } from '../ui/playback'
 import { setupHudPreferences } from '../ui/hudPreferences'
 import { LapPanel } from '../ui/lapPanel'
 import { locationName } from '../ui/tracks/trackMenu'
-import { coupe } from '../vehicle/coupe'
+import { coupe, vehicleProfile } from '../vehicle/coupe'
 import { dt, stepsPerSecond } from '../simulation/clock'
 import type { Display, FromSimulation } from '../simulation/simulationProtocol'
 import { freeDrive, type Session } from './session'
@@ -22,6 +22,12 @@ type ScreenState = {
 
 export function createDriveDisplay(session: Session, state: ScreenState) {
     const mainMenu = document.querySelector<HTMLDialogElement>('#start-screen')!
+    const imported = import.meta.env.VITE_LOCAL_VEHICLE === '1'
+    const vehicleName = imported ? vehicleProfile.name : 'GR86'
+    if (imported) {
+        mainMenu.querySelector('h1')!.textContent = vehicleName + ' · кузов GR86'
+        element('site').closest('header')!.querySelector('h1')!.textContent = vehicleName
+    }
     const scene = document.querySelector('section')!
     let menuRequested = false
     const pauseMenu = element('pause-menu')
@@ -147,7 +153,7 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
         element('site').textContent = track?.entry.title.toUpperCase() ?? (parking ? 'ПАРКОВКА: 120 × 120 М' : 'СЕТКА: 1 М')
         element('size').textContent = session.mode.kind === 'trial' ? message.title
             : (track ? track.entry.title : parking ? 'Парковка' : 'Сетка 1 м') + ': ' + dimensions
-        element('pause-location').textContent = 'GR86   /   ' + (session.mode.kind === 'drive' ? element('site').textContent : rideName)
+        element('pause-location').textContent = vehicleName + '   /   ' + (session.mode.kind === 'drive' ? element('site').textContent : rideName)
         const back = element('drive-again')
         back.hidden = session.mode.kind === 'drive' || replay
         if (session.mode.kind !== 'drive') back.textContent = names[session.mode.kind] + ': За руль'

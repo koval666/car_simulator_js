@@ -15,7 +15,7 @@ export function driveRoute(slug: string, room: string) {
 }
 
 export function canStartPair() {
-    if (!import.meta.env.DEV) return false
+    if (import.meta.env.VITE_LOCAL_VEHICLE === '1' || !import.meta.env.DEV) return false
 
     const local = import.meta.env.VITE_MULTIPLAYER_RELAY
     if (location.hostname === '127.0.0.1' && /^ws:\/\/127\.0\.0\.1:\d+$/.test(local)) return true
@@ -25,6 +25,7 @@ export function canStartPair() {
 }
 
 export function canStartRooms() {
+    if (import.meta.env.VITE_LOCAL_VEHICLE === '1') return false
     return import.meta.env.PROD ? window.isSecureContext : canStartPair()
 }
 

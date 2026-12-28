@@ -128,7 +128,8 @@ function script.update(dt)
     elseif phase == 'accelerate' then
         controls.gas = 1
         controls.clutch = math.min(1, (elapsed - since) / 1.5)
-        if elapsed >= shift and (car.gear == 0 or (car.rpm > 6800 and car.gear < car.gearCount)) then
+        local shiftRpm = car.rpmLimiter > 200 and math.min(6800, car.rpmLimiter - 200) or 6800
+        if elapsed >= shift and (car.gear == 0 or (car.rpm > shiftRpm and car.gear < car.gearCount)) then
             controls.gearUp = true
             shift = elapsed + 0.45
         end

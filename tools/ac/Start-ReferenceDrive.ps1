@@ -8,7 +8,8 @@ param(
     [ValidateRange(55,78)][int]$CoastEndKmh = 78,
     [ValidateRange(15,40)][int]$PressurePsi,
     [ValidateRange(-1,99)][int]$Compound = -1,
-    [switch]$DisableTC
+    [switch]$DisableTC,
+    [switch]$SdkFormula
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,15 @@ $source = Join-Path $PSScriptRoot 'ReferenceDrive\ReferenceDrive.py'
 $target = Join-Path $python 'ReferenceDrive.py'
 $pilot = Join-Path $Game 'apps\lua\ReferencePilot'
 $automatic = $Scenario -ne 'manual'
+$carPath = Join-Path $Game "content\cars\$Car"
+$sourceCar = $carPath
+if ($SdkFormula) {
+    if ($PSBoundParameters.ContainsKey('Car')) { throw 'Do not combine -SdkFormula with -Car' }
+    $Car = 'formula_k'
+    $carPath = Join-Path $Game 'content\cars\formula_k'
+    $sourceCar = Join-Path $Game 'sdk\dev\content\cars\formula_k'
+    if (Get-Item -Force -LiteralPath $carPath -ErrorAction SilentlyContinue) { throw "Existing car at $carPath" }
+}
 if (($PressurePsi -or $Compound -ge 0 -or $DisableTC) -and !$automatic) { throw 'Setup changes require the automatic pilot' }
 $pilotFiles = @('manifest.ini', 'ReferencePilot.lua')
 $exe = Join-Path $Game 'acs.exe'
@@ -35,7 +45,7 @@ if ($automatic) {
     if (!(Test-Path -LiteralPath "$Game\dwrite.dll")) { throw 'The pilot requires CSP' }
     if (Test-Path -LiteralPath $pilot) { throw "Existing app, refusing to replace $pilot" }
 }
-$skin = Get-ChildItem -Directory -LiteralPath "$Game\content\cars\$Car\skins" | Sort-Object Name | Select-Object -First 1 -ExpandProperty Name
+$skin = Get-ChildItem -Directory -LiteralPath "$sourceCar\skins" | Sort-Object Name | Select-Object -First 1 -ExpandProperty Name
 if (!$skin -or $skin -notmatch '^[a-zA-Z0-9_-]+$') { throw 'Missing or unsupported skin' }
 foreach ($file in @($exe, $source, "$Game\content\tracks\$Track\$Layout\data\surfaces.ini")) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
@@ -118,9 +128,14 @@ $oldBytecode = $env:PYTHONDONTWRITEBYTECODE
 $oldAppId = $env:SteamAppId
 $created = $false
 $pilotCreated = $false
+$linked = $false
 $process = $null
 Write-Output "Session $session"
 try {
+    if ($SdkFormula) {
+        New-Item -ItemType Junction -Path $carPath -Target $sourceCar | Out-Null
+        $linked = $true
+    }
     New-Item -ItemType Directory -Path $python | Out-Null
     $created = $true
     Copy-Item -LiteralPath $source -Destination $target
@@ -159,6 +174,18 @@ try {
     $env:REFERENCE_DRIVE_DIRECTORY = $oldDirectory
     $env:PYTHONDONTWRITEBYTECODE = $oldBytecode
     $env:SteamAppId = $oldAppId
+    if ($linked) {
+        try {
+            $link = Get-Item -Force -LiteralPath $carPath
+            if ($link.LinkType -eq 'Junction' -and $link.LinkTarget -eq $sourceCar) {
+                [IO.Directory]::Delete($carPath)
+            } else {
+                Write-Warning "Changed outside launcher: $carPath"
+            }
+        } catch {
+            Write-Warning "Check temporary junction at $carPath. $_"
+        }
+    }
     foreach ($name in $temporary.Keys) {
         $path = Join-Path $cfg $name
         $current = [IO.File]::ReadAllText($path)

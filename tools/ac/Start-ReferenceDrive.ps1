@@ -3,7 +3,7 @@ param(
     [string]$Car = 'tbb_toyota_gr86_premium',
     [string]$Track = 'ks_drag',
     [string]$Layout = 'drag2000',
-    [ValidateSet('manual','brake','coast','steering')][string]$Scenario = 'manual',
+    [ValidateSet('manual','brake','coast','steering','settle')][string]$Scenario = 'manual',
     [ValidateRange(10,3600)][int]$Seconds = 60,
     [ValidateRange(55,78)][int]$CoastEndKmh = 78,
     [ValidateRange(15,40)][int]$PressurePsi,
@@ -24,6 +24,7 @@ $source = Join-Path $PSScriptRoot 'ReferenceDrive\ReferenceDrive.py'
 $target = Join-Path $python 'ReferenceDrive.py'
 $pilot = Join-Path $Game 'apps\lua\ReferencePilot'
 $automatic = $Scenario -ne 'manual'
+if ($Scenario -eq 'settle' -and !$PSBoundParameters.ContainsKey('Seconds')) { $Seconds = 110 }
 $physicsMode = if ($NativePhysics) { 'native' } else { 'extended' }
 $carPath = Join-Path $Game "content\cars\$Car"
 $sourceCar = $carPath
@@ -376,6 +377,9 @@ function Export-ReferenceTelemetry {
     }
     $columns += @('extendedPhysics', 'physicsMode')
     $columns += @('collisionCount', 'collisionDepth', 'collisionRejected', 'steerCorrection', 'headingErrorDeg', 'lateralOffsetM')
+    if ($Scenario -eq 'settle') {
+        $columns += @('brake', 'handbrake', 'isInPitlane', 'isInPit', 'gravity', 'settleResult')
+    }
     $audio = [Collections.Generic.List[string]]::new()
     $forces = @(
         if (Test-Path -LiteralPath $log) {
@@ -406,7 +410,7 @@ if ($last.extendedPhysics -notin '0','1' -or ($forceSamples | Where-Object {
     $_.physicsMode -cne $physicsMode -or $_.extendedPhysics -cne $last.extendedPhysics
 })) { throw 'Missing or inconsistent CSP physics markers in forces.csv' }
 if (!$NativePhysics -and $last.extendedPhysics -ne '1') { throw 'CSP extended physics was not activated' }
-if ($Scenario -in 'brake','coast') {
+if ($Scenario -in 'brake','coast','settle') {
     foreach ($sample in $forceSamples) {
         if (!$sample.collisionDepth -or !$sample.steerCorrection -or !$sample.headingErrorDeg -or !$sample.lateralOffsetM) {
             throw 'Missing collision or direction data in forces.csv'
@@ -422,7 +426,7 @@ if ($Scenario -in 'brake','coast') {
             throw "Coast requires centred steering at $($sample.elapsed_s) s in forces.csv"
         }
     }
-    if ($last.phase -ne 'brake' -or [double]$last.kmh -gt 1) {
+    if ($Scenario -ne 'settle' -and ($last.phase -ne 'brake' -or [double]$last.kmh -gt 1)) {
         throw 'Collision monitoring ended before the final stop. See forces.csv'
     }
 }
@@ -448,6 +452,40 @@ if ($automatic) {
                 }
             }
         }
+    }
+    if ($Scenario -eq 'settle') {
+        if ($last.settleResult -eq 'stopTimeout') {
+            throw "Natural stop not reached within 60 s. Last speed $($last.kmh) km/h. See forces.csv"
+        }
+        if ($last.settleResult -ne 'stopped') {
+            throw "Settle incomplete in phase $($last.phase) ($($last.settleResult)). See forces.csv"
+        }
+        if ($peak -lt 10 -or $peak -gt 16 -or $forceSamples.phase -notcontains 'roll') {
+            throw 'Missing low-speed launch or free roll in settle'
+        }
+        $restStart = $null
+        foreach ($sample in $forceSamples) {
+            if (!$sample.steer -or [double]$sample.steer -ne 0 -or [double]$sample.steerCorrection -ne 0) {
+                throw "Settle requires centred steering at $($sample.elapsed_s) s"
+            }
+            if ($sample.phase -in 'roll','rest') {
+                if (!$sample.gear -or !$sample.gas -or !$sample.brake -or !$sample.handbrake -or
+                    [int]$sample.gear -ne 0 -or [double]$sample.gas -ge 0.05 -or
+                    [double]$sample.brake -ne 0 -or [double]$sample.handbrake -ne 0) {
+                    throw "Settle requires neutral and released pedals at $($sample.elapsed_s) s"
+                }
+            }
+            if ($sample.phase -ne 'rest' -or [double]$sample.kmh -ge 0.1) {
+                $restStart = $null
+            } elseif ($null -eq $restStart) {
+                $restStart = [double]$sample.elapsed_s
+            }
+        }
+        if ($null -eq $restStart -or [double]$last.elapsed_s - $restStart -lt 5) {
+            throw 'Incomplete rest window after free roll. See forces.csv'
+        }
+        Write-Output "Natural stop recorded. Rest window begins at $restStart s in forces.csv"
+        return
     }
     if ($Scenario -eq 'steering') {
         if ($peak -gt 2) { throw 'Invalid stationary steering run' }

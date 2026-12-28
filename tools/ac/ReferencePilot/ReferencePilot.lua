@@ -2,11 +2,12 @@ local sim = ac.getSim()
 local config = ac.INIConfig.raceConfig()
 local scenario = config:get('REFERENCE_DRIVE', 'SCENARIO', '')
 local manual = scenario == 'manual'
+local settling = scenario == 'settle'
 local run = config:get('REFERENCE_DRIVE', 'RUN_ID', '')
 local physicsMode = config:get('REFERENCE_DRIVE', 'PHYSICS_MODE', '')
 if sim.isOnlineRace or sim.isReplayActive or run == '' then return end
 if not manual and (ac.getTrackID() ~= 'ks_drag' or ac.getTrackLayout() ~= 'drag2000'
-    or (scenario ~= 'brake' and scenario ~= 'coast' and scenario ~= 'steering')) then return end
+    or (scenario ~= 'brake' and scenario ~= 'coast' and scenario ~= 'steering' and not settling)) then return end
 
 local car = ac.getCar(0)
 local controls
@@ -20,6 +21,7 @@ local since = 0
 local peak = 0
 local shift = 0
 local stoppedFor = 0
+local rollDeadline = 0
 local endSpeed = math.clamp(config:get('REFERENCE_DRIVE', 'END_SPEED', 78), 55, 78)
 local nextSample = 0
 local nextAudio = 0
@@ -78,7 +80,7 @@ local function trySetBallast()
     return ok
 end
 
-local function recordForces(correction, headingErrorDeg)
+local function recordForces(correction, headingErrorDeg, settleResult)
     local state = ac.getCarPhysics(0)
     if not state or not state.isAvailable then return end
     local cd, cl = 0, 0
@@ -119,6 +121,14 @@ local function recordForces(correction, headingErrorDeg)
     row[#row + 1] = correction
     row[#row + 1] = headingErrorDeg or ''
     row[#row + 1] = startZ and car.position.z - startZ or ''
+    if settling then
+        row[#row + 1] = car.brake
+        row[#row + 1] = car.handbrake
+        row[#row + 1] = car.isInPitlane and 1 or 0
+        row[#row + 1] = car.isInPit and 1 or 0
+        row[#row + 1] = sim.gravity
+        row[#row + 1] = settleResult or 'running'
+    end
     ac.log('ReferenceForces ' .. run .. ' ' .. table.concat(row, ','))
 end
 
@@ -135,7 +145,62 @@ end
 
 local function enter(nextPhase)
     phase, since = nextPhase, elapsed
+    if settling then nextSample = 0 end
     ac.log(string.format('ReferencePilot %s %.3f s %.2f km/h %d rpm', phase, elapsed, car.speedKmh, math.floor(car.rpm)))
+end
+
+local function resetControls(correction)
+    controls.steer, controls.handbrake = correction, 0
+    controls.gas, controls.brake, controls.clutch = 0, 0, 0
+end
+
+local function atRest()
+    if car.speedKmh >= 0.1 then return false end
+    for i = 0, 3 do
+        if math.abs(car.wheels[i].angularSpeed) >= 0.2 then return false end
+    end
+    return true
+end
+
+local function advanceSettle(dt)
+    if collisionRejected then return 'collision' end
+    if peak > 16 then return 'overspeed' end
+    if phase == 'hold' then
+        controls.brake = 1
+        if car.gear ~= 0 then ac.switchToNeutralGear() end
+        if elapsed >= 2 then enter('launch') end
+    elseif phase == 'launch' then
+        if elapsed - since > 10 then return 'launchTimeout' end
+        if car.gear == 1 and car.speedKmh >= 11 then
+            ac.switchToNeutralGear()
+            enter('neutral')
+        elseif car.gear == 1 then
+            controls.gas = 0.45 * math.min(1, (elapsed - since) / 0.75)
+            controls.clutch = math.min(1, (elapsed - since) / 1.5)
+        elseif car.gear == 0 and elapsed >= shift then
+            controls.gearUp = true
+            shift = elapsed + 0.45
+        end
+    elseif phase == 'neutral' then
+        if elapsed - since > 3 then return 'neutralTimeout' end
+        if car.gear ~= 0 then
+            ac.switchToNeutralGear()
+        elseif car.gas < 0.05 then
+            rollDeadline = elapsed + 60
+            enter('roll')
+        end
+    elseif car.gear ~= 0 then
+        return 'lostNeutral'
+    elseif not atRest() then
+        stoppedFor = 0
+        if phase == 'rest' then enter('roll') end
+        if elapsed >= rollDeadline then return 'stopTimeout' end
+    elseif phase == 'roll' then
+        stoppedFor = stoppedFor + dt
+        if stoppedFor >= 1 then enter('rest') end
+    elseif elapsed - since >= 6 then
+        return 'stopped'
+    end
 end
 
 ac.log('ReferencePilot armed: ' .. scenario)
@@ -157,7 +222,7 @@ function script.update(dt)
             ac.shutdownAssettoCorsa()
             return
         end
-        if straight then startZ = car.position.z end
+        if straight or settling then startZ = car.position.z end
         enter('hold')
     end
     elapsed = elapsed + dt
@@ -166,8 +231,14 @@ function script.update(dt)
         collisionRejected = true
         nextSample = 0
     end
-    local headingErrorDeg = straight and math.deg(math.atan2(car.look.z, car.look.x)) or nil
+    local headingErrorDeg = (straight or settling) and math.deg(math.atan2(car.look.z, car.look.x)) or nil
     local correction = straight and steeringCorrection(headingErrorDeg) or 0
+    local settleResult
+    if settling then
+        resetControls(0)
+        settleResult = advanceSettle(dt)
+        if settleResult then nextSample = 0 end
+    end
     if not manual and run ~= '' and elapsed >= nextAudio then
         nextAudio = elapsed + 0.05
         local ok, err = pcall(recordAudioParameters)
@@ -178,15 +249,18 @@ function script.update(dt)
     end
     if run ~= '' and elapsed >= nextSample then
         nextSample = elapsed + (phase == 'accelerate' and 0 or 0.05)
-        local ok, err = pcall(recordForces, correction, headingErrorDeg)
+        local ok, err = pcall(recordForces, correction, headingErrorDeg, settleResult)
         if not ok then
             ac.log('ReferenceForces unavailable: ' .. tostring(err))
             run = ''
         end
     end
-    if manual then return end
-    controls.steer, controls.handbrake = correction, 0
-    controls.gas, controls.brake, controls.clutch = 0, 0, 0
+    if settleResult then
+        enter('done')
+        ac.shutdownAssettoCorsa()
+    end
+    if manual or settling then return end
+    resetControls(correction)
     if scenario == 'steering' then
         controls.brake = 1
         local step = math.floor(elapsed / 1.5) + 1

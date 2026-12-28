@@ -4,6 +4,7 @@ import type { AudioMessage, Path } from './protocol'
 import { PowerSound, WheelSound, AirSound, ImpactSound, sampleRate } from './synthesis'
 
 const samplesPerStep = sampleRate / stepsPerSecond
+const holdSamples = .08 * sampleRate
 const slew = 1 - Math.exp(-1 / (.022 * sampleRate))
 const fade = 1 - Math.exp(-1 / (.005 * sampleRate))
 const bodyFilter = 1 - Math.exp(-2 * Math.PI * 168 / sampleRate)
@@ -240,6 +241,8 @@ export class CarProcessor {
     private outLeft = 0
     private outRight = 0
     private starved = false
+    private lastUnderrun = -Infinity
+    private previousUnderrun = -Infinity
     readonly diagnostics = { underruns: 0, skipped: 0, limited: 0, peak: 0, monoPeak: 0, bufferedMs: 0 }
     private reportAt = 0
 
@@ -253,6 +256,7 @@ export class CarProcessor {
             this.queue.length = 0
             this.active = this.arrival = this.origin = undefined
             this.starved = false
+            this.previousUnderrun = this.lastUnderrun = -Infinity
             this.gain = 0
             if (message.kind === 'reset') {
                 this.mixer = new Mixer()
@@ -272,17 +276,29 @@ export class CarProcessor {
             const target = Math.max(.03, Math.min(.09, interval * 1.65)) * sampleRate
             this.reserve += (target - this.reserve) * (target > this.reserve ? .5 : .025)
         }
-        this.arrival = currentFrame
-
         const first = message.first
         const offset = first * samplesPerStep
         const lead = this.origin === undefined ? 0 : this.origin + offset - currentFrame
-        if (this.origin === undefined || lead < -this.reserve || lead > .18 * sampleRate) {
+        const duration = message.frames.length * samplesPerStep
+        const hasCurrentStep = Math.round(lead + duration - samplesPerStep) >= 0
+        // Полностью просроченные пакеты оставляют один непрерывный провал. Пачку после паузы пропускаем до актуальных шагов.
+        const stillEmpty = this.arrival !== undefined && this.arrival > this.lastUnderrun
+            && currentFrame - this.arrival >= duration / 2
+        const refill = this.starved && !this.queue.length && lead < 0 && lead >= -this.reserve
+            && lead + duration < this.reserve
+            && (hasCurrentStep ? currentFrame - this.previousUnderrun <= .5 * sampleRate : stillEmpty)
+        this.arrival = currentFrame
+
+        if (this.origin === undefined || lead < -this.reserve || lead > .18 * sampleRate || refill) {
             this.diagnostics.skipped += this.queue.length
             this.queue.length = 0
-            const duration = message.frames.length * samplesPerStep
-            // Догоняющий пакет сам даёт запас. Ожидание всей его длины повторно срывает синхронизацию.
-            const delay = this.active ? Math.min(0, this.reserve - duration) : this.reserve
+            this.previousUnderrun = this.lastUnderrun = -Infinity
+            let delay = this.reserve
+            if (this.active) {
+                // При устойчивом опоздании начало каждого пакета теряется. Длину самого пакета уже можно зачесть в запас.
+                const wait = refill ? Math.max(0, this.active.at + samplesPerStep + holdSamples - currentFrame) : 0
+                delay = Math.min(wait, this.reserve - duration)
+            }
             this.origin = currentFrame + Math.round(delay) - offset
             this.anchorPending = !this.active
         }
@@ -322,9 +338,11 @@ export class CarProcessor {
         const future = this.queue[0]
         if (!future && elapsed > samplesPerStep && !this.starved) {
             this.diagnostics.underruns++
+            this.previousUnderrun = this.lastUnderrun
+            this.lastUnderrun = now
             this.starved = true
         }
-        const present = elapsed < samplesPerStep + .08 * sampleRate
+        const present = elapsed < samplesPerStep + holdSamples
         this.gain += fade * (Number(present) - this.gain)
         const frame = this.active.frame
         const t = future ? Math.min(1, Math.max(0, elapsed / (future.at - this.active.at))) : 0

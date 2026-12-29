@@ -383,6 +383,12 @@ async function changeVehicle(profile: VehicleProfile) {
 }
 
 let promoPending = activePromo
+if (promoPending) {
+    const address = new URL(location.href)
+    address.searchParams.delete('promo')
+    history.replaceState(history.state, '', address)
+}
+
 function enableMultiplayer() {
     multiplayerMenu.enable()
     roomMenu.enable()

@@ -1,7 +1,6 @@
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { readTurnixCredentials, turnixTimestamp, turnixTtlSeconds } from './turnix.js';
 
-const usageThreshold = 0.8;
 const report = { status: 'error' };
 let step = 'token';
 
@@ -53,8 +52,8 @@ function checkQuota(data) {
         step = 'plan';
         throw new Error();
     }
-    if (used >= limit * usageThreshold) {
-        step = 'reserve';
+    if (used >= limit) {
+        step = 'quota';
         throw new Error();
     }
 }
@@ -97,10 +96,9 @@ try {
 } catch (error) {
     report.error = error?.name === 'TimeoutError' ? 'timeout' : step;
     process.exitCode = 1;
-    if (['plan', 'quota', 'reserve'].includes(report.error)) {
-        const unavailable = report.error === 'plan' ? 'plan' : 'quota';
+    if (report.error === 'plan' || report.error === 'quota') {
         try {
-            await writeCredentials(JSON.stringify({ unavailable }));
+            await writeCredentials(JSON.stringify({ unavailable: report.error }));
         } catch {
             report.error = 'write';
         }

@@ -5,7 +5,7 @@ const expiryMarginMs = 60000
 
 export function isTurnEnabled() {
     const page = globalThis.location
-    if (!page || new URLSearchParams(page.search).get('turn') !== '1') return false
+    if (!page || new URLSearchParams(page.search).get('turn') === '0') return false
 
     return page.protocol === 'https:'
         || page.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(page.hostname)

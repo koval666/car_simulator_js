@@ -17,6 +17,12 @@ export function playerSource(profile: VehicleProfile) {
     return override ?? sources[profile.id] ?? sources[vehicles[0].id]
 }
 
+export function collectTextures(material: T.Material, textures: Set<T.Texture>) {
+    for (const value of Object.values(material)) {
+        if (value instanceof T.Texture && !value.isRenderTargetTexture) textures.add(value)
+    }
+}
+
 export function createVehicleResources() {
     const geometries = new Set<T.BufferGeometry>()
     const materials = new Set<T.Material>()
@@ -29,9 +35,7 @@ export function createVehicleResources() {
             for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
                 if (materials.has(material)) continue
                 materials.add(material)
-                for (const value of Object.values(material)) {
-                    if (value instanceof T.Texture && !value.isRenderTargetTexture) textures.add(value)
-                }
+                collectTextures(material, textures)
             }
         })
     }
@@ -101,6 +105,34 @@ async function download(url: string, report: ModelProgress, retry: boolean, sign
     }
 }
 
+let interiorLoads = 0
+
+async function parseInterior(loader: GLTFLoader, data: ArrayBuffer) {
+    // Создание Blob URL сразу для всех изображений GLB задерживает кадр и опустошает очередь звука.
+    loader.register(parser => {
+        let batch = Promise.resolve()
+        let count = 0
+        return {
+            name: 'InteriorTextures',
+            loadTexture(index) {
+                if (count++ % 8 === 0) {
+                    batch = batch.then(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+                }
+                return batch.then(() => parser.loadTexture(index))
+            }
+        }
+    })
+
+    if (!interiorLoads) MeshoptDecoder.useWorkers(1)
+    interiorLoads++
+    try {
+        return await loader.parseAsync(data, '')
+    } finally {
+        interiorLoads--
+        if (!interiorLoads) MeshoptDecoder.useWorkers(0)
+    }
+}
+
 async function loadPart(directory: string,
     file: string,
     report: ModelProgress,
@@ -117,7 +149,7 @@ async function loadPart(directory: string,
             let textureFailed = false
             manager.onError = () => { textureFailed = true }
             const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder)
-            const { scene } = await loader.parseAsync(data, '')
+            const { scene } = file === 'interior' ? await parseInterior(loader, data) : await loader.parseAsync(data, '')
             if (textureFailed || signal?.aborted) {
                 const resources = createVehicleResources()
                 resources.collect(scene)

@@ -13,7 +13,7 @@ import { shadowLength, shadowScale, shadowWidth } from './vehicle/dimensions'
 import { buildBody, createBodyGroup } from './vehicle/body'
 import { buildCabin } from './vehicle/cabin'
 import { buildOpenWheel, buildSlick, isOpenWheel } from './vehicle/openWheel'
-import { copyWheel, createBodyPaint, createVehicleResources, loadVehicleModel, playerSource, setBrakeLights, type ModelProgress, type RollingModel } from './vehicle/gr86'
+import { collectTextures, copyWheel, createBodyPaint, createVehicleResources, loadVehicleModel, playerSource, setBrakeLights, type ModelProgress, type RollingModel } from './vehicle/gr86'
 import type { Quality } from '../world/tracks/trackPackage'
 import { createOpponent } from './vehicle/opponent'
 import { createChase } from './chase'
@@ -415,10 +415,41 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         if (interior) interior.cabin.visible = inside
     }
 
+    async function prepareInterior(cabin: T.Object3D, exterior: Exterior) {
+        const programs = renderer.info.programs
+        const first = programs?.length ?? 0
+        const materials = renderer.compile(cabin, chase, scene)
+        const textures = new Set<T.Texture>()
+        for (const material of materials) collectTextures(material, textures)
+
+        // Three.js запрашивает журнал шейдера при первом показе. Пока драйвер занят, оставляем внешнюю камеру и опрос ввода.
+        const parallel = gl.getExtension('KHR_parallel_shader_compile')
+        const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        for (const program of programs?.slice(first) ?? []) {
+            do {
+                await frame()
+                if (playerModels.exterior !== exterior || gl.isContextLost()) return
+            } while (parallel && !gl.getProgramParameter(program.program, parallel.COMPLETION_STATUS_KHR))
+            program.getUniforms()
+        }
+        let deadline = 0
+        for (const texture of textures) {
+            if (performance.now() >= deadline) {
+                await frame()
+                if (playerModels.exterior !== exterior || gl.isContextLost()) return
+                deadline = performance.now() + 3
+            }
+            renderer.initTexture(texture)
+        }
+        await frame()
+    }
+
     async function loadInterior(report: ModelProgress, refresh: boolean) {
         const { exterior } = playerModels
         if (!exterior) throw new Error('Сначала загрузите кузов.')
         const loaded = await exterior.loadInterior(report, refresh)
+        if (playerModels.exterior !== exterior) return
+        await prepareInterior(loaded.cabin, exterior)
         if (playerModels.exterior !== exterior) return
         interior = loaded
         interior.cabin.visible = false

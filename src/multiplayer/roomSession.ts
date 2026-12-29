@@ -13,7 +13,7 @@ export type HostReleased = { type: 'hostReleased', release: string }
 
 export type RoomSession = {
     readonly options: GroupOptions & { pit: number }
-    readonly room: RoomListing & { readonly joinHint: string }
+    readonly room: RoomListing & { readonly joinHint: string, readonly generation: number }
     readonly trackDay: {
         begin(generation: number): void
         record(generation: number, event: LapEvent): void

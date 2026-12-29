@@ -25,6 +25,7 @@ export class SimulationClient {
     private received = 0
     private stateRequest = 0
     private generation = 0
+    private pausedHostGeneration?: number
     private network?: PairSession | GroupSession | RoomSession
     private preparation?: Promise<void>
     private driverProfile?: DriverProfile
@@ -78,6 +79,7 @@ export class SimulationClient {
         this.worker?.terminate()
         this.worker = worker
         this.generation = 0
+        this.pausedHostGeneration = undefined
         this.seq = this.received = this.stateRequest = 0
         worker.onerror = worker.onmessageerror = () => {
             if (worker === this.worker) this.fail()
@@ -110,9 +112,9 @@ export class SimulationClient {
             }
             const previous = this.network
             if (data.type === 'ready') this.generation = data.generation
-            if ((data.type === 'ready' || data.type === 'state' && data.interruption?.cause !== 'lag')
+            if ((data.type === 'ready' || data.type === 'state')
                 && data.generation === this.generation && previous && 'room' in previous) {
-                previous.clearCurrentPerformance()
+                this.updateRoomPerformance(previous, data)
             }
             this.receive(data)
             if (data.type === 'ready' && this.network === previous) {
@@ -120,6 +122,21 @@ export class SimulationClient {
                 this.timing?.begin(this.generation)
             }
         }
+    }
+
+    private updateRoomPerformance(session: RoomSession,
+        message: Extract<FromSimulation, { type: 'ready' | 'state' }>) {
+
+        const host = session.options.slot === session.room.host
+        if (message.type === 'state' && message.interruption?.cause === 'lag') {
+            this.pausedHostGeneration = host && message.paused ? session.room.generation : undefined
+            return
+        }
+
+        const resumedAfterLag = message.type === 'state' && !message.paused && host
+            && this.pausedHostGeneration === session.room.generation
+        this.pausedHostGeneration = undefined
+        if (!resumedAfterLag) session.clearCurrentPerformance()
     }
 
     send(request: Request, generation: number) {
@@ -195,6 +212,7 @@ export class SimulationClient {
     stopNetwork() {
         const network = this.network
         this.network = undefined
+        this.pausedHostGeneration = undefined
         this.preparation = undefined
         return network?.close()
     }

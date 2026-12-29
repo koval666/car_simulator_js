@@ -8,6 +8,7 @@ type TrackMaterial = { key: string, friction: number }
 
 const cellSize = 1
 const tileSize = cellSize / 8
+const heightCacheSide = 16
 const tileCacheSide = 64
 const tileCacheMask = tileCacheSide - 1
 const edgeTolerance = 1e-8
@@ -80,6 +81,7 @@ export class TrackSurface implements Surface {
     private readonly offsets: Uint32Array
     private readonly indices: Uint32Array
     private readonly tiles = new Array<SurfaceTile | undefined>(tileCacheSide ** 2)
+    private readonly heightBounds = new Array<{ x: number, z: number, height: number } | undefined>(heightCacheSide ** 2)
 
     constructor(data: Float32Array,
         materials: TrackMaterial[],
@@ -218,6 +220,57 @@ export class TrackSurface implements Surface {
         const relief = this.kerbs && face.contact.material === 'curb' ? this.kerbs.reliefAt(x, z, normal) : 0
         if (normal) normal.normalize()
         return relief
+    }
+
+    private cellMaximumHeight(x: number, z: number) {
+        const mask = heightCacheSide - 1
+        const slot = (z & mask) * heightCacheSide + (x & mask)
+        const cached = this.heightBounds[slot]
+        if (cached && cached.x === x && cached.z === z) return cached.height
+
+        const column = x - this.minX
+        if (column < 0 || column >= this.width) return -Infinity
+        const index = (z - this.minZ) * this.width + column
+        if (index < 0 || index >= this.offsets.length - 1) return -Infinity
+
+        let maximum = -Infinity
+        for (let i = this.offsets[index]; i < this.offsets[index + 1]; i++) {
+            const face = this.faces[this.indices[i]]
+            if (this.kerbs && face.contact.material === 'curb') {
+                maximum = Infinity
+                break
+            }
+            // Экстраполяция до угла ячейки учитывает и допуск на выход за ребро треугольника.
+            const px = (face.slopeX < 0 ? x : x + 1) * cellSize
+            const pz = (face.slopeZ < 0 ? z : z + 1) * cellSize
+            maximum = Math.max(maximum, height(face, px, pz))
+        }
+
+        if (cached) {
+            cached.x = x
+            cached.z = z
+            cached.height = maximum
+        } else {
+            this.heightBounds[slot] = { x, z, height: maximum }
+        }
+        return maximum
+    }
+
+    maximumHeightIn(minX: number, minZ: number, maxX: number, maxZ: number) {
+        const left = cell(minX)
+        const right = cell(maxX)
+        const first = cell(minZ)
+        const last = cell(maxZ)
+        if (!Number.isSafeInteger(left) || !Number.isSafeInteger(right)
+            || !Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return Infinity
+
+        let maximum = -Infinity
+        for (let z = first; z <= last; z++) {
+            for (let x = left; x <= right; x++) {
+                maximum = Math.max(maximum, this.cellMaximumHeight(x, z))
+            }
+        }
+        return maximum
     }
 
     heightAt(x: number, z: number, referenceY?: number) {

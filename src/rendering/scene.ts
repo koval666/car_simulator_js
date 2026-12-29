@@ -425,7 +425,23 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         // Three.js запрашивает журнал шейдера при первом показе. Пока драйвер занят, оставляем внешнюю камеру и опрос ввода.
         const parallel = gl.getExtension('KHR_parallel_shader_compile')
         const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-        for (const program of programs?.slice(first) ?? []) {
+        const pending = programs?.slice(first) ?? []
+        if (!parallel && pending.length && 'fenceSync' in gl) {
+            // Без KHR первый запрос журнала может ждать всю очередь компиляции в потоке ввода.
+            const compiled = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+            if (compiled) {
+                try {
+                    gl.flush()
+                    while (gl.clientWaitSync(compiled, 0, 0) === gl.TIMEOUT_EXPIRED) {
+                        await frame()
+                        if (playerModels.exterior !== exterior || gl.isContextLost()) return
+                    }
+                } finally {
+                    gl.deleteSync(compiled)
+                }
+            }
+        }
+        for (const program of pending) {
             do {
                 await frame()
                 if (playerModels.exterior !== exterior || gl.isContextLost()) return

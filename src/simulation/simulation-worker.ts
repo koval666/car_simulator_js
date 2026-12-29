@@ -267,6 +267,13 @@ function prepare(message: Extract<ToSimulation, { type: 'prepare' }>) {
             circuit = { id, version, surface, course: geometry.course }
         } else return send({ type: 'error', reason: 'Нет данных трассы.' }, target)
     }
+
+    if (generation === 0 && selection.mode.kind === 'drive' && !selection.mode.multiplayer) {
+        // На слабых телефонах первые шаги до оптимизации JS исчерпывают запас времени ещё на старте.
+        const warmup = new Simulation(selection, undefined, circuit)
+        for (let step = 1; step <= 2 * stepsPerSecond; step++) warmup.step(warmup.clock.deadline(step))
+    }
+
     const run = new Simulation(selection, simulation?.recording, circuit, {
         generation: (simulation?.multiplayer?.generation ?? 0) + 1, send,
     })

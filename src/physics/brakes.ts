@@ -34,7 +34,7 @@ export class WheelBrake {
 
         if (!this.performanceSteps) {
             this.sampledPerformance = this.thermal.performance(this.temperature)
-            this.performanceSteps = 10
+            this.performanceSteps = 8
         }
         this.performanceSteps--
         const adjusted = service * this.sampledPerformance

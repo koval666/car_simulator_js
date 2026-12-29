@@ -1,4 +1,4 @@
-import { DistributionFeed, includesOwner, nodeCount, receiptIndex } from './distributionFeed.js'
+import { DistributionFeed, includesOwner, nodeCount, receiptIndex, stepAtTick } from './distributionFeed.js'
 import { DeliveryProbe } from './distributionDelivery.js'
 import { RtcLink } from './rtcLink.js'
 
@@ -228,7 +228,7 @@ export async function runDistribution(settings) {
 
             const receiveMs = links.deliver(nowMs)
             if (migrate && feed.host === 0 && nowMs >= durationMs / 2) feed.switchHost(nowMs, fault)
-            const step = Math.floor(tick * 500 / 60)
+            const step = stepAtTick(tick, 60)
             feed.sample(tick, step, sample, nowMs, settings.agreement)
             metrics.tick(nowMs, step, feed.host)
             feed.publish(tick, nowMs, links.send)

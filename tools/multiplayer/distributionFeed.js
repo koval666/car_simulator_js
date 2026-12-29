@@ -1,5 +1,7 @@
+import { stepsPerSecond } from '../../src/simulation/clock'
 import { closestDistanceSquared, nextBand, periods } from './distributionRates.js'
 
+export const stepMs = 1000 / stepsPerSecond
 export const nodeCount = 3
 export const stateBytes = 64
 const words = stateBytes / Float64Array.BYTES_PER_ELEMENT
@@ -10,6 +12,10 @@ export const displayAgeMs = 500
 const receiptRange = 2 ** 32
 const distantPeriod = periods.at(-1)
 const retryDelay = 15
+
+export function stepAtTick(tick, hz) {
+    return Math.floor(tick * stepsPerSecond / hz)
+}
 
 export function batchWords(count) {
     return batchHeader + words * (count - 1)
@@ -28,7 +34,7 @@ export function canUseForContact(sourceMs, nowMs) {
 }
 
 function fresh(state, nowMs) {
-    return state[2] > 0 && canUseForContact(state[3] * 2, nowMs)
+    return state[2] > 0 && canUseForContact(state[3] * stepMs, nowMs)
 }
 
 function priority(a, b) {
@@ -294,7 +300,7 @@ export class DistributionFeed {
         if (to < nodeCount || !this.#metrics.declined) return
 
         for (let i = batchHeader; i < packet.length; i += words) {
-            this.#metrics.declined(to, packet[i], reason, nowMs, packet[i + 3] * 2)
+            this.#metrics.declined(to, packet[i], reason, nowMs, packet[i + 3] * stepMs)
         }
     }
 
@@ -323,7 +329,7 @@ export class DistributionFeed {
             const latest = this.#states[to][owner]
             const appearance = packet[i + 1]
             const sequence = packet[i + 2]
-            const sourceMs = packet[i + 3] * 2
+            const sourceMs = packet[i + 3] * stepMs
             const rate = rates?.[owner] ?? 60
             const slow = rate === 60 / distantPeriod
             if (slow) {

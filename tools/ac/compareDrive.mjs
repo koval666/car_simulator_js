@@ -4,7 +4,6 @@ import { parse } from 'csv-parse/sync'
 import { createServer } from 'vite'
 import { detectShifts, directShifts, reportShifts } from './shifts.mjs'
 
-const dt = 1 / 500
 const corners = ['FL', 'FR', 'RL', 'RR']
 
 function readCsv(path) {
@@ -259,7 +258,7 @@ function durations(rows, start, release, braking) {
     return result
 }
 
-function simulate(samples, setup, Dynamics, end, coast, diagnose) {
+function simulate(samples, setup, { Dynamics, dt }, end, coast, diagnose) {
     const car = new Dynamics(0, 0, undefined, undefined, undefined, setup)
     const simulated = []
     let index = 0
@@ -281,7 +280,7 @@ function simulate(samples, setup, Dynamics, end, coast, diagnose) {
     return simulated
 }
 
-function compare(directory, profile, Dynamics, normalizeSetup, diagnose, launchClutch) {
+function compare(directory, profile, solver, normalizeSetup, diagnose, launchClutch) {
     const session = readSession(directory, profile, diagnose)
     const { samples, tcMode, absMode, physics, contacts, shifts } = session
     const setup = normalizeSetup(session.setup)
@@ -298,7 +297,7 @@ function compare(directory, profile, Dynamics, normalizeSetup, diagnose, launchC
     const ac = durations(samples, start, release, braking)
     const coast = neutral && { braking, release, target: ac['N 100–55'] !== undefined ? 55 : 80 }
     const end = neutral ? braking + 30 : samples.at(-1).time
-    const simulated = simulate(samples, setup, Dynamics, end, coast, diagnose)
+    const simulated = simulate(samples, setup, solver, end, coast, diagnose)
     const model = durations(simulated, start, release, neutral ? Infinity : braking)
     console.log(directory, profile.revision, profile.front.tire.compound?.name,
         setup.pressure.toFixed(1), 'кПа')
@@ -315,13 +314,13 @@ function compare(directory, profile, Dynamics, normalizeSetup, diagnose, launchC
     const times = { AC: ac, A: model }
     for (const [name, timing] of [['B', 'decision'], ['B+', 'response']]) {
         const commands = directShifts(samples, shifts.events, timing)
-        variants[name] = simulate(commands, setup, Dynamics, release, undefined, true)
+        variants[name] = simulate(commands, setup, solver, release, undefined, true)
         times[name] = durations(variants[name], start, release, Infinity)
     }
     if (launchClutch) {
         const { commands, changed } = launchCommands(samples, shifts)
         console.log(`C — вариант B со сцеплением 1 − clutchState CSP при трогании на I. Изменено кадров ${changed}.`)
-        variants.C = simulate(commands, setup, Dynamics, release, undefined, true)
+        variants.C = simulate(commands, setup, solver, release, undefined, true)
         times.C = durations(variants.C, start, release, Infinity)
     }
     reportShifts(shifts, start, variants)
@@ -349,8 +348,10 @@ try {
     const { vehicleProfile } = await vite.ssrLoadModule('/src/vehicle/coupe.ts')
     if (vehicleProfile.revision !== profile.revision) throw new Error('Не удалось загрузить профиль')
     const { Dynamics } = await vite.ssrLoadModule('/src/physics/dynamics.ts')
+    const { dt } = await vite.ssrLoadModule('/src/simulation/clock.ts')
     const { normalizeSetup } = await vite.ssrLoadModule('/src/vehicle/setup.ts')
-    for (const directory of directories) compare(directory, profile, Dynamics, normalizeSetup, diagnose, launchClutch)
+    const solver = { Dynamics, dt }
+    for (const directory of directories) compare(directory, profile, solver, normalizeSetup, diagnose, launchClutch)
 } finally {
     await vite.close()
 }

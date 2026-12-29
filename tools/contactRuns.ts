@@ -1,4 +1,5 @@
 import { Dynamics, type Command } from '../src/physics/dynamics'
+import { dt } from '../src/simulation/clock'
 import { coupe, halfPatchLength, halfPatchWidth, hubs, sprungCenter } from '../src/vehicle/coupe'
 import { startLane } from '../src/world/parking/lanes'
 import { parkingSurface } from '../src/world/parking/parking'
@@ -12,7 +13,6 @@ declare const __TSUKUBA__: {
     kerbs: KerbProfile[]
 }
 
-const dt = 1 / 500
 const coast: Command = { gear: 0, clutch: 1, brake: 0, throttle: 0, handbrake: 0, steering: 0 }
 const asphalt = { material: 'asphalt', friction: 1 } as const
 const gravel = { material: 'gravel', friction: .55 } as const
@@ -189,7 +189,7 @@ export function measureRuns() {
     const frontZ = hubs[1][2] - sprungCenter[2]
     const transverse = gravelEdge(-coupe.frontTrack / 2, 0, frontZ - halfPatchLength / 2)
     const circuit = startTsukuba()
-    for (let i = 0; i < 200; i++) circuit.step(dt, coast)
+    for (let i = 0; i < Math.round(.4 / dt); i++) circuit.step(dt, coast)
 
     return {
         steerInPlace: measure(parking, 1, { steering: .65 }, 1),

@@ -53,9 +53,10 @@ async function bundle({ supports, forces, layout }) {
     const entry = 'virtual:contact-study'
     const source = `
         import { measureRuns, createDrive } from '/tools/contactRuns.ts'
+        import { stepsPerSecond } from '/src/simulation/clock.ts'
         ${forces === 1 ? "import { installCombinedContact } from '/tools/contactModel.ts'; installCombinedContact()" : ''}
         self.onmessage = ({ data }) => {
-            if (data === 'measure') return self.postMessage(measureRuns())
+            if (data === 'measure') return self.postMessage({ stepsPerSecond, runs: measureRuns() })
             const step = createDrive(data.surface)
             let sum = 0
             const start = performance.now()
@@ -100,6 +101,7 @@ async function compare(sources) {
     const warmup = 7
     const blocks = 21
     const runs = {}
+    let stepsPerSecond
     async function measureTime(surface) {
         const timing = Object.fromEntries(names.map(name => [name, []]))
         for (let round = 0; round < warmup + blocks; round++) {
@@ -127,7 +129,10 @@ async function compare(sources) {
             const url = URL.createObjectURL(new Blob([sources[name]], { type: 'text/javascript' }))
             workers[name] = new Worker(url)
             try {
-                runs[name] = await request(name, 'measure')
+                const result = await request(name, 'measure')
+                stepsPerSecond ??= result.stepsPerSecond
+                if (result.stepsPerSecond !== stepsPerSecond) throw Error('Разные частоты физики в вариантах')
+                runs[name] = result.runs
             } finally {
                 URL.revokeObjectURL(url)
             }
@@ -135,7 +140,7 @@ async function compare(sources) {
 
         const microsecondsPerStep = {}
         for (const surface of ['flat', 'parking', 'tsukuba']) microsecondsPerStep[surface] = await measureTime(surface)
-        return { browser: navigator.userAgent, stepsPerBlock: steps, warmup, blocks, microsecondsPerStep, runs }
+        return { browser: navigator.userAgent, stepsPerSecond, stepsPerBlock: steps, warmup, blocks, microsecondsPerStep, runs }
     } finally {
         for (const worker of Object.values(workers)) worker.terminate()
     }
@@ -156,7 +161,7 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 td,th{padding:.6rem 0;border-bottom:1px solid #394451;text-align:right}
 td:first-child,th:first-child{text-align:left}a{color:#77e8cc}summary{cursor:pointer}details{margin:1rem 0}
 </style>
-<strong>GR86 · 500 Гц · 24 итерации</strong>
+<strong>GR86 · <span id="frequency"></span>12/24 прохода</strong>
 <h1>Контакт шины с дорогой</h1>
 <p id="status">Идёт измерение. Оставьте вкладку открытой.</p>
 <section hidden>
@@ -174,6 +179,7 @@ ${variants.I
 const status = document.querySelector('#status')
 try {
     const report = await (${compare})(${data})
+    document.querySelector('#frequency').textContent = report.stepsPerSecond + ' Гц · '
     const variants = ${JSON.stringify(variants)}
     const { flat, parking, tsukuba } = report.microsecondsPerStep
     document.querySelector('#timing').textContent = 'Время шага в мкс по средним значениям ' +

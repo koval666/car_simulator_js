@@ -1,5 +1,5 @@
 import { DistributionAgreement } from './distributionAgreement.js'
-import { batchWords, stateBytes } from './distributionFeed.js'
+import { batchWords, stateBytes, stepAtTick } from './distributionFeed.js'
 
 const hz = 60
 const leg = 6
@@ -30,7 +30,7 @@ function send(agreement, from, to, packet) {
 function hostTick({ agreement, states, to }, tick, incoming) {
     const nowMs = tick * 1000 / hz
     const source = tick - leg
-    states[client][3] = states[to][3] = Math.floor(source * 500 / hz)
+    states[client][3] = states[to][3] = stepAtTick(source, hz)
     if (source >= 0) {
         agreement.receive(client, host, source, incoming[source], nowMs)
         agreement.receive(to, host, source, incoming[source], nowMs)
@@ -43,8 +43,8 @@ function hostTick({ agreement, states, to }, tick, incoming) {
 function clientTick({ agreement, states, to }, tick, incoming) {
     const nowMs = tick * 1000 / hz
     const source = tick - leg
-    states[client][3] = Math.floor(tick * 500 / hz)
-    states[to][3] = Math.floor((source - leg) * 500 / hz)
+    states[client][3] = stepAtTick(tick, hz)
+    states[to][3] = stepAtTick(source - leg, hz)
     if (source >= 0) agreement.receive(host, client, source, incoming[source], nowMs)
     agreement.updateEndpoint(agreement.first, states, tick, nowMs)
     return send(agreement, client, host, snapshot)

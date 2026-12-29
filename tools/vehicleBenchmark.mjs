@@ -141,9 +141,12 @@ function summarize(name, { vehicle, camera, version, started, blocks, frames, se
     if (blocks.length !== 360) throw new Error(name + ' прерван. Получено секунд: ' + blocks.length)
     const withSound = name.endsWith('-on')
     const [width, height] = blocks[0].canvas[0]
+    const stepsPerSecond = blocks[0].stepsPerSecond ?? 500
+    if (!Number.isInteger(stepsPerSecond) || stepsPerSecond <= 0) throw new Error('Неверная частота замера')
     for (const [index, block] of blocks.entries()) {
-        if (block.step !== (index + 1) * 500 || block.supports !== 9 || block.forces !== 9 ||
-            block.durations.length !== 500 || block.lags.length !== 500) {
+        if (block.stepsPerSecond !== blocks[0].stepsPerSecond || block.step !== (index + 1) * stepsPerSecond ||
+            block.supports !== 9 || block.forces !== 9 ||
+            block.durations.length !== stepsPerSecond || block.lags.length !== stepsPerSecond) {
             throw new Error('Неверная частота или модель контакта на шаге ' + block.step)
         }
         const [w, h] = block.canvas[0]
@@ -179,7 +182,7 @@ function summarize(name, { vehicle, camera, version, started, blocks, frames, se
     }
 
     return {
-        name, vehicle, camera, version, started, width, height,
+        name, vehicle, camera, version, started, width, height, stepsPerSecond,
         full: interval(60, 360), firstMinute: interval(60, 120), lastMinute: interval(300, 360)
     }
 }
@@ -217,7 +220,7 @@ async function run() {
             writeFileSync(join(folder, name + '-summary.json'), JSON.stringify(summary, null, 2) + '\n')
             const { stepMs, lagMs, frameMs, audio } = summary.full
             rows.push({
-                name, median: stepMs.median, p95: stepMs.p95, p99: stepMs.p99,
+                name, stepsPerSecond: summary.stepsPerSecond, median: stepMs.median, p95: stepMs.p95, p99: stepMs.p99,
                 lag99: lagMs.p99, frame99: frameMs.p99, underruns: audio?.underruns, skipped: audio?.skipped
             })
         }

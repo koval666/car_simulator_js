@@ -155,7 +155,7 @@ export class Powertrain {
             for (let i = 0; i < turbos.length; i++) {
                 this.boostTargets[i] = boostTarget(turbos[i], rpm, this.throttle)
             }
-            this.boostSteps = 5
+            this.boostSteps = 4
         }
         this.boostSteps = boosting ? this.boostSteps - 1 : 0
 

@@ -1,15 +1,15 @@
-import { batchWords, canUseForContact } from './distributionFeed.js'
+import { batchWords, canUseForContact, stepMs } from './distributionFeed.js'
 
 export const carLength = 4.3
 const clearance = 0.005
 export const windowMs = 100
 
 function position(frame, atMs) {
-    return frame[4] + frame[6] * (atMs - frame[3] * 2) / 1000
+    return frame[4] + frame[6] * (atMs - frame[3] * stepMs) / 1000
 }
 
 export function clearUntilPrediction(a, b, nowMs) {
-    const commonMs = Math.min(a[3], b[3]) * 2
+    const commonMs = Math.min(a[3], b[3]) * stepMs
     const start = position(a, commonMs) - position(b, commonMs)
     const end = position(a, nowMs + windowMs) - position(b, nowMs + windowMs)
     return start * end > 0 && Math.min(Math.abs(start), Math.abs(end)) > carLength + clearance
@@ -36,8 +36,8 @@ class ContactWindow {
 
     update(a, b, tick, nowMs) {
         const pair = a[1] * appearanceRange + b[1]
-        this.fresh = a[2] > 0 && b[2] > 0 && canUseForContact(a[3] * 2, nowMs)
-            && canUseForContact(b[3] * 2, nowMs)
+        this.fresh = a[2] > 0 && b[2] > 0 && canUseForContact(a[3] * stepMs, nowMs)
+            && canUseForContact(b[3] * stepMs, nowMs)
         if (!this.fresh || this.#pair !== pair || nowMs - this.#lastMs > windowMs) {
             this.#stableSince = -1
             this.#readySince = -1

@@ -1,3 +1,4 @@
+import { stepsPerSecond } from '../../src/simulation/clock'
 import { runDistribution } from './distribution.js'
 import { createLoadMetrics } from './loadMetrics.js'
 
@@ -42,7 +43,7 @@ export async function measureLoad(settings, sampleCar, signal, onProgress, probe
 
     function sample(id, step) {
         const car = cars[id]
-        sampleCar(car, id, step / 500)
+        sampleCar(car, id, step / stepsPerSecond)
         return car
     }
 

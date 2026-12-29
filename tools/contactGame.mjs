@@ -7,7 +7,8 @@ const ports = { A: 5311, G: 5312, I: 5313 }
 if (!Object.hasOwn(ports, variant)) throw new Error('Укажите вариант A, G или I')
 const long = process.argv.includes('--long')
 if (long && variant !== 'A') throw new Error('Длительный замер выполняется на игровой модели A')
-const seconds = long ? 360 : 12
+const maneuverSeconds = 12
+const seconds = long ? 360 : maneuverSeconds
 
 function insertAfter(source, anchor, code) {
     if (!source.includes(anchor) || source.indexOf(anchor) !== source.lastIndexOf(anchor)) {
@@ -25,7 +26,7 @@ function repeatManeuver(source) {
     source = source.replace(start, 'this.restartStudy = () => {\n' + start)
     source = insertAfter(source, end, '}\nthis.restartStudy()')
     return insertAfter(source, 'step(dueMs: number) {', `
-        if (this.clock.steps && this.clock.steps % 6000 === 0) this.restartStudy()`)
+        if (this.clock.steps && this.clock.steps % (${maneuverSeconds} * stepsPerSecond) === 0) this.restartStudy()`)
 }
 
 const diagnostics = `
@@ -71,17 +72,17 @@ function gameStudy() {
                 return insertAfter(source,
                     'const command = this.replay ? this.replay.command(clock.steps) : this.controls.command(car, dueMs)',
                     `if (!this.replay && !this.multiplayer) {
-                        const phase = clock.steps${long ? ' % 6000' : ''}
+                        const phase = clock.steps${long ? ' % (' + maneuverSeconds + ' * stepsPerSecond)' : ''}
+                        const holdSteps = 5 * stepsPerSecond
                         if (phase === 0) this.studyDrive = new Replay(maneuvers[1])
-                        Object.assign(command, phase < 2500
+                        Object.assign(command, phase < holdSteps
                             ? { gear: 0, handbrake: 0, brake: .46, clutch: 1, throttle: 0, steering: 0 }
-                            : this.studyDrive.command(phase - 2500))
+                            : this.studyDrive.command(phase - holdSteps))
                     }`)
             }
             if (!path.endsWith('/src/simulation/simulation-worker.ts')) return
 
             source = insertAfter(source, 'const stepDurations = new Float64Array(stepsPerSecond)', `
-                ${long ? "if (stepsPerSecond !== 500) throw new Error('Для замера нужны 500 Гц')" : ''}
                 const studyChannel = new BroadcastChannel('contact-study')
                 const durations = new Float64Array(stepsPerSecond)
                 const lags = new Float64Array(stepsPerSecond)`)
@@ -89,10 +90,10 @@ function gameStudy() {
                 const index = (clock.steps - 1) % stepsPerSecond
                 durations[index] = clock.stepMs
                 lags[index] = lagMs
-                if (index === stepsPerSecond - 1 && clock.steps <= ${seconds * 500}) {
+                if (index === stepsPerSecond - 1 && clock.steps <= ${seconds} * stepsPerSecond) {
                     const { center, speed, wheels } = run.car
                     studyChannel.postMessage({
-                        step: clock.steps, time: completedMs, speed, x: center.x, z: center.z,
+                        stepsPerSecond, step: clock.steps, time: completedMs, speed, x: center.x, z: center.z,
                         supports: wheels[0].patch.samples.length,
                         forces: (wheels[0].solvers ?? wheels[0].traction).length,
                         durations: Array.from(durations), lags: Array.from(lags)

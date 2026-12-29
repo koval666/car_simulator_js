@@ -1,10 +1,12 @@
 import { closestDistanceSquared, nextBand, periods } from './distributionRates.js'
+import { ForwardBudget } from './forwardBudget.js'
 
 export const nodeCount = 3
 export const stateBytes = 64
 const words = stateBytes / Float64Array.BYTES_PER_ELEMENT
 export const receiptIndex = 1 + words
 const batchHeader = 4
+const headerBytes = batchHeader * Float64Array.BYTES_PER_ELEMENT
 export const maxAgeMs = 250
 export const displayAgeMs = 500
 const receiptRange = 2 ** 32
@@ -33,6 +35,10 @@ function fresh(state, nowMs) {
 
 function priority(a, b) {
     return a.band - b.band || a.sentTick - b.sentTick
+}
+
+function byDeadline(a, b) {
+    return Math.min(a.dueTick, a.retryTick) - Math.min(b.dueTick, b.retryTick) || priority(a, b)
 }
 
 export function includesOwner(packet, owner) {
@@ -76,6 +82,7 @@ class Recipient {
     #id
     #due = new Array()
     #packet
+    #budget
     #rates
     #freeMs = 0
     #bytesPerMs
@@ -88,6 +95,7 @@ class Recipient {
             owner, band: 0, sentTick: -1, sequence: 0, dueTick: 0, retryTick: Infinity
         }))
         this.#packet = new Float64Array(batchWords(count))
+        this.#budget = new ForwardBudget(this.#packet.byteLength, headerBytes + stateBytes, stateBytes)
         this.#rates = new Uint8Array(this.#packet.buffer, 16, count)
         this.#bytesPerMs = congested ? this.#packet.byteLength * 60 * 0.55 / 1000 : 0
     }
@@ -119,7 +127,7 @@ class Recipient {
         route.dueTick = 0
     }
 
-    forward(states, tick, nowMs, host, send, metrics) {
+    forward(states, tick, nowMs, host, send, metrics, queued) {
         const due = this.#due
         due.length = 0
         for (const route of this.#routes) {
@@ -127,26 +135,28 @@ class Recipient {
             const state = states[route.owner]
             if (fresh(state, nowMs) && state[2] > route.sequence) due.push(route)
         }
+
+        const capacity = this.#budget.capacity(queued)
+        if (due.length > capacity) {
+            if (capacity) due.sort((a, b) => Number(b.owner === host) - Number(a.owner === host) || byDeadline(a, b))
+            this.#declineExcess(capacity, 'budget', host, metrics, states, nowMs)
+        }
         if (!due.length) return
 
-        let count = due.length
         let releaseMs = 0
         if (this.#bytesPerMs) {
             const startMs = Math.max(nowMs, this.#freeMs)
-            const available = (nowMs + 2000 / 60 - startMs) * this.#bytesPerMs
-            const capacity = Math.max(0, Math.floor((available - batchHeader * 8) / stateBytes))
-            if (count > capacity) {
-                metrics.dropped(host, this.#id, 'congested', count - capacity, host)
-                if (capacity) due.sort(priority)
-                if (metrics.declined) {
-                    for (let i = capacity; i < count; i++) metrics.declined(this.#id, due[i].owner, 'congested')
-                }
-                if (!capacity) return
-                count = capacity
+            const bytes = (nowMs + 2000 / 60 - startMs) * this.#bytesPerMs
+            const simulated = Math.max(0, Math.floor((bytes - headerBytes) / stateBytes))
+            if (due.length > simulated) {
+                if (simulated) due.sort(priority)
+                this.#declineExcess(simulated, 'congested', host, metrics, states, nowMs)
+                if (!due.length) return
             }
-            releaseMs = startMs + (batchHeader * 8 + count * stateBytes) / this.#bytesPerMs
+            releaseMs = startMs + (headerBytes + due.length * stateBytes) / this.#bytesPerMs
         }
 
+        const count = due.length
         this.#packet[0] = tick * 2 + host
         this.#packet[1] = releaseMs
         for (let i = 0; i < count; i++) {
@@ -178,6 +188,18 @@ class Recipient {
                 route.retryTick = this.#recovery && period === distantPeriod ? tick + retryDelay : Infinity
             }
         }
+    }
+
+    #declineExcess(capacity, reason, host, metrics, states, nowMs) {
+        const due = this.#due
+        metrics.dropped(host, this.#id, reason, due.length - capacity, host)
+        if (metrics.declined) {
+            for (let i = capacity; i < due.length; i++) {
+                const owner = due[i].owner
+                metrics.declined(this.#id, owner, reason, nowMs, states[owner][3] * 2)
+            }
+        }
+        due.length = capacity
     }
 }
 
@@ -258,7 +280,7 @@ export class DistributionFeed {
         }
     }
 
-    publish(tick, nowMs, send) {
+    publish(tick, nowMs, send, bufferedAmount) {
         for (let from = 0; from < this.#owners.length; from++) {
             const packet = this.#owners[from]
             const mask = this.#receipts[from]?.takeMask(tick)
@@ -286,7 +308,8 @@ export class DistributionFeed {
             this.#changed.clear()
         }
         for (let id = nodeCount; id < states.length; id++) {
-            this.#recipients[id].forward(states, tick, nowMs, this.host, send, this.#metrics)
+            const queued = bufferedAmount(this.host, id)
+            this.#recipients[id].forward(states, tick, nowMs, this.host, send, this.#metrics, queued)
         }
     }
 

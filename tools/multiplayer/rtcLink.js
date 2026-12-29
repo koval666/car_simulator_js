@@ -153,6 +153,10 @@ export class RtcLink {
         return true
     }
 
+    bufferedAmount(from) {
+        return (from === this.a ? this.#left : this.#right).snapshots.bufferedAmount
+    }
+
     close() {
         for (const { pc, snapshots, events } of [this.#left, this.#right]) {
             snapshots.onmessage = events.onmessage = null

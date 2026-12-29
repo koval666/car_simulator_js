@@ -2,6 +2,7 @@ import { isPaintId, validNickname, type DriverProfile } from '../../src/profile'
 import { driveRoute } from '../../src/multiplayer/availability'
 import { nowMs } from '../../src/simulation/clock'
 import { createEndpoint } from './rtcLink.js'
+import { ForwardBudget } from './forwardBudget.js'
 import { flatProtocol, trackProtocol } from './grChannelPacket'
 import { connectGrPair } from './grChannelSignal'
 import { createTurnRenewal } from './grTurnRenewal'
@@ -132,6 +133,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     const packet = new DataView(new ArrayBuffer(snapshotBytes))
     const forwardBytes = protocol.forwardBytes ?? snapshotBytes
     const queueLimit = protocol.queueLimit ?? 4 * snapshotBytes
+    const budget = new ForwardBudget(queueLimit, snapshotBytes, forwardBytes)
     const capacity = protocol.batch ? Math.max(1, Math.floor(1100 / forwardBytes)) : 1
     const buffer = new ArrayBuffer(forwardBytes * capacity)
     const blocks = Array.from({ length: capacity }, (_, index) =>
@@ -266,14 +268,14 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
 
     function sendSnapshots(host: S, states: S[]) {
         const queued = endpoint?.snapshots.bufferedAmount ?? 0
+        const available = budget.capacity(queued)
         if (!trySendSnapshot(host)) {
             dropped += states.length
             traffic?.recordBatch(queued / queueLimit, states.length + 1, 0)
             return 0
         }
 
-        const available = Math.floor((queueLimit - (endpoint?.snapshots.bufferedAmount ?? 0)) / forwardBytes)
-        const limit = Math.min(states.length, available)
+        const limit = Math.min(states.length, available - 1)
         let accepted = 0
         while (accepted < limit) {
             const count = Math.min(capacity, limit - accepted)

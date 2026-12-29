@@ -43,6 +43,14 @@ function initialRoute(pc: RTCPeerConnection) {
     return 'unknown'
 }
 
+function routesConflict(sampled: string, selected: string) {
+    if (selected === 'unknown' || selected === sampled) return false
+    const [path, protocol] = sampled.split('-')
+    const [selectedPath, selectedProtocol] = selected.split('-')
+    return path === 'direct' || path !== selectedPath
+        || (protocol !== 'unknown' && selectedProtocol !== 'unknown')
+}
+
 export class IceMetrics {
     private links = new Map<RTCPeerConnection, Link>()
     private routes: Record<string, Counters> = {}
@@ -142,8 +150,7 @@ export class IceMetrics {
         for (const [pc, link] of this.links) {
             if (link.peer !== peer || link.sampledAt === undefined || performance.now() - link.sampledAt >= 3000
                 || pc.connectionState !== 'connected' || link.route === 'unknown') continue
-            const selected = initialRoute(pc)
-            if (selected !== 'unknown' && selected !== link.route) return
+            if (routesConflict(link.route, initialRoute(pc))) return
             return link.route.startsWith('direct-') ? 'direct' : 'turn'
         }
     }

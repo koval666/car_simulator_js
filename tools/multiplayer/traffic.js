@@ -329,6 +329,7 @@ function createProfileDetails(pair, dense, columns) {
             ['Поступил свежий снимок', 'closed'],
             ['Потери', 'loss'],
             ['Пропуски при перегрузке, включая повторные', 'congested'],
+            ['Пропуски при ограничении размера пакета', 'budget'],
             ['Пропуски из-за очереди', 'queue']
         ])
         appendMetrics(table, 'Отклонено в течение паузы', worst, [

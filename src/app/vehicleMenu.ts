@@ -20,7 +20,7 @@ export function setupVehicleMenu(home: HTMLDialogElement,
     session: Session,
     changeVehicle: (profile: VehicleProfile) => Promise<boolean>) {
 
-    if (import.meta.env.VITE_LOCAL_VEHICLE === '1') return
+    if (import.meta.env.VITE_LOCAL_VEHICLE === '1') return async () => false
 
     const confirmation = document.querySelector<HTMLDialogElement>('#vehicle-confirm')!
     const loading = document.querySelector<HTMLDialogElement>('.vehicle-loading')!
@@ -30,8 +30,15 @@ export function setupVehicleMenu(home: HTMLDialogElement,
     home.querySelector('.build-version')!.before(menu)
     let notice: number | undefined
 
-    function confirmChange(name: string) {
+    type Room = { name: string, track: string, vehicleId: string }
+
+    function confirmChange(name: string, room?: Room) {
         confirmation.querySelector('h2')!.textContent = 'Перейти на ' + name + '?'
+        const warning = session.generation ? 'Текущий заезд завершится. Продолжить его будет нельзя.' : ''
+        confirmation.querySelector('p')!.textContent = room
+            ? 'Для входа в комнату «' + room.name + '» нужна машина хоста. ' + warning
+            : warning
+        confirmation.querySelector('button[value=change]')!.textContent = room ? 'Сменить и войти' : 'Сменить машину'
         confirmation.returnValue = 'cancel'
         return new Promise<boolean>(resolve => {
             confirmation.onclose = () => resolve(confirmation.returnValue === 'change')
@@ -39,29 +46,29 @@ export function setupVehicleMenu(home: HTMLDialogElement,
         })
     }
 
-    menu.onchange = async () => {
-        const profile = vehicles.find(item => item.id === menu.value)
-        menu.value = selectedVehicle.id
-        if (!profile || profile === selectedVehicle) return
+    async function requestChange(profile: VehicleProfile, room?: Room) {
         const selection = session.beginSelection()
-        if (!selection) return
+        if (!selection) return false
         clearTimeout(notice)
         const current = menu.selectedOptions[0]
         current.text = vehicleTitle(selectedVehicle)
         try {
             const name = vehicleTitle(profile)
-            if (session.generation && !await confirmChange(name)) return
-            const track = trackForVehicle(choice.position, profile.id)
+            if ((room || session.generation) && !await confirmChange(name, room)) return false
+            const track = room?.track ?? trackForVehicle(choice.position, profile.id)
+            const position = trackPosition(track)
             title.textContent = name
             loading.showModal()
             if (!await changeVehicle(profile)) {
-                current.text = 'Не удалось загрузить автомобиль'
+                const error = 'Не удалось загрузить автомобиль'
+                if (room) throw new Error(error)
+                current.text = error
                 notice = window.setTimeout(() => current.text = vehicleTitle(selectedVehicle), 3000)
-                return
+                return false
             }
 
-            choice.position = trackPosition(track)
-            displayTrackButton(choice.position)
+            choice.position = position
+            displayTrackButton(position)
             menu.value = profile.id
             const address = new URL(location.href)
             address.searchParams.delete('promo')
@@ -69,10 +76,23 @@ export function setupVehicleMenu(home: HTMLDialogElement,
             address.searchParams.set('track', track)
             history.replaceState(history.state, '', address)
             document.title = 'yaGonka · ' + name
+            return true
         } finally {
             session.endSelection(selection)
             loading.close()
-            menu.focus({ preventScroll: true })
+            if (!room) menu.focus({ preventScroll: true })
         }
+    }
+
+    menu.onchange = () => {
+        const profile = vehicles.find(item => item.id === menu.value)
+        menu.value = selectedVehicle.id
+        if (profile && profile !== selectedVehicle) void requestChange(profile)
+    }
+
+    return async function requestRoomVehicle(room: Room) {
+        const profile = vehicles.find(item => item.id === room.vehicleId)
+        if (!profile) throw new Error('Машина комнаты недоступна в этой версии игры.')
+        return profile === selectedVehicle || requestChange(profile, room)
     }
 }

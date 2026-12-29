@@ -1,5 +1,5 @@
 import { canStartRooms, networkTrack, roomCapacity } from '../multiplayer/availability'
-import { botTracks, loadBotLine } from '../multiplayer/botLine'
+import { botTracks, botVehicle, loadBotLine } from '../multiplayer/botLine'
 import { maxRoomSize } from '../multiplayer/groupTypes'
 import { botDrivers } from '../profile'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
@@ -60,7 +60,10 @@ function featuredRoom(now: number): RoomSettings | undefined {
         while (index === before || index === after) index = (index + 1) % count
     }
     const track = tracks[index]
-    return { name: roomName(track, 100 + rotationIndex(interval, 900)), track, limit: roomCapacity(track), botRoster: featuredBots(interval) }
+    return {
+        name: roomName(track, 100 + rotationIndex(interval, 900)), track, limit: roomCapacity(track),
+        vehicleId: botVehicle.id, botRoster: featuredBots(interval)
+    }
 }
 
 const refreshMs = 15_000
@@ -73,10 +76,6 @@ function roomRow(track: PairTrack) {
     const details = document.createTextNode('')
     const button = document.createElement('button')
     const position = trackPosition(track)
-    const allowed = allowsVehicle(track, selectedVehicle.id)
-    row.inert = !allowed
-    const restriction = allowed ? '' : ' · Только ' + vehicles.filter(vehicle => allowsVehicle(track, vehicle.id))
-        .map(vehicle => vehicle.id === 'ad_sodi_rt10' ? 'Sodi RT10' : vehicleTitle(vehicle)).join(', ')
     summary.append(name, details)
     row.append(createRouteMap(position), summary, button)
 
@@ -85,10 +84,14 @@ function roomRow(track: PairTrack) {
         current: boolean,
         ping?: number | null) {
 
+        const profile = vehicles.find(item => item.id === room.vehicleId)
+        const allowed = !!profile && allowsVehicle(track, profile.id)
+        row.inert = !allowed
+        const model = profile ? vehicleTitle(profile) : 'Машина недоступна'
         const players = 'slots' in room ? room.slots.length : 0
         const bots = 'slots' in room ? room.botCount : room.botRoster?.length ?? 0
         const latency = ping == null ? '' : ': ' + Math.round(ping) + ' мс'
-        const text = locationName(position) + ': ' + (players + bots) + '/' + room.limit + latency + restriction
+        const text = locationName(position) + ': ' + (players + bots) + '/' + room.limit + latency + ' · ' + model
         const full = players >= room.limit
         const disabled = current || full || !allowed
         const action = current ? 'Вы здесь' : full ? 'Нет мест' : 'Войти'
@@ -104,6 +107,7 @@ function roomRow(track: PairTrack) {
 
 export function setupRoomMenu(client: SimulationClient,
     session: Session,
+    requestRoomVehicle: (room: RoomSettings) => Promise<boolean>,
     launch: (track: PairTrack, enter: (pitCount?: number) => Promise<PreparedRoom>) => Promise<void>) {
     setupDriverButton('rooms-driver')
     const open = document.querySelector<HTMLButtonElement>('#rooms-open')!
@@ -342,9 +346,16 @@ export function setupRoomMenu(client: SimulationClient,
         creation.close()
         const signal = begin('enter')
         const start = performance.now()
-        let phase = 'track'
+        let phase = 'vehicle'
         let result = 'error'
         try {
+            if (!await requestRoomVehicle(settings)) {
+                result = 'cancelled'
+                finish()
+                return
+            }
+            signal.throwIfAborted()
+            phase = 'track'
             await launch(track, async pitCount => {
                 signal.throwIfAborted()
                 const botLine = settings.botRoster ? await loadBotLine(track) : undefined
@@ -401,6 +412,7 @@ export function setupRoomMenu(client: SimulationClient,
     function updateRoomDefaults() {
         const number = Math.floor(100 + Math.random() * 900)
         name.placeholder = roomName(route.value, number)
+        document.getElementById('room-vehicle')!.textContent = 'Все участники на ' + vehicleTitle(selectedVehicle)
         const limit = roomCapacity(route.value)
         submit.textContent = limit === maxRoomSize ? 'Создать и выехать' : `Создать · до ${limit} игроков`
     }
@@ -479,7 +491,7 @@ export function setupRoomMenu(client: SimulationClient,
             name.reportValidity()
             return
         }
-        create({ name: title, track: route.value, limit: roomCapacity(route.value) })
+        create({ name: title, vehicleId: selectedVehicle.id, track: route.value, limit: roomCapacity(route.value) })
     }
 
     function enable() {
@@ -488,8 +500,6 @@ export function setupRoomMenu(client: SimulationClient,
 
     function refreshVehicle() {
         addTrackOptions(route, networkTrack(route.value) ? route.value : 'kazan')
-        rows.clear()
-        list.replaceChildren()
         resumeCatalog()
     }
 

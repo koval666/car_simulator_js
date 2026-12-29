@@ -1,7 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { botProfiles } from '../../src/profile'
-import { selectedVehicle } from '../../src/vehicle/catalog'
 import { botVehicle } from '../../src/multiplayer/botLine'
 import { TrackDayTable } from '../../src/multiplayer/trackDay'
 import { nowMs } from '../../src/simulation/clock'
@@ -28,13 +27,13 @@ function driverId(roomId, secret, vehicleId) {
 }
 
 export function createTrackDay(room, slot, channels, profile, interrupt) {
-    const table = new TrackDayTable(room.drive.track)
+    const { vehicleId } = room.drive
+    const table = new TrackDayTable(vehicleId)
     const waiting = new Map()
     let confirmed = 0
     let proposed
     let repeatProposal
     const timed = supportsLapTiming(room.drive.configuration)
-    const vehicleId = selectedVehicle.id
     let secret = driverTicket(room.id, vehicleId)
     let mine = driverId(room.id, secret, vehicleId)
     let generation = 0
@@ -209,7 +208,9 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
         if (peer !== room.host) return
         if (message.kind === 'finish') return saveFinish(message)
         if (message.kind === 'page') {
-            if (!Array.isArray(message.rows) || message.rows.length > 5 || !Number.isFinite(message.startedAt)) return
+            if (!Array.isArray(message.rows) || message.rows.length > 5 || !Number.isFinite(message.startedAt)
+                || !message.rows.every(row => table.validStanding(row))) return
+
             origin = message.startedAt
             followClock(peer, offset)
             for (const row of message.rows) table.restore(row)
@@ -220,6 +221,7 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
                 channels.get(peer)?.sendRoom({ type: 'synced', epoch: room.chain.length })
             }
         } else if (message.kind === 'standing') {
+            if (!table.validStanding(message.row)) return
             table.restore(message.row)
             confirmVersion(message.version)
         } else if (message.kind === 'receipt') {

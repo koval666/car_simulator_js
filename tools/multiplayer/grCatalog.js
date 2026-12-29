@@ -1,6 +1,8 @@
 import { validBotRoster } from './grRoomBots.js'
-import { botTracks } from '../../src/multiplayer/botLine'
-import { catalogTrack, networkPhysics, networkTrack, roomCapacity } from '../../src/multiplayer/availability'
+import { botTracks, botVehicle } from '../../src/multiplayer/botLine'
+import { selectedVehicle, vehicles } from '../../src/vehicle/catalog'
+import { allowsVehicle } from '../../src/world/tracks/access'
+import { catalogTrack, networkPhysics, roomCapacity } from '../../src/multiplayer/availability'
 import { findRoom, refreshSeconds, roomProtocol, roomTag, signListing, ttlSeconds, validRoomLimit, validRoomName } from './directory.js'
 import { pairRoute, publicRelays } from './grChannelSignal'
 import { nowSeconds, openSignalPeer, readListings } from './nostr.js'
@@ -17,15 +19,23 @@ const unavailable = {
     empty: 'Комната больше не найдена',
 }
 
-export function driveSettings({ name, limit, track, botRoster }) {
-    const entry = networkTrack(track)
+function validRoomVehicle(track, vehicleId, botRoster) {
+    return vehicles.some(vehicle => vehicle.id === vehicleId) && allowsVehicle(track, vehicleId)
+        && (!botRoster || vehicleId === botVehicle.id)
+}
+
+export function driveSettings({ name, limit, track, vehicleId, botRoster }) {
+    const entry = catalogTrack(track)
     if (!entry || botRoster && !botTracks.includes(track)) throw new Error('Трасса недоступна')
+    if (vehicleId !== selectedVehicle.id || !validRoomVehicle(track, vehicleId, botRoster)) {
+        throw new Error('Выбранный автомобиль не подходит для этой комнаты')
+    }
     if (!validBotRoster(botRoster, limit)) throw new Error('Недопустимый состав ботов для комнаты')
     const capacity = roomCapacity(track)
     if (!validRoomLimit(limit) || limit > capacity) throw new Error(`Выберите от 2 до ${capacity} мест`)
     if (!validRoomName(name)) throw new Error('Укажите название комнаты от 1 до 40 символов')
     return {
-        name, limit, track, botRoster, configuration: entry.configuration, trackVersion: entry.trackVersion,
+        name, limit, track, vehicleId, botRoster, configuration: entry.configuration, trackVersion: entry.trackVersion,
         physics: networkPhysics, protocol: roomProtocol,
     }
 }
@@ -33,6 +43,7 @@ export function driveSettings({ name, limit, track, botRoster }) {
 function compatible(data) {
     const track = catalogTrack(data.track)
     return track && data.limit <= roomCapacity(data.track) && (!data.botRoster || botTracks.includes(data.track))
+        && validRoomVehicle(data.track, data.vehicleId, data.botRoster)
         && data.configuration === track.configuration && data.trackVersion === track.trackVersion
         && data.physics === networkPhysics
 }
@@ -74,9 +85,9 @@ export async function listRooms(observer) {
         for (const response of responses) {
             if (!response.sample.eventIds.has(room.eventId)) response.missingListings++
         }
-        const { name, track, limit, slots, host, generation, botRoster, botCount } = room.data
+        const { name, track, vehicleId, limit, slots, host, generation, botRoster, botCount } = room.data
         const { updated, expires, authors } = room
-        listings.push({ id, name, track, limit, slots, host, generation, botRoster, botCount, updated, expires, authors })
+        listings.push({ id, name, track, vehicleId, limit, slots, host, generation, botRoster, botCount, updated, expires, authors })
     }
     for (const { sample, missingListings } of responses) {
         report(sample, responses.length === 2 ? { comparedListings: listings.length, missingListings } : undefined)
@@ -88,6 +99,7 @@ export async function lookupRoom(listing, onRelay) {
     const records = await readListings(pairRoute().relay, listing.id, onRelay)
     const { room, status } = findRoom(records, listing.id, nowSeconds(), listing, true)
     if (status !== 'open') throw new Error(unavailable[status])
+    if (room.data.vehicleId !== listing.vehicleId) throw new Error('В комнате изменился автомобиль. Повторите поиск')
     if (!compatible(room.data) || room.data.track !== listing.track || room.data.limit !== listing.limit
         || room.data.name !== listing.name || room.data.botRoster?.join() !== listing.botRoster?.join()) {
         throw new Error(unavailable.incompatible)

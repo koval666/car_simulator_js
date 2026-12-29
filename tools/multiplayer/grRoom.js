@@ -1,6 +1,4 @@
 import { botProfiles, isPaintId, validNickname } from '../../src/profile'
-import { selectedVehicle } from '../../src/vehicle/catalog'
-import { allowsVehicle } from '../../src/world/tracks/access'
 import { networkTrack } from '../../src/multiplayer/availability'
 import { validBotState } from '../../src/multiplayer/botDrive'
 import { assignBots } from './grRoomBots.js'
@@ -94,8 +92,8 @@ export async function openRoom(settings, signal, listing, observer) {
     }
     if (!previous) occupants[slot] = newOccupant()
     const info = {
-        id, name: drive.name, track: drive.track, botRoster: drive.botRoster, limit: room.limit, host: room.host,
-        slots: previous?.data.slots ?? [0], expires: previous?.expires ?? 0,
+        id, name: drive.name, track: drive.track, vehicleId: drive.vehicleId, botRoster: drive.botRoster,
+        limit: room.limit, host: room.host, slots: previous?.data.slots ?? [0], expires: previous?.expires ?? 0,
         get botCount() { return drive.botCount },
         get joinHint() {
             if (performance.now() >= joinHintUntil) return ''
@@ -108,7 +106,7 @@ export async function openRoom(settings, signal, listing, observer) {
         const revision = previous ? previous.revision + 1 : 0
         const pits = assignPits(previous, occupants, room.pitCount)
         const bots = assignBots(previous, occupants, botLimit)
-        return { revision, occupants, keys, coordinators, pits, botLimit, bots }
+        return { revision, vehicleId: drive.vehicleId, occupants, keys, coordinators, pits, botLimit, bots }
     }
 
     function startTiming() {
@@ -539,7 +537,7 @@ export async function openRoom(settings, signal, listing, observer) {
     }
 
     function snapshotFrom(link, snapshot) {
-        if (!fromOwner(link, snapshot) || snapshot.host !== room.host) return
+        if (!fromOwner(link, snapshot) || snapshot.host !== room.host || snapshot.vehicleId !== drive.vehicleId) return
         if (!!snapshot.forwarded !== (link.peer !== snapshot.slot)) return
         if (link.peer !== room.host && snapshot.hz !== 60) return
         if (snapshot.slot === room.host) decision = Math.max(decision, snapshot.decision)
@@ -578,14 +576,14 @@ export async function openRoom(settings, signal, listing, observer) {
             return
         }
 
-        if (message.snapshot.host !== room.host) return
+        if (message.snapshot.host !== room.host || message.snapshot.vehicleId !== drive.vehicleId) return
         const snapshot = { ...message.snapshot, epoch, occupant, hz: 60 }
         if (slot === room.host) {
             decision = Math.max(decision, snapshot.decision)
             for (const frame of message.bots ?? []) {
                 const peer = frame.snapshot.slot
                 const index = bots.indexOf(peer)
-                if (index < 0) continue
+                if (index < 0 || frame.snapshot.vehicleId !== drive.vehicleId) continue
                 botStates[index] = frame.saved
                 feed.accept({ ...frame.snapshot, epoch, occupant: room.revision + 1 })
                 if (frame.lap) {
@@ -654,7 +652,7 @@ export async function openRoom(settings, signal, listing, observer) {
             }
             if (attempts.size >= 64 || attempts.has(envelope.attempt)) return
             attempts.set(envelope.attempt, now + 30)
-            if (!allowsVehicle(drive.track, message.vehicleId)) {
+            if (message.vehicleId !== drive.vehicleId) {
                 catalog.send(sender, id, envelope.attempt, { type: 'vehicleDenied' }).catch(() => {})
                 return
             }
@@ -676,13 +674,16 @@ export async function openRoom(settings, signal, listing, observer) {
             }
             const ticket = crypto.randomUUID()
             const link = connect(peer, sender, ticket)
-            catalog.send(sender, id, envelope.attempt, { type: 'seat', slot: peer, ticket })
+            catalog.send(sender, id, envelope.attempt, { type: 'seat', slot: peer, ticket, vehicleId: drive.vehicleId })
                 .catch(() => disconnect(link, 'Не удалось выдать место'))
             return
         }
 
         if (!entry || slot !== undefined || sender !== previous.host || envelope.attempt !== attempt) return
-        if (message.type === 'vehicleDenied') entry.reject(new Error('На этой трассе выбранный автомобиль недоступен'))
+        if (message.type === 'vehicleDenied' || message.type === 'seat' && message.vehicleId !== drive.vehicleId) {
+            entry.reject(new Error('Автомобиль не совпадает с машиной хоста. Повторите поиск'))
+            return
+        }
         if (message.type === 'incompatible') entry.reject(new Error('Число мест в питах не совпадает с трассой хоста'))
         if (message.type === 'recovering') entry.reject(new Error('В комнате восстанавливается связь. Повторите вход позже'))
         if (message.type === 'full') entry.reject(new Error('Комната заполнена'))
@@ -1081,7 +1082,7 @@ export async function openRoom(settings, signal, listing, observer) {
             entry = waitForEntry(signal)
             catalog.send(previous.host, id, attempt, {
                 type: 'enter', generation: room.chain.length, physics: drive.physics, trackVersion: drive.trackVersion,
-                pitCount: room.pitCount, vehicleId: dedicatedPits === undefined ? undefined : selectedVehicle.id,
+                pitCount: room.pitCount, vehicleId: drive.vehicleId,
             }).catch(entry.reject)
             await entry.promise
             established = true

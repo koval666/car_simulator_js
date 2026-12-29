@@ -21,7 +21,7 @@ export const signalKind = 21375
 export const signalSeconds = 30
 export const listingKind = 31376
 export const pairTag = 'yagonka-lab-pair'
-export const roomProtocol = 9
+export const roomProtocol = 10
 export const roomTag = 'yagonka-room-v2'
 export const refreshSeconds = 15
 export const ttlSeconds = 45
@@ -183,6 +183,7 @@ export function validRoomLimit(limit) {
 function validDrive(data) {
     const { name, track, slots, occupancy, limit, host, configuration, trackVersion, physics, protocol } = data
     return validRoomName(name) && validRoomLimit(limit)
+        && typeof data.vehicleId === 'string' && /^[a-z0-9_-]{1,64}$/.test(data.vehicleId)
         && validBotRoster(data.botRoster, limit)
         && Number.isInteger(data.botCount) && data.botCount >= 0
         && data.botCount <= maxBots(occupancy, data.botRoster?.length ?? 0)

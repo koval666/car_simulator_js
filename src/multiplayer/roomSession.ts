@@ -5,7 +5,7 @@ import { canStartRooms } from './availability'
 import type { GroupInput, GroupMessage, GroupOptions, GroupSlot, GroupStats } from './groupTypes'
 import type { PairTrack } from './types'
 
-export type RoomSettings = { name: string, track: PairTrack, limit: number, botRoster?: number[] }
+export type RoomSettings = { name: string, track: PairTrack, vehicleId: string, limit: number, botRoster?: number[] }
 export type RoomListing = RoomSettings & { id: string, slots: GroupSlot[], host: GroupSlot, expires: number, botCount: number }
 
 export type RoomPerformance = { load: number, lagMs: number, stops: 0 | 1 }
@@ -74,10 +74,10 @@ export async function joinRoom(room: RoomListing, signal: AbortSignal, pitCount?
     return (await transport()).openRoom({ ...room, pitCount }, signal, room, relayObserver)
 }
 
-function availableRooms(rooms: RoomListing[], track: PairTrack, skipped: Set<string>) {
+function availableRooms(rooms: RoomListing[], { track, vehicleId }: RoomSettings, skipped: Set<string>) {
     const now = Date.now()
-    return rooms.filter(room => room.track === track && !room.botRoster && room.expires * 1000 > now
-        && room.slots.length < room.limit && !skipped.has(room.id))
+    return rooms.filter(room => room.track === track && room.vehicleId === vehicleId && !room.botRoster
+        && room.expires * 1000 > now && room.slots.length < room.limit && !skipped.has(room.id))
         .sort((a, b) => b.slots.length - a.slots.length || a.id.localeCompare(b.id))
 }
 
@@ -103,7 +103,7 @@ export async function findOrCreateRoom(settings: RoomSettings,
 
     signal.throwIfAborted()
     const rooms = await listRooms()
-    const joined = await tryJoin(availableRooms(rooms, settings.track, skipped))
+    const joined = await tryJoin(availableRooms(rooms, settings, skipped))
     if (joined) return joined
 
     signal.throwIfAborted()
@@ -118,7 +118,7 @@ export async function findOrCreateRoom(settings: RoomSettings,
         signal.throwIfAborted()
         const current = await listRooms().catch(() => [])
         signal.throwIfAborted()
-        const preferred = availableRooms(current, settings.track, skipped)
+        const preferred = availableRooms(current, settings, skipped)
             .filter(room => room.slots.length > 1 || room.id < created.room.id)
         if (!preferred.length) return created
 

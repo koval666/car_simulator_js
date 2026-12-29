@@ -1,5 +1,6 @@
 import { canStartRooms, networkTrack, roomCapacity } from '../multiplayer/availability'
 import type { RoomSession } from '../multiplayer/roomSession'
+import { selectedVehicle } from '../vehicle/catalog'
 import { driverProfile } from '../storage/driver'
 import { kartTrack, trackPosition, venueName } from '../ui/tracks/trackMenu'
 import { recordGameEvent } from './analytics'
@@ -66,7 +67,7 @@ export function setupPromoRoom(session: Session,
             const { findOrCreateRoom } = await import('../multiplayer/roomSession')
             signal.throwIfAborted()
             const name = venueName(trackPosition(kartTrack)) + ' ' + Math.floor(100 + Math.random() * 900)
-            const settings = { name, track: kartTrack, limit: roomCapacity(kartTrack) }
+            const settings = { name, vehicleId: selectedVehicle.id, track: kartTrack, limit: roomCapacity(kartTrack) }
             room = await findOrCreateRoom(settings, signal, session.track?.start.pitStarts.length, action => {
                 if (!signal.aborted) message.textContent = action === 'create' ? 'Создаём комнату…' : 'Подключаемся…'
             })

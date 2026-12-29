@@ -313,7 +313,8 @@ const multiplayerMenu = setupMultiplayerMenu(client, session, (multiplayer, slug
     const position = trackPosition(slug)
     void launch({ kind: 'drive', multiplayer }, locationName(position), position)
 }, endDrive)
-const roomMenu = setupRoomMenu(client, session, (slug, enter) => {
+const requestRoomVehicle = setupVehicleMenu(mainMenu, choice, session, changeVehicle)
+const roomMenu = setupRoomMenu(client, session, requestRoomVehicle, (slug, enter) => {
     const position = trackPosition(slug)
     return launch({ kind: 'drive' }, locationName(position), position, enter)
 })
@@ -375,8 +376,6 @@ async function changeVehicle(profile: VehicleProfile) {
     }
     return true
 }
-
-setupVehicleMenu(mainMenu, choice, session, changeVehicle)
 
 let promoPending = elRioPromo
 function enableMultiplayer() {

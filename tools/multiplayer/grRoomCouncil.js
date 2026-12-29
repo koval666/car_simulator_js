@@ -30,7 +30,8 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
     room.canServe = () => hasQuorum() && !locked && !ballot
 
     function valid(record, host, epoch) {
-        if (!record || !Number.isSafeInteger(record.revision) || record.revision < 0) return false
+        if (!record || record.vehicleId !== room.drive.vehicleId
+            || !Number.isSafeInteger(record.revision) || record.revision < 0) return false
         const { occupants, keys, coordinators, mandate } = record
         if (!Array.isArray(occupants) || occupants.length !== room.limit
             || !Array.isArray(keys) || keys.length !== room.limit

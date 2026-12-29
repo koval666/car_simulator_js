@@ -1,7 +1,5 @@
 import { isPaintId, validNickname, type DriverProfile } from '../profile'
 import type { CompletedLap } from '../timing/lapTimer'
-import { vehicles } from '../vehicle/catalog'
-import { allowsVehicle } from '../world/tracks/access'
 import { slots, type GroupSlot } from './groupTypes'
 
 export type TrackDayEntry = DriverProfile & {
@@ -39,10 +37,10 @@ export class TrackDayTable {
     private readonly active = new Map<GroupSlot, Standing>()
     private entries?: TrackDayEntry[]
 
-    constructor(private readonly track: string) {}
+    constructor(private readonly vehicleId: string) {}
 
     validVehicle(vehicleId: string) {
-        return vehicles.some(vehicle => vehicle.id === vehicleId) && allowsVehicle(this.track, vehicleId)
+        return vehicleId === this.vehicleId
     }
 
     validStanding(row: Standing) {

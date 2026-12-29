@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 
 const reasons = [
     'arguments', 'file', 'http', 'network', 'invalid', 'expired', 'browser', 'auth', 'token', 'write',
-    'forbidden', 'region', 'quota', 'upstream', 'timeout',
+    'forbidden', 'region', 'usage', 'plan', 'reserve', 'quota', 'upstream', 'timeout',
 ];
 const phases = ['offer', 'answer', 'open', 'barrier', 'echo', 'route'];
 

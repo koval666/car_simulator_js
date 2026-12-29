@@ -1,7 +1,7 @@
 import { rename, rm, writeFile } from 'node:fs/promises';
-import { readTurnixCredentials } from './turnix.js';
+import { readTurnixCredentials, turnixTimestamp, turnixTtlSeconds } from './turnix.js';
 
-const ttl = 43200;
+const usageThreshold = 0.8;
 const report = { status: 'error' };
 let step = 'token';
 
@@ -13,12 +13,17 @@ function httpReason(status) {
     return status >= 500 ? 'upstream' : 'http';
 }
 
-async function requestCredentials(token) {
+async function requestTurnix(token, operation) {
+    const usage = operation === 'usage';
+    report.request = operation;
+    delete report.httpStatus;
     step = 'network';
-    const response = await fetch('https://turnix.io/api/v1/credentials/ice', {
-        method: 'POST',
+    const path = usage ? 'usage/current' : 'credentials/ice';
+    const response = await fetch('https://turnix.io/api/v1/' + path, {
+        method: usage ? 'GET' : 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ttl, fixed_region: 'eu-central' }),
+        body: usage ? undefined : JSON.stringify({ ttl: turnixTtlSeconds, fixed_region: 'eu-central' }),
+        cache: 'no-store',
         redirect: 'error',
         signal: AbortSignal.timeout(15000),
     });
@@ -28,15 +33,40 @@ async function requestCredentials(token) {
         throw new Error();
     }
 
-    step = 'invalid';
-    const body = await response.json();
-    const expiry = typeof body?.expiresAt === 'string' ? Date.parse(body.expiresAt) : NaN;
+    step = usage ? 'usage' : 'invalid';
+    return response.json();
+}
+
+function checkQuota(data) {
+    const now = Date.now();
+    const used = data?.current_period_usage_gb;
+    const limit = data?.limit_before_avarage_gb;
+    if (!(turnixTimestamp(data?.current_period_start) <= now && now < turnixTimestamp(data?.current_period_end))
+        || !Number.isFinite(used) || used < 0 || !Number.isFinite(limit) || limit <= 0
+        || typeof data.current_plan !== 'string' || typeof data.is_overage_available !== 'boolean') {
+        throw new Error();
+    }
+
+    report.usageGb = used;
+    report.limitGb = limit;
+    if (data.current_plan !== 'FREE' || data.is_overage_available) {
+        step = 'plan';
+        throw new Error();
+    }
+    if (used >= limit * usageThreshold) {
+        step = 'reserve';
+        throw new Error();
+    }
+}
+
+function prepareCredentials(body, token) {
+    const expiry = turnixTimestamp(body?.expiresAt);
     const remainingSeconds = Math.floor((expiry - Date.now()) / 1000);
     if (remainingSeconds <= 0) {
         step = 'expired';
         throw new Error();
     }
-    if (remainingSeconds > ttl + 60) throw new Error();
+    if (remainingSeconds > turnixTtlSeconds + 60) throw new Error();
 
     const data = readTurnixCredentials(body);
     const json = JSON.stringify(data);
@@ -59,12 +89,21 @@ try {
     const token = process.env.TURNIX_API_TOKEN?.trim();
     if (!token) throw new Error();
 
-    const json = await requestCredentials(token);
+    checkQuota(await requestTurnix(token, 'usage'));
+    const json = prepareCredentials(await requestTurnix(token, 'credentials'), token);
     step = 'write';
     await writeCredentials(json);
     report.status = 'ok';
 } catch (error) {
     report.error = error?.name === 'TimeoutError' ? 'timeout' : step;
     process.exitCode = 1;
+    if (['plan', 'quota', 'reserve'].includes(report.error)) {
+        const unavailable = report.error === 'plan' ? 'plan' : 'quota';
+        try {
+            await writeCredentials(JSON.stringify({ unavailable }));
+        } catch {
+            report.error = 'write';
+        }
+    }
 }
 console.log(JSON.stringify(report));

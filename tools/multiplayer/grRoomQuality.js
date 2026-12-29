@@ -24,7 +24,9 @@ export class LinkQuality {
 
     sample(channel, rtt) {
         const now = performance.now()
+        let lost
         if (this.#sentAt !== undefined && now - this.#sentAt < maxAgeMs) {
+            if (this.#sent) lost = !this.#received
             this.#samples.push({ rtt: Math.round(rtt), sent: this.#sent, lost: !this.#received })
             if (this.#samples.length > sampleCount) this.#samples.shift()
         } else {
@@ -35,6 +37,7 @@ export class LinkQuality {
         this.#received = false
         this.#sentAt = now
         this.#sent = channel.sendTransit(new Uint8Array([probeTag, 0, this.#sequence]))
+        return lost
     }
 
     hasFreshSamples(now) {

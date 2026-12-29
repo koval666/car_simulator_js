@@ -102,6 +102,14 @@ export class RoomRoutes {
         return !!this.#pairForTicket(a, b, ticket)
     }
 
+    pending(sender, { peer, ticket }) {
+        const pair = this.#pairForTicket(sender, peer, ticket)
+        if (pair && pair.pending !== ticket) {
+            pair.pending = ticket
+            pair.retryAt = performance.now() + maxAttemptMs
+        }
+    }
+
     report(sender, { peer, ticket, connected }) {
         const pair = this.#pairForTicket(sender, peer, ticket)
         if (!pair) return

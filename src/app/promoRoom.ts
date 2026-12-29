@@ -46,6 +46,7 @@ export function setupPromoRoom(session: Session,
         const controller = attempt = new AbortController()
         const { signal } = controller
         const started = performance.now()
+        const attempts = {}
         status.hidden = false
         retry.hidden = true
         message.textContent = 'Ищем комнату…'
@@ -60,6 +61,7 @@ export function setupPromoRoom(session: Session,
             }
             recordGameEvent('room_entry', {
                 action: 'promo', track, vehicleId, stage: 'connection', result,
+                ...attempts,
                 ms: Math.round(performance.now() - started)
             })
         }
@@ -75,7 +77,7 @@ export function setupPromoRoom(session: Session,
             const settings = { name, vehicleId, track, limit: roomCapacity(track) }
             room = await findOrCreateRoom(settings, signal, session.track?.start.pitStarts.length, action => {
                 if (!signal.aborted) message.textContent = action === 'create' ? 'Создаём комнату…' : 'Подключаемся…'
-            })
+            }, attempts)
         } catch {
             if (signal.aborted) return
             if (!available()) return cancel()

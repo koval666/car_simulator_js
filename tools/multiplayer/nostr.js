@@ -203,6 +203,7 @@ function receiveSignal(peer, event, seen, onMessage, onCandidate, onRoom) {
 
     const proof = typeof message.proof === 'string' && key.test(message.proof) ? message.proof : undefined
     const envelope = { roomId: message.roomId, attempt: message.attempt, proof }
+    if (message.turn === 'available' || message.turn === 'relay') envelope.turn = message.turn
     if (message.room !== undefined) {
         onRoom?.(event.pubkey, envelope, message.room)
         return

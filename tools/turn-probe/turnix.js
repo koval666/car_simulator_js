@@ -1,12 +1,20 @@
+export const turnixTtlSeconds = 43200;
 export const turnixUrls = {
     udp: 'turn:eu-central.turnix.io:3478?transport=udp',
     tcp: 'turn:eu-central.turnix.io:3478?transport=tcp',
     tls: 'turns:eu-central.turnix.io:443?transport=tcp',
 };
 
+export function turnixTimestamp(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(value)) return NaN;
+
+    const time = Date.parse(value);
+    if (!Number.isFinite(time) || !new Date(time).toISOString().startsWith(value.slice(0, 19))) return NaN;
+    return time;
+}
+
 export function readTurnixCredentials({ iceServers, expiresAt }) {
-    if (typeof expiresAt !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(expiresAt)
-        || !(Date.parse(expiresAt) > Date.now()) || !Array.isArray(iceServers)) {
+    if (!(turnixTimestamp(expiresAt) > Date.now()) || !Array.isArray(iceServers)) {
         throw new Error('Отсутствуют действующие данные Turnix.');
     }
 

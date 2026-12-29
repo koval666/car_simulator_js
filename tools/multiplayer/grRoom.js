@@ -10,6 +10,7 @@ import { createTunnel, readRelayMessage } from './grRoomRelay.js'
 import { reserveCount, RoomRoutes } from './grRoomRoutes.js'
 import { botFadeMs } from '../../src/multiplayer/groupTypes'
 import { groupStats } from '../../src/multiplayer/groupSession'
+import { IceMetrics } from '../../src/multiplayer/iceMetrics'
 import { maximumTransfers, readSuccessor, stateDigest, transferRoom } from './directory.js'
 import { driveSettings, lookupRoom, openCatalog, relayReporter } from './grCatalog.js'
 import { ChannelTraffic } from './grChannel'
@@ -17,6 +18,7 @@ import { startGroupChannel } from './grGroupPacket'
 import { nowSeconds } from './nostr.js'
 import { createEndpoint } from './rtcLink.js'
 import { createTrackDay } from './grTrackDay.js'
+import { isTurnEnabled } from './turnAccess.js'
 
 export { listRooms } from './grCatalog.js'
 
@@ -46,7 +48,8 @@ function waitForEntry(signal) {
     }
 }
 
-export async function openRoom(settings, signal, listing, observer) {
+export async function openRoom(settings, signal, listing, observer, ice = new IceMetrics()) {
+    const turnEnabled = isTurnEnabled()
     const drive = driveSettings(settings)
     const dedicatedPits = networkTrack(drive.track).pitCount
     if (dedicatedPits !== undefined && settings.pitCount !== dedicatedPits) {
@@ -604,7 +607,10 @@ export async function openRoom(settings, signal, listing, observer) {
         const link = { peer, key, ticket, quality: new LinkQuality() }
         links.set(peer, link)
         startChannel(link)
-        link.timer = setTimeout(() => disconnect(link, 'Участник не ответил'), linkTimeout)
+        link.timer = setTimeout(() => {
+            link.channel.expire()
+            disconnect(link, 'Участник не ответил')
+        }, linkTimeout)
         return link
     }
 
@@ -614,6 +620,13 @@ export async function openRoom(settings, signal, listing, observer) {
         firstEndpoint = undefined
         link.channel = startGroupChannel({
             slot, peer, room: ticket, track: drive.track, endpoint, tunnel, traffic, relay: true, limit: room.limit,
+            ice, turnEnabled,
+            onTurnAvailable() {
+                ice.agreed(peer)
+                if (peer !== room.host && slot !== room.host) {
+                    channels.get(room.host)?.sendRoom({ type: 'pendingRoute', peer, ticket })
+                }
+            },
             onTransit: tunnel ? undefined : data => {
                 const packet = new Uint8Array(data)
                 if (!link.quality.receive(link.channel, packet)) transit(link, packet[0], undefined, packet)
@@ -625,7 +638,7 @@ export async function openRoom(settings, signal, listing, observer) {
                 link.offset = offset
                 if (!tunnel && info.slots.length >= 2 && (slot === room.host
                     || peer !== room.host && (reserves.includes(slot) || slot === probe))) {
-                    link.quality.sample(link.channel, rtt)
+                    ice.probe(peer, link.quality.sample(link.channel, rtt))
                 }
                 trackDay.followClock(peer, offset)
                 if (slot === room.host) routes.connect(links)
@@ -680,6 +693,7 @@ export async function openRoom(settings, signal, listing, observer) {
         }
 
         if (!entry || slot !== undefined || sender !== previous.host || envelope.attempt !== attempt) return
+        if (['vehicleDenied', 'incompatible', 'recovering', 'full'].includes(message.type)) ice.denied()
         if (message.type === 'vehicleDenied' || message.type === 'seat' && message.vehicleId !== drive.vehicleId) {
             entry.reject(new Error('Автомобиль не совпадает с машиной хоста. Повторите поиск'))
             return
@@ -803,6 +817,7 @@ export async function openRoom(settings, signal, listing, observer) {
                 link.departing = true
                 reconcile()
             }
+            if (message.type === 'pendingRoute') routes.pending(link.peer, message)
             if (message.type === 'route') {
                 const guest = links.get(message.peer)
                 if (!closing && message.connected === false && guest?.via === link.peer
@@ -1080,6 +1095,7 @@ export async function openRoom(settings, signal, listing, observer) {
         signal.throwIfAborted()
         if (previous) {
             entry = waitForEntry(signal)
+            ice.signal(turnEnabled)
             catalog.send(previous.host, id, attempt, {
                 type: 'enter', generation: room.chain.length, physics: drive.physics, trackVersion: drive.trackVersion,
                 pitCount: room.pitCount, vehicleId: drive.vehicleId,
@@ -1096,6 +1112,7 @@ export async function openRoom(settings, signal, listing, observer) {
             signal.throwIfAborted()
         }
     } catch (error) {
+        if (!signal.aborted && !established) links.get(room.host)?.channel.expire()
         dispose()
         throw error
     }
@@ -1104,7 +1121,7 @@ export async function openRoom(settings, signal, listing, observer) {
     councilTimer = setInterval(reviewCouncil, 200)
     window.addEventListener('pagehide', closeOnPageHide)
     return {
-        room: info, trackDay,
+        room: info, trackDay, ice,
         options: { slot, track: drive.track, room: id, pit: council.current.pits.find(([peer]) => peer === slot)[1] },
         bind(onInput, onStatus) {
             receive = onInput

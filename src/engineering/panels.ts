@@ -16,16 +16,23 @@ export function createPanels(restriction: () => string | undefined,
     send: (data: TorqueRequest) => void,
     actions: Actions) {
 
-    const torque = createTorqueMonitor(restriction, send)
-    const lab = setupFfbLab(torque.readSignal)
     const trials = createTrials()
-
-    document.getElementById('open-ffb-lab')!.onclick = () => {
-        actions.pauseForPanel()
-        lab.open()
-        send({ type: 'frame' })
+    function createForcePanels() {
+        const torque = createTorqueMonitor(restriction, send)
+        const lab = setupFfbLab(torque.readSignal)
+        document.getElementById('open-ffb-lab')!.onclick = () => {
+            actions.pauseForPanel()
+            lab.open()
+            send({ type: 'frame' })
+        }
+        lab.dialog.onclose = actions.panelClosed
+        function receive(data: TorqueResponse) {
+            torque.receive(data)
+            if (data.type === 'frame' && lab.dialog.open) lab.refreshSignal()
+        }
+        return { torque, receive }
     }
-    lab.dialog.onclose = actions.panelClosed
+
     document.getElementById('test-lanes')!.onclick = () => {
         actions.pauseForPanel()
         trials.open()
@@ -36,10 +43,5 @@ export function createPanels(restriction: () => string | undefined,
         else actions.panelClosed()
     }
 
-    function receive(data: TorqueResponse) {
-        torque.receive(data)
-        if (data.type === 'frame' && lab.dialog.open) lab.refreshSignal()
-    }
-
-    return { torque, receive, showReport: trials.open, updateDiagnostics }
+    return { createForcePanels, showReport: trials.open, updateDiagnostics }
 }

@@ -7,7 +7,7 @@ import type { Course } from '../world/tracks/course'
 import { TrackSurface } from '../world/tracks/trackSurface'
 import { createTorqueWorker } from '../ffb/torqueWorker'
 import { packAudioFrames } from '../audio/protocol'
-import type { FromSimulation, Interruption, PackedDisplay, Response, ToSimulation } from './simulationProtocol'
+import type { FromSimulation, Input, Interruption, PackedDisplay, Response, ToSimulation } from './simulationProtocol'
 
 const maxInterruptionMs = 250
 const catchUpBudgetMs = 4
@@ -57,13 +57,28 @@ function restriction() {
     if (simulation.clock.lag(nowMs()) > 40) return 'Отставание физики'
 }
 
-const torque = createTorqueWorker(data => send({ type: 'torque', data }), restriction)
+let torque: ReturnType<typeof createTorqueWorker> | undefined
+
+function updateWheelForceFeedback(run: Simulation, input: Input) {
+    const enabled = input.steeringSource === 'wheel'
+    if (enabled === !!torque) return
+
+    run.car.setSteeringTorqueEnabled(enabled)
+    if (enabled) {
+        torque = createTorqueWorker(data => send({ type: 'torque', data }), restriction)
+        torque.reset(run.title)
+    } else {
+        torque?.stop('Смена ввода')
+        torque = undefined
+        resetWakePolicy()
+    }
+}
 
 function publish(run: Simulation) {
     lastPublishedStep = run.clock.steps
     waitingForDisplay = true
     const data = run.takeDisplay(diagnostics && (requestContacts || run.clock.paused), diagnostics)
-    if (run.controls.liveForce) data.forceTiming = { completedMs: lastCompletedMs, previousAckMs, blockedStep }
+    if (torque && run.controls.liveForce) data.forceTiming = { completedMs: lastCompletedMs, previousAckMs, blockedStep }
     blockedStep = undefined
     const signals = packAudioFrames(data.signals)
     send({ type: 'snapshots', data: { ...data, signals }, paused: run.driverPaused })
@@ -76,7 +91,7 @@ function resetWakePolicy() {
 }
 
 function observeWake(now: number) {
-    if (!torque.active) return resetWakePolicy()
+    if (!torque?.active) return resetWakePolicy()
     const lateMs = now - deadlineMs
     if (now < retryAtMs || lateMs < forcePeriodMs / 2) return
 
@@ -98,7 +113,7 @@ function pause(run: Simulation, cause?: Interruption | 'menu') {
     const multiplayer = run.multiplayer
     const interruption = cause === 'menu' ? undefined : cause
     run.interruptRoomLap(interruption ? 'Прерван расчёт' : 'Пауза')
-    torque.stop(interruption?.reason ?? 'Пауза')
+    torque?.stop(interruption?.reason ?? 'Пауза')
 
     let adjustment: -1 | undefined
     if (run.group?.hostsBots && !run.driverPaused) {
@@ -156,12 +171,12 @@ function step(run: Simulation, dueMs: number, first: boolean) {
     const startedMs = nowMs()
     run.step(dueMs)
     const completedMs = nowMs()
-    lastCompletedMs = completedMs
+    if (torque) lastCompletedMs = completedMs
     const { clock, controls } = run
     const lagMs = clock.lag(completedMs)
     clock.stepMs = completedMs - startedMs
     stepDurations[recordedSteps++ % stepDurations.length] = clock.stepMs
-    torque.sample(run.car, run.steering, controls.axis, {
+    torque?.sample(run.car, run.steering, controls.axis, {
         step: clock.steps, dueMs, startedMs, completedMs,
         inputMs: run.replay ? lastInputMs : controls.timeMs, lagMs, first
     })
@@ -204,7 +219,7 @@ function tick() {
     else if (clock.lag(start) > maxInterruptionMs) return interrupt(run, 'lag', start)
     if (start - lastInputMs > maxInterruptionMs) return interrupt(run, 'input', start)
 
-    observeWake(start)
+    if (torque) observeWake(start)
     const before = clock.steps
     let now = start
     while (clock.pending(now) && now - start < catchUpBudgetMs) {
@@ -212,12 +227,12 @@ function tick() {
         if (checkEnd(run)) return
         now = nowMs()
     }
-    torque.tick(now, clock.lag(now), now < retryAtMs)
+    torque?.tick(now, clock.lag(now), now < retryAtMs)
     const batch = rate > 1 ? Math.ceil(stepsPerSecond * rate / fastPlaybackHz) : rate < 1 ? 1 : 2
     deadlineMs = clock.deadline(clock.steps + batch - clock.steps % batch)
     const delay = deadlineMs - nowMs()
     const token = ++wake
-    if (delay < 1 || (torque.active && now < retryAtMs)) {
+    if (delay < 1 || (torque?.active && now < retryAtMs)) {
         channel.port2.postMessage(token)
     } else {
         // Повторное планирование из таймера ограничивает минимальную задержку браузера четырьмя миллисекундами.
@@ -225,11 +240,11 @@ function tick() {
     }
     if (clock.steps - lastPublishedStep >= batch) {
         if (waitingForDisplay) {
-            blockedStep ??= clock.steps
+            if (torque) blockedStep ??= clock.steps
             return
         }
         // Даём подтверждению величины запустить виртуальный эффект до упаковки кадра.
-        if (torque.active) queueMicrotask(() => publish(run))
+        if (torque?.active) queueMicrotask(() => publish(run))
         else publish(run)
     }
 }
@@ -237,7 +252,7 @@ function tick() {
 function wakeUp(token: number) {
     if (token !== wake) return
     timer = undefined
-    if (torque.active && nowMs() < Math.min(retryAtMs, deadlineMs)) {
+    if (torque?.active && nowMs() < Math.min(retryAtMs, deadlineMs)) {
         channel.port2.postMessage(token)
         return
     }
@@ -247,7 +262,7 @@ function wakeUp(token: number) {
 channel.port1.onmessage = event => wakeUp(event.data)
 
 function checkDeadline(run: Simulation) {
-    if (!torque.active || run.clock.paused) return
+    if (!torque?.active || run.clock.paused) return
     if (nowMs() < deadlineMs) return
     cancelWake()
     tick()
@@ -293,6 +308,9 @@ function commit(target: number) {
     if (circuit) track = circuit
     generation = target
     simulation?.setAudioOutput(undefined)
+    torque?.stop('Сброс')
+    torque = undefined
+    resetWakePolicy()
     simulation = run
     waitingForDisplay = false
     lastPublishedStep = 0
@@ -306,7 +324,6 @@ function commit(target: number) {
         type: 'ready', title: run.title, setup: run.car.setup, surface: run.replay?.run.surface,
         data: run.takeDisplay(diagnostics)
     })
-    torque.reset(run.title)
 }
 
 send({ type: 'maneuvers', vehicleId: selectedVehicle.id, names: maneuvers.map(item => item.name) })
@@ -380,13 +397,14 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             }
             break
         case 'received':
-            previousAckMs = nowMs()
+            if (torque) previousAckMs = nowMs()
             waitingForDisplay = false
             break
         case 'input': {
             const data = message.data
             lastInputMs = message.timeMs
-            torque.input(data.restriction, lastInputMs, data.polled)
+            updateWheelForceFeedback(run, data)
+            torque?.input(data.restriction, lastInputMs, true)
             if (!run.replay && !run.driverPaused) run.controls.queue.push(message)
             requestContacts = data.diagnostics
             if (diagnostics !== data.diagnostics) {
@@ -404,13 +422,15 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
         case 'stop':
             cancelWake()
             resetWakePolicy()
-            torque.stop('Заезд завершён')
+            torque?.stop('Заезд завершён')
+            torque = undefined
             run.setAudioOutput(undefined)
             simulation = undefined
             track = undefined
             return
         case 'resume':
             if (run.finished || !run.driverPaused) return
+            updateWheelForceFeedback(run, message.data)
             recordedSteps = 0
             resetRoomPerformance()
             if (run.controls.inMenu) run.controls.clear()
@@ -425,10 +445,11 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             break
         case 'singleStep':
             if (run.finished || run.multiplayer) return
+            updateWheelForceFeedback(run, message.data)
             cancelWake()
             resetWakePolicy()
             run.clock.paused = true
-            torque.stop('Пошаговый режим')
+            torque?.stop('Пошаговый режим')
             if (!run.replay) run.controls.queue.push(message)
             step(run, nowMs(), true)
             run.controls.clear()
@@ -438,9 +459,10 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             }
             break
         case 'torque':
+            if (!torque) return
             if (message.data.type === 'frame' && torque.active) {
                 checkDeadline(run)
-                queueMicrotask(() => torque.handle(message.data))
+                queueMicrotask(() => torque?.handle(message.data))
                 return
             }
             torque.handle(message.data)

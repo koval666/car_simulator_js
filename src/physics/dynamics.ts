@@ -20,7 +20,7 @@ export class Dynamics {
     readonly linear = new Vector3()
     readonly angular = new Vector3()
     readonly wheels: Wheel[]
-    steeringTorque: ReturnType<typeof captureSteeringTorque>
+    steeringTorque?: ReturnType<typeof captureSteeringTorque>
     readonly drive = new Powertrain()
     private readonly slipControl = new SlipControl()
     private readonly ground: GroundContacts
@@ -43,7 +43,8 @@ export class Dynamics {
         rollingResistance?: number,
         frictionAt?: SurfaceFriction,
         environment?: { surface: Surface, barriers?: BarrierContacts },
-        readonly setup: VehicleSetup = defaultSetup) {
+        readonly setup: VehicleSetup = defaultSetup,
+        calculateSteeringTorque = true) {
 
         const surface = environment?.surface
         this.ground = new GroundContacts(surface)
@@ -51,7 +52,7 @@ export class Dynamics {
         this.barriers = environment?.barriers
         const pressureChange = setup.pressure - defaultSetup.pressure
         this.wheels = wheelAxles.map((axle, i) => new Wheel(i, frictionAt, surface, axle.tire.coldPressure + pressureChange))
-        this.steeringTorque = captureSteeringTorque(this.wheels)
+        this.setSteeringTorqueEnabled(calculateSteeringTorque)
         this.rollingResistance = rollingResistance
         this.orientation.setFromAxisAngle(this.axis.set(0,0,1), roll)
         this.center.y += lift
@@ -70,6 +71,10 @@ export class Dynamics {
     get tcActive() { return this.slipControl.tcActive }
     get roll() { return Math.atan2(this.normal.x, this.normal.y) }
     get speed() { return -this.velocity[2] }
+
+    setSteeringTorqueEnabled(enabled: boolean) {
+        this.steeringTorque = enabled ? captureSteeringTorque(this.wheels) : undefined
+    }
 
     startRolling(x: number, z: number, yaw: number, speed: number) {
         this.center.x = x
@@ -171,7 +176,7 @@ export class Dynamics {
         this.drive.begin(dt, input, this.speed, throttle, this.wheels)
         this.predict(dt, input, dragReduction, bodyForce, bodyArm)
         this.solveContacts(dt, input)
-        this.steeringTorque = captureSteeringTorque(this.wheels)
+        if (this.steeringTorque) this.steeringTorque = captureSteeringTorque(this.wheels)
         this.integrate(dt)
         this.barriers?.separate(this.center)
         this.ground.separate(this.center, this.orientation)

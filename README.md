@@ -30,6 +30,8 @@ npm run dev
 
 ## Локальные трассы
 
+[Аргамак](https://ya-gonka.teadev.ru/?track=argamak) — открытый картодром в Богатых Сабах, Татарстан. Кольцо 1,6 км против часовой стрелки, 26 мест в питах. Доступно всем машинам, включая [Sodi RT10](https://ya-gonka.teadev.ru/?vehicle=ad_sodi_rt10&track=argamak). Автор исходной модели — [Lesha (kruzo) Dolgov](https://vk.com/virtualracetrack). [Повторный импорт](docs/TRACK_IMPORT.md#аргамак).
+
 [Перенос трасс из Assetto Corsa и проверка результата](docs/TRACK_IMPORT.md). На локальном стенде откройте `/tools/track-inspect.html` для объезда без машины, проверки границ и отсечек и сравнения ракурсов с шагом 5 см.
 
 [El Rio Samara на Sodi RT10 GX270](https://ya-gonka.teadev.ru/?vehicle=ad_sodi_rt10&track=elrio-samara) — крытый картодром длиной 339 м с восемью стартовыми местами. При выборе Sodi в меню игра подставляет El Rio Samara. После этого можно вручную выбрать другую трассу. На карте установлены Slicks Soft. Для пересборки используйте [инструкцию](docs/TRACK_IMPORT.md#el-rio-samara).

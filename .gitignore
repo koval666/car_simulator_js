@@ -6,6 +6,11 @@ dist-track/
 dist-multiplayer/
 /reports/multiplayer/
 /references/
+/public/tracks/argamak/*
+!/public/tracks/argamak/manifest.json
+!/public/tracks/argamak/*.bin
+!/public/tracks/argamak/*.jpg
+!/public/tracks/argamak/*.ktx2
 /public/tracks/elrio-samara/*
 !/public/tracks/elrio-samara/manifest.json
 !/public/tracks/elrio-samara/*.bin

@@ -41,6 +41,13 @@
         ]
     },
     {
+        "id": "argamak",
+        "name": "Аргамак",
+        "configurations": [
+            { "slug": "argamak", "id": "argamak", "name": "Кольцо", "length": 1600 }
+        ]
+    },
+    {
         "id": "elrio-samara",
         "name": "El Rio Samara",
         "configurations": [

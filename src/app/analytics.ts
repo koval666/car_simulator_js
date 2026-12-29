@@ -2,6 +2,7 @@ import type { GroupDisplay, GroupStats } from '../multiplayer/groupTypes'
 import type { RelaySample, RoomSession } from '../multiplayer/roomSession'
 import type { Display, Interruption } from '../simulation/simulationProtocol'
 import type { VehicleSetup } from '../vehicle/setup'
+import { eventProperties, relayReports } from './analyticsFormat'
 
 declare const __GAME_VERSION__: string
 
@@ -18,6 +19,7 @@ function loadTracker() {
         script.src = 'https://cloud.umami.is/script.js'
         Object.assign(script.dataset, {
             websiteId: '373540da-b820-46ac-b09c-0320a4718720',
+            tag: __GAME_VERSION__,
             autoTrack: 'false',
             saltRotation: 'daily',
             excludeSearch: 'true',
@@ -38,7 +40,7 @@ async function send(name?: string, data?: Properties) {
         const client = await tracker
         if (!client) return
         if (name === undefined) await client.track()
-        else await client.track(name, { ...data, version: __GAME_VERSION__ })
+        else await client.track(name, data)
         return true
     } catch {}
 }
@@ -70,9 +72,7 @@ function observeRelay({ relay, operation, result, ms, missingListings, comparedL
 }
 
 function flushRelayStats() {
-    for (const [relay, totals] of relayTotals) {
-        void send('relay_health', { relay, ...totals })
-    }
+    for (const report of relayReports(relayTotals)) void send('relay_health', report)
     relayTotals.clear()
 }
 
@@ -84,7 +84,7 @@ if (tracker) {
 }
 
 export function recordGameEvent(name: GameEvent, data: Properties) {
-    void send(name, data)
+    if (tracker) void send(name, eventProperties(name, data))
 }
 
 const loadedTracks = new Set<string>()

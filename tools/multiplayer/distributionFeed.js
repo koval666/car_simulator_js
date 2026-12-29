@@ -262,7 +262,7 @@ export class DistributionFeed {
         for (let from = 0; from < this.#owners.length; from++) {
             const packet = this.#owners[from]
             const mask = this.#receipts[from]?.takeMask(tick)
-            for (let to = 0; to < nodeCount; to++) {
+            for (let to = 0; to < Math.min(nodeCount, this.#owners.length); to++) {
                 if (from === to) continue
 
                 if (to === this.host && mask) {

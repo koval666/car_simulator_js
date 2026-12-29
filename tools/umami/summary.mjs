@@ -102,17 +102,45 @@ function relays(lines, events) {
     table(lines, 'Чтение реле, включая фоновые запросы', ['Реле', 'Сводок', 'Среднее, мс', 'Максимум, мс', 'Пропуски объявлений', 'Расхождения поисков'], comparisons)
 }
 
-export function summarize({ selected, missingVersion, unmatched, total }, period) {
+function turnix(lines, events) {
+    const checks = named(events, 'turnix_health').filter(e => e.data.source === 'github')
+    const scheduled = checks.filter(e => e.data.result === 'ok' && e.data.stage === 'relay')
+    if (scheduled.length) {
+        lines.push('', 'Плановые проверки Turnix с успешным обменом по обоим транспортам — ' + scheduled.length
+            + '. RTT p95 в мс из сети GitHub, UDP ' + percentile(scheduled, 'udpMs') + ', TLS ' + percentile(scheduled, 'tlsMs') + '.')
+    }
+    const issues = checks.filter(e => e.data.result !== 'ok')
+    table(lines, 'Сбои Turnix из GitHub Actions', ['Этап / транспорт / результат / причина / HTTP', 'События', 'Эхо / пары', 'ICE 701'],
+        groups(issues, ({ data }) => [data.stage, data.mode, data.result, data.reason, data.httpStatus]
+            .map(value => value || '-').join(' / '))
+            .map(([label, rows]) => [label, rows.length, ratio(sum(rows, 'passed'), sum(rows, 'pairs')), sum(rows, 'ice701')]))
+}
+
+export function summarize({ selected, selectedEvents = selected.length, missingVersion, unmatched, total, usage = new Map(), undated }, period) {
     const lines = ['# yaGonka · Umami', '', period, '',
-        'Выбрано событий: ' + selected.length + ' из ' + total + '. Без версии до фильтра: ' + missingVersion + '.']
+        'Выбрано событий: ' + selectedEvents + ' из ' + total + '. Без версии до фильтра: ' + missingVersion + '.']
+    if (selected.length !== selectedEvents) lines.push('', 'Строк после разделения сводок реле — ' + selected.length + '.')
     if (unmatched) lines.push('', 'Не найдено свойств, исключено событий: ' + unmatched + '.')
-    if (!selected.length) lines.push('', 'Нет наблюдений за выбранный период и версию.')
+    table(lines, 'Расход Umami Hobby по строкам выгрузки за выбранные даты, все версии',
+        ['Месяц UTC', 'Просмотры', 'События', 'Свойства', 'Данные сессий', 'Всего', 'Из них Turnix', 'Из 100 000'],
+        [...usage].sort(([a], [b]) => a.localeCompare(b)).map(([month, row]) => {
+            const units = row.views + row.custom + row.properties + row.sessionData
+            return [month, row.views, row.custom, row.properties, row.sessionData, units, row.turnix, (units / 1000).toFixed(3) + '%']
+        }))
+    if (undated) lines.push('', 'Строк свойств без даты во всей выгрузке, не вошедших в расчёт расхода — ' + undated + '.')
+    for (const [month, row] of usage) {
+        const largest = [...row.byName].sort((a, b) => b[1] - a[1]).slice(0, 5)
+        if (largest.length) lines.push('', month + ' · Наибольший расход по именованным строкам с учётом свойств — '
+            + largest.map(([name, units]) => name + ' (' + units + ')').join(', ') + '.')
+    }
+    if (!selected.length) lines.push('', 'Нет профильных событий за выбранный период и версию.')
     else lines.push('', 'Старты и итоги считаются независимо. Пропуски и границы периода могут исказить доли от стартов. Повтор относится к той же странице. Прочерк означает отсутствие данных.')
     for (const [build, events] of groups(selected, e => e.build)) {
         lines.push('', '## ' + build)
         requests(lines, events)
         drives(lines, events)
         relays(lines, events)
+        turnix(lines, events)
         table(lines, 'Ошибки подготовки трасс, включая повторные попытки', ['Трасса / этап', 'Ошибки'],
             groups(named(events, 'track_load_error'), e => e.data.track + ' / ' + e.data.stage)
                 .map(([label, rows]) => [label, rows.length]).sort((a, b) => b[1] - a[1]))

@@ -117,6 +117,18 @@ export class RtcLink {
         return { a, b, id, open, channels, rttMs, bufferedAmount }
     }
 
+    async receivedTransportBytes() {
+        const bytes = await Promise.all([this.#left, this.#right].map(async ({ pc }) => {
+            const stats = await pc.getStats()
+            const transport = [...stats.values()].find(item => item.type === 'transport')
+            if (!Number.isSafeInteger(transport?.bytesReceived) || transport.bytesReceived <= 0) {
+                throw new Error(`Нет статистики приёма WebRTC для ${this.id}`)
+            }
+            return transport.bytesReceived
+        }))
+        return bytes[0] + bytes[1]
+    }
+
     sendEvent(from, message) {
         const channel = (from === this.a ? this.#left : this.#right).events
         if (channel.readyState !== 'open') return false

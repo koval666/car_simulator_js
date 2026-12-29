@@ -186,6 +186,11 @@ class DistributionLinks {
         return { ...result, delivery }
     }
 
+    async receivedTransportBytes() {
+        const bytes = await Promise.all(this.#links.map(link => link.receivedTransportBytes()))
+        return bytes.reduce((sum, value) => sum + value, 0)
+    }
+
     close() {
         for (const link of this.#links) link.close()
     }
@@ -193,7 +198,10 @@ class DistributionLinks {
 
 export async function runDistribution(settings) {
     const { count, fault, durationMs, sample, signal, onProgress, migrate = true, profile } = settings
-    if (!Number.isInteger(count) || count < 5 || count > 16) throw new RangeError('Нужно от 5 до 16 машин')
+    const minimum = !migrate && !profile && settings.measureTransport ? 2 : 5
+    if (!Number.isInteger(count) || count < minimum || count > 16) {
+        throw new RangeError(`Нужно от ${minimum} до 16 машин`)
+    }
     const metrics = profile ? { ...settings.metrics, delivery: new DeliveryProbe(settings) } : settings.metrics
     const feed = new DistributionFeed(settings, metrics)
     const links = new DistributionLinks(settings, feed, metrics)
@@ -242,7 +250,9 @@ export async function runDistribution(settings) {
             links.deliver(performance.now() - start)
         }
         onProgress?.(1)
-        return { ...links.report(), elapsedMs, skipped }
+        const result = { ...links.report(), elapsedMs, skipped }
+        if (settings.measureTransport) result.receivedBytes = await links.receivedTransportBytes()
+        return result
     } finally {
         links.close()
     }

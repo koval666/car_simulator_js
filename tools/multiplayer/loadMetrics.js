@@ -235,9 +235,10 @@ function createTransferProbe(count) {
 }
 
 export function createLoadMetrics({ count, scenario, migrate = true, profile = null, display = false }, cars, probe) {
-    const roles = [createRole('host', 1), createRole('reserve', nodeCount - 1),
-        createRole('client', count - nodeCount)]
-    const direct = Array.from({ length: nodeCount }, () => new Uint32Array(count))
+    const nodes = Math.min(nodeCount, count)
+    const roles = [createRole('host', 1), createRole('reserve', nodes - 1)]
+    if (count > nodes) roles.push(createRole('client', count - nodes))
+    const direct = Array.from({ length: nodes }, () => new Uint32Array(count))
     const freshness = createFreshnessProbe(cars, scenario === 'dense', profile, display)
     const handover = createTransferProbe(count)
     const workTimes = new Array()

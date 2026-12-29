@@ -6,19 +6,52 @@ import { pipeline } from 'node:stream/promises'
 import { parse } from 'csv-parse'
 
 const website = '373540da-b820-46ac-b09c-0320a4718720'
-const relevant = /^(room_(search|entry|shared)|(?:solo|room)_(start|session|progress)|relay_health|simulation_interruption|track_load_error)$/
+const relevant = /^(room_(search|entry|shared)|(?:solo|room)_(start|session|progress)|relay_health|turnix_health|simulation_interruption|track_load_error)$/
 const fields = new Set(('version track result available preview ms action stage role minutes repeat activeSeconds fps bots '
     + 'interruptions reason recoveries maxRecoveryMs recovering hostChanges viaBackup mode cause lagMs inputAgeMs '
-    + 'relay searchTotalMs searchMaxMs missingListings comparedListings mismatches comparisons').split(' '))
+    + 'relay searchTotalMs searchMaxMs missingListings comparedListings mismatches comparisons '
+    + 'source udpMs tlsMs httpStatus remainingSeconds ice701 pairs passed').split(' '))
 const counter = /^(search|subscribe|publish|refresh|signal)(_(ok|blocked|restricted|rate-limited|timeout|error))?$/
 
 function clean(value) {
     return value === '\\N' ? '' : value
 }
 
+function decodeSummary(text) {
+    const data = JSON.parse(text)
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Object.keys(data).length) {
+        throw new Error('Некорректная сводка Umami.')
+    }
+    return data
+}
+
+function expandEvent(name, data) {
+    if (name === 'relay_health' && data.relays !== undefined) {
+        const rows = Object.entries(decodeSummary(data.relays))
+        if (!rows.length) throw new Error('Пустая сводка реле.')
+        return rows.map(([relay, counters]) => {
+            if (!['primal', 'nostr'].includes(relay) || !counters || typeof counters !== 'object'
+                || Array.isArray(counters) || !Object.keys(counters).some(key => counter.test(key))
+                || !Object.values(counters).every(n => Number.isSafeInteger(n) && n >= 0)) {
+                throw new Error('Некорректные счётчики реле.')
+            }
+            return { ...counters, relay }
+        })
+    }
+    if (data.summary === undefined) return [data]
+    const { summary, ...dimensions } = data
+    const metrics = decodeSummary(summary)
+    if (!Object.keys(metrics).some(key => fields.has(key))
+        || !Object.values(metrics).every(value => ['number', 'string'].includes(typeof value))) {
+        throw new Error('Некорректные показатели Umami.')
+    }
+    return [{ ...metrics, ...dimensions }]
+}
+
 function classify(keys) {
     const has = name => keys.includes(name)
     if (has('datakey') && (has('websiteeventid') || has('eventid'))) return 'properties'
+    if (has('datakey') && has('sessionid')) return 'sessionData'
     if (has('eventname') && has('createdat') && (has('eventid') || has('id'))) return 'events'
     if (has('device') && (has('sessionid') || has('id'))) return 'sessions'
 }
@@ -61,18 +94,41 @@ export async function readExport(dir, { start, end, version }) {
     const events = new Map()
     const devices = new Map()
     const properties = []
+    const usage = new Map()
+    let undated = 0
+    function recordUsage(type, row, time, eventName) {
+        const month = new Date(time).toISOString().slice(0, 7)
+        if (!usage.has(month)) {
+            usage.set(month, { views: 0, custom: 0, properties: 0, sessionData: 0, turnix: 0, byName: new Map() })
+        }
+        const totals = usage.get(month)
+        const name = clean(row.eventname) || eventName
+        const field = type === 'events' ? (name ? 'custom' : 'views') : type
+        totals[field]++
+        if (name === 'turnix_health') totals.turnix++
+        if (name && /^[a-z][a-z0-9_]{0,63}$/.test(name)) {
+            totals.byName.set(name, (totals.byName.get(name) ?? 0) + 1)
+        }
+    }
     let hasEvents = false
 
     for (const file of files) {
         const path = join(dir, file)
         const type = await readTable(path, (type, row) => {
             if (type === 'sessions') devices.set(row.sessionid || row.id, clean(row.device))
-            if (type !== 'events' || !relevant.test(row.eventname)) return
+            if (type !== 'events' && type !== 'sessionData') return
+            if (!row.createdat && type === 'sessionData') {
+                undated++
+                return
+            }
             const time = eventTime(row.createdat)
             if (time < start || time >= end) return
+            recordUsage(type, row, time)
+            if (type !== 'events' || !relevant.test(row.eventname)) return
             const id = row.eventid || row.id
             if (!id) throw new Error('В выгрузке отсутствует ключ события.')
-            events.set(id, { name: row.eventname, device: clean(row.device), session: row.sessionid, data: Object.create(null) })
+            events.set(id, { name: row.eventname, device: clean(row.device), session: row.sessionid,
+                tag: clean(row.tag), data: Object.create(null) })
         })
         if (type === 'events') hasEvents = true
         if (type === 'properties') properties.push(path)
@@ -82,25 +138,40 @@ export async function readExport(dir, { start, end, version }) {
     for (const path of properties) {
         await readTable(path, (_, row) => {
             const event = events.get(row.websiteeventid || row.eventid)
-            if (!event || !(fields.has(row.datakey) || counter.test(row.datakey))) return
+            if (row.createdat) {
+                const time = eventTime(row.createdat)
+                if (time >= start && time < end) recordUsage('properties', row, time, event?.name)
+            } else undated++
+            if (!event || !(fields.has(row.datakey) || counter.test(row.datakey)
+                || row.datakey === 'summary' || row.datakey === 'relays')) return
             const value = clean(row.stringvalue) || clean(row.numbervalue) || clean(row.value)
             if (value) event.data[row.datakey] = value
         })
     }
     const selected = []
+    let selectedEvents = 0
     let missingVersion = 0
     let unmatched = 0
-    for (const { name, data, device, session } of events.values()) {
+    for (const { name, data, device, session, tag } of events.values()) {
         if (!Object.keys(data).length) {
             unmatched++
             continue
         }
+        if (!data.version && tag) data.version = tag
         if (!data.version) missingVersion++
         const build = data.version?.split(' ')[0] || 'без версии'
         if (!version || version === build) {
-            selected.push({ name, data, build, device: device || devices.get(session) || 'неизвестно' })
+            selectedEvents++
+            for (const metrics of expandEvent(name, data)) {
+                const values = Object.create(null)
+                for (const [key, value] of Object.entries(metrics)) {
+                    if (fields.has(key) || counter.test(key)) values[key] = String(value)
+                }
+                if (data.version) values.version = data.version
+                selected.push({ name, data: values, build, device: device || devices.get(session) || 'неизвестно' })
+            }
         }
     }
     if (unmatched && unmatched === events.size) throw new Error('Не удалось сопоставить свойства с событиями. Проверьте формат выгрузки.')
-    return { selected, missingVersion, unmatched, total: events.size }
+    return { selected, selectedEvents, missingVersion, unmatched, total: events.size, usage, undated }
 }

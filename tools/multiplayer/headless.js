@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { basename, join, resolve } from 'node:path'
 import { json } from 'node:stream/consumers'
+import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { chromium } from 'playwright-core'
 import { createServer as createViteServer } from 'vite'
@@ -72,7 +73,7 @@ async function runSeries(page, mode) {
     return reports
 }
 
-async function measure(mode, origin) {
+async function measure(run, origin) {
     const executablePath = process.env.CHROME_PATH
     const browser = await chromium.launch(executablePath
         ? { executablePath, headless: true }
@@ -93,9 +94,7 @@ async function measure(mode, origin) {
         try {
             await page.goto(`${origin}/tools/multiplayer/traffic.html`)
             await page.locator('#count option').first().waitFor({ state: 'attached' })
-            const runs = {}
-            for (const name of mode === 'all' ? modes : [mode]) runs[name] = await runSeries(page, name)
-            return { chrome: browser.version(), runs }
+            return { chrome: browser.version(), runs: await run(page) }
         } catch (error) {
             throw pageError ?? error
         }
@@ -104,7 +103,7 @@ async function measure(mode, origin) {
     }
 }
 
-async function runLab(mode) {
+export async function runLab(run) {
     const server = createServer()
     const vite = await createViteServer({
         root,
@@ -118,7 +117,7 @@ async function runLab(mode) {
         server.on('request', vite.middlewares)
         server.listen(0, '127.0.0.1')
         await once(server, 'listening')
-        return await measure(mode, `http://127.0.0.1:${server.address().port}`)
+        return await measure(run, `http://127.0.0.1:${server.address().port}`)
     } finally {
         server.close()
         server.closeAllConnections()
@@ -140,7 +139,11 @@ async function main() {
     const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
     const { commit, dirty } = readRevision()
     const startedAt = new Date().toISOString()
-    const { chrome, runs } = await runLab(mode)
+    const { chrome, runs } = await runLab(async page => {
+        const series = {}
+        for (const name of mode === 'all' ? modes : [mode]) series[name] = await runSeries(page, name)
+        return series
+    })
     const completedAt = new Date().toISOString()
     const report = { mode, startedAt, completedAt, chrome, version, commit, dirty, baselineFile, runs }
     const comparison = compareReports(report, baseline)
@@ -150,7 +153,7 @@ async function main() {
     console.log(`Отчёт · ${path}.json\nСравнение · ${path}.md`)
 }
 
-main().catch(error => {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(error => {
     console.error(error)
     process.exitCode = 1
 })

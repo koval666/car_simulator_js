@@ -5,6 +5,7 @@ import type { createStand } from '../rendering/scene'
 import type { createGarage } from '../ui/garage'
 import type { Sound } from '../audio/sound'
 import type { RoomSession } from '../multiplayer/roomSession'
+import { selectedVehicle } from '../vehicle/catalog'
 import { defaultSetup, type Electronics, type VehicleSetup } from '../vehicle/setup'
 
 const element = (id: string) => document.getElementById(id)!
@@ -39,6 +40,7 @@ export function createDriveController(session: Session,
     const { restoreInterface, toggleInterface, openPauseMenu, displayPauseMenu, displayClock, sampleInput, clearInput } = actions
     const mainMenu = document.querySelector<HTMLDialogElement>('#start-screen')!
     const replayButton = document.querySelector<HTMLButtonElement>('#replay')!
+    const setups = new Map<string, VehicleSetup>()
     let nextSetup = defaultSetup
     let activeSetup = nextSetup
     garage.display(nextSetup)
@@ -210,6 +212,7 @@ export function createDriveController(session: Session,
         const setup = garage.read()
         if (mainMenu.open) {
             nextSetup = setup
+            setups.set(selectedVehicle.id, setup)
         } else if (canContinueWith(setup)) {
             if (electronicsChanged(setup)) {
                 const { abs, tc, tcStrength } = setup
@@ -247,11 +250,16 @@ export function createDriveController(session: Session,
         garage.display(setup)
     }
 
+    function refreshVehicle() {
+        nextSetup = setups.get(selectedVehicle.id) ?? defaultSetup
+        applySetup(nextSetup)
+    }
+
     function displayReplayElectronics(settings: Electronics) {
         if (electronicsChanged(settings)) applySetup({ ...activeSetup, ...settings })
     }
 
     return { pause, pauseForInterruption, resume, togglePause, restart, reset, launch,
-        applySetup, displayReplayElectronics, discardPreparation, preparation, cancelPreparation,
+        applySetup, refreshVehicle, displayReplayElectronics, discardPreparation, preparation, cancelPreparation,
         get setup() { return activeSetup } }
 }

@@ -2,9 +2,6 @@ import * as T from 'three'
 import { coupe, hubs } from '../../vehicle/coupe'
 import { bodyModelOffset, type VehicleProfile } from '../../vehicle/profile'
 
-const nose = -coupe.wheelbase / 2 - coupe.frontOverhang
-const tail = nose + coupe.length
-const halfWidth = coupe.width / 2
 const blue = 0x1274ef
 const edge = 0x45a7ff
 const shadow = 0x0849ad
@@ -42,7 +39,8 @@ class Panels {
     }
 }
 
-function buildFlank(body: Panels, side: number) {
+function buildFlank(body: Panels, side: number, nose: number, tail: number) {
+    const halfWidth = coupe.width / 2
     const stations = [
         [nose+.03, .746, .61], [-1.98, .836, .674], [-1.74, .87, .726],
         [-1.33, halfWidth, .778], [-.83, .862, .799], [-.3, .855, .81],
@@ -133,7 +131,7 @@ function fascia(panels: Panels, side: number, z: number, color: number, ...bands
     ]))
 }
 
-function buildRear(body: Panels, lights: Panels, side: number) {
+function buildRear(body: Panels, lights: Panels, side: number, tail: number) {
     fascia(body, side, tail-.043, trim, [0,.635,.79], [.46,.63,.799], [.755,.666,.825], [.792,.726,.796])
     fascia(body, side, tail-.04, 0x851334, [.3,.655,.75], [.735,.677,.811], [.77,.74,.802])
     fascia(lights, side, tail-.037, red, [0,.724,.735], [.34,.724,.735], [.755,.776,.801])
@@ -165,7 +163,7 @@ function buildRear(body: Panels, lights: Panels, side: number) {
     ]))
 }
 
-function buildFront(body: Panels, lights: Panels, side: number) {
+function buildFront(body: Panels, lights: Panels, side: number, nose: number) {
     fascia(body, side, nose+.027, black, [0,.16,.476], [.402,.16,.476], [.523,.16,.194])
     for (const y of [.208,.259,.31,.361,.412]) {
         fascia(body, side, nose+.021, trim, [0,y,y+.013], [.556-y*.36,y,y+.013])
@@ -206,13 +204,15 @@ export function createPanelPaint(material: T.MeshStandardMaterial) {
 }
 
 export function buildBody(): T.Group {
+    const nose = -coupe.wheelbase / 2 - coupe.frontOverhang
+    const tail = nose + coupe.length
     const body = new Panels()
     const lights = new Panels()
     for (const side of [-1, 1]) {
-        buildFlank(body, side)
+        buildFlank(body, side, nose, tail)
         buildCabin(body, side)
-        buildFront(body, lights, side)
-        buildRear(body, lights, side)
+        buildFront(body, lights, side, nose)
+        buildRear(body, lights, side, tail)
         buildMirrors(body, side)
     }
 

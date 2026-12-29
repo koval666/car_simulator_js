@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { shadowLength, shadowWidth } from '../vehicle/dimensions'
+import { shadowLength, shadowScale, shadowWidth } from '../vehicle/dimensions'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import wrapper from 'three/examples/jsm/libs/basis/basis_transcoder.js?url'
@@ -14,12 +14,14 @@ type ContactShadows = {
 }
 
 export function createContactShadows() {
+    const scale = new T.Vector3()
     const local = new T.Matrix4().multiplyScalar(0)
     const remote = [new T.Matrix4(), new T.Matrix4()]
     const opacity = new T.Vector2()
     type Opponent = { car: T.Object3D, opacity: number, shadowScale: T.Vector3 }
     function update(car: T.Object3D, opponents: (Opponent | undefined)[]) {
-        local.makeRotationFromQuaternion(car.quaternion).setPosition(car.position).invert()
+        scale.set(...shadowScale())
+        local.compose(car.position, car.quaternion, scale).invert()
         let nearest: Opponent | undefined
         let second: Opponent | undefined
         let firstDistance = Infinity

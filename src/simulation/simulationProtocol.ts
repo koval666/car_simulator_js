@@ -123,7 +123,7 @@ export type Response =
     | TrackDayMessage
     | { type: 'adjustBots', delta: -1 | 1 }
     | { type: 'roomPerformance', sample: RoomPerformance }
-    | { type: 'maneuvers', names: string[] }
+    | { type: 'maneuvers', vehicleId: string, names: string[] }
     | { type: 'prepared' }
     | { type: 'ready', title: string, setup: VehicleSetup, surface?: 'split' | 'slippery', data: Display }
     | { type: 'snapshots', data: Display, paused: boolean }

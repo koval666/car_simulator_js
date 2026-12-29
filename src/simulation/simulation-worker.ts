@@ -1,6 +1,7 @@
 import { Simulation } from './simulation'
 import { BotHostLoad } from './botHostLoad'
 import { forceHz, nowMs, stepsPerSecond } from './clock'
+import { selectedVehicle } from '../vehicle/catalog'
 import { maneuvers } from '../scenarios/maneuvers'
 import type { Course } from '../world/tracks/course'
 import { TrackSurface } from '../world/tracks/trackSurface'
@@ -296,7 +297,7 @@ function commit(target: number) {
     torque.reset(run.title)
 }
 
-send({ type: 'maneuvers', names: maneuvers.map(item => item.name) })
+send({ type: 'maneuvers', vehicleId: selectedVehicle.id, names: maneuvers.map(item => item.name) })
 
 self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
     if (message.seq <= request) return

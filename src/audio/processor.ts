@@ -235,7 +235,7 @@ class Mixer {
 type TimedFrame = { at: number, step: number, frame: Frame }
 
 export class CarProcessor {
-    private readonly synthesis
+    private synthesis
     private mixer: Mixer
     private readonly queue: TimedFrame[] = []
     private generation = 0
@@ -275,6 +275,7 @@ export class CarProcessor {
             this.previousUnderrun = this.lastUnderrun = -Infinity
             this.gain = 0
             if (message.kind === 'reset') {
+                if (message.profile) this.synthesis = createSynthesis(message.profile)
                 this.mixer = new Mixer(this.synthesis)
                 this.limit = 1
             } else {

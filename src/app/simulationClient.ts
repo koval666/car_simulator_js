@@ -1,3 +1,4 @@
+import type { VehicleProfile } from '../vehicle/profile'
 import { selectedVehicle } from '../vehicle/catalog'
 import SimulationWorker from '../simulation/simulation-worker?worker'
 import type { FromSimulation, Request, ToSimulation } from '../simulation/simulationProtocol'
@@ -9,7 +10,16 @@ import type { GroupOptions, GroupSlot, GroupStats } from '../multiplayer/groupTy
 import type { PairOptions, PairStats } from '../multiplayer/types'
 import type { RoomSession } from '../multiplayer/roomSession'
 
+type PreparedVehicle = {
+    assertReady(): void
+    activate(): void
+    dispose(): void
+}
+
 export class SimulationClient {
+    private receive!: (message: FromSimulation) => void
+    private fail!: () => void
+    private cancelVehicle?: () => void
     private worker?: Worker
     private seq = 0
     private received = 0
@@ -20,11 +30,60 @@ export class SimulationClient {
     private driverProfile?: DriverProfile
 
     start(receive: (message: FromSimulation) => void, fail: () => void) {
-        const worker = this.worker = new SimulationWorker({ name: selectedVehicle.id })
-        worker.onerror = fail
-        worker.onmessageerror = fail
+        this.receive = receive
+        this.fail = fail
+        this.bindWorker(new SimulationWorker({ name: selectedVehicle.id }))
+    }
+
+    async prepareVehicle(profile: VehicleProfile, signal: AbortSignal) {
+        signal.throwIfAborted()
+        this.cancelVehicle?.()
+        const worker = new SimulationWorker({ name: profile.id })
+        return new Promise<PreparedVehicle>((resolve, reject) => {
+            const release = () => {
+                this.cancelVehicle = undefined
+                signal.removeEventListener('abort', cancel)
+                worker.onmessage = null
+                worker.onerror = worker.onmessageerror = null
+            }
+            const cancel = () => {
+                if (this.cancelVehicle !== cancel) return
+                release()
+                worker.terminate()
+                reject(signal.reason ?? new Error('Не удалось запустить симуляцию'))
+            }
+            const assertReady = () => {
+                signal.throwIfAborted()
+                if (this.cancelVehicle !== cancel) throw new Error('Симуляция недоступна')
+            }
+
+            this.cancelVehicle = cancel
+            signal.addEventListener('abort', cancel)
+            worker.onerror = worker.onmessageerror = cancel
+            worker.onmessage = ({ data }: MessageEvent<FromSimulation>) => {
+                if (data.type !== 'maneuvers' || data.vehicleId !== profile.id) return cancel()
+                const activate = () => {
+                    assertReady()
+                    release()
+                    this.bindWorker(worker)
+                    this.received = data.seq
+                    this.receive(data)
+                }
+                resolve({ assertReady, activate, dispose: cancel })
+            }
+        })
+    }
+
+    private bindWorker(worker: Worker) {
+        this.worker?.terminate()
+        this.worker = worker
+        this.generation = 0
+        this.seq = this.received = this.stateRequest = 0
+        worker.onerror = worker.onmessageerror = () => {
+            if (worker === this.worker) this.fail()
+        }
         worker.onmessage = ({ data }: MessageEvent<FromSimulation>) => {
-            if (data.seq <= this.received) return
+            if (worker !== this.worker || data.seq <= this.received) return
             this.received = data.seq
             if (data.type === 'state' && data.request < this.stateRequest) return
             if (data.type === 'pairSnapshot' || data.type === 'pairEvent') {
@@ -55,7 +114,7 @@ export class SimulationClient {
                 && data.generation === this.generation && previous && 'room' in previous) {
                 previous.clearCurrentPerformance()
             }
-            receive(data)
+            this.receive(data)
             if (data.type === 'ready' && this.network === previous) {
                 previous?.attach()
                 this.timing?.begin(this.generation)
@@ -140,6 +199,7 @@ export class SimulationClient {
     }
 
     stop() {
+        this.cancelVehicle?.()
         void this.stopNetwork()
         this.worker?.terminate()
         this.worker = undefined

@@ -2,7 +2,6 @@ import { coupe } from '../../vehicle/coupe'
 import type { WallDirection, WallSegment, Walls } from '../obstacles'
 
 const cellSize = 8
-const reach = Math.hypot(coupe.length, coupe.height, coupe.width) / 2 + .5
 const tolerance = .001
 
 function cell(value: number) {
@@ -118,6 +117,7 @@ export class TrackWalls implements Walls {
     constructor(data: Float32Array) {
         if (data.length % 9 || !data.every(Number.isFinite)) throw new Error('Повреждены границы трассы')
         const segments: WallSegment[] = []
+        const reach = Math.hypot(coupe.length, coupe.height, coupe.width) / 2 + .5
         const projected = projectPosts(data)
         for (let i = 0; i < projected.length; i += 9) {
             const wall = segment(projected, i)

@@ -3,7 +3,10 @@ import { createVibration } from './app/vibration'
 import { setupVibrationSettings } from './ui/vibrationSettings'
 import { simulationEvents } from './app/simulationEvents'
 import { createDriveDisplay } from './app/driveDisplay'
-import { embeddedVehicle, notifyVehicleHost, subscribeVehicleActivity, vehicleActive } from './app/vehicleMenu'
+import { setupVehicleMenu } from './app/vehicleMenu'
+import { activateVehicle, prepareVehicleContext } from './vehicle/coupe'
+import type { VehicleProfile } from './vehicle/profile'
+import { refreshVehicleSetup } from './vehicle/setup'
 import { createDriveController } from './app/driveController'
 import { createNavigation } from './app/navigation'
 import { setupKeyboardShortcuts } from './app/keyboardShortcuts'
@@ -33,7 +36,7 @@ import { setupMultiplayerMenu } from './app/pairMenu'
 import { setupRoomMenu } from './app/roomMenu'
 import { setupPromoRoom } from './app/promoRoom'
 import type { RoomSession } from './multiplayer/roomSession'
-import { onDriverChange, refreshDriver } from './storage/driver'
+import { driverProfile, onDriverChange, refreshDriver } from './storage/driver'
 import { paintHex } from './profile'
 
 const choice = initialChoice()
@@ -57,9 +60,6 @@ const garage = createGarage(page => {
     stand.showroom.inspect(page === 'diff' ? 'rear' : page === 'tires' ? 'wheel' : 'body')
 }, stand.showroom.setPaint)
 const client = new SimulationClient()
-subscribeVehicleActivity(active => {
-    if (active) refreshDriver()
-})
 onDriverChange(profile => {
     stand.setBodyColor(paintHex(profile.color))
     stand.showroom.setPaint(profile.color)
@@ -290,7 +290,7 @@ const navigation = createNavigation(session, stand, choice, {
     get diagnostics() { return engineering.active },
     get rideName() { return display.rideName },
     monitor: mixer.monitor, describeInput: input.describe, pauseForInterruption,
-    cancelInteriorView, displayPauseMenu, togglePause, endDrive, cancelRoomEntry: promo.cancel,
+    cancelInteriorView, displayPauseMenu, togglePause, cancelRoomEntry: promo.cancel,
     startDrive: title => void launch({ kind: 'drive' }, title)
 })
 const { leaveMenu, describeSettings, showHome } = navigation
@@ -317,6 +317,66 @@ const roomMenu = setupRoomMenu(client, session, (slug, enter) => {
     const position = trackPosition(slug)
     return launch({ kind: 'drive' }, locationName(position), position, enter)
 })
+
+async function prepareVehicle(profile: VehicleProfile) {
+    const controller = new AbortController()
+    const { signal } = controller
+    let timeout: number | undefined
+    const expired = new Promise<never>((_, reject) => {
+        timeout = window.setTimeout(() => reject(new Error('Время загрузки автомобиля истекло')), 30000)
+    })
+    try {
+        const context = prepareVehicleContext(profile)
+        const model = stand.prepareVehicle(profile, signal).then(scene => {
+            if (signal.aborted) scene.dispose()
+            else signal.addEventListener('abort', scene.dispose, { once: true })
+            return scene
+        })
+        const [scene, worker] = await Promise.race([
+            Promise.all([model, client.prepareVehicle(profile, signal)]),
+            expired
+        ])
+        worker.assertReady()
+        if (session.failed) throw new Error('Симуляция остановлена')
+        signal.removeEventListener('abort', scene.dispose)
+        return { context, scene, worker }
+    } catch (error) {
+        controller.abort()
+        console.error('Не удалось подготовить автомобиль', profile.id, error)
+    } finally {
+        clearTimeout(timeout)
+    }
+}
+
+async function changeVehicle(profile: VehicleProfile) {
+    const next = await prepareVehicle(profile)
+    if (!next) return false
+
+    promo.cancel()
+    void client.stopNetwork()
+    if (session.generation) endDrive()
+    activateVehicle(next.context)
+    refreshVehicleSetup()
+    next.worker.activate()
+    next.scene.activate()
+    refreshDriver()
+    stand.setBodyColor(paintHex(driverProfile.color))
+    stand.showroom.setPaint(driverProfile.color)
+    cameraControls.refreshVehicle()
+    drive.refreshVehicle()
+    display.refreshVehicle()
+    input.refreshVehicle()
+    sound.refreshVehicle()
+    multiplayerMenu.refreshVehicle()
+    roomMenu.refreshVehicle()
+    if (start.hidden) {
+        navigation.allowStart()
+        enableMultiplayer()
+    }
+    return true
+}
+
+setupVehicleMenu(mainMenu, choice, session, changeVehicle)
 
 let promoPending = elRioPromo
 function enableMultiplayer() {
@@ -352,7 +412,6 @@ document.addEventListener('visibilitychange', () => {
 
 function render(time: number) {
     requestAnimationFrame(render)
-    if (!vehicleActive) return
     if (session.paused || session.pending) vibration?.stop()
     if (session.failed) return
     if (mainMenu.open) {
@@ -385,13 +444,7 @@ try {
     showHome()
     const loading = cameraControls.loadExterior()
     if (elRioPromo) promo.prepare()
-    const readyHome = embeddedVehicle ? loading.then(loaded => {
-        mainMenu.classList.remove('startup')
-        mainMenu.inert = false
-        if (loaded) stand.showroom.draw()
-        notifyVehicleHost(loaded)
-    }) : revealHome(mainMenu, canvas, loading, stand.showroom.draw)
-    void readyHome
+    void revealHome(mainMenu, canvas, loading, stand.showroom.draw)
         .then(() => {
             if (!start.hidden) enableMultiplayer()
             requestAnimationFrame(render)

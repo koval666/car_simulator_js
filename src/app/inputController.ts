@@ -144,7 +144,12 @@ export function createInputController(session: Session,
         }
     }
 
-    const { autoClutch, autoShift, steeringAssist, steeringGyro } = setupAssistSettings()
+    const { autoClutch, autoShift, steeringAssist, steeringGyro, restoreAssistSettings } = setupAssistSettings()
+
+    function refreshVehicle() {
+        restoreAssistSettings()
+        updateInput()
+    }
 
     function describe() {
         const controls = { wheel: 'Руль', tilt: 'Наклоном', touch: 'Пальцем', keyboard: 'Клавиатура' }
@@ -167,7 +172,7 @@ export function createInputController(session: Session,
     }
 
     return {
-        clearInput, updateInput, sampleInput, steeringSource, describe, displayTouch,
+        clearInput, updateInput, sampleInput, steeringSource, describe, displayTouch, refreshVehicle,
         get autoShift() { return autoShift.checked },
         get autoClutch() { return autoClutch.checked },
         get wheelEnabled() { return wheelEnabled },

@@ -11,7 +11,6 @@ import type { PairTrack } from '../multiplayer/types'
 import type { Session } from './session'
 import type { SimulationClient } from './simulationClient'
 import { recordGameEvent } from './analytics'
-import { subscribeVehicleActivity } from './vehicleMenu'
 
 type Admission = (signal: AbortSignal, pitCount?: number) => Promise<RoomSession>
 type PreparedRoom = { room: RoomSession, botLine?: Float32Array }
@@ -134,7 +133,6 @@ export function setupRoomMenu(client: SimulationClient,
     let confirmed = false
     const online = document.getElementById('rooms-online')!
     let visible = false
-    let active = false
     let timer: number | undefined
     let expiry: number | undefined
     let revision = 0
@@ -162,7 +160,7 @@ export function setupRoomMenu(client: SimulationClient,
     }
 
     function canPoll() {
-        return active && canStartRooms() && !document.hidden && !creation.open && !session.inRoom
+        return canStartRooms() && !document.hidden && !creation.open && !session.inRoom
             && !attempt && (menu.open || visible && !session.pending)
     }
 
@@ -182,7 +180,7 @@ export function setupRoomMenu(client: SimulationClient,
 
     function showRooms() {
         clearTimeout(expiry)
-        if (!active || !menu.open || document.hidden) return
+        if (!menu.open || document.hidden) return
         const limit = filter.value === 'all' ? maxRoomSize : roomCapacity(filter.value)
         capacity.textContent = 'до ' + limit + ' игроков'
         const now = Date.now()
@@ -420,11 +418,6 @@ export function setupRoomMenu(client: SimulationClient,
     }
 
     if (canStartRooms()) {
-        subscribeVehicleActivity(value => {
-            active = value
-            if (active) resumeCatalog()
-            else pausePolling()
-        })
         new IntersectionObserver(([entry]) => {
             visible = entry.isIntersecting
             if (menu.open) return
@@ -493,5 +486,12 @@ export function setupRoomMenu(client: SimulationClient,
         open.hidden = !canStartRooms()
     }
 
-    return { enable }
+    function refreshVehicle() {
+        addTrackOptions(route, networkTrack(route.value) ? route.value : 'kazan')
+        rows.clear()
+        list.replaceChildren()
+        resumeCatalog()
+    }
+
+    return { enable, refreshVehicle }
 }

@@ -5,7 +5,9 @@ import { vehicleProfile } from '../vehicle/coupe'
 import { stepsPerSecond } from './clock'
 import { vehicleHash } from '../vehicle/catalog'
 
-export const modelVersion = ['26-v5', vehicleProfile.id, vehicleHash].join('.')
+export function modelVersion() {
+    return ['26-v5', vehicleProfile.id, vehicleHash].join('.')
+}
 
 export type Run = {
     surface?: 'split' | 'slippery'
@@ -32,14 +34,14 @@ export class Recording implements Run {
         const location = track
             ? { surface: track.id, physicsVersion: track.physicsVersion, start: { ...track.start } }
             : { surface: 'parking' }
-        this.parameters = { vehicle: vehicleProfile.id, stepsPerSecond, model: modelVersion, ...location }
+        this.parameters = { vehicle: vehicleProfile.id, stepsPerSecond, model: modelVersion(), ...location }
         this.setup = Object.freeze(normalizeSetup(setup))
         this.roll = roll
         this.lift = lift
     }
 
     incompatibilityReason(track?: TrackStart) {
-        if (this.parameters.model !== modelVersion) return 'Заезд записан с другой версией физической модели.'
+        if (this.parameters.model !== modelVersion()) return 'Заезд записан с другой версией физической модели.'
         if (this.parameters.stepsPerSecond !== stepsPerSecond) {
             return `Частота физики в записи — ${this.parameters.stepsPerSecond} Гц. Для повтора требуется ${stepsPerSecond} Гц.`
         }

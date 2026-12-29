@@ -3,12 +3,12 @@ import { paintHex, type PaintId } from '../../profile'
 import { createBodyGroup } from './body'
 import { createBodyPaint } from './gr86'
 import { hubs } from '../../vehicle/coupe'
-import { vehicleScale } from './dimensions'
+import { shadowScale, vehicleScale } from './dimensions'
 import { setupPaddockLighting } from './studio'
 
 export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
-    const { span, height, tire } = vehicleScale
-    const centerHeight = .64 * height
+    let { span, height, tire } = vehicleScale()
+    let centerHeight = .64 * height
     const scene = new T.Scene()
     const camera = new T.PerspectiveCamera(31, 1, .1, 100)
     const illuminate = setupPaddockLighting(renderer, scene)
@@ -16,14 +16,9 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
     const contact = shadow.clone()
     contact.geometry = shadow.geometry.clone()
     contact.position.y = .005
-    contact.scale.set(.88, 1, .92)
     vehicle.add(contact)
-    for (const [x, , z] of hubs) {
-        const patch = contact.clone()
-        patch.scale.set(.2, 1, .13 * tire / span)
-        patch.position.set(x, .006, z)
-        vehicle.add(patch)
-    }
+    const patches = hubs.map(() => contact.clone())
+    vehicle.add(...patches)
     vehicle.visible = false
     scene.add(vehicle)
     const orbit = document.getElementById('showroom')!
@@ -95,9 +90,37 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
         invalidate()
     }
 
+    let current: T.Group | undefined
+    const materials = new Map<T.Material, T.Material>()
+
+    function clearCar() {
+        if (current) vehicle.remove(current)
+        current = paint = undefined
+        for (const material of materials.values()) material.dispose()
+        materials.clear()
+        vehicle.visible = false
+    }
+
     function displayCar(body: T.Object3D,
         cabin: T.Object3D,
         wheels: T.Object3D[]) {
+        clearCar()
+        const scale = vehicleScale()
+        span = scale.span
+        height = scale.height
+        tire = scale.tire
+        centerHeight = .64 * height
+        rearWheel.set(...hubs[3])
+        view = { angle: homeAngle ?? view.angle, zoom: 1, x: 0, y: centerHeight }
+        homeAngle = motion = drag = undefined
+        const [width, , length] = shadowScale()
+        contact.scale.set(.88 * width, 1, .92 * length)
+        patches.forEach((patch, i) => {
+            const [x, , z] = hubs[i]
+            patch.scale.set(.2 * width, 1, .13 * tire / span * length)
+            patch.position.set(x, .006, z)
+        })
+
         const car = new T.Group()
         const shell = body.clone()
         const bodyGroup = createBodyGroup()
@@ -108,7 +131,6 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
             copy.position.set(...hubs[i])
             car.add(copy)
         })
-        const materials = new Map<T.Material, T.Material>()
         const copy = (material: T.Material) => {
             const existing = materials.get(material)
             if (existing) return existing
@@ -133,6 +155,7 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
         })
         paint = createBodyPaint(shell)
         if (color) paint(paintHex(color))
+        current = car
         vehicle.add(car)
         vehicle.visible = true
         invalidate()
@@ -172,5 +195,5 @@ export function createShowroom(renderer: T.WebGLRenderer, shadow: T.Mesh) {
         return true
     }
 
-    return { displayCar, setPaint, invalidate, draw, inspect, endInspection }
+    return { clearCar, displayCar, setPaint, invalidate, draw, inspect, endInspection }
 }

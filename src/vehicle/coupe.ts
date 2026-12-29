@@ -1,26 +1,11 @@
-import { selectedVehicle } from './catalog'
+import { selectedVehicle, selectVehicle } from './catalog'
 import { prepareCurve } from './curve'
 import { bodyGeometry, gravity } from './bodyGeometry'
-import { bodyModelOffset, kPaPerPsi, validateVehicleProfile, verticalRate, type AxleProfile } from './profile'
+import { bodyModelOffset, kPaPerPsi, validateVehicleProfile, verticalRate, type AxleProfile, type VehicleProfile } from './profile'
 
 export { verticalRate, gravity }
 
-export const vehicleProfile = selectedVehicle
-validateVehicleProfile(vehicleProfile)
-
-const { body, steering, front, rear } = vehicleProfile
-const geometry = bodyGeometry(vehicleProfile)
-export const { hubs, massCenter, sprungCenter, sprungMass } = geometry
-export const steeringLock = steering.lock
-export const { mountHeight, sprungInertia, sprungInertiaYZ = 0 } = body
-export const bodyPitch = body.pose?.pitch ?? 0
-export const bodyOffset = bodyModelOffset(body)
-
-export function staticLoad(front: boolean) {
-    return front ? geometry.frontAxle.load : geometry.rearAxle.load
-}
-
-function prepareAxle(axle: AxleProfile, { load, shoulderGap, hubHeight }: typeof geometry.frontAxle) {
+function prepareAxle(axle: AxleProfile, { load, shoulderGap, hubHeight }: ReturnType<typeof bodyGeometry>['frontAxle']) {
     const { tire, wheelMass } = axle
     const compound = tire.compound && {
         ...tire.compound,
@@ -38,26 +23,65 @@ function prepareAxle(axle: AxleProfile, { load, shoulderGap, hubHeight }: typeof
     }
 }
 
-const frontAxle = prepareAxle(front, geometry.frontAxle)
-const rearAxle = prepareAxle(rear, geometry.rearAxle)
-export const wheelAxles = [frontAxle, frontAxle, rearAxle, rearAxle] as const
-export const coupe = Object.freeze({
-    ...body,
-    frontTrack: front.track,
-    rearTrack: rear.track,
-    caster: steering.caster,
-    steeringTorqueShare: steering.torqueShare,
-    tireWidth: front.tire.width,
-    radius: front.tire.radius,
-    wheelMass: (front.wheelMass + rear.wheelMass) / 2,
-    tireRate: front.tire.rate,
-    tireDamping: front.tire.damping,
-    rollingResistance: front.tire.rollingResistance,
-    dragArea: vehicleProfile.dragArea,
-    bump: front.bump,
-    droop: front.droop,
-    front: frontAxle,
-    rear: rearAxle
-})
-export const { halfPatchLength, halfPatchWidth } = front.tire
-export const { shoulderGap } = frontAxle
+export function prepareVehicleContext(vehicleProfile: VehicleProfile) {
+    validateVehicleProfile(vehicleProfile)
+
+    const { body, steering, front, rear } = vehicleProfile
+    const geometry = bodyGeometry(vehicleProfile)
+    const { hubs, massCenter, sprungCenter, sprungMass } = geometry
+    const steeringLock = steering.lock
+    const { mountHeight, sprungInertia, sprungInertiaYZ = 0 } = body
+    const bodyPitch = body.pose?.pitch ?? 0
+    const bodyOffset = bodyModelOffset(body)
+
+    const frontAxle = prepareAxle(front, geometry.frontAxle)
+    const rearAxle = prepareAxle(rear, geometry.rearAxle)
+    const wheelAxles = [frontAxle, frontAxle, rearAxle, rearAxle] as const
+    const coupe = Object.freeze({
+        ...body,
+        frontTrack: front.track,
+        rearTrack: rear.track,
+        caster: steering.caster,
+        steeringTorqueShare: steering.torqueShare,
+        tireWidth: front.tire.width,
+        radius: front.tire.radius,
+        wheelMass: (front.wheelMass + rear.wheelMass) / 2,
+        tireRate: front.tire.rate,
+        tireDamping: front.tire.damping,
+        rollingResistance: front.tire.rollingResistance,
+        dragArea: vehicleProfile.dragArea,
+        bump: front.bump,
+        droop: front.droop,
+        front: frontAxle,
+        rear: rearAxle
+    })
+    const { halfPatchLength, halfPatchWidth } = front.tire
+    const { shoulderGap } = frontAxle
+
+    return {
+        vehicleProfile, geometry, hubs, massCenter, sprungCenter, sprungMass, steeringLock,
+        mountHeight, sprungInertia, sprungInertiaYZ, bodyPitch, bodyOffset, wheelAxles, coupe,
+        halfPatchLength, halfPatchWidth, shoulderGap
+    }
+}
+
+const initial = prepareVehicleContext(selectedVehicle)
+let geometry = initial.geometry
+export let {
+    vehicleProfile, hubs, massCenter, sprungCenter, sprungMass, steeringLock,
+    mountHeight, sprungInertia, sprungInertiaYZ, bodyPitch, bodyOffset, wheelAxles, coupe,
+    halfPatchLength, halfPatchWidth, shoulderGap
+} = initial
+
+export function activateVehicle(context: ReturnType<typeof prepareVehicleContext>) {
+    ({
+        vehicleProfile, geometry, hubs, massCenter, sprungCenter, sprungMass, steeringLock,
+        mountHeight, sprungInertia, sprungInertiaYZ, bodyPitch, bodyOffset, wheelAxles, coupe,
+        halfPatchLength, halfPatchWidth, shoulderGap
+    } = context)
+    selectVehicle(vehicleProfile)
+}
+
+export function staticLoad(front: boolean) {
+    return front ? geometry.frontAxle.load : geometry.rearAxle.load
+}

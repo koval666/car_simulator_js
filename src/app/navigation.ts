@@ -4,7 +4,6 @@ import type { createStand } from '../rendering/scene'
 import { changeQuality, type Choice } from './trackLoader'
 import { displayTrackButton, locationName, requestTrackChoice, saveQuality, showPersonalRecords } from '../ui/tracks/trackMenu'
 import { setupSettingsNavigation } from '../ui/settingsNavigation'
-import { setupVehicleMenu } from './vehicleMenu'
 
 const element = (id: string) => document.getElementById(id)!
 
@@ -19,7 +18,6 @@ type Navigation = {
     togglePause(): void
     startDrive(title: string): void
     cancelRoomEntry(): void
-    endDrive(): void
 }
 
 export function createNavigation(session: Session,
@@ -33,8 +31,6 @@ export function createNavigation(session: Session,
     const runs = document.querySelector<HTMLSelectElement>('#runs')!
     const engineeringRuns = element('engineering-runs')
     const settings = document.querySelector<HTMLDialogElement>('#settings')!
-
-    setupVehicleMenu(mainMenu, choice, () => !!session.generation, actions.endDrive)
 
     const quality = settings.querySelector<HTMLSelectElement>('#graphics select')!
     quality.value = choice.quality

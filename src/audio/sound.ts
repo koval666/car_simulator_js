@@ -2,6 +2,7 @@ import type { Path, AudioMessage, Diagnostics } from './protocol'
 import { Vector3, type Quaternion, type Camera } from 'three'
 import { gr86Usdm } from '../vehicle/catalog'
 import { coupe, sprungCenter, vehicleProfile } from '../vehicle/coupe'
+import type { SoundProfile } from '../vehicle/profile'
 import type { Instruments } from '../simulation/telemetry'
 import type { Facade, Walls } from '../world/obstacles'
 import type { Frame } from './signals'
@@ -163,11 +164,9 @@ function createSynthesisProfile() {
     }
 }
 
-const synthesisProfile = createSynthesisProfile()
-
 function createAudioWorker() {
     const worker = new AudioWorker()
-    worker.postMessage(synthesisProfile)
+    worker.postMessage(createSynthesisProfile())
     return worker
 }
 
@@ -294,7 +293,9 @@ export class Sound {
             await registerWorklet(context.audioWorklet, await this.workletSource)
             if (context !== this.context) return
 
-            const node = new AudioWorkletNode(context, 'car', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: synthesisProfile })
+            const node = new AudioWorkletNode(context, 'car', {
+                numberOfInputs: 0, outputChannelCount: [2], processorOptions: createSynthesisProfile()
+            })
             this.node = node
             node.port.onmessage = ({ data }) => { this.diagnostics = data }
             node.onprocessorerror = () => this.startBuffered(context, 'Ошибка AudioWorklet')
@@ -376,10 +377,17 @@ export class Sound {
         this.cancel('reset')
     }
 
-    private cancel(kind: 'pause' | 'reset') {
+    refreshVehicle() {
+        if (this.preparedWorker) this.diagnostics = undefined
+        this.preparedWorker?.terminate()
+        this.preparedWorker = undefined
+        this.cancel('reset', createSynthesisProfile())
+    }
+
+    private cancel(kind: 'pause' | 'reset', profile?: SoundProfile) {
         this.frames = []
         this.car = undefined
-        this.send({ kind, generation: ++this.generation })
+        this.send({ kind, generation: ++this.generation, profile })
     }
 
     append(first: number,

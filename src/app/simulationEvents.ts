@@ -30,6 +30,7 @@ export function simulationEvents(session: Session,
 
     return function receive(message: FromSimulation) {
         if (message.type === 'maneuvers') {
+            runs.options.length = 1
             message.names.forEach((name, i) => runs.add(new Option(name, String(i))))
             runs.value = ''
             runs.disabled = start.hidden

@@ -12,10 +12,16 @@ const qualityPreference = 'yaGonka.quality'
 const installed = tracks.map(track => ({
     ...track, configurations: track.configurations.filter(item => previews[item.slug])
 }))
-const layouts = installed.map(track => ({
-    ...track, configurations: track.configurations.filter(item => allowsVehicle(item.slug, selectedVehicle.id))
-})).filter(track => track.configurations.length)
-const configurations = [bridge, ...layouts.flatMap(track => track.configurations)]
+function availableLayouts() {
+    return installed.map(track => ({
+        ...track, configurations: track.configurations.filter(item => allowsVehicle(item.slug, selectedVehicle.id))
+    })).filter(track => track.configurations.length)
+}
+
+function availableConfigurations() {
+    return [bridge, ...availableLayouts().flatMap(track => track.configurations)]
+}
+
 export const kartTrack = 'elrio-samara'
 
 export function trackForVehicle(position: Position, vehicleId: string) {
@@ -32,7 +38,7 @@ export function trackPosition(slug: string): Position {
     return entry
 }
 
-function appendOptions(select: HTMLSelectElement, entries: typeof configurations) {
+function appendOptions(select: HTMLSelectElement, entries: ReturnType<typeof availableConfigurations>) {
     select.add(new Option('Парковка', 'parking'))
     for (const entry of entries) select.add(new Option(entry.title, entry.slug))
 }
@@ -42,6 +48,8 @@ export function addTrackFilterOptions(select: HTMLSelectElement) {
 }
 
 export function addTrackOptions(select: HTMLSelectElement, preferred?: string) {
+    const configurations = availableConfigurations()
+    select.replaceChildren()
     appendOptions(select, configurations)
     if (preferred && configurations.some(entry => entry.slug === preferred)) select.value = preferred
 }
@@ -58,7 +66,7 @@ export function showPersonalRecords() {
     const dialog = document.querySelector<HTMLDialogElement>('#personal-records')!
     const list = dialog.querySelector('ul')!
     list.replaceChildren()
-    for (const layout of layouts) {
+    for (const layout of availableLayouts()) {
         for (const track of layout.configurations) {
             const record = new LapRecord({ id: track.id, physicsVersion: previews[track.slug].physicsVersion })
             const row = document.createElement('li')
@@ -119,7 +127,7 @@ export function initialChoice(): Choice {
     const query = new URLSearchParams(location.search)
     const slug = elRioPromo ? kartTrack : query.get('track') ?? readText(preference) ?? 'kazan'
     return {
-        position: configurations.find(entry => entry.slug === slug) ?? 'parking',
+        position: availableConfigurations().find(entry => entry.slug === slug) ?? 'parking',
         quality: initialQuality()
     }
 }
@@ -148,6 +156,7 @@ export function requestTrackChoice(initial: Position) {
     const list = menu.querySelector('#venues')!
     const variants = menu.querySelector<HTMLElement>('#variants')!
     const map = menu.querySelector('svg')!
+    const layouts = availableLayouts()
     let selected = initial
 
     function display(position: Position) {

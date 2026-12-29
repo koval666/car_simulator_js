@@ -4,6 +4,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { createPanelPaint } from './body'
 import { selectedVehicle, vehicles } from '../../vehicle/catalog'
+import type { VehicleProfile } from '../../vehicle/profile'
 
 type ModelSource = { directory: string, eye?: [number, number, number], pitch?: number }
 declare const __CAR_MODELS__: Record<string, ModelSource>
@@ -11,8 +12,44 @@ declare const __LOCAL_CAR_MODEL__: ModelSource | null
 
 const sources: Record<string, ModelSource> = typeof __CAR_MODELS__ === 'undefined' ? {} : __CAR_MODELS__
 const override = typeof __LOCAL_CAR_MODEL__ === 'undefined' ? null : __LOCAL_CAR_MODEL__
-const selectedSource = override ?? sources[selectedVehicle.id] ?? sources[vehicles[0].id]
-export const localCarModel = selectedSource?.eye ? { eye: selectedSource.eye, pitch: selectedSource.pitch } : null
+
+export function playerSource(profile: VehicleProfile) {
+    return override ?? sources[profile.id] ?? sources[vehicles[0].id]
+}
+
+export function createVehicleResources() {
+    const geometries = new Set<T.BufferGeometry>()
+    const materials = new Set<T.Material>()
+    const textures = new Set<T.Texture>()
+
+    function collect(root: T.Object3D) {
+        root.traverse(node => {
+            if (!(node instanceof T.Mesh || node instanceof T.Line)) return
+            geometries.add(node.geometry)
+            for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+                if (materials.has(material)) continue
+                materials.add(material)
+                for (const value of Object.values(material)) {
+                    if (value instanceof T.Texture && !value.isRenderTargetTexture) textures.add(value)
+                }
+            }
+        })
+    }
+
+    function dispose() {
+        for (const geometry of geometries) geometry.dispose()
+        for (const material of materials) material.dispose()
+        for (const texture of textures) {
+            texture.dispose()
+            texture.image?.close?.()
+        }
+        geometries.clear()
+        materials.clear()
+        textures.clear()
+    }
+
+    return { collect, dispose }
+}
 
 class ModelError extends Error {
     constructor(message: string, readonly retryable = false) {
@@ -27,9 +64,11 @@ export function modelFailureReason(error: unknown) {
     return error instanceof TypeError ? 'Проверьте подключение к сети.' : 'Не удалось прочитать модель.'
 }
 
-async function download(url: string, report: ModelProgress, retry: boolean) {
+async function download(url: string, report: ModelProgress, retry: boolean, signal?: AbortSignal) {
+    signal?.throwIfAborted()
     const controller = new AbortController()
     const abort = () => controller.abort()
+    signal?.addEventListener('abort', abort)
     let timeout = window.setTimeout(abort, 15000)
     try {
         const cache = retry ? 'reload' : import.meta.env.PROD ? 'force-cache' : 'default'
@@ -53,29 +92,42 @@ async function download(url: string, report: ModelProgress, retry: boolean) {
         }))
         return await new Response(stream).arrayBuffer()
     } catch (error) {
+        signal?.throwIfAborted()
         if (controller.signal.aborted) throw new ModelError('Сервер не ответил за 15 секунд.', true)
         throw error
     } finally {
+        signal?.removeEventListener('abort', abort)
         clearTimeout(timeout)
     }
 }
 
-async function loadPart(directory: string, file: string, report: ModelProgress, refresh: boolean) {
+async function loadPart(directory: string,
+    file: string,
+    report: ModelProgress,
+    refresh: boolean,
+    signal?: AbortSignal) {
     const url = `${import.meta.env.BASE_URL}${directory}${file}.glb`
     let retry = refresh
     while (true) {
         report(0, 0, retry)
         try {
-            const data = await download(url, report, retry)
+            const data = await download(url, report, retry, signal)
             report(data.byteLength, data.byteLength, retry)
             const manager = new T.LoadingManager()
             let textureFailed = false
             manager.onError = () => { textureFailed = true }
             const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder)
             const { scene } = await loader.parseAsync(data, '')
-            if (textureFailed) throw new ModelError('Не удалось прочитать текстуру.', true)
+            if (textureFailed || signal?.aborted) {
+                const resources = createVehicleResources()
+                resources.collect(scene)
+                resources.dispose()
+                signal?.throwIfAborted()
+                throw new ModelError('Не удалось прочитать текстуру.', true)
+            }
             return scene
         } catch (error) {
+            signal?.throwIfAborted()
             if (retry || error instanceof ModelError && !error.retryable) throw error
             retry = true
             await new Promise(resolve => setTimeout(resolve, 600))
@@ -155,12 +207,17 @@ function createTachometer(cabin: T.Object3D) {
     }
 }
 
-function createReflections(renderer: T.WebGLRenderer) {
+const environments = new WeakMap<T.WebGLRenderer, T.WebGLRenderTarget>()
+
+function reflectionsFor(renderer: T.WebGLRenderer) {
+    const existing = environments.get(renderer)
+    if (existing) return existing.texture
     const room = new RoomEnvironment()
     const generator = new T.PMREMGenerator(renderer)
     const reflections = generator.fromScene(room, .04, .1, 100, { size: 128 })
     generator.dispose()
     room.dispose()
+    environments.set(renderer, reflections)
     return reflections.texture
 }
 
@@ -233,24 +290,59 @@ export async function loadVehicleModel(renderer: T.WebGLRenderer,
     road: T.Plane,
     report: ModelProgress,
     refresh: boolean,
-    profile = selectedVehicle) {
+    profile = selectedVehicle,
+    signal?: AbortSignal,
+    opponent = false) {
 
-    const source = profile === selectedVehicle ? selectedSource : sources[profile.id]
+    const source = opponent ? sources[profile.id] : playerSource(profile)
     if (!source) throw new ModelError('Нет графики для ' + profile.name)
-    const exterior = await loadPart(source.directory, 'exterior', report, refresh)
+    const exterior = await loadPart(source.directory, 'exterior', report, refresh, signal)
+    const resources = createVehicleResources()
+    resources.collect(exterior)
+    try {
+        signal?.throwIfAborted()
+        return configureVehicle(exterior, source, renderer, road, resources)
+    } catch (error) {
+        resources.dispose()
+        throw error
+    }
+}
+
+function configureVehicle(exterior: T.Object3D,
+    source: ModelSource,
+    renderer: T.WebGLRenderer,
+    road: T.Plane,
+    resources: ReturnType<typeof createVehicleResources>) {
+    const controller = new AbortController()
+    const { signal } = controller
+    function dispose() {
+        controller.abort()
+        resources.dispose()
+    }
+
+    async function loadAdditional(file: string, report: ModelProgress, refresh: boolean) {
+        const root = await loadPart(source.directory, file, report, refresh, signal)
+        resources.collect(root)
+        if (signal.aborted) {
+            resources.dispose()
+            signal.throwIfAborted()
+        }
+        return root
+    }
+
     const { body, low, wheels } = rollingModel(exterior)
     for (const { wheel } of wheels) {
         forEachMaterial(wheel, material => { material.clippingPlanes = [road] })
     }
 
-    const reflections = createReflections(renderer)
+    const reflections = reflectionsFor(renderer)
     const brakeLights = configureMaterials(exterior, reflections)
     if (!source.eye && !brakeLights.size) throw new ModelError('В модели отсутствуют стоп-сигналы.')
 
     const materials = new Map<string, T.Material>()
     forEachMaterial(exterior, material => materials.set(material.name, material))
     async function loadLevel(file: 'distant' | 'far') {
-        const model = await loadPart(source.directory, file, () => {}, false)
+        const model = await loadAdditional(file, () => {}, false)
         model.traverse(node => {
             if (!(node instanceof T.Mesh)) return
             const material = materials.get(node.material.name)
@@ -269,15 +361,17 @@ export async function loadVehicleModel(renderer: T.WebGLRenderer,
     }
 
     async function loadInterior(report: ModelProgress, refresh: boolean) {
-        const interior = await loadPart(source.directory, 'interior', report, refresh)
+        const interior = await loadAdditional('interior', report, refresh)
         const high = cockpit(interior, 'HR')
         configureMaterials(interior, reflections)
-        return { ...high, setRpm: source.eye ? undefined : createTachometer(high.cabin) }
+        const setRpm = source.eye ? undefined : createTachometer(high.cabin)
+        resources.collect(high.cabin)
+        return { ...high, setRpm }
     }
 
     function setBraking(braking: boolean) {
         setBrakeLights(brakeLights, braking)
     }
 
-    return { body, low, wheels, setBraking, setPaint: createBodyPaint(body), loadInterior, loadCompact, loadFar }
+    return { body, low, wheels, dispose, setBraking, setPaint: createBodyPaint(body), loadInterior, loadCompact, loadFar }
 }

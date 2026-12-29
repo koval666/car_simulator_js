@@ -10,8 +10,8 @@ import { supportsLapTiming } from '../../src/world/tracks/course'
 const ticket = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const retryMs = 1000
 
-function driverTicket(roomId, replace = false) {
-    const key = 'yaGonka.trackDay.' + roomId + '.' + selectedVehicle.id
+function driverTicket(roomId, vehicleId, replace = false) {
+    const key = 'yaGonka.trackDay.' + roomId + '.' + vehicleId
     const fresh = crypto.randomUUID()
     try {
         const stored = sessionStorage.getItem(key)
@@ -34,8 +34,9 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
     let proposed
     let repeatProposal
     const timed = supportsLapTiming(room.drive.configuration)
-    let secret = driverTicket(room.id)
-    let mine = driverId(room.id, secret, selectedVehicle.id)
+    const vehicleId = selectedVehicle.id
+    let secret = driverTicket(room.id, vehicleId)
+    let mine = driverId(room.id, secret, vehicleId)
     let generation = 0
     const pending = []
     let registered = 0
@@ -178,7 +179,7 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
         const run = next?.generation ?? generation
         if (next) retry = setTimeout(sendNext, retryMs)
         if (run !== registered) {
-            const registration = { kind: 'register', generation: run, secret, vehicleId: selectedVehicle.id }
+            const registration = { kind: 'register', generation: run, secret, vehicleId }
             if (slot === room.host) register(slot, registration)
             else if (channels.has(room.host)) send(room.host, registration)
             else return
@@ -224,8 +225,8 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
         } else if (message.kind === 'receipt') {
             acceptReceipt(message)
         } else if (message.kind === 'occupied' && message.id === mine) {
-            secret = driverTicket(room.id, true)
-            mine = driverId(room.id, secret, selectedVehicle.id)
+            secret = driverTicket(room.id, vehicleId, true)
+            mine = driverId(room.id, secret, vehicleId)
             resume()
         } else if (message.kind === 'takeover') {
             resume()

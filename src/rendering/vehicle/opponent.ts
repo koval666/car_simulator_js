@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { coupe } from '../../vehicle/coupe'
+import { shadowScale as bodyShadowScale } from './dimensions'
 import { bodyGeometry } from '../../vehicle/bodyGeometry'
 import type { VehicleProfile } from '../../vehicle/profile'
 import { createBodyGroup } from './body'
@@ -39,7 +39,7 @@ export function createOpponent(profile: VehicleProfile,
     wheels: Wheels) {
 
     const { hubs, sprungCenter } = bodyGeometry(profile)
-    const shadowScale = new T.Vector3(profile.body.width / coupe.width, 1, profile.body.length / coupe.length)
+    const shadowScale = new T.Vector3(...bodyShadowScale(profile.body))
     const car = new T.Group()
     const detail = rollingGroup(profile, body, cabin, wheels)
     car.add(detail.group)

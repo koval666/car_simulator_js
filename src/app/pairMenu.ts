@@ -10,7 +10,6 @@ import type { Display, Multiplayer } from '../simulation/simulationProtocol'
 import type { SimulationClient } from './simulationClient'
 import type { Session } from './session'
 import { currentDrive } from './analytics'
-import { embeddedVehicle } from './vehicleMenu'
 
 function roomRoute(stats: GroupStats) {
     if (stats.recovering) return 'Ищем связь…'
@@ -68,7 +67,6 @@ export function setupMultiplayerMenu(client: SimulationClient,
     launch: (multiplayer: Multiplayer, track: PairTrack) => void,
     endDrive: () => void) {
     setupDriverButton('pair-driver')
-    const invitationWindow = embeddedVehicle && window.frameElement ? window.parent : window
     const pairButton = document.querySelector<HTMLButtonElement>('#pair-open')!
     const groupButton = document.querySelector<HTMLButtonElement>('#group-open')!
     const menu = document.querySelector<HTMLDialogElement>('#pair-menu')!
@@ -97,7 +95,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
     let connectionStatus = ''
 
     function selectTrack() {
-        const { hash } = invitationWindow.location
+        const { hash } = window.location
         const groupGuest = group ? invitedGroup(hash) : undefined
         const guest = group ? groupGuest : invitedPair(hash)
         track = guest?.track ?? route.value
@@ -160,16 +158,25 @@ export function setupMultiplayerMenu(client: SimulationClient,
         await client.stopNetwork()
         leaving.close()
         if (session.failed) return
+        resetMultiplayer()
+        endDrive()
+    }
+
+    function resetMultiplayer() {
         clearStatus()
         trackDay.start()
         leave.hidden = true
-        endDrive()
+    }
+
+    function refreshVehicle() {
+        resetMultiplayer()
+        addTrackOptions(route, networkTrack(route.value) ? route.value : 'kazan')
     }
 
     function enable() {
         if (!canStartPair()) return
         pairButton.hidden = groupButton.hidden = false
-        const { hash } = invitationWindow.location
+        const { hash } = window.location
         if (invitedGroup(hash)) open(true)
         else if (invitedPair(hash)) open(false)
     }
@@ -191,7 +198,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
             return
         }
         if (!fromMenu) return
-        const { location, history } = invitationWindow
+        const { location, history } = window
         if (invitedPair(location.hash) || invitedGroup(location.hash)) {
             history.replaceState(history.state, '', location.pathname + location.search)
         }
@@ -263,5 +270,5 @@ export function setupMultiplayerMenu(client: SimulationClient,
         }
     }
 
-    return { enable, ready, update }
+    return { enable, ready, update, refreshVehicle }
 }

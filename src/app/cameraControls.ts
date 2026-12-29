@@ -21,6 +21,7 @@ export function createCameraControls(stand: ReturnType<typeof createStand>,
 
     let waitingForInterior = false
     let loadingModel = false
+    let generation = 0
 
     function cancelInteriorView() {
         if (!waitingForInterior) return
@@ -44,19 +45,25 @@ export function createCameraControls(stand: ReturnType<typeof createStand>,
     async function loadModel(part: ModelPart, refresh = false) {
         if (loadingModel) return false
         loadingModel = true
-        const report = modelLoading.start(part)
+        const request = generation
+        const progress = modelLoading.start(part)
+        const report: typeof progress = (...args) => {
+            if (request === generation) progress(...args)
+        }
         try {
             if (part === 'exterior') await stand.loadExterior(report, refresh)
             else await stand.loadInterior(report, refresh)
         } catch (error) {
+            if (request !== generation) return false
             recordGameEvent('model_load_error', { part })
             console.error('Не удалось загрузить модель автомобиля', part, error)
             if (part === 'interior' && !waitingForInterior) return false
             modelLoading.fail(part, modelFailureReason(error), part === 'exterior', () => loadModel(part, true))
             return false
         } finally {
-            loadingModel = false
+            if (request === generation) loadingModel = false
         }
+        if (request !== generation) return false
 
         modelLoading.panel.hidden = true
         if (part === 'exterior') allowStart()
@@ -88,8 +95,16 @@ export function createCameraControls(stand: ReturnType<typeof createStand>,
         startFallback()
     }
 
+    function refreshVehicle() {
+        generation++
+        loadingModel = waitingForInterior = false
+        modelLoading.panel.hidden = true
+        model = 'full'
+        requestView('chase')
+    }
+
     return {
-        cancelInteriorView,
+        refreshVehicle, cancelInteriorView,
         panel: modelLoading.panel,
         get model() { return model },
         loadExterior: () => loadModel('exterior')

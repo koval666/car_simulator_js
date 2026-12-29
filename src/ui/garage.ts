@@ -48,9 +48,14 @@ export function createGarage(preview: (page: Page) => void,
     function range(name: string, unit: string) {
         const input = form.elements.namedItem(name) as HTMLInputElement
         const output = document.getElementById(name + '-value')!
+        const { min, max } = input
         let original: number | undefined
         input.oninput = () => { original = undefined }
         return {
+            restoreLimits() {
+                input.min = min
+                input.max = max
+            },
             get value() { return original ?? input.valueAsNumber },
             set value(value: number) {
                 const step = Number(input.step) || 1
@@ -63,21 +68,11 @@ export function createGarage(preview: (page: Page) => void,
         }
     }
 
-    const { front, rear } = vehicleProfile
-    if (front.tire.compound && rear.tire.compound) {
-        const ideal = [front.tire.compound.idealPressure, rear.tire.compound.idealPressure].map(Math.round)
-        form.querySelector('#garage-tires p')!.textContent =
-            `Оптимальное давление прогретых шин спереди и сзади — ${ideal.join(' / ')} кПа.`
-    }
-
     const pressureInput = form.elements.namedItem('pressure') as HTMLInputElement
-    const lower = Math.min(Number(pressureInput.min), 5 * Math.floor(defaultSetup.pressure / 5) - 30)
-    pressureInput.min = String(Math.max(lower, minimumColdPressure))
-    pressureInput.max = String(Math.max(Number(pressureInput.max), 5 * Math.ceil(defaultSetup.pressure / 5)))
-    if (front.tire.coldPressure !== rear.tire.coldPressure) {
-        pressureInput.closest('label')!.querySelector('small')!.textContent =
-            'Давление передних шин. Заднее меняется на ту же величину относительно заводской настройки.'
-    }
+    const pressureHint = pressureInput.closest('label')!.querySelector('small')!
+    const defaultHint = pressureHint.textContent
+    const tireInfo = form.querySelector('#garage-tires p')!
+    const defaultTireInfo = tireInfo.textContent
     const pressure = range('pressure', ' кПа')
     const preload = range('preload', ' Н·м')
     const drive = range('drive', '%')
@@ -91,21 +86,40 @@ export function createGarage(preview: (page: Page) => void,
     const name = document.getElementById('diff-name')!
     const absState = document.getElementById('abs-state')!
     const tcState = document.getElementById('tc-state')!
-    const { frontShare, torsenBiasRatio } = vehicleProfile.transmission
-    const axle = frontShare === 1 ? 'Передняя ось. ' : frontShare > 0 ? 'Задняя ось. ' : ''
-    if (torsenBiasRatio === 1) {
-        const torsen = form.querySelector<HTMLInputElement>('[name=diff][value=torsen]')!
-        torsen.disabled = true
-        torsen.closest('label')!.title = 'В профиле нет характеристики Torsen'
+    const torsen = form.querySelector<HTMLInputElement>('[name=diff][value=torsen]')!
+
+    function createAssistConfigurator(input: HTMLInputElement) {
+        const hint = input.closest('label')!.querySelector('small')!
+        const description = hint.textContent
+        return (available: boolean) => {
+            input.disabled = !available
+            hint.textContent = available ? description : 'В этой комплектации отсутствует.'
+        }
     }
 
-    function configureAssist(input: HTMLInputElement, available: boolean) {
-        input.disabled = !available
-        if (!available) input.closest('label')!.querySelector('small')!.textContent = 'В этой комплектации отсутствует.'
-    }
+    const configureAbs = createAssistConfigurator(abs)
+    const configureTc = createAssistConfigurator(tc)
 
-    configureAssist(abs, !!vehicleProfile.brakes.abs)
-    configureAssist(tc, !!vehicleProfile.brakes.tc)
+    function configureVehicle() {
+        const { front, rear, brakes, transmission } = vehicleProfile
+        for (const control of [pressure, preload, drive, coast, strength]) control.restoreLimits()
+        const lower = Math.min(Number(pressureInput.min), 5 * Math.floor(defaultSetup.pressure / 5) - 30)
+        pressureInput.min = String(Math.max(lower, minimumColdPressure))
+        pressureInput.max = String(Math.max(Number(pressureInput.max), 5 * Math.ceil(defaultSetup.pressure / 5)))
+        pressureHint.textContent = front.tire.coldPressure === rear.tire.coldPressure ? defaultHint
+            : 'Давление передних шин. Заднее меняется на ту же величину относительно заводской настройки.'
+        if (front.tire.compound && rear.tire.compound) {
+            const ideal = [front.tire.compound.idealPressure, rear.tire.compound.idealPressure].map(Math.round)
+            tireInfo.textContent = `Оптимальное давление прогретых шин спереди и сзади — ${ideal.join(' / ')} кПа.`
+        } else {
+            tireInfo.textContent = defaultTireInfo
+        }
+
+        torsen.disabled = transmission.torsenBiasRatio === 1
+        torsen.closest('label')!.title = torsen.disabled ? 'В профиле нет характеристики Torsen' : ''
+        configureAbs(!!brakes.abs)
+        configureTc(!!brakes.tc)
+    }
 
     const warning = document.getElementById('setup-warning')!
     const apply = document.getElementById('apply-setup')!
@@ -119,6 +133,8 @@ export function createGarage(preview: (page: Page) => void,
 
     function describe() {
         const mode = diff.value as VehicleSetup['differential']
+        const { frontShare } = vehicleProfile.transmission
+        const axle = frontShare === 1 ? 'Передняя ось. ' : frontShare > 0 ? 'Задняя ось. ' : ''
         info.textContent = axle + descriptions[mode]
         lsdSettings.hidden = mode !== 'lsd'
         tcSettings.hidden = !tc.checked
@@ -164,6 +180,7 @@ export function createGarage(preview: (page: Page) => void,
             warning.textContent = continuing ? 'Заезд продолжится с текущего места.' : notice
             apply.textContent = inMenu ? 'Для нового заезда' : continuing ? 'Применить и продолжить' : 'Начать заново'
         }
+        configureVehicle()
         fill(setup)
         paint.value = driverProfile.color
         dialog.returnValue = ''

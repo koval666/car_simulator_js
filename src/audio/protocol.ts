@@ -1,4 +1,5 @@
 import type { Frame } from './signals'
+import type { SoundProfile } from '../vehicle/profile'
 
 export type Path = {
     left: number
@@ -12,7 +13,8 @@ export type Path = {
 
 export type AudioMessage =
     | { kind: 'settings', levels: number[] }
-    | { kind: 'pause' | 'reset', generation: number }
+    | { kind: 'pause', generation: number }
+    | { kind: 'reset', generation: number, profile?: SoundProfile }
     | { kind: 'frames', generation: number, first: number, frames: Frame[], inside: boolean, paths: Path[], travel?: number }
 
 export type Diagnostics = {

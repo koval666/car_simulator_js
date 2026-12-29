@@ -23,9 +23,13 @@ type ScreenState = {
 
 export function createDriveDisplay(session: Session, state: ScreenState) {
     const mainMenu = document.querySelector<HTMLDialogElement>('#start-screen')!
-    const vehicleName = vehicleTitle(vehicleProfile)
-    mainMenu.querySelector('h1')!.textContent = vehicleName.split(' · ')[0]
-    element('site').closest('header')!.querySelector('h1')!.textContent = vehicleName
+    function refreshVehicle() {
+        const vehicleName = vehicleTitle(vehicleProfile)
+        mainMenu.querySelector('h1')!.textContent = vehicleName.split(' · ')[0]
+        element('site').closest('header')!.querySelector('h1')!.textContent = vehicleName
+    }
+    refreshVehicle()
+
     const scene = document.querySelector('section')!
     let menuRequested = false
     const pauseMenu = element('pause-menu')
@@ -56,7 +60,6 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
 
     const replayButton = document.querySelector<HTMLButtonElement>('#replay')!
     const mm = (value: number) => Math.round(value * 1000)
-    const dimensions = `база ${mm(coupe.wheelbase)} мм, колея ${mm(coupe.frontTrack)} / ${mm(coupe.rearTrack)} мм`
 
     const starter = document.querySelector<HTMLButtonElement>('#starter')!
     function requestEngineStart() {
@@ -155,6 +158,8 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
         rideName = session.mode.kind === 'drive' ? title : names[session.mode.kind] + ': ' + title
         displayDriveMode()
         element('site').textContent = track?.entry.title.toUpperCase() ?? (parking ? 'ПАРКОВКА: 120 × 120 М' : 'СЕТКА: 1 М')
+        const vehicleName = vehicleTitle(vehicleProfile)
+        const dimensions = `база ${mm(coupe.wheelbase)} мм, колея ${mm(coupe.frontTrack)} / ${mm(coupe.rearTrack)} мм`
         element('size').textContent = session.mode.kind === 'trial' ? message.title
             : (track ? track.entry.title : parking ? 'Парковка' : 'Сетка 1 м') + ': ' + dimensions
         element('pause-location').textContent = vehicleName + '   /   ' + (session.mode.kind === 'drive' ? element('site').textContent : rideName)
@@ -164,7 +169,7 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
     }
 
     return {
-        start, displayDriveMode, cameras, laps, displayTrip, displayClock, displayPauseMenu, requestEngineStart,
+        start, refreshVehicle, displayDriveMode, cameras, laps, displayTrip, displayClock, displayPauseMenu, requestEngineStart,
         toggleInterface, restoreInterface, closePauseMenu, openPauseMenu,
         get rideName() { return rideName },
         get starterVisible() { return !starter.hidden }

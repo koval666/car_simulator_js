@@ -4,12 +4,11 @@ import { coupe, hubs, vehicleProfile, wheelAxles } from '../../vehicle/coupe'
 import { openWheelDimensions } from '../../vehicle/openWheel'
 import type { Point } from '../../vehicle/profile'
 
-const { width, height, wheelbase, front, rear } = coupe
-const dimensions = openWheelDimensions(coupe, front)
-const { nose, tail } = dimensions
 const sides = [-1, 1]
 
-export const openWheel = vehicleProfile.presentation?.kind === 'open-wheel'
+export function isOpenWheel() {
+    return vehicleProfile.presentation?.kind === 'open-wheel'
+}
 
 function finishParts(group: T.Group) {
     const parts = new Map<T.Material, T.BufferGeometry[]>()
@@ -68,7 +67,7 @@ function block(material: T.Material,
     return mesh
 }
 
-export function buildSlick({ radius, width }: typeof front.tire, road: T.Plane) {
+export function buildSlick({ radius, width }: typeof coupe.front.tire, road: T.Plane) {
     const wheel = new T.Group()
     const rubber = new T.MeshStandardMaterial({ color: 0x22232a, roughness: .89, clippingPlanes: [road] })
     const alloy = new T.MeshStandardMaterial({ color: 0x8395a3, metalness: .46, roughness: .31 })
@@ -141,6 +140,7 @@ function suspension(body: T.Group, material: T.Material, bodyMatrix: T.Matrix4) 
 }
 
 function buildFloor(body: T.Group, material: T.Material) {
+    const { height, wheelbase, front, rear } = coupe
     let base = Infinity
     for (const { center: [x,y,z], size: [w,h,d] } of coupe.floorColliders!) {
         const bottom = y - h / 2
@@ -175,11 +175,12 @@ function buildFloor(body: T.Group, material: T.Material) {
     return base
 }
 
-function buildWings(body: T.Group, paint: T.Material, carbon: T.Material, trim: T.Material) {
+function buildWings(body: T.Group, paint: T.Material, carbon: T.Material, trim: T.Material, dimensions: ReturnType<typeof openWheelDimensions>) {
+    const { nose, tail } = dimensions
     const { wingHalfWidth, wingBottom, rearWingHalfWidth, rearWingTop } = dimensions
     const span = 2 * wingHalfWidth, rearSpan = 2 * rearWingHalfWidth
     const chord = Math.min(.18, coupe.frontOverhang * .48)
-    const h = height
+    const h = coupe.height
     body.add(block(carbon, [span - .036, .034 * h, chord], [0, wingBottom + .017 * h, nose + chord / 2]))
     body.add(block(paint, [span - .036, .028 * h, chord * .55], [0, .21 * h, nose + chord * .7], -.26))
     body.add(block(carbon, [rearSpan - .038, .04 * h, .24], [0, .846 * h, tail - .125], -.19))
@@ -195,7 +196,7 @@ function buildWings(body: T.Group, paint: T.Material, carbon: T.Material, trim: 
 function buildCockpit(carbon: T.Material, trim: T.Material) {
     const cabin = new T.Group()
     const rim = new T.Group()
-    const h = height, b = wheelbase
+    const h = coupe.height, b = coupe.wheelbase
     const pad = new T.MeshStandardMaterial({ color: 0x343842 })
     cabin.add(block(pad, [.34, h * .46, .087], [0, h * .40, b * .082], .22))
     cabin.add(block(carbon, [.39, h * .14, b * .25], [0, h * .22, -b * .033]))
@@ -226,6 +227,9 @@ function buildCockpit(carbon: T.Material, trim: T.Material) {
 }
 
 export function buildOpenWheel(bodyMatrix: T.Matrix4) {
+    const { width, height, wheelbase } = coupe
+    const dimensions = openWheelDimensions(coupe, coupe.front)
+    const { nose, tail } = dimensions
     const body = new T.Group()
     const paint = new T.MeshStandardMaterial({ name: 'ext_body', color: 0x008798, roughness: .28, metalness: .24 })
     const carbon = new T.MeshStandardMaterial({ color: 0x202631, metalness: .18, roughness: .53 })
@@ -234,7 +238,7 @@ export function buildOpenWheel(bodyMatrix: T.Matrix4) {
     const brake = new T.MeshStandardMaterial({ name: 'brake_lights', color: 0x91252c, emissive: 0xff1810, emissiveIntensity: .03 })
     const h = height, b = wheelbase, w = width
     const base = buildFloor(body, carbon)
-    buildWings(body, paint, carbon, trim)
+    buildWings(body, paint, carbon, trim, dimensions)
 
     body.add(shell(paint, [
         [nose + .016, .045*w, .29*h, .38*h],

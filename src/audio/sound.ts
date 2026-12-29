@@ -1,4 +1,4 @@
-import type { Path, AudioMessage, Diagnostics } from './protocol'
+import { audioPacketSteps, type Path, type AudioMessage, type Diagnostics, type WorkletView, type WorkletOptions } from './protocol'
 import { Vector3, type Quaternion, type Camera } from 'three'
 import { gr86Usdm } from '../vehicle/catalog'
 import { coupe, sprungCenter, vehicleProfile } from '../vehicle/coupe'
@@ -164,6 +164,23 @@ function createSynthesisProfile() {
     }
 }
 
+function createWorkletOptions(): WorkletOptions {
+    const profile = createSynthesisProfile()
+    const frames = Array.from({ length: audioPacketSteps }, (_, i) => ({
+        rpm: profile.idleRpm + .1 * (i + 1), load: .1, throttle: .1, firing: true, gear: 0,
+        shaft: .1, input: .1, torque: .1, clutch: .1, differential: .1, speed: .1, scrape: 0, scrapedWheel: -1,
+        wheels: Array.from({ length: 4 }, () => ({
+            contact: true, speed: .1, spin: .1, rolling: .1, slip: .1, longitudinal: .1, grip: .1,
+            rough: 0, roughSlip: 0, grass: 0, gravel: 0, looseSlip: 0, damper: .1
+        })),
+        events: []
+    }))
+    const paths = Array.from({ length: 10 }, () => ({
+        left: .5, right: .5, shadow: .1, echoShadow: .1, echoLeft: .1, echoRight: .1, delay: .01
+    }))
+    return { profile, warmup: { first: 0, frames, paths, inside: false } }
+}
+
 function createAudioWorker() {
     const worker = new AudioWorker()
     worker.postMessage(createSynthesisProfile())
@@ -207,19 +224,20 @@ export class Sound {
     private preparedWorker?: Worker
     private context?: AudioContext
     private node?: AudioWorkletNode
+    private stream?: { source?: MessagePort }
     private buffered?: BufferedAudio
     private workletError?: string
     private initialState?: AudioContextState
     error?: string
     private generation = 0
     private first = 0
-    private paused = false
+    private paused = true
     private frames: Frame[] = []
     private car?: Sources
     private levels = [1, 1, 1, 1, 1]
     diagnostics?: Diagnostics
 
-    constructor() {
+    constructor(private readonly setAudioOutput: (port: MessagePort | undefined) => void) {
         if (typeof AudioContext === 'undefined') return
 
         if (typeof AudioWorkletNode !== 'undefined' && 'audioWorklet' in AudioContext.prototype) {
@@ -262,7 +280,10 @@ export class Sound {
                 this.initialState = context.state
                 context.onstatechange = () => {
                     if (context.state !== 'running') this.cancel('pause')
-                    else this.error = undefined
+                    else {
+                        this.error = undefined
+                        this.startStream()
+                    }
                 }
                 void this.start(context)
             } catch (error) {
@@ -294,10 +315,15 @@ export class Sound {
             if (context !== this.context) return
 
             const node = new AudioWorkletNode(context, 'car', {
-                numberOfInputs: 0, outputChannelCount: [2], processorOptions: createSynthesisProfile()
+                numberOfInputs: 0, outputChannelCount: [2], processorOptions: createWorkletOptions()
             })
             this.node = node
-            node.port.onmessage = ({ data }) => { this.diagnostics = data }
+            node.port.onmessage = ({ data }) => {
+                if (node !== this.node) return
+                if (!data) return this.startBuffered(context, 'Не удалось подключить поток AudioWorklet')
+                this.diagnostics = data
+                this.startStream()
+            }
             node.onprocessorerror = () => this.startBuffered(context, 'Ошибка AudioWorklet')
             node.connect(context.destination)
             this.initializeOutput()
@@ -330,6 +356,7 @@ export class Sound {
     }
 
     private disconnectOutput() {
+        this.stopStream()
         if (this.node) {
             this.node.onprocessorerror = null
             this.node.port.close()
@@ -371,6 +398,7 @@ export class Sound {
         if (paused === this.paused) return
         this.paused = paused
         if (paused) this.cancel('pause')
+        else this.startStream()
     }
 
     reset() {
@@ -385,9 +413,24 @@ export class Sound {
     }
 
     private cancel(kind: 'pause' | 'reset', profile?: SoundProfile) {
+        this.stopStream()
         this.frames = []
         this.car = undefined
         this.send({ kind, generation: ++this.generation, profile })
+    }
+
+    private startStream() {
+        if (!this.node || this.stream || this.paused || !this.diagnostics || this.context?.state !== 'running') return
+        const { port1, port2 } = new MessageChannel()
+        this.stream = { source: port2 }
+        this.setAudioOutput(port1)
+    }
+
+    private stopStream() {
+        if (!this.stream) return
+        this.stream.source?.close()
+        this.stream = undefined
+        this.setAudioOutput(undefined)
     }
 
     append(first: number,
@@ -397,8 +440,10 @@ export class Sound {
         reflector?: Facade | Walls) {
 
         if (!frames.length || this.paused || !this.diagnostics || this.context?.state !== 'running') return
-        if (!this.frames.length) this.first = first - 1
-        this.frames.push(...frames)
+        if (this.buffered) {
+            if (!this.frames.length) this.first = first - 1
+            this.frames.push(...frames)
+        }
 
         this.car = {
             center: new Vector3().fromArray(instruments.center),
@@ -415,11 +460,17 @@ export class Sound {
             inside
         }
         const travel = fixed ? travelTime(this.car, listener.position) : undefined
-        this.send({
-            kind: 'frames', generation: this.generation, first: this.first,
-            frames: this.frames, inside, paths: acousticPaths(this.car, listener), travel
-        })
-        this.frames = []
+        const paths = acousticPaths(this.car, listener)
+        const generation = this.generation
+        if (this.node && this.stream) {
+            const source = this.stream.source
+            const view: WorkletView = { kind: 'view', generation, source, inside, paths, travel }
+            this.node.port.postMessage(view, source ? [source] : [])
+            this.stream.source = undefined
+        } else if (this.buffered && this.frames.length) {
+            this.send({ kind: 'frames', generation, first: this.first, frames: this.frames, inside, paths, travel })
+            this.frames = []
+        }
         this.car = undefined
     }
 }

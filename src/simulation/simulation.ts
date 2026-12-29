@@ -339,6 +339,10 @@ export class Simulation {
         })
     }
 
+    setAudioOutput(port: MessagePort | undefined) {
+        this.playbackSignals.setOutput(port)
+    }
+
     takeDisplay(diagnostics: boolean): Display {
         const { clock, car } = this
         const data = {

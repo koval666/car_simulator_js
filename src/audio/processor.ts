@@ -1,10 +1,14 @@
 import { stepsPerSecond } from '../simulation/clock'
 import type { Frame } from './signals'
-import type { AudioMessage, Path } from './protocol'
+import type { AudioMessage, AudioPacket, AudioView, Path } from './protocol'
 import { createSynthesis, sampleRate } from './synthesis'
 import type { SoundProfile } from '../vehicle/profile'
 
 const samplesPerStep = sampleRate / stepsPerSecond
+const minimumReserve = .03 * sampleRate
+const maximumReserve = .06 * sampleRate
+const maxQueuedSteps = Math.round(.5 * stepsPerSecond)
+const maxStartupSteps = Math.round(1.2 * stepsPerSecond)
 const holdSamples = .08 * sampleRate
 const slew = 1 - Math.exp(-1 / (.022 * sampleRate))
 const fade = 1 - Math.exp(-1 / (.005 * sampleRate))
@@ -240,10 +244,10 @@ export class CarProcessor {
     private readonly queue: TimedFrame[] = []
     private generation = 0
     private origin?: number
+    private startup?: { first: number, at: number, diverged: boolean }
     private anchorPending = false
     private active?: TimedFrame
-    private arrival?: number
-    private reserve = .03 * sampleRate
+    private reserve = minimumReserve
     private levels = [1, 1, 1, 1, 1]
     private paths: Path[] = []
     private inside = false
@@ -252,14 +256,30 @@ export class CarProcessor {
     private outLeft = 0
     private outRight = 0
     private starved = false
-    private lastUnderrun = -Infinity
-    private previousUnderrun = -Infinity
     readonly diagnostics = { underruns: 0, skipped: 0, limited: 0, peak: 0, monoPeak: 0, bufferedMs: 0 }
     private reportAt = 0
 
-    constructor(sound: SoundProfile) {
-        this.synthesis = createSynthesis(sound)
+    constructor(sound: SoundProfile | ReturnType<typeof createSynthesis>) {
+        this.synthesis = 'PowerSound' in sound ? sound : createSynthesis(sound)
         this.mixer = new Mixer(this.synthesis)
+    }
+
+    createWarmup(packet: AudioPacket & AudioView) {
+        // На слабом телефоне при первом запуске синтеза аудиочасы догоняли реальное время на сотни миллисекунд.
+        const processor = new CarProcessor(this.synthesis)
+        const message: AudioMessage = { kind: 'frames', generation: 0, ...packet }
+        let scratch = new Float32Array(0)
+        let samples = 0
+        return (length: number) => {
+            if (scratch.length !== length) scratch = new Float32Array(length)
+            while (samples >= Math.round(message.first * samplesPerStep)) {
+                processor.receive(message, samples)
+                message.first += message.frames.length
+            }
+            processor.process(samples, scratch, scratch)
+            samples += length
+            return samples < .35 * sampleRate
+        }
     }
 
     receive(message: AudioMessage, currentFrame: number) {
@@ -270,9 +290,10 @@ export class CarProcessor {
         if (message.kind !== 'frames') {
             this.generation = message.generation
             this.queue.length = 0
-            this.active = this.arrival = this.origin = undefined
+            this.active = this.origin = undefined
+            this.startup = undefined
+            this.reserve = minimumReserve
             this.starved = false
-            this.previousUnderrun = this.lastUnderrun = -Infinity
             this.gain = 0
             if (message.kind === 'reset') {
                 if (message.profile) this.synthesis = createSynthesis(message.profile)
@@ -288,47 +309,69 @@ export class CarProcessor {
         this.inside = message.inside
         this.paths = message.paths
         this.mixer.travel.setTravel(message.travel)
-        if (this.arrival !== undefined) {
-            const interval = (currentFrame - this.arrival) / sampleRate
-            const target = Math.max(.03, Math.min(.09, interval * 1.65)) * sampleRate
-            this.reserve += (target - this.reserve) * (target > this.reserve ? .5 : .025)
-        }
         const first = message.first
         const offset = first * samplesPerStep
-        const lead = this.origin === undefined ? 0 : this.origin + offset - currentFrame
         const duration = message.frames.length * samplesPerStep
-        const hasCurrentStep = Math.round(lead + duration - samplesPerStep) >= 0
-        // Полностью просроченные пакеты оставляют один непрерывный провал. Пачку после паузы пропускаем до актуальных шагов.
-        const stillEmpty = this.arrival !== undefined && this.arrival > this.lastUnderrun
-            && currentFrame - this.arrival >= duration / 2
-        const refill = this.starved && !this.queue.length && lead < 0 && lead >= -this.reserve
-            && lead + duration < this.reserve
-            && (hasCurrentStep ? currentFrame - this.previousUnderrun <= .5 * sampleRate : stillEmpty)
-        this.arrival = currentFrame
-
-        if (this.origin === undefined || lead < -this.reserve || lead > .18 * sampleRate || refill) {
-            this.diagnostics.skipped += this.queue.length
-            this.queue.length = 0
-            this.previousUnderrun = this.lastUnderrun = -Infinity
-            let delay = this.reserve
-            if (this.active) {
-                // При устойчивом опоздании начало каждого пакета теряется. Длину самого пакета уже можно зачесть в запас.
-                const wait = refill ? Math.max(0, this.active.at + samplesPerStep + holdSamples - currentFrame) : 0
-                delay = Math.min(wait, this.reserve - duration)
+        let lead = this.origin === undefined ? this.reserve : this.origin + offset - currentFrame
+        const recovering = this.startupClocksDiverged(first, currentFrame)
+        if (this.origin === undefined) {
+            this.anchorPending = true
+        } else if (lead > (recovering ? .30 : .18) * sampleRate) {
+            lead = this.compressQueue(currentFrame, recovering ? maxStartupSteps : maxQueuedSteps)
+        } else {
+            this.reserve = lead < .012 * sampleRate ? maximumReserve
+                : Math.max(minimumReserve, this.reserve - .025 * duration)
+            if (lead < 0 && this.active) {
+                const hold = this.active.at + samplesPerStep + holdSamples - currentFrame
+                lead = Math.max(0, Math.min(hold, this.reserve - duration))
             }
-            this.origin = currentFrame + Math.round(delay) - offset
-            this.anchorPending = !this.active
         }
 
+        // Меняется только интервал между состояниями физики. Частота синтеза и фазы источников не зависят от запаса.
+        const error = this.reserve - lead
+        const correction = Math.abs(error) < .006 * sampleRate ? 0
+            : Math.max(-.15 * duration, Math.min(.10 * duration, .15 * error))
+        this.origin = currentFrame + lead - offset
         for (let i = 0; i < message.frames.length; i++) {
             const step = first + i
-            const at = Math.round(this.origin + step * samplesPerStep)
-            if (at < currentFrame) {
-                this.diagnostics.skipped++
-                continue
-            }
+            const at = Math.round(this.origin + step * samplesPerStep + correction * i / message.frames.length)
             this.queue.push({ at, step, frame: message.frames[i] })
         }
+        this.origin += correction
+    }
+
+    private startupClocksDiverged(first: number, currentFrame: number) {
+        if (this.origin === undefined) this.startup = { first, at: currentFrame, diverged: false }
+        const startup = this.startup
+        if (!startup) return false
+
+        const steps = first - startup.first
+        if (steps >= 2 * stepsPerSecond) {
+            this.startup = undefined
+            return false
+        }
+        // Коррекция очереди уже могла скрыть скачок. Сравниваем обе шкалы с первым пакетом.
+        const drift = currentFrame - startup.at - steps * samplesPerStep
+        if (Math.abs(drift) > .2 * sampleRate) startup.diverged = true
+        return startup.diverged
+    }
+
+    private compressQueue(currentFrame: number, limit: number) {
+        if (!this.queue.length) return 0
+
+        // После остановки аудиочасов на старте несколько пакетов могут прийти в один блок.
+        const start = Math.max(currentFrame, this.queue[0].at)
+        const excess = this.queue.length - limit
+        if (excess > 0) {
+            this.queue.splice(0, excess)
+            this.diagnostics.skipped += excess
+        }
+
+        const duration = Math.max(.10 * sampleRate, .2 * this.queue.length * samplesPerStep)
+        for (let i = 0; i < this.queue.length; i++) {
+            this.queue[i].at = start + Math.round(duration * i / this.queue.length)
+        }
+        return start + duration - currentFrame
     }
 
     silence() {
@@ -355,8 +398,6 @@ export class CarProcessor {
         const future = this.queue[0]
         if (!future && elapsed > samplesPerStep && !this.starved) {
             this.diagnostics.underruns++
-            this.previousUnderrun = this.lastUnderrun
-            this.lastUnderrun = now
             this.starved = true
         }
         const present = elapsed < samplesPerStep + holdSamples
@@ -384,7 +425,6 @@ export class CarProcessor {
             this.origin += shift
             for (const frame of this.queue) frame.at += shift
             this.anchorPending = false
-            this.arrival = currentFrame
         }
 
         for (let i = 0; i < left.length; i++) {

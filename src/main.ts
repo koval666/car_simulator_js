@@ -44,7 +44,7 @@ const parkingArea = { position: 'parking' as const, track: undefined, quality: c
 
 const element = (id: string) => document.getElementById(id)!
 const canvas = document.querySelector('canvas')!
-const sound = new Sound()
+const sound = new Sound(port => session.send({ type: 'audio', port }))
 const vibrationSettings = setupVibrationSettings()
 const vibration = vibrationSettings && createVibration(vibrationSettings)
 if (vibration) window.addEventListener('blur', vibration.stop)

@@ -4,6 +4,7 @@ import { carrierSpeed } from '../physics/driveline'
 import type { Dynamics } from '../physics/dynamics'
 import type { BarrierContacts } from '../physics/collision'
 import { finalDrive } from '../physics/powertrain'
+import { audioPacketSteps, type AudioPacket } from './protocol'
 
 export type SoundEvent = {
     kind: 'shift' | 'lash' | 'impact' | 'stop' | 'wall' | 'backfire'
@@ -40,6 +41,26 @@ export class PlaybackSignals {
     private events: SoundEvent[] = []
     private duration = 0
     private count = 0
+    private output?: MessagePort
+    private packet: Frame[] = []
+
+    setOutput(port: MessagePort | undefined) {
+        this.output?.close()
+        this.output = port
+        this.packet = []
+    }
+
+    private emit(frame: Frame) {
+        this.frames.push(frame)
+        this.count++
+        if (!this.output) return
+
+        this.packet.push(frame)
+        if (this.packet.length < audioPacketSteps) return
+        const packet: AudioPacket = { first: this.count - this.packet.length, frames: this.packet }
+        this.output.postMessage(packet)
+        this.packet = []
+    }
 
     append(frame: Frame, rate: number) {
         this.duration += 1 / rate
@@ -53,15 +74,11 @@ export class PlaybackSignals {
             frame.events.unshift(...this.events)
             this.events = []
         }
-        this.frames.push(frame)
-        this.count++
+        this.emit(frame)
         if (this.count === end) return
 
         const sustain = frame.events.length ? { ...frame, events: [] } : frame
-        while (this.count < end) {
-            this.frames.push(sustain)
-            this.count++
-        }
+        while (this.count < end) this.emit(sustain)
     }
 
     take() {

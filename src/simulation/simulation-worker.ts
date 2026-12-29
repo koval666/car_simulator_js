@@ -288,6 +288,7 @@ function commit(target: number) {
     cancelWake()
     if (circuit) track = circuit
     generation = target
+    simulation?.setAudioOutput(undefined)
     simulation = run
     waitingForDisplay = false
     lastPublishedStep = 0
@@ -325,6 +326,9 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
     const run = simulation
     if (!run || message.generation !== generation) return
     switch (message.type) {
+        case 'audio':
+            run.setAudioOutput(message.port)
+            break
         case 'attachRoom':
             if (!track || run.multiplayer || run.replay) return
             run.attachRoom(message.slot, message.limit, track, send)
@@ -397,6 +401,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             cancelWake()
             resetWakePolicy()
             torque.stop('Заезд завершён')
+            run.setAudioOutput(undefined)
             simulation = undefined
             track = undefined
             return

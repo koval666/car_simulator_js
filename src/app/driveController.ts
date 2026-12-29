@@ -67,10 +67,10 @@ export function createDriveController(session: Session,
         const data = sampleInput()
         if (!data) return
         restoreInterface()
+        sound.pause(false)
         session.resume(data)
         actions.closePauseMenu()
         actions.resetTiming()
-        sound.pause(false)
     }
 
     function togglePause() {

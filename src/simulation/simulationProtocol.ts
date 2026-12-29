@@ -96,6 +96,7 @@ export type Request =
     | { type: 'pairLink', connected: boolean, offsetMs: number }
     | ({ type: 'electronics' } & Electronics)
     | { type: 'playbackRate', rate: number }
+    | { type: 'audio', port?: MessagePort }
     | { type: 'prepare', selection: Selection, geometry?: TrackGeometry }
     | { type: 'commit' | 'cancel' | 'stop' | 'received' }
     | { type: 'pause', menu: boolean }

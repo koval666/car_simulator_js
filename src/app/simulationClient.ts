@@ -128,7 +128,8 @@ export class SimulationClient {
         if (request.type === 'pause' || request.type === 'resume' || request.type === 'singleStep') {
             this.stateRequest = message.seq
         }
-        this.worker.postMessage(message)
+        if (request.type === 'audio' && request.port) this.worker.postMessage(message, [request.port])
+        else this.worker.postMessage(message)
     }
 
     get preparingNetwork() {

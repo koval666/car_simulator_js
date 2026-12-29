@@ -11,11 +11,17 @@ export type Path = {
     delay: number
 }
 
+export const audioPacketSteps = 6
+export type AudioPacket = { first: number, frames: Frame[] }
+export type AudioView = { inside: boolean, paths: Path[], travel?: number }
+export type WorkletView = AudioView & { kind: 'view', generation: number, source?: MessagePort }
+export type WorkletOptions = { profile: SoundProfile, warmup: AudioPacket & AudioView }
+
 export type AudioMessage =
     | { kind: 'settings', levels: number[] }
     | { kind: 'pause', generation: number }
     | { kind: 'reset', generation: number, profile?: SoundProfile }
-    | { kind: 'frames', generation: number, first: number, frames: Frame[], inside: boolean, paths: Path[], travel?: number }
+    | ({ kind: 'frames', generation: number } & AudioPacket & AudioView)
 
 export type Diagnostics = {
     underruns: number

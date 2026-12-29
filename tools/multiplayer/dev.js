@@ -1,5 +1,6 @@
 import { once } from 'node:events'
 import { createServer } from 'vite'
+import { viteFiles } from '../viteFiles.mjs'
 import { startLocalRelay } from './relay.js'
 
 function readPort(name, fallback) {
@@ -28,7 +29,7 @@ try {
             'import.meta.env.VITE_MULTIPLAYER_STATIC': 'false',
             'import.meta.env.VITE_MULTIPLAYER_RELAY': JSON.stringify(`ws://${host}:${relayPort}`)
         },
-        server: { host, port, strictPort: true }
+        server: { host, port, strictPort: true, fs: viteFiles }
     })
     await vite.listen()
     console.log(`Стенд мультиплеера · ${origin}/tools/multiplayer/`)

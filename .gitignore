@@ -1,6 +1,9 @@
 node_modules/
 .env.local
 .env.*.local
+/workers/turn/.dev.vars*
+/workers/turn/.env*
+.wrangler/
 dist/
 dist-track/
 dist-multiplayer/

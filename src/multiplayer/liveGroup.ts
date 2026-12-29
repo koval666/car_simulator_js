@@ -232,34 +232,38 @@ export class LiveGroup {
     }
 
     private requests(a: GroupSlot, b: GroupSlot) {
-        if (a === this.slot) return !!(this.flags & (1 << b))
-        const peer = this.members[a]
-        const latest = peer.latest
-        return peer.fresh && latest && latest.generations[b] === this.generationAt(b)
-            && !!(latest.flags & (1 << a)) && !!(latest.flags & (1 << b))
+        if (a === this.slot) return true
+        const latest = this.members[a].latest!
+        return !!(latest.flags & (1 << b)) && latest.generations[b] === this.generationAt(b)
     }
 
     private updateAdmission(poses: DriveSample[]) {
         if (this.protectionSteps === 0 && !this.stopped && this.entryClear(poses)) this.protectionSteps = undefined
         const moving = this.protectionSteps === undefined && !this.stopped && this.time - this.drivingSince >= recoveryMs
             && this.time - this.movedAt < idleMs
-        this.flags = moving ? 1 << this.slot : 0
-        if (moving) {
-            for (const peer of this.peers) {
-                const bit = 1 << peer.slot
-                if (peer.fresh && peer.latest && (peer.latest.flags & bit)) this.flags |= bit
-            }
+        let ready = moving ? 1 << this.slot : 0
+        for (const peer of this.peers) {
+            const bit = 1 << peer.slot
+            if (peer.fresh && peer.latest && (peer.latest.flags & bit)) ready |= bit
         }
+        this.flags = moving ? ready : 0
 
         const coordinator = this.slot === this.host
         for (const pair of coordinator ? this.pairs : this.localPairs) {
             const { a, b, index } = pair
-            const grant = this.grantFor(pair, poses)
+            const previous = this.grants[index]
+            const bothReady = (ready & (1 << a)) && (ready & (1 << b))
+            if (!bothReady && !previous) continue
+
+            const active = this.active.has(index)
+            let grant = bothReady ? this.grantFor(pair, poses, active) : 0
             const admitted = !!grant && (!coordinator || this.confirmed(pair, grant))
+            if (active && !admitted) grant = 0
+            if (previous === grant && active === admitted) continue
+
             if (a === this.slot || b === this.slot) {
                 const other = a === this.slot ? b : a
-                if (!admitted) this.since[other] = Infinity
-                else if (grant !== this.grants[index] || !this.active.has(index)) this.since[other] = this.time
+                this.since[other] = admitted ? this.time : Infinity
             }
             this.grants[index] = grant
             if (admitted) this.active.add(index)
@@ -272,7 +276,7 @@ export class LiveGroup {
             && (b === this.slot || this.bots.has(b) || this.members[b].latest?.grants[index] === grant)
     }
 
-    private grantFor(pair: GroupPair, poses: DriveSample[]) {
+    private grantFor(pair: GroupPair, poses: DriveSample[], active: boolean) {
         const { a, b, index } = pair
         if (this.bots.has(a) && this.bots.has(b)) return 0
         if (!this.requests(a, b) || !this.requests(b, a)) return 0
@@ -285,8 +289,6 @@ export class LiveGroup {
 
         const previous = this.grants[index]
         const grant = coordinator ? previous || this.groupStep : host.latest!.grants[index]
-        const active = this.active.has(index)
-        if (active && coordinator && !this.confirmed(pair, grant)) return 0
         if ((!active || grant !== previous) && !separated(poses[a], poses[b])) return 0
         return grant
     }
@@ -440,11 +442,11 @@ export class LiveGroup {
         return this.active.has(pairIndex(this.slot, peer.slot))
     }
 
-    display(): GroupDisplay {
-        const own = this.sampler.capture(this.car, this.time, 0)
+    display(measureGaps = true): GroupDisplay {
+        const own = measureGaps ? this.sampler.capture(this.car, this.time, 0) : undefined
         return {
             host: this.host, protected: this.protectionSteps !== undefined,
-            opponents: this.peers.map(peer => peer.display(own, this.canContact(peer))),
+            opponents: this.peers.map(peer => peer.display(this.time, this.canContact(peer), own)),
         }
     }
 }

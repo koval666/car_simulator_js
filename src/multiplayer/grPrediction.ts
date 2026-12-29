@@ -34,10 +34,18 @@ export function nextClockOffsetMs(current: number, target: number) {
     return current + Math.max(-limit, Math.min(limit, target - current))
 }
 
-export function advance<T extends GrSample>(car: T, elapsedMs: number, previous?: T): T {
+export function advancePosition(car: GrSample, seconds: number, dx = 0, dz = 0) {
     const { boxOffset } = bodyGeometry(car.vehicle ?? selectedVehicle)
-    const seconds = elapsedMs / 1000
     const yaw = car.yaw + seconds * car.yawRate
+    return {
+        yaw,
+        x: car.x + car.vx * seconds + dx + boxOffset * (Math.sin(yaw) - Math.sin(car.yaw)),
+        z: car.z + car.vz * seconds + dz + boxOffset * (Math.cos(yaw) - Math.cos(car.yaw)),
+    }
+}
+
+export function advance<T extends GrSample>(car: T, elapsedMs: number, previous?: T): T {
+    const seconds = elapsedMs / 1000
     let ax = 0
     let az = 0
     if (previous && previous.ms < car.ms && car.ms - previous.ms <= 100) {
@@ -54,11 +62,8 @@ export function advance<T extends GrSample>(car: T, elapsedMs: number, previous?
     const displacement = duration * (seconds - duration / 2)
     const vx = car.vx + ax * duration
     const vz = car.vz + az * duration
-    const result = {
-        ...car, ms: car.ms + elapsedMs, yaw, vx, vz, speed: Math.hypot(vx, vz),
-        x: car.x + car.vx * seconds + ax * displacement + boxOffset * (Math.sin(yaw) - Math.sin(car.yaw)),
-        z: car.z + car.vz * seconds + az * displacement + boxOffset * (Math.cos(yaw) - Math.cos(car.yaw)),
-    }
+    const { x, z, yaw } = advancePosition(car, seconds, ax * displacement, az * displacement)
+    const result = { ...car, ms: car.ms + elapsedMs, x, z, yaw, vx, vz, speed: Math.hypot(vx, vz) }
     const e = car.elevation
     if (e) result.elevation = { ...e, y: e.y + e.vy * seconds }
     return result
@@ -127,6 +132,13 @@ const maxTurnStep = dt
 const maxSeparation = .4
 
 export function trackVisiblePose(own: Pose, raw: Pose, change: Pose, verticalGap = -Infinity) {
+    const first = (own.vehicle ?? selectedVehicle).body
+    const second = (raw.vehicle ?? selectedVehicle).body
+    const reach = (first.length + first.width + second.length + second.width) / 2
+    const dx = own.x - raw.x
+    const dz = own.z - raw.z
+    if (dx * dx + dz * dz > reach * reach || verticalGap >= 0) return smoothPoseChange(change)
+
     const { depth, normal } = grSeparation(own, raw)
     const separation = Math.max(0, Math.min(maxSeparation, depth, -verticalGap))
     return smoothPoseChange(change, normal.x * separation, normal.z * separation)

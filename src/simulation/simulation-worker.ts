@@ -61,7 +61,7 @@ const torque = createTorqueWorker(data => send({ type: 'torque', data }), restri
 function publish(run: Simulation) {
     lastPublishedStep = run.clock.steps
     waitingForDisplay = true
-    const data = run.takeDisplay(diagnostics && (requestContacts || run.clock.paused))
+    const data = run.takeDisplay(diagnostics && (requestContacts || run.clock.paused), diagnostics)
     if (run.controls.liveForce) data.forceTiming = { completedMs: lastCompletedMs, previousAckMs, blockedStep }
     blockedStep = undefined
     send({ type: 'snapshots', data, paused: run.driverPaused })

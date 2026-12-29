@@ -47,12 +47,14 @@ export function rollingWheelMotion(smoke: number) {
 
 export function decodeWheelMotion(packed: number, motion: Motion): OpponentWheel[] {
     const speed = forwardSpeed(motion)
-    return Array.from({ length: 4 }, (_, i) => {
+    const wheels: OpponentWheel[] = []
+    for (let i = 0; i < 4; i++) {
         const rolling = speed / wheelRadius(motion.vehicle, i)
         const code = (packed >>> (5 * i)) & 31
         const level = code - 16
         const omega = code ? rolling + level * Math.abs(level) : 0
         const smoke = ((packed >>> (20 + 2 * i)) & 3) / 3
-        return { omega, smoke }
-    })
+        wheels.push({ omega, smoke })
+    }
+    return wheels
 }

@@ -3,7 +3,7 @@ import type { Dynamics } from '../physics/dynamics'
 import { selectedVehicle } from '../vehicle/catalog'
 import { verticalGap } from './grSpatial'
 import { grPose } from './grContact'
-import { predictPose, smoothPoseChange, trackVisiblePose, type DriveSample } from './grPrediction'
+import { advancePosition, expiryMs, smoothPoseChange, trackVisiblePose, type DriveSample } from './grPrediction'
 
 const zero = { x: 0, z: 0, yaw: 0 }
 
@@ -30,25 +30,29 @@ export class DriveSampler {
 
 export class OpponentView {
     private raw?: DriveSample
-    private previous?: DriveSample
+    private previousMs?: number
     private correction = zero
     private contactCorrection?: typeof zero
 
     reset(raw?: DriveSample) {
         this.raw = raw
-        this.previous = undefined
+        this.previousMs = undefined
         this.correction = zero
         this.contactCorrection = undefined
     }
 
     update(own: DriveSample, raw: DriveSample, reliable: boolean, active: boolean) {
-        const expected = reliable && this.previous && predictPose([this.previous], own.ms)?.pose
+        const last = this.raw
+        const lastMs = this.previousMs
         const previous = this.correction
         const contact = this.contactCorrection ?? previous
         this.reset(raw)
         if (!reliable) return
-        this.previous = { ...raw, ms: own.ms }
-        if (!expected) return
+        this.previousMs = own.ms
+        if (!last || lastMs === undefined || own.ms < lastMs) return
+
+        const elapsedMs = Math.min(own.ms - lastMs, expiryMs)
+        const expected = elapsedMs ? advancePosition(last, elapsedMs / 1000) : last
 
         const dx = expected.x - raw.x
         const dz = expected.z - raw.z

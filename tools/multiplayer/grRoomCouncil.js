@@ -118,7 +118,7 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
 
     function prepare(peer, { record, digest, version }) {
         if (peer !== room.host || election || !current || record?.revision !== room.revision + 1
-            || locked && locked !== digest || stateDigest(record) !== digest) return
+            || locked && locked.digest !== digest || stateDigest(record) !== digest) return
         const next = record.coordinators
         if (!Array.isArray(next) || !room.coordinators.includes(slot) && !next.includes(slot)
             || next[0] !== room.host && next.length > 2
@@ -128,12 +128,15 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
             const local = readiness(true)
             if (slot !== next[0] || !local.ready || version !== local.version || !hasQuorum()) return
         }
-        locked = digest
+        locked = {
+            digest,
+            departingHost: !record.occupants[room.host] && room.coordinators.includes(next[0]),
+        }
         send(peer, { type: 'approved', epoch: room.chain.length, digest })
     }
 
     function unserved() {
-        return current?.mandate && !locked && performance.now() - heardAt >= electionMs
+        return current?.mandate && (!locked || locked.departingHost) && performance.now() - heardAt >= electionMs
     }
 
     function campaign() {
@@ -184,7 +187,7 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
     function receive(peer, message) {
         if (message.epoch !== room.chain.length || !current) return
         if (message.type === 'prepare') return prepare(peer, message)
-        if (message.type === 'cancelTransfer' && peer === room.host && locked === message.digest) {
+        if (message.type === 'cancelTransfer' && peer === room.host && locked?.digest === message.digest) {
             locked = undefined
             return
         }
@@ -215,5 +218,9 @@ export function createCouncil(room, identity, slot, channels, readiness, elect) 
         } else campaign()
     }
 
-    return { agree, cancelTransfer, adopt, valid, hasQuorum, receive, tick, get current() { return current } }
+    return {
+        agree, cancelTransfer, adopt, valid, hasQuorum, receive, tick,
+        get current() { return current },
+        get votedForSuccessor() { return !!election },
+    }
 }

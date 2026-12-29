@@ -920,6 +920,7 @@ export async function openRoom(settings, signal, listing, observer) {
         if (!council.valid(record, successor, epoch + 1) || record.revision !== room.revision + 1
             || record.keys[successor] !== key) return
         const retained = !!record.occupants[former]
+        if (!state && !retained && slot === successor && council.votedForSuccessor) return
         if (retained && stateDigest(record) !== stateDigest(rotationRecord(successor))) return
 
         catalog.stopRefresh()
@@ -957,7 +958,7 @@ export async function openRoom(settings, signal, listing, observer) {
             dispose()
             return
         }
-        if (retained && successor === slot) {
+        if (!state && successor === slot) {
             for (const [peer, channel] of channels) {
                 if (peer !== former) channel.sendRoom(message)
             }
@@ -982,7 +983,7 @@ export async function openRoom(settings, signal, listing, observer) {
             council.tick()
             await refresh()
         }
-        if (!state && !retained) sender.channel.sendRoom({ type: 'accepted' })
+        if (!state && !retained && successor === slot) sender.channel.sendRoom({ type: 'accepted' })
     }
 
     function transferTo(recipients, message, timeout) {
@@ -1016,23 +1017,12 @@ export async function openRoom(settings, signal, listing, observer) {
         ])
         if (!record) throw new Error('Смена состава не подтверждена')
         const message = handoverMessage(successor, record)
-        const guests = new Set(channels.keys())
-        guests.delete(successor.peer)
-        const relayed = new Set()
-        for (const peer of guests) {
-            if (links.get(peer).via === undefined) continue
-            guests.delete(peer)
-            relayed.add(peer)
-        }
-        const until = performance.now() + 1000
-        await transferTo(relayed, message, 1000)
-        await transferTo(guests, message, Math.max(0, until - performance.now()))
         await transferTo(new Set([successor.peer]), message, 2000)
     }
 
     function dispose() {
         if (disposed) return
-        window.removeEventListener('pagehide', close)
+        window.removeEventListener('pagehide', closeOnPageHide)
         disposed = true
         clearInterval(reviewTimer)
         clearInterval(councilTimer)
@@ -1076,6 +1066,16 @@ export async function openRoom(settings, signal, listing, observer) {
         return closing
     }
 
+    function closeOnPageHide() {
+        if (closing) return
+        if (slot !== room.host || !council.current?.mandate) {
+            void close()
+            return
+        }
+        closing = Promise.resolve()
+        dispose()
+    }
+
     try {
         signal.throwIfAborted()
         if (previous) {
@@ -1102,7 +1102,7 @@ export async function openRoom(settings, signal, listing, observer) {
 
     reviewTimer = setInterval(reviewRoutes, 1000)
     councilTimer = setInterval(reviewCouncil, 200)
-    window.addEventListener('pagehide', close)
+    window.addEventListener('pagehide', closeOnPageHide)
     return {
         room: info, trackDay,
         options: { slot, track: drive.track, room: id, pit: council.current.pits.find(([peer]) => peer === slot)[1] },

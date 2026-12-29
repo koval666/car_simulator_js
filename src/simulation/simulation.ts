@@ -343,12 +343,12 @@ export class Simulation {
         this.playbackSignals.setOutput(port)
     }
 
-    takeDisplay(diagnostics: boolean): Display {
+    takeDisplay(diagnostics: boolean, measureGaps = diagnostics): Display {
         const { clock, car } = this
         const data = {
             replayElectronics: this.mode === 'replay' ? normalizeElectronics(car.setup) : undefined,
             pair: this.pair?.display(),
-            group: this.group?.display(),
+            group: this.group?.display(measureGaps),
             previous: this.previous, current: this.current, playbackRate: clock.playbackRate,
             completedLap: this.trace?.takeCompleted(),
             distance: this.distance, results: this.timer?.takeResults(),

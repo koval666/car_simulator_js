@@ -58,6 +58,10 @@ export abstract class BarrierContacts {
     protected readonly halfAxes = [new Vector3(), new Vector3(), new Vector3()]
     private readonly correction = new Vector3();
 
+    hasCandidates() {
+        return this.count > 0
+    }
+
     *activeContacts() {
         for (let i = 0; i < this.count; i++) {
             const contact = this.contacts[i]
@@ -384,6 +388,13 @@ export class GroundContacts {
 
     solve(velocity: Float64Array) {
         for (let i = 0; i < this.count; i++) this.contacts[i].solve(velocity)
+    }
+
+    hasNormalImpulse() {
+        for (let i = 0; i < this.count; i++) {
+            if (this.contacts[i].impulse > 0) return true
+        }
+        return false
     }
 
     separate(center: Vector3, orientation: Quaternion) {

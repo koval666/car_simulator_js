@@ -138,7 +138,10 @@ export class Dynamics {
         }
         this.ground.prepare(this.center, this.orientation, this.inverse, this.inertia, dt)
         this.barriers?.prepare(this.center, this.orientation, this.inertia, this.velocity, dt)
-        for (let iteration = 0; iteration < 24; iteration++) {
+
+        const normalPasses = 12
+        let passes = normalPasses
+        for (let iteration = 0; iteration < passes; iteration++) {
             this.drive.solveClutch(this.wheels)
             for (let i = 0; i < 4; i++) {
                 const index = iteration % 2 === 0 ? i : 3 - i
@@ -147,7 +150,12 @@ export class Dynamics {
             this.drive.driveline.solveDifferentials(this.wheels, this.setup)
             this.barriers?.solve(this.velocity)
             this.ground.solve(this.velocity)
+
+            if (iteration + 1 === normalPasses && (this.barriers?.hasCandidates() || this.ground.hasNormalImpulse())) {
+                passes = 24
+            }
         }
+
         this.drive.driveline.finish(this.wheels)
         const speed = Math.hypot(this.velocity[0], this.velocity[2])
         for (const wheel of this.wheels) wheel.finishStep(this.velocity, speed, dt)

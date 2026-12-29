@@ -104,7 +104,7 @@ class TreadArc {
         }
         if (this.distanceSquared === Infinity) return depth
 
-        const refinements = this.distanceSquared < step ** 2 ? 16 : 6
+        const refinements = this.distanceSquared < step ** 2 ? 16 : 3
         for (let i = 0; i < refinements; i++) {
             const d = this.offset
             step *= .5

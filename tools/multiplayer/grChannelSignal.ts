@@ -3,13 +3,16 @@ import { createCheckInvitation, refreshSeconds } from './directory.js'
 import { externalRelay, nowSeconds, openSignalPeer, pairIceServers } from './nostr.js'
 import { stunServers } from './stunServers.js'
 import { createTrickleIce } from './trickleIce.js'
-import { createTurnFallback } from './grTurn'
+import { createTurnFallback, sameTurnStage, type TurnAttempt, type TurnStage } from './grTurn'
+import { isTurnEnabled, usesCloudflareTurn } from './turnAccess.js'
 
-type PairSignal = {
+type PairSignal = TurnStage & {
     roomId: string
     attempt: string
     proof?: string
     turn?: 'available' | 'relay'
+    turnVersion?: number
+    turnTls?: boolean
 }
 
 type InvitationOptions = {
@@ -18,6 +21,10 @@ type InvitationOptions = {
     onRoom?(message: unknown): void
     onStatus(message: string): void
     turnEnabled?: boolean
+    turnPreferredSlot?: number
+    turnDeadline?: number
+    slot?: number
+    peer?: number
     onTurnAvailable?(): void
     ice?: { access(status: string): void }
 }
@@ -25,9 +32,8 @@ type InvitationOptions = {
 type Connection = {
     fail(reason: string, code?: 'initialConnectionFailed'): void
     connectionFailed(reason: string): void
-    switchToTurn(iceServers: RTCIceServer[]): RTCPeerConnection
+    switchToTurn(attempt: TurnAttempt, stun: RTCIceServer[], failed: (reason: string) => void): RTCPeerConnection
     exchanging(): void
-    opened(): boolean
     onDirectFailure(handler: (reason: string) => void): void
 }
 
@@ -58,12 +64,17 @@ export function pairRoute() {
 }
 
 export async function connectGrPair(pc: RTCPeerConnection,
-    { role, room, onRoom, onStatus, turnEnabled, onTurnAvailable, ice }: InvitationOptions,
+    options: InvitationOptions,
     invitationPrefix: string,
     signal: AbortSignal,
     connection: Connection) {
 
     const { fail } = connection
+    const { role, room, onRoom, onStatus, turnDeadline, turnPreferredSlot, slot, onTurnAvailable, ice } = options
+    const turnEnabled = !!options.turnEnabled && isTurnEnabled()
+    const cloudflare = turnEnabled && usesCloudflareTurn()
+    const tlsOnly = cloudflare && import.meta.env.VITE_TURN_TLS_ONLY === '1'
+    const preferHost = turnPreferredSlot !== undefined && turnPreferredSlot === (role === 'host' ? slot : options.peer)
     const route = pairRoute()
     if (!room || room.length > 256) throw new Error('Неверный код заезда')
     if (route.iceServers.length) pc.setConfiguration({ iceServers: route.iceServers })
@@ -75,7 +86,7 @@ export async function connectGrPair(pc: RTCPeerConnection,
     let proof: string | undefined
     let negotiating = false
     let usingTurn = false
-    let relayDescription = false
+    let relay: { attempt: TurnAttempt, ice: ReturnType<typeof createTrickleIce>, described: boolean } | undefined
     let refresh: number
     const trickle = createTrickleIce(signal,
         (candidate: RTCIceCandidateInit) => peer.send(partner, { roomId, attempt, proof, candidate }),
@@ -84,20 +95,18 @@ export async function connectGrPair(pc: RTCPeerConnection,
             if (turnEnabled) connection.connectionFailed(reason)
             else fail(reason)
         })
-    const relay = turnEnabled && createTrickleIce(signal,
-        (candidate: RTCIceCandidateInit) => peer.send(partner, { roomId, attempt, proof, candidate, turn: 'relay' }),
-        () => connection.connectionFailed('Не найден путь через TURN'))
     const fallback = turnEnabled && createTurnFallback({
-        role, signal, opened: connection.opened,
-        send: room => peer.send(partner, { roomId, attempt, proof, room }),
+        role, signal, cloudflare, tlsOnly, preferHost, deadline: turnDeadline,
+        send: (room, stage) => peer.send(partner, { roomId, attempt, proof, room, turn: stage && 'relay', ...stage }),
         access: status => ice?.access(status),
-        offer: servers => void offerRelay(servers),
+        begin: beginRelay,
+        offer: current => void offerRelay(current),
         failed: reason => fail(reason, 'initialConnectionFailed'),
     })
     if (fallback) connection.onDirectFailure(fallback.directFailed)
     const peer = await openSignalPeer(route.relay, receive, {
         signal, relayTimeoutMs: route.timeoutMs, onCandidate: receiveCandidate,
-        onRoom: receiveControl,
+        onRoom: receiveControl, extendedTurn: cloudflare,
         onDisconnect: () => fail('Потеряна связь с реле заезда'),
     })
     signal.throwIfAborted()
@@ -113,58 +122,74 @@ export async function connectGrPair(pc: RTCPeerConnection,
     function receiveCandidate(sender: string, message: PairSignal & { candidate: RTCIceCandidateInit }) {
         if (!matches(sender, message)) return
         if (message.turn === 'relay') {
-            if (relay && partner) relay.receive(sender, message)
+            if (relay && partner && sameTurnStage(message, relay.attempt.stage)) relay.ice.receive(sender, message)
         } else if (!usingTurn) trickle.receive(sender, message)
     }
 
     function receiveControl(sender: string, message: PairSignal, control: unknown) {
-        if (fallback && partner && matches(sender, message)) fallback.receive(control)
+        if (fallback && partner && matches(sender, message)) fallback.receive(control, message)
     }
 
-    async function sendDescription(ice: ReturnType<typeof createTrickleIce>, turn?: PairSignal['turn']) {
+    async function sendDescription(ice: ReturnType<typeof createTrickleIce>, turn?: PairSignal['turn'], stage?: TurnStage) {
         const description = await ice.prepareDescription(role)
-        const confirmation = peer.send(partner, { roomId, attempt, description, proof, turn })
+        const capability = cloudflare && turn === 'available' ? { turnVersion: 1, turnTls: tlsOnly } : undefined
+        const confirmation = peer.send(partner, { roomId, attempt, description, proof, turn, ...stage, ...capability })
         ice.sendCandidates()
         await confirmation
     }
 
-    function startRelay(servers: RTCIceServer[]) {
+    function beginRelay(current: TurnAttempt) {
+        const ice = createTrickleIce(current.signal,
+            (candidate: RTCIceCandidateInit) => peer.send(partner, {
+                roomId, attempt, proof, candidate, turn: 'relay', ...current.stage
+            }),
+            () => { if (fallback) fallback.relayFailed(current, 'Не найден путь через TURN') })
+        relay = { attempt: current, ice, described: false }
+    }
+
+    function startRelay(current: TurnAttempt, ice: ReturnType<typeof createTrickleIce>) {
         trickle.stop()
         usingTurn = true
         onStatus('Устанавливаем соединение через TURN')
-        relay.selectPeer(connection.switchToTurn(servers), partner, attempt)
+        current.signal.throwIfAborted()
+        const pc = connection.switchToTurn(current, route.iceServers,
+            reason => { if (fallback) fallback.relayFailed(current, reason) })
+        ice.selectPeer(pc, partner, attempt)
     }
 
-    async function offerRelay(servers: RTCIceServer[]) {
+    async function offerRelay(current: TurnAttempt) {
+        if (!fallback || !relay || relay.attempt !== current) return
+        const { ice } = relay
         try {
-            startRelay(servers)
-            await sendDescription(relay, 'relay')
+            startRelay(current, ice)
+            await sendDescription(ice, 'relay', current.stage)
         } catch {
-            if (!signal.aborted) fail('Ошибка согласования TURN')
+            if (!relay?.described) fallback.relayFailed(current, 'Ошибка согласования TURN')
         }
     }
 
-    async function receiveRelay(description: RTCSessionDescriptionInit) {
-        if (!fallback || relayDescription) return
+    async function receiveRelay(message: PairSignal & { description: RTCSessionDescriptionInit }) {
+        if (!fallback || !relay || relay.described || !sameTurnStage(message, relay.attempt.stage)) return
+        const { attempt: current, ice } = relay
+        if (current.signal.aborted) return
         try {
             if (role === 'host') {
-                const servers = fallback.acceptOffer()
-                if (!servers) return
-                startRelay(servers)
-            } else if (!usingTurn) return
-            relayDescription = true
-            await relay.applyDescription(description)
+                if (!fallback.acceptOffer(current)) return
+                startRelay(current, ice)
+            } else if (!current.switched) return
+            relay.described = true
+            await ice.applyDescription(message.description)
             connection.exchanging()
-            if (role === 'host') await sendDescription(relay, 'relay')
+            if (role === 'host') await sendDescription(ice, 'relay', current.stage)
         } catch {
-            if (!signal.aborted) fail('Ошибка согласования TURN')
+            fallback.relayFailed(current, 'Ошибка согласования TURN')
         }
     }
 
     async function receive(sender: string, message: PairSignal & { description: RTCSessionDescriptionInit }) {
         if (!matches(sender, message)) return
         if (message.description.type !== (role === 'host' ? 'offer' : 'answer')) return
-        if (message.turn === 'relay') return receiveRelay(message.description)
+        if (message.turn === 'relay') return receiveRelay(message)
         if (negotiating) return
 
         negotiating = true
@@ -180,7 +205,7 @@ export async function connectGrPair(pc: RTCPeerConnection,
             connection.exchanging()
             const available = !!fallback && message.turn === 'available'
             if (available) onTurnAvailable?.()
-            if (fallback) fallback.agreed(available)
+            if (fallback) fallback.agreed(available, message.turnVersion === 1, message.turnTls === true)
             if (role === 'host' && !signal.aborted) await sendDescription(trickle, available ? 'available' : undefined)
         } catch {
             if (!signal.aborted && !usingTurn) fail('Ошибка согласования WebRTC')

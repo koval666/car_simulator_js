@@ -8,6 +8,7 @@ type Link = {
     ready?: number
     last?: number
     pair?: string
+    sampledAt?: number
     initial?: string
     route: string
     received: number
@@ -22,7 +23,8 @@ function add(counters: Counters, key: string, value = 1) {
 function routeName(local?: Candidate, remote?: Candidate) {
     const near = local?.candidateType === 'relay'
     const far = remote?.candidateType === 'relay'
-    if (!near && !far && (!local?.candidateType || !remote?.candidateType)) return 'unknown'
+    if (!near && !far && ![local, remote].every(candidate =>
+        ['host', 'srflx', 'prflx'].includes(candidate?.candidateType ?? ''))) return 'unknown'
     const path = near ? far ? 'both' : 'local' : far ? 'remote' : 'direct'
     const protocol = near ? local.relayProtocol : far ? remote.relayProtocol : local?.protocol
     return path + '-' + (protocol && ['udp', 'tcp', 'tls'].includes(protocol) ? protocol : 'unknown')
@@ -136,15 +138,29 @@ export class IceMetrics {
         link.timer = window.setInterval(() => void this.sample(pc, link), 2000)
     }
 
+    path(peer: number) {
+        for (const [pc, link] of this.links) {
+            if (link.peer !== peer || link.sampledAt === undefined || performance.now() - link.sampledAt >= 3000
+                || pc.connectionState !== 'connected' || link.route === 'unknown') continue
+            const selected = initialRoute(pc)
+            if (selected !== 'unknown' && selected !== link.route) return
+            return link.route.startsWith('direct-') ? 'direct' : 'turn'
+        }
+    }
+
     private async sample(pc: RTCPeerConnection, link: Link) {
         if (link.pending) return
         link.pending = true
+        const started = performance.now()
         try {
             const stats = await pc.getStats()
             if (this.links.get(pc) !== link) return
             const transport = [...stats.values()].find(item => item.type === 'transport' && item.selectedCandidatePairId)
             const pair = stats.get(transport?.selectedCandidatePairId)
-            if (!pair) return
+            if (!pair) {
+                link.sampledAt = undefined
+                return
+            }
             const route = routeName(stats.get(pair.localCandidateId), stats.get(pair.remoteCandidateId))
             if (link.pair && (link.pair !== pair.id || link.route !== route)) {
                 this.accountTime(link, performance.now())
@@ -152,6 +168,7 @@ export class IceMetrics {
             }
             link.route = route
             link.pair = pair.id
+            link.sampledAt = started
             this.recordOpening(link)
             const bytes = transport.bytesReceived
             if (Number.isSafeInteger(bytes) && bytes >= link.received) {
@@ -168,6 +185,7 @@ export class IceMetrics {
             if (direct && turn) this.counts.mixed = 1
         } catch {
             // Получение RTCStatsReport может завершиться после закрытия транспорта.
+            link.sampledAt = undefined
         } finally {
             link.pending = false
         }

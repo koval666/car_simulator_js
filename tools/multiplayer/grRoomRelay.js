@@ -22,6 +22,7 @@ export function createTunnel(link, identity, slot, guest, relay, epoch, occupant
     const key = link.relayKey ??= getConversationKey(identity.secretKey, link.key)
     const { attempt, via } = link
     const route = { from: slot, via, epoch, occupant, attempt }
+    if (link.planned) route.planned = true
     const packetKey = from => hmac(sha256, key, utf8ToBytes(JSON.stringify({ ...route, from })))
     const outgoing = packetKey(slot)
     const incoming = packetKey(link.peer)
@@ -30,8 +31,11 @@ export function createTunnel(link, identity, slot, guest, relay, epoch, occupant
 
     return {
         sendMessage(data) {
-            const content = encrypt(JSON.stringify({ ...route, sequence: sent++, data }), key)
-            relay.channel.sendRoom({ type: 'relay', guest, content })
+            const content = encrypt(JSON.stringify({ ...route, sequence: sent, data }), key)
+            if (!relay.channel.sendRoom({ type: 'relay', guest, content })) {
+                throw new Error('Посредник не принял сообщение')
+            }
+            sent++
         },
         receiveMessage(message) {
             if (message.attempt !== attempt || message.sequence !== received) return

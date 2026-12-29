@@ -71,7 +71,7 @@ function closeAfterSubscriptions(relay) {
     queueMicrotask(() => relay.close())
 }
 
-async function connect(address, signal, relayTimeoutMs) {
+async function connect(address, signal, relayTimeoutMs, extendedTurn = false) {
     signal?.throwIfAborted()
     const external = address instanceof ExternalRelay
     const url = external ? address.url : localAddress(address)
@@ -85,7 +85,8 @@ async function connect(address, signal, relayTimeoutMs) {
                     windowStart = now
                     events = 0
                 }
-                if (++events > (event.kind === signalKind ? 16 : 40)) {
+                const signalLimit = extendedTurn ? 4 * (candidateLimit + 3) : 16
+                if (++events > (event.kind === signalKind ? signalLimit : 40)) {
                     relay.close()
                     return false
                 }
@@ -167,7 +168,7 @@ function signSignal(sender, recipient, message) {
     }, sender.secretKey)
 }
 
-function readIceCandidate(value) {
+export function readIceCandidate(value) {
     if (!value || typeof value !== 'object') return
     const { candidate, sdpMid, sdpMLineIndex, usernameFragment } = value
     if (typeof candidate !== 'string' || candidate.length > 2048 || !/^candidate:[ -~]+$/.test(candidate)
@@ -203,7 +204,20 @@ function receiveSignal(peer, event, seen, onMessage, onCandidate, onRoom) {
 
     const proof = typeof message.proof === 'string' && key.test(message.proof) ? message.proof : undefined
     const envelope = { roomId: message.roomId, attempt: message.attempt, proof }
-    if (message.turn === 'available' || message.turn === 'relay') envelope.turn = message.turn
+    if (message.turn !== undefined) {
+        if (message.turn !== 'available' && message.turn !== 'relay') return
+        envelope.turn = message.turn
+    }
+    if (message.turn === 'available' && message.turnVersion === 1) {
+        envelope.turnVersion = 1
+        envelope.turnTls = message.turnTls === true
+    }
+    if (message.turnStage !== undefined || message.turnMode !== undefined) {
+        if (message.turn !== 'relay' || ![1, 2, 3].includes(message.turnStage)
+            || !['guest', 'host', 'both'].includes(message.turnMode)) return
+        envelope.turnStage = message.turnStage
+        envelope.turnMode = message.turnMode
+    }
     if (message.room !== undefined) {
         onRoom?.(event.pubkey, envelope, message.room)
         return
@@ -248,7 +262,7 @@ export async function openSignalPeer(relayUrl, onMessage, options) {
     const filter = { kinds: [signalKind], '#p': [identity.publicKey], limit: 0 }
 
     async function start(address, signal, disconnected) {
-        const relay = await connect(address, signal, relayTimeoutMs)
+        const relay = await connect(address, signal, relayTimeoutMs, settings.extendedTurn)
         try {
             signal.throwIfAborted()
             onConnected?.()

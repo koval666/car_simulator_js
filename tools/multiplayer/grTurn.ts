@@ -1,100 +1,239 @@
 import { loadTurnAccess } from './turnAccess.js'
 
 const directWaitMs = 5000
+const singleRelayMs = 5000
+const finalRelayMs = 12500
+const admissionMs = 2000
+const noticeTimeoutMs = 1000
+
+type Role = 'host' | 'guest'
+type Mode = Role | 'both'
+export type TurnStage = { turnStage?: number, turnMode?: Mode }
+export type TurnRoute = {
+    iceServers?: RTCIceServer[]
+    expiresAt?: number
+    renewable: boolean
+    tlsOnly: boolean
+}
+export type TurnAttempt = {
+    stage: TurnStage
+    signal: AbortSignal
+    route?: TurnRoute
+    switched: boolean
+}
 
 type TurnOptions = {
-    role: 'host' | 'guest'
+    role: Role
     signal: AbortSignal
-    opened(): boolean
-    send(message: 'turnNeeded' | 'turnRequest' | 'turnReady' | 'turnUnavailable'): Promise<unknown>
+    deadline?: number
+    preferHost: boolean
+    cloudflare: boolean
+    tlsOnly: boolean
+    send(message: string, stage?: TurnStage): Promise<unknown>
     access(status: string): void
-    offer(servers: RTCIceServer[]): void
+    begin(attempt: TurnAttempt): void
+    offer(attempt: TurnAttempt): void
     failed(reason: string): void
 }
 
-export function createTurnFallback({ role, signal, opened, send, access, offer, failed }: TurnOptions) {
-    let stage: 'pending' | 'available' | 'loading' | 'ready' | 'disabled' | 'switched' = 'pending'
+function relayModes(preferHost: boolean, guestTls: boolean, hostTls: boolean): Mode[] {
+    if (guestTls && hostTls) return ['both']
+    if (guestTls) return ['guest', 'both']
+    if (hostTls) return ['host', 'both']
+    return preferHost ? ['host', 'guest', 'both'] : ['guest', 'host', 'both']
+}
+
+export function sameTurnStage(a: TurnStage, b: TurnStage) {
+    return a.turnStage === b.turnStage && a.turnMode === b.turnMode
+}
+
+export function createTurnFallback(options: TurnOptions) {
+    const { role, signal, cloudflare, tlsOnly, access, begin, offer, failed } = options
+    const deadline = Math.min(options.deadline ?? Infinity, performance.now() + 30000) - admissionMs
+    let available: boolean | undefined
+    let negotiated = false
+    let modes: Mode[] = []
+    let current: TurnAttempt | undefined
+    let lastStage: TurnStage | undefined
+    let controller: AbortController | undefined
     let timer: number
+    let deadlineTimer: number
+    let finishing = false
     let directError: string | undefined
-    let servers: RTCIceServer[] | undefined
+    let replaced = false
     let remoteReady = false
-    signal.addEventListener('abort', () => {
+    let step = 0
+
+    function stopStage() {
         clearTimeout(timer)
-        servers = undefined
+        controller?.abort()
+        current = undefined
+    }
+
+    signal.addEventListener('abort', () => {
+        stopStage()
+        clearTimeout(deadlineTimer)
     }, { once: true })
 
-    function stopped() {
-        return signal.aborted || role === 'guest' && opened() || stage === 'disabled' || stage === 'switched'
+    function send(message: string, stage?: TurnStage) {
+        void options.send(message, stage).catch(() => {})
     }
 
-    function disable() {
-        if (stopped()) return
-        clearTimeout(timer)
-        servers = undefined
-        stage = 'disabled'
-        if (directError) failed(directError)
+    function finish(reason: string) {
+        if (finishing || signal.aborted) return
+        if (!lastStage) return failed(reason)
+        finishing = true
+        const notice = negotiated ? 'turnClosed' : 'turnUnavailable'
+        const delay = Math.max(0, Math.min(noticeTimeoutMs, deadline - performance.now()))
+        function close() {
+            clearTimeout(timer)
+            if (!signal.aborted) failed(reason)
+        }
+        // Пул публикует сигнал асинхронно. Немедленное закрытие отменило бы его до отправки.
+        timer = window.setTimeout(close, delay)
+        void options.send(notice, lastStage).then(close, close)
     }
 
-    function tryOffer() {
-        if (role !== 'guest' || !remoteReady || !servers || stopped()) return
-        stage = 'switched'
-        offer(servers)
+    function disable(notify = false, reason = 'Нет соединения через TURN') {
+        if (signal.aborted || finishing) return
+        stopStage()
+        clearTimeout(deadlineTimer)
+        available = false
+        if (replaced) finish(reason)
+        else if (directError) finish(directError)
+        else if (notify) send('turnUnavailable', lastStage)
     }
 
-    async function prepare() {
-        if (stage !== 'available' || stopped()) return
-        clearTimeout(timer)
-        stage = 'loading'
-        if (role === 'guest') void send('turnRequest').catch(() => {})
+    function next() {
+        if (!available || signal.aborted || role !== 'guest') return
+        stopStage()
+        const remaining = deadline - performance.now()
+        if (negotiated && remaining <= 0) return disable()
+        if (negotiated && remaining < singleRelayMs + finalRelayMs && modes.includes('both')) modes = ['both']
+        const mode = modes.shift()
+        if (!mode) return disable()
 
-        const result = await loadTurnAccess(signal)
-        access(result.status)
-        if (stopped()) return
-        if (result.status !== 'ok') {
-            void send('turnUnavailable').catch(() => {})
-            disable()
-            return
+        const stage = negotiated ? { turnStage: ++step, turnMode: mode } : {}
+        if (negotiated) {
+            const duration = mode === 'both' ? finalRelayMs : singleRelayMs
+            timer = window.setTimeout(next, Math.min(remaining, duration))
+        }
+        send('turnRequest', stage)
+        void prepare(stage)
+    }
+
+    function tryOffer(attempt: TurnAttempt) {
+        if (attempt.switched || !remoteReady || !attempt.route || attempt.signal.aborted) return
+        if (negotiated && performance.now() >= deadline) return disable()
+        attempt.switched = replaced = true
+        offer(attempt)
+    }
+
+    async function prepare(stage: TurnStage) {
+        controller = new AbortController()
+        const attempt: TurnAttempt = { stage, signal: controller.signal, switched: false }
+        lastStage = stage
+        current = attempt
+        remoteReady = false
+        begin(attempt)
+        const route: TurnRoute = { renewable: negotiated, tlsOnly }
+        if (!negotiated || stage.turnMode === 'both' || stage.turnMode === role) {
+            const result = await loadTurnAccess(attempt.signal, tlsOnly)
+            if (attempt.signal.aborted) return
+            access(result.status)
+            if (result.status !== 'ok') {
+                if (negotiated && (result.status === 'timeout' || result.status === 'network')) {
+                    if (role === 'guest') {
+                        modes = modes.filter(mode => mode === 'host')
+                        next()
+                    } else {
+                        stopStage()
+                        send('turnOffline', stage)
+                    }
+                } else disable(true)
+                return
+            }
+            route.iceServers = result.iceServers
+            if (cloudflare) route.expiresAt = result.expiresAt
         }
 
-        servers = result.iceServers
-        stage = 'ready'
-        if (role === 'host') void send('turnReady').catch(() => {})
-        else tryOffer()
+        attempt.route = route
+        if (role === 'host') send('turnReady', stage)
+        else tryOffer(attempt)
     }
 
-    function agreed(available: boolean) {
-        if (!available) return disable()
-        if (stopped()) return
-        stage = 'available'
-        if (role !== 'guest') return
-        if (directError) void prepare()
-        else timer = window.setTimeout(prepare, directWaitMs)
+    function agreed(enabled: boolean, versioned: boolean, remoteTls: boolean) {
+        if (signal.aborted || available !== undefined) return
+        if (!enabled) return disable()
+        available = true
+        negotiated = cloudflare && versioned
+        const guestTls = role === 'guest' ? tlsOnly : remoteTls
+        const hostTls = role === 'guest' ? remoteTls : tlsOnly
+        modes = negotiated ? relayModes(options.preferHost, guestTls, hostTls) : ['both']
+        if (role === 'host') {
+            if (negotiated) deadlineTimer = window.setTimeout(() => disable(), Math.max(0, deadline - performance.now()))
+            if (directError) send('turnNeeded')
+        } else if (directError) next()
+        else timer = window.setTimeout(next, directWaitMs)
     }
 
     function directFailed(reason: string) {
-        if (stopped()) return failed(reason)
+        if (signal.aborted) return
+        if (available === false) return finish(reason)
         if (directError) return
         directError = reason
-        if (role === 'guest') void prepare()
-        else if (stage === 'available') void send('turnNeeded').catch(() => {})
+        if (!available || current || replaced) return
+        if (role === 'guest') next()
+        else send('turnNeeded')
     }
 
-    function receive(message: unknown) {
-        if (stopped()) return
-        if (role === 'guest' && message === 'turnNeeded') directFailed('Нет прямого соединения WebRTC')
-        if (message === 'turnUnavailable') disable()
-        if (role === 'host' && message === 'turnRequest') void prepare()
-        if (role === 'guest' && message === 'turnReady' && (stage === 'loading' || stage === 'ready')) {
-            remoteReady = true
-            tryOffer()
+    function relayFailed(attempt: TurnAttempt, reason: string) {
+        if (attempt !== current || attempt.signal.aborted) return
+        if (!negotiated) return disable(false, reason)
+        if (role === 'guest') next()
+        else {
+            stopStage()
+            send('turnFailed', attempt.stage)
         }
     }
 
-    function acceptOffer() {
-        if (stage !== 'ready' || stopped() || role !== 'host') return
-        stage = 'switched'
-        return servers
+    function receive(message: unknown, stage: TurnStage) {
+        if (signal.aborted || finishing) return
+        if (negotiated && message === 'turnClosed' && lastStage && sameTurnStage(stage, lastStage)) {
+            return failed('Партнёр завершил попытку соединения WebRTC')
+        }
+        if (!available) return
+        if (message === 'turnNeeded' && role === 'guest' && !current) return directFailed('Нет прямого соединения WebRTC')
+        if (negotiated !== (stage.turnStage !== undefined)) return
+        if (role === 'host' && message === 'turnRequest') {
+            if (negotiated) {
+                if (stage.turnStage! <= step || !stage.turnMode || !modes.includes(stage.turnMode)
+                    || performance.now() >= deadline) return
+                step = stage.turnStage!
+                modes = stage.turnMode === 'both' ? [] : modes.filter(mode => mode !== stage.turnMode)
+            } else if (current) return
+            stopStage()
+            void prepare({ turnStage: stage.turnStage, turnMode: stage.turnMode })
+            return
+        }
+        if (!current || !sameTurnStage(stage, current.stage)) return
+        if (message === 'turnUnavailable') return disable()
+        if (role !== 'guest') return
+        if (message === 'turnReady') {
+            remoteReady = true
+            tryOffer(current)
+        } else if (negotiated && (message === 'turnFailed' || message === 'turnOffline')) {
+            if (message === 'turnOffline') modes = modes.filter(mode => mode === 'guest')
+            next()
+        }
     }
 
-    return { agreed, directFailed, receive, acceptOffer }
+    function acceptOffer(attempt: TurnAttempt) {
+        if (role !== 'host' || current !== attempt || !attempt.route || attempt.switched
+            || negotiated && performance.now() >= deadline) return false
+        attempt.switched = replaced = true
+        return true
+    }
+
+    return { agreed, directFailed, relayFailed, receive, acceptOffer }
 }

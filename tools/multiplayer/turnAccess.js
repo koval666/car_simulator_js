@@ -2,13 +2,49 @@ import { readTurnixCredentials, turnixTimestamp, turnixTtlSeconds } from '../tur
 
 const loadingTimeoutMs = 2500
 const expiryMarginMs = 60000
+const workerOrigin = import.meta.env?.VITE_TURN_WORKER_ORIGIN
+const cloudflareUrls = [
+    'turn:turn.cloudflare.com:3478?transport=udp',
+    'turn:turn.cloudflare.com:3478?transport=tcp',
+    'turns:turn.cloudflare.com:443?transport=tcp',
+]
+
+function invitation() {
+    try {
+        const token = sessionStorage.getItem('cloudflareTurnInvite')
+        if (typeof token === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(token)) return token
+    } catch {}
+}
+
+export function usesCloudflareTurn() {
+    if (!workerOrigin || !URL.canParse(workerOrigin)) return false
+    const url = new URL(workerOrigin)
+    return url.origin === workerOrigin && url.protocol === 'https:' && !!invitation()
+}
 
 export function isTurnEnabled() {
     const page = globalThis.location
     if (!page || new URLSearchParams(page.search).get('turn') === '0') return false
 
+    if (workerOrigin && !usesCloudflareTurn()) return false
     return page.protocol === 'https:'
         || page.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(page.hostname)
+}
+
+function readCloudflareAccess(data, tlsOnly) {
+    const expiresAt = turnixTimestamp(data?.expiresAt)
+    const remaining = expiresAt - Date.now()
+    if (remaining <= expiryMarginMs) return { status: 'expired' }
+    const { urls, username, credential } = data?.iceServers?.[0] ?? {}
+    if (!Number.isFinite(remaining) || remaining > 300000 + expiryMarginMs
+        || data?.provider !== 'cloudflare' || !Array.isArray(data.iceServers) || data.iceServers.length !== 1
+        || !Array.isArray(urls) || urls.length > cloudflareUrls.length || !urls.every(url => cloudflareUrls.includes(url))
+        || ![username, credential].every(value => typeof value === 'string' && /^[!-~]{1,1024}$/.test(value))) {
+        return { status: 'invalid' }
+    }
+    const routes = cloudflareUrls.filter(url => urls.includes(url) && (!tlsOnly || url.startsWith('turns:')))
+    if (!routes.length) return { status: 'invalid' }
+    return { status: 'ok', iceServers: [{ urls: routes, username, credential }], expiresAt }
 }
 
 function readAccess(data) {
@@ -25,7 +61,7 @@ function readAccess(data) {
     return { status: 'ok', iceServers, expiresAt }
 }
 
-export async function loadTurnAccess(signal) {
+export async function loadTurnAccess(signal, tlsOnly = false) {
     if (!isTurnEnabled()) return { status: 'disabled' }
     if (signal.aborted) return { status: 'cancelled' }
 
@@ -35,16 +71,21 @@ export async function loadTurnAccess(signal) {
     const timer = setTimeout(cancel, loadingTimeoutMs)
     let status = 'network'
     try {
-        const response = await fetch(new URL('turn.json', location.href), {
-            mode: 'same-origin', redirect: 'error', credentials: 'omit', cache: 'no-store',
+        const url = workerOrigin ? new URL('/turn-credentials', workerOrigin) : new URL('turn.json', location.href)
+        const request = workerOrigin
+            ? { method: 'POST', mode: 'cors', headers: { Authorization: 'Bearer ' + invitation() } }
+            : { mode: 'same-origin' }
+        const response = await fetch(url, {
+            ...request, redirect: 'error', credentials: 'omit', cache: 'no-store',
             referrerPolicy: 'no-referrer', signal: controller.signal
         })
-        if (!response.ok) return { status: 'http' }
+        if (!response.ok || workerOrigin && response.status !== 200) return { status: 'http' }
 
         const raw = await response.text()
         controller.signal.throwIfAborted()
         status = 'invalid'
-        return readAccess(JSON.parse(raw))
+        const data = JSON.parse(raw)
+        return workerOrigin ? readCloudflareAccess(data, tlsOnly) : readAccess(data)
     } catch {
         if (signal.aborted) return { status: 'cancelled' }
         if (controller.signal.aborted) return { status: 'timeout' }

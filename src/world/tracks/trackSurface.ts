@@ -7,6 +7,9 @@ import type { Surface, SurfaceMaterial } from '../surface'
 type TrackMaterial = { key: string, friction: number }
 
 const cellSize = 1
+const tileSize = cellSize / 8
+const tileCacheSide = 64
+const tileCacheMask = tileCacheSide - 1
 const edgeTolerance = 1e-8
 const penetrationAllowance = .5
 
@@ -42,9 +45,27 @@ function triangle(data: Float32Array, offset: number, material: TrackMaterial) {
 }
 
 type Triangle = NonNullable<ReturnType<typeof triangle>>
+type SurfaceTile = { x: number, z: number, faces: Triangle[] }
 
 function height(face: Triangle, x: number, z: number) {
     return face.y + face.slopeX * (x - face.x) + face.slopeZ * (z - face.z)
+}
+
+function mayCover(face: Triangle, x: number, z: number, size: number) {
+    const left = x - face.x
+    const right = x + size - face.x
+    const near = z - face.z
+    const far = z + size - face.z
+
+    // Чтобы округление у ребра не исключило опору, сохраняем порядок операций из faceAt.
+    const maxU = (face.ux < 0 ? left : right) * face.ux + (face.uz < 0 ? near : far) * face.uz
+    if (maxU < -edgeTolerance) return false
+    const maxV = (face.vx < 0 ? left : right) * face.vx + (face.vz < 0 ? near : far) * face.vz
+    if (maxV < -edgeTolerance) return false
+
+    const minU = (face.ux < 0 ? right : left) * face.ux + (face.uz < 0 ? far : near) * face.uz
+    const minV = (face.vx < 0 ? right : left) * face.vx + (face.vz < 0 ? far : near) * face.vz
+    return minU + minV <= 1 + edgeTolerance
 }
 
 export class TrackSurface implements Surface {
@@ -58,6 +79,7 @@ export class TrackSurface implements Surface {
     private readonly width: number
     private readonly offsets: Uint32Array
     private readonly indices: Uint32Array
+    private readonly tiles = new Array<SurfaceTile | undefined>(tileCacheSide ** 2)
 
     constructor(data: Float32Array,
         materials: TrackMaterial[],
@@ -123,26 +145,58 @@ export class TrackSurface implements Surface {
 
     private visitCells(data: Float32Array, visit: (index: number, face: number) => void) {
         for (let f = this.faces.length - 1; f >= 0; f--) {
-            const { offset: i, x, z } = this.faces[f]
+            const face = this.faces[f]
+            const { offset: i, x, z } = face
             const left = cell(Math.min(x, data[i + 3], data[i + 6])) - this.minX
             const right = cell(Math.max(x, data[i + 3], data[i + 6])) - this.minX
             const first = cell(Math.min(z, data[i + 5], data[i + 8])) - this.minZ
             const last = cell(Math.max(z, data[i + 5], data[i + 8])) - this.minZ
             for (let row = first; row <= last; row++) {
-                for (let col = left; col <= right; col++) visit(row * this.width + col, f)
+                const minZ = (row + this.minZ) * cellSize
+                for (let col = left; col <= right; col++) {
+                    const minX = (col + this.minX) * cellSize
+                    if (mayCover(face, minX, minZ, cellSize)) visit(row * this.width + col, f)
+                }
             }
         }
     }
 
-    private faceAt(x: number, z: number, referenceY = Infinity) {
+    private tileFaces(x: number, z: number) {
+        const tx = Math.floor(x / tileSize)
+        const tz = Math.floor(z / tileSize)
+        const slot = (tz & tileCacheMask) * tileCacheSide + (tx & tileCacheMask)
+        let tile = this.tiles[slot]
+        if (tile && tile.x === tx && tile.z === tz) return tile.faces
+
         const column = cell(x) - this.minX
         if (column < 0 || column >= this.width) return
         const index = (cell(z) - this.minZ) * this.width + column
         if (index < 0 || index >= this.offsets.length - 1) return
 
-        let top: Triangle | undefined
+        if (!tile) {
+            tile = { x: tx, z: tz, faces: [] }
+            this.tiles[slot] = tile
+        } else {
+            tile.x = tx
+            tile.z = tz
+        }
+
+        const faces = tile.faces
+        let count = 0
         for (let i = this.offsets[index]; i < this.offsets[index + 1]; i++) {
             const face = this.faces[this.indices[i]]
+            if (mayCover(face, tx * tileSize, tz * tileSize, tileSize)) faces[count++] = face
+        }
+        faces.length = count
+        return faces
+    }
+
+    private faceAt(x: number, z: number, referenceY = Infinity) {
+        const faces = this.tileFaces(x, z)
+        if (!faces) return
+
+        let top: Triangle | undefined
+        for (const face of faces) {
             const dx = x - face.x
             const dz = z - face.z
             const u = dx * face.ux + dz * face.uz

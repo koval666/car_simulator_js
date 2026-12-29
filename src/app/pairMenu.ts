@@ -238,10 +238,10 @@ export function setupMultiplayerMenu(client: SimulationClient,
         const count = room?.slots.length ?? ('peers' in stats ? stats.peers + 1 : 2)
         if (room && frame.group && 'host' in stats) currentDrive?.observeRoom(room.slots, stats, frame.group)
         if (participants.textContent !== String(count)) participants.textContent = String(count)
-        const ping = stats.rttMs === null ? '—' : Math.round(stats.rttMs) + ' мс'
+        const delay = stats.rttMs === null ? '—' : Math.round(stats.rttMs / 2) + ' мс'
         const isHost = !!room && 'slot' in session.multiplayer && room.host === session.multiplayer.slot
         summary.classList.toggle('host', isHost)
-        const label = isHost ? (stats.rttMs === null ? 'Хост: —' : 'Хост: макс. ' + ping) : ping
+        const label = isHost ? (stats.rttMs === null ? 'Хост: —' : 'Хост: макс. ' + delay) : delay
         if (latency.textContent !== label) latency.textContent = label
         const view = room && session.timedTrack && client.trackDay()
         const clock = view ? trackDay.update(view) + ': ' : ''
@@ -249,6 +249,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
 
         if (frame.pair) {
             const nickname = client.opponentProfile(session.pairOpponentSlot)?.nickname
+            const ping = stats.rttMs === null ? '—' : Math.round(stats.rttMs) + ' мс'
             hud.textContent = (nickname ? nickname + ': ' : '') + opponentStatus(frame.pair) + ': ' + ping
         } else if (frame.group && 'slot' in session.multiplayer && 'host' in stats) {
             const local = 'Вы №' + (session.multiplayer.slot + 1) + ': Хост №' + ((room?.host ?? frame.group.host) + 1)

@@ -1,7 +1,8 @@
 import type { VehicleProfile } from '../vehicle/profile'
 import { selectedVehicle } from '../vehicle/catalog'
 import SimulationWorker from '../simulation/simulation-worker?worker'
-import type { FromSimulation, Request, ToSimulation } from '../simulation/simulationProtocol'
+import { unpackAudioFrames } from '../audio/protocol'
+import type { FromSimulation, PackedDisplay, Request, ToSimulation } from '../simulation/simulationProtocol'
 import { nowMs } from '../simulation/clock'
 import { PairSession } from '../multiplayer/session'
 import { GroupSession } from '../multiplayer/groupSession'
@@ -61,7 +62,7 @@ export class SimulationClient {
             this.cancelVehicle = cancel
             signal.addEventListener('abort', cancel)
             worker.onerror = worker.onmessageerror = cancel
-            worker.onmessage = ({ data }: MessageEvent<FromSimulation>) => {
+            worker.onmessage = ({ data }: MessageEvent<FromSimulation<PackedDisplay>>) => {
                 if (data.type !== 'maneuvers' || data.vehicleId !== profile.id) return cancel()
                 const activate = () => {
                     assertReady()
@@ -84,10 +85,15 @@ export class SimulationClient {
         worker.onerror = worker.onmessageerror = () => {
             if (worker === this.worker) this.fail()
         }
-        worker.onmessage = ({ data }: MessageEvent<FromSimulation>) => {
+        worker.onmessage = ({ data }: MessageEvent<FromSimulation<PackedDisplay>>) => {
             if (worker !== this.worker || data.seq <= this.received) return
             this.received = data.seq
             if (data.type === 'state' && data.request < this.stateRequest) return
+            if (data.type === 'snapshots') {
+                const signals = unpackAudioFrames(data.data.signals)
+                this.receive({ ...data, data: { ...data.data, signals } })
+                return
+            }
             if (data.type === 'pairSnapshot' || data.type === 'pairEvent') {
                 if (data.generation === this.generation && this.network instanceof PairSession) this.network.send(data)
                 return

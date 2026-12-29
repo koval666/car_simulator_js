@@ -2,6 +2,7 @@ import type { TiltResponse } from '../input/tiltInput'
 import type { LapSample } from '../timing/lapTrace'
 import type { Electronics, VehicleSetup } from '../vehicle/setup'
 import type { Frame } from '../audio/signals'
+import type { PackedAudio } from '../audio/protocol'
 import type { LapEvent, LapTimer } from '../timing/lapTimer'
 import type { TrackPackage } from '../world/tracks/trackPackage'
 import type { TrialReport } from '../scenarios/trials'
@@ -117,7 +118,9 @@ export type Interruption = {
     wheels?: ReturnType<LapTimer['countOutsideWheels']>
 }
 
-export type Response =
+export type PackedDisplay = Omit<Display, 'signals'> & { signals: PackedAudio }
+
+export type Response<SnapshotDisplay = Display> =
     | GroupMessage
     | HostReleased
     | PairMessage
@@ -127,7 +130,7 @@ export type Response =
     | { type: 'maneuvers', vehicleId: string, names: string[] }
     | { type: 'prepared' }
     | { type: 'ready', title: string, setup: VehicleSetup, surface?: 'split' | 'slippery', data: Display }
-    | { type: 'snapshots', data: Display, paused: boolean }
+    | { type: 'snapshots', data: SnapshotDisplay, paused: boolean }
     | { type: 'state', paused: boolean, interruption?: Interruption }
     | { type: 'finished', result?: TrialReport }
     | { type: 'reset', continueDriving: boolean }
@@ -136,4 +139,4 @@ export type Response =
 
 type Envelope = { generation: number, seq: number, timeMs: number }
 export type ToSimulation = Request & Envelope
-export type FromSimulation = Response & Envelope & { request: number }
+export type FromSimulation<SnapshotDisplay = Display> = Response<SnapshotDisplay> & Envelope & { request: number }

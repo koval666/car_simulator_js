@@ -6,7 +6,8 @@ import { maneuvers } from '../scenarios/maneuvers'
 import type { Course } from '../world/tracks/course'
 import { TrackSurface } from '../world/tracks/trackSurface'
 import { createTorqueWorker } from '../ffb/torqueWorker'
-import type { FromSimulation, Interruption, Response, ToSimulation } from './simulationProtocol'
+import { packAudioFrames } from '../audio/protocol'
+import type { FromSimulation, Interruption, PackedDisplay, Response, ToSimulation } from './simulationProtocol'
 
 const maxInterruptionMs = 250
 const catchUpBudgetMs = 4
@@ -45,8 +46,8 @@ let lastCompletedMs = 0
 let previousAckMs: number | undefined
 let blockedStep: number | undefined
 
-function send(response: Response, target = generation) {
-    const message: FromSimulation = { ...response, generation: target, seq: ++seq, request, timeMs: nowMs() }
+function send(response: Response<PackedDisplay>, target = generation) {
+    const message: FromSimulation<PackedDisplay> = { ...response, generation: target, seq: ++seq, request, timeMs: nowMs() }
     self.postMessage(message)
 }
 
@@ -64,7 +65,8 @@ function publish(run: Simulation) {
     const data = run.takeDisplay(diagnostics && (requestContacts || run.clock.paused), diagnostics)
     if (run.controls.liveForce) data.forceTiming = { completedMs: lastCompletedMs, previousAckMs, blockedStep }
     blockedStep = undefined
-    send({ type: 'snapshots', data, paused: run.driverPaused })
+    const signals = packAudioFrames(data.signals)
+    send({ type: 'snapshots', data: { ...data, signals }, paused: run.driverPaused })
     requestContacts = false
 }
 

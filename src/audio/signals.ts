@@ -4,7 +4,7 @@ import { carrierSpeed } from '../physics/driveline'
 import type { Dynamics } from '../physics/dynamics'
 import type { BarrierContacts } from '../physics/collision'
 import { finalDrive } from '../physics/powertrain'
-import { audioPacketSteps, type AudioPacket } from './protocol'
+import { audioFrameSize, audioPacketSteps, packAudioFrames, type WorkletPacket } from './protocol'
 
 export type SoundEvent = {
     kind: 'shift' | 'lash' | 'impact' | 'stop' | 'wall' | 'backfire'
@@ -42,12 +42,13 @@ export class PlaybackSignals {
     private duration = 0
     private count = 0
     private output?: MessagePort
-    private packet: Frame[] = []
+    private readonly packet: Frame[] = []
+    private readonly packetValues = new Float64Array(audioPacketSteps * audioFrameSize)
 
     setOutput(port: MessagePort | undefined) {
         this.output?.close()
         this.output = port
-        this.packet = []
+        this.packet.length = 0
     }
 
     private emit(frame: Frame) {
@@ -57,9 +58,13 @@ export class PlaybackSignals {
 
         this.packet.push(frame)
         if (this.packet.length < audioPacketSteps) return
-        const packet: AudioPacket = { first: this.count - this.packet.length, frames: this.packet }
+
+        const packet: WorkletPacket = {
+            first: this.count - this.packet.length,
+            ...packAudioFrames(this.packet, this.packetValues)
+        }
         this.output.postMessage(packet)
-        this.packet = []
+        this.packet.length = 0
     }
 
     append(frame: Frame, rate: number) {

@@ -1,5 +1,5 @@
 import { CarProcessor } from './processor'
-import type { AudioMessage, AudioPacket, WorkletOptions, WorkletView } from './protocol'
+import { unpackAudioFrames, type AudioMessage, type WorkletOptions, type WorkletPacket, type WorkletView } from './protocol'
 
 declare const currentFrame: number
 declare class AudioWorkletProcessor {
@@ -29,10 +29,11 @@ class CarWorklet extends AudioWorkletProcessor {
 
             this.warmup = undefined
             this.source = source
-            source.onmessage = ({ data }: MessageEvent<AudioPacket>) => {
+            source.onmessage = ({ data }: MessageEvent<WorkletPacket>) => {
                 if (source !== this.source || !this.view) return
                 const { inside, paths, travel } = this.view
-                this.processor.receive({ kind: 'frames', generation, ...data, inside, paths, travel }, currentFrame)
+                const frames = unpackAudioFrames(data)
+                this.processor.receive({ kind: 'frames', generation, first: data.first, frames, inside, paths, travel }, currentFrame)
             }
             return
         }

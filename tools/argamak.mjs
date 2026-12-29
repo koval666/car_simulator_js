@@ -87,47 +87,111 @@ function supportKerbGrooves(surface) {
     }
 }
 
-function closeKerbSeams(surface) {
-    const kerb = materials.findIndex(m => m.key === 'KERB')
-    const sample = supportSampler(surface)
-    const edges = new Map()
+// Шаг сетки точно представим в Float32, включая общие рёбра соседних ячеек.
+const tileSize = 1 / 16
+const cell = value => Math.floor(value / tileSize)
+
+function kerbTiles(surface, kerb) {
+    const columns = new Map()
+    const margin = .08
     for (let i = 0; i < surface.length; i += 10) {
         if (surface[i + 9] !== kerb) continue
-        for (let j = 0; j < 9; j += 3) {
-            const points = [0, 3, 6].map(step => {
-                const offset = i + (j + step) % 9
-                return surface.slice(offset, offset + 3)
-            })
-            const key = points.slice(0, 2).map(([x, , z]) => x + ',' + z).sort().join(':')
-            if (edges.has(key)) edges.delete(key)
-            else edges.set(key, points)
+        const [x, , z, bx, , bz, cx, , cz] = surface.slice(i, i + 9)
+        for (let a = cell(Math.min(x, bx, cx) - margin); a <= cell(Math.max(x, bx, cx) + margin); a++) {
+            if (!columns.has(a)) columns.set(a, new Map())
+            const column = columns.get(a)
+            for (let b = cell(Math.min(z, bz, cz) - margin); b <= cell(Math.max(z, bz, cz) + margin); b++) {
+                if (!column.has(b)) {
+                    const u = a * tileSize, v = b * tileSize
+                    const square = [[u, v], [u + tileSize, v], [u + tileSize, v + tileSize], [u, v + tileSize]]
+                    column.set(b, {square, uncovered: [square], floor: Infinity})
+                }
+            }
         }
     }
 
-    // У полотна и травы контур местами идёт по хорде вдоль нескольких плит.
-    // Опускаем дно шва ниже обеих кромок, чтобы оно не вытеснило соседнее покрытие.
-    for (const [[x, y, z], [bx, by, bz], [cx, , cz]] of edges.values()) {
-        const dx = bx - x, dz = bz - z
-        const length = Math.hypot(dx, dz)
-        if (length < .0001) continue
-        const sign = (cx - x) * dz > (cz - z) * dx ? -1 : 1
-        const nx = sign * dz / length, nz = -sign * dx / length
-        const count = Math.ceil(length / .04)
-        for (let j = 0; j < count; j++) {
-            const t = (j + .5) / count
-            const at = d => sample(x + t * dx + nx * d, z + t * dz + nz * d)
-            if (at(.0002)) continue
-            let width = .002
-            while (width <= .08 && !at(width)) width += .002
-            const other = at(width)
-            if (!other) continue
-            const floor = Math.min(y + t * (by - y), other.height) - .002
-            const point = (u, d) => [x + u * dx + nx * d, floor, z + u * dz + nz * d]
-            const a = point(j / count, 0), b = point((j + 1) / count, 0)
-            const c = point(j / count, width + .003), d = point((j + 1) / count, width + .003)
-            surface.push(...a, ...b, ...c, kerb, ...c, ...b, ...d, kerb)
+    return columns
+}
+
+function subtractSupport(surface, columns) {
+    for (let i = 0; i < surface.length; i += 10) {
+        const [x, y, z, bx, by, bz, cx, cy, cz] = surface.slice(i, i + 9)
+        const det = (bx - x) * (cz - z) - (bz - z) * (cx - x)
+        if (Math.abs(det) < 1e-10) continue
+        const sx = ((by - y) * (cz - z) - (bz - z) * (cy - y)) / det
+        const sz = ((bx - x) * (cy - y) - (by - y) * (cx - x)) / det
+        if (sx * sx + sz * sz > 3) continue
+        const face = [[x, z], [bx, bz], [cx, cz]]
+        if (det < 0) face.reverse()
+        const from = cell(Math.min(z, bz, cz)), to = cell(Math.max(z, bz, cz))
+        for (let a = cell(Math.min(x, bx, cx)); a <= cell(Math.max(x, bx, cx)); a++) {
+            const column = columns.get(a)
+            if (!column) continue
+            for (const [b, tile] of column) {
+                if (b < from || b > to || !tile.uncovered.length) continue
+                const overlap = clipToFace(tile.square, face)
+                if (!overlap.length) continue
+                for (const [u, v] of overlap) {
+                    tile.floor = Math.min(tile.floor, y + sx * (u - x) + sz * (v - z))
+                }
+                const remaining = []
+                for (const polygon of tile.uncovered) clipToFace(polygon, face, remaining)
+                tile.uncovered = remaining
+            }
         }
     }
+}
+
+function closeKerbSeams(surface) {
+    const kerb = materials.findIndex(m => m.key === 'KERB')
+    const columns = kerbTiles(surface, kerb)
+    subtractSupport(surface, columns)
+
+    // При округлении узких обрезков до Float32 стык может снова раскрыться.
+    // Дно целой ячейки ниже всех пересекающих её граней и доступно только в просвете.
+    for (const [a, column] of columns) {
+        for (const [b, {uncovered, floor}] of column) {
+            if (!uncovered.length) continue
+            if (!Number.isFinite(floor)) throw new Error('Нет кромки для опоры у поребрика ' + a + ', ' + b)
+            const x = a * tileSize, z = b * tileSize, y = floor - .001
+            const u = x + tileSize, v = z + tileSize
+            surface.push(x, y, z, u, y, z, x, y, v, kerb, x, y, v, u, y, z, u, y, v, kerb)
+        }
+    }
+}
+
+function clipToFace(polygon, face, outside) {
+    for (let i = 0; i < 3; i++) {
+        const [x, z] = face[i], [bx, bz] = face[(i + 1) % 3]
+        const distance = ([u, v]) => (bx - x) * (v - z) - (bz - z) * (u - x)
+        const keep = [], cut = []
+        for (let j = 0; j < polygon.length; j++) {
+            const p = polygon[j], q = polygon[(j + 1) % polygon.length]
+            const d = distance(p), e = distance(q)
+            if (d <= 0) keep.push(p)
+            if (d >= 0) cut.push(p)
+            if (d * e < 0) {
+                const t = d / (d - e)
+                const hit = [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]
+                keep.push(hit)
+                cut.push(hit)
+            }
+        }
+        if (outside && keep.length >= 3 && polygonArea(keep) > 1e-12) outside.push(keep)
+        if (cut.length < 3) return []
+        polygon = cut
+    }
+    return polygon
+}
+
+function polygonArea(points) {
+    const [x, z] = points[0]
+    let area = 0
+    for (let i = 2; i < points.length; i++) {
+        const [ax, az] = points[i - 1], [bx, bz] = points[i]
+        area += (ax - x) * (bz - z) - (az - z) * (bx - x)
+    }
+    return Math.abs(area) / 2
 }
 
 await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready])

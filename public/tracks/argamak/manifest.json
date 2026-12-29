@@ -3,7 +3,7 @@
   "formatVersion": 8,
   "foliageStart": 116,
   "blendedVertices": 23490,
-  "physicsVersion": "703d423c5137c63fa582d134946cebdeb28fa2846b0e114ae53d611e19fd7543",
+  "physicsVersion": "a53a55b4f025bfd8b14f4fd407bc0fb928bde9694cc6cc48e2ec8af1c7f22890",
   "start": {
     "x": -74.59418487548828,
     "y": 0.03580320253968239,
@@ -195,8 +195,8 @@
   "files": {
     "surface": {
       "path": "surface.bin",
-      "bytes": 2269920,
-      "sha256": "a9cfcf175c1cfc7e537efd904b5da4fd25aa1ff0b413a18cefc5d581fb566b0f"
+      "bytes": 3306800,
+      "sha256": "08865de02adf130de9df1d2fd033d8fc90f900614942549b3f27d1191b1e6230"
     },
     "walls": {
       "path": "walls.bin",

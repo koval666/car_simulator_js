@@ -242,10 +242,10 @@ export async function openRoom(settings, signal, listing, observer) {
 
     function adjustBots(delta) {
         if (slot !== room.host || !drive.botRoster || closing || retired || disposed) return
-        cancelRotation()
         const limit = delta < 0 ? Math.max(0, council.current.bots.length - 1)
             : Math.min(drive.botRoster.length, botLimit + 1)
         if (limit === botLimit) return
+        cancelRotation()
         botLimit = limit
         reconcile()
     }

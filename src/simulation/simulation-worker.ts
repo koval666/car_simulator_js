@@ -170,7 +170,7 @@ function step(run: Simulation, dueMs: number, first: boolean) {
         if (++roomSteps === stepsPerSecond) reportRoomPerformance()
     }
 
-    if (run.group?.hostsBots && !run.driverPaused) {
+    if (run.group?.hostsBots && !run.driverPaused && lagMs <= maxInterruptionMs) {
         botHostLoad ??= new BotHostLoad()
         const delta = botHostLoad.recordStep(lagMs, completedMs - lastInputMs)
         if (delta) send({ type: 'adjustBots', delta })
@@ -268,9 +268,11 @@ function prepare(message: Extract<ToSimulation, { type: 'prepare' }>) {
         } else return send({ type: 'error', reason: 'Нет данных трассы.' }, target)
     }
 
-    if (generation === 0 && selection.mode.kind === 'drive' && !selection.mode.multiplayer) {
+    const { mode } = selection
+    if (generation === 0 && mode.kind === 'drive' && (!mode.multiplayer || 'limit' in mode.multiplayer)) {
         // На слабых телефонах первые шаги до оптимизации JS исчерпывают запас времени ещё на старте.
-        const warmup = new Simulation(selection, undefined, circuit)
+        const warmup = new Simulation(selection, undefined, circuit, { generation: 1, send() {} })
+        if (warmup.group?.hostsBots) warmup.group.link(1, true, 0, 0, { index: 0 })
         for (let step = 1; step <= 2 * stepsPerSecond; step++) warmup.step(warmup.clock.deadline(step))
     }
 

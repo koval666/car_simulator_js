@@ -3,7 +3,7 @@ import { createVibration } from './app/vibration'
 import { setupVibrationSettings } from './ui/vibrationSettings'
 import { simulationEvents } from './app/simulationEvents'
 import { createDriveDisplay } from './app/driveDisplay'
-import { setupVehicleMenu } from './app/vehicleMenu'
+import { setupVehicleMenu, updateVehicleAddress } from './app/vehicleMenu'
 import { activateVehicle, prepareVehicleContext } from './vehicle/coupe'
 import type { VehicleProfile } from './vehicle/profile'
 import { refreshVehicleSetup } from './vehicle/setup'
@@ -383,11 +383,7 @@ async function changeVehicle(profile: VehicleProfile) {
 }
 
 let promoPending = activePromo
-if (promoPending) {
-    const address = new URL(location.href)
-    address.searchParams.delete('promo')
-    history.replaceState(history.state, '', address)
-}
+if (promoPending) updateVehicleAddress(promoPending.vehicleId, promoPending.track)
 
 function enableMultiplayer() {
     multiplayerMenu.enable()

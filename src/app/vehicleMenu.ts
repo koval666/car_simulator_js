@@ -15,6 +15,14 @@ function createSelect() {
     return menu
 }
 
+export function updateVehicleAddress(vehicleId: string, track: string) {
+    const address = new URL(location.href)
+    address.searchParams.delete('promo')
+    address.searchParams.set('vehicle', vehicleId)
+    address.searchParams.set('track', track)
+    history.replaceState(history.state, '', address)
+}
+
 export function setupVehicleMenu(home: HTMLDialogElement,
     choice: Choice,
     session: Session,
@@ -70,11 +78,7 @@ export function setupVehicleMenu(home: HTMLDialogElement,
             choice.position = position
             displayTrackButton(position)
             menu.value = profile.id
-            const address = new URL(location.href)
-            address.searchParams.delete('promo')
-            address.searchParams.set('vehicle', profile.id)
-            address.searchParams.set('track', track)
-            history.replaceState(history.state, '', address)
+            updateVehicleAddress(profile.id, track)
             document.title = 'yaGonka · ' + name
             return true
         } finally {

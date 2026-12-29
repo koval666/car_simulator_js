@@ -22,6 +22,10 @@ function availableConfigurations() {
     return [bridge, ...availableLayouts().flatMap(track => track.configurations)]
 }
 
+const requestedTrack = activePromo?.track ?? new URLSearchParams(location.search).get('track')
+const initialRoomTrack = requestedTrack && availableConfigurations().some(entry => entry.slug === requestedTrack)
+    ? requestedTrack : undefined
+
 export function trackForVehicle(position: Position, vehicleId: string) {
     if (isKart(vehicleId) && previews[defaultKartTrack]) return defaultKartTrack
     if (position === 'parking' || !allowsVehicle(position.slug, vehicleId)) return 'parking'
@@ -43,9 +47,10 @@ function appendOptions(select: HTMLSelectElement, entries: ReturnType<typeof ava
 
 export function addTrackFilterOptions(select: HTMLSelectElement) {
     appendOptions(select, [bridge, ...installed.flatMap(track => track.configurations)])
+    if (initialRoomTrack) select.value = initialRoomTrack
 }
 
-export function addTrackOptions(select: HTMLSelectElement, preferred?: string) {
+export function addTrackOptions(select: HTMLSelectElement, preferred = initialRoomTrack ?? 'kazan') {
     const configurations = availableConfigurations()
     select.replaceChildren()
     appendOptions(select, configurations)
@@ -122,8 +127,7 @@ export function saveQuality(quality: Choice['quality']) {
 }
 
 export function initialChoice(): Choice {
-    const query = new URLSearchParams(location.search)
-    const slug = activePromo?.track ?? query.get('track') ?? readText(preference) ?? 'kazan'
+    const slug = requestedTrack ?? readText(preference) ?? 'kazan'
     return {
         position: availableConfigurations().find(entry => entry.slug === slug) ?? 'parking',
         quality: initialQuality()

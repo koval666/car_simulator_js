@@ -82,7 +82,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
     const leave = document.querySelector<HTMLButtonElement>('#pair-leave')!
     const leaving = document.querySelector<HTMLDialogElement>('#room-leaving')!
     const route = document.querySelector<HTMLSelectElement>('#pair-track')!
-    addTrackOptions(route, 'kazan')
+    addTrackOptions(route)
     const details = document.getElementById('pair-details')!
     const second = invitationRow('pair')
     const third = invitationRow('group')

@@ -1,14 +1,17 @@
 import { canStartRooms, networkTrack, roomCapacity } from '../multiplayer/availability'
 import type { RoomSession } from '../multiplayer/roomSession'
-import { selectedVehicle } from '../vehicle/catalog'
+import { activePromo, selectedVehicle } from '../vehicle/catalog'
 import { driverProfile } from '../storage/driver'
-import { kartTrack, trackPosition, venueName } from '../ui/tracks/trackMenu'
+import { trackPosition, venueName } from '../ui/tracks/trackMenu'
 import { recordGameEvent } from './analytics'
 import type { Session } from './session'
 
 export function setupPromoRoom(session: Session,
     releaseEntryMaterials: () => void,
     attach: (room: RoomSession) => void) {
+    if (!activePromo) return { prepare() {}, start() {}, cancel() {} }
+
+    const { track, vehicleId } = activePromo
     const status = document.getElementById('promo-status')!
     const message = status.querySelector('span')!
     const retry = document.querySelector<HTMLButtonElement>('#promo-retry')!
@@ -34,7 +37,8 @@ export function setupPromoRoom(session: Session,
 
     function available() {
         return generation === session.generation && session.mode.kind === 'drive' && !session.multiplayer
-            && (session.canLaunch || session.starting) && session.track?.entry.slug === kartTrack
+            && (session.canLaunch || session.starting) && session.track?.entry.slug === track
+            && selectedVehicle.id === vehicleId
     }
 
     async function connect() {
@@ -55,7 +59,7 @@ export function setupPromoRoom(session: Session,
                 retry.hidden = false
             }
             recordGameEvent('room_entry', {
-                action: 'promo', track: kartTrack, stage: 'connection', result,
+                action: 'promo', track, vehicleId, stage: 'connection', result,
                 ms: Math.round(performance.now() - started)
             })
         }
@@ -63,17 +67,19 @@ export function setupPromoRoom(session: Session,
         signal.addEventListener('abort', () => finish('cancelled'), { once: true })
         let room: RoomSession
         try {
-            if (!canStartRooms() || !networkTrack(kartTrack)) return finish('error')
+            if (!canStartRooms() || !networkTrack(track)) return finish('error')
             const { findOrCreateRoom } = await import('../multiplayer/roomSession')
             signal.throwIfAborted()
-            const name = venueName(trackPosition(kartTrack)) + ' ' + Math.floor(100 + Math.random() * 900)
-            const settings = { name, vehicleId: selectedVehicle.id, track: kartTrack, limit: roomCapacity(kartTrack) }
+            if (!available()) return cancel()
+            const name = venueName(trackPosition(track)) + ' ' + Math.floor(100 + Math.random() * 900)
+            const settings = { name, vehicleId, track, limit: roomCapacity(track) }
             room = await findOrCreateRoom(settings, signal, session.track?.start.pitStarts.length, action => {
                 if (!signal.aborted) message.textContent = action === 'create' ? 'Создаём комнату…' : 'Подключаемся…'
             })
         } catch {
-            if (!signal.aborted) finish('error')
-            return
+            if (signal.aborted) return
+            if (!available()) return cancel()
+            return finish('error')
         }
         if (signal.aborted || !available()) {
             if (!signal.aborted) cancel()

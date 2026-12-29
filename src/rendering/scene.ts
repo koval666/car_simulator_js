@@ -477,8 +477,10 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
 
     async function prepareVehicle(profile: VehicleProfile, signal?: AbortSignal) {
         signal?.throwIfAborted()
-        const schematic = profile.presentation?.kind === 'open-wheel' && !playerSource(profile)?.eye
-        const exterior = schematic ? undefined : await loadVehicleModel(renderer, road, () => {}, false, profile, signal)
+        const source = playerSource(profile)
+        const reuse = !!playerModels.exterior && source?.directory === playerSource(selectedVehicle)?.directory
+        const schematic = profile.presentation?.kind === 'open-wheel' && !source?.eye
+        const exterior = reuse || schematic ? undefined : await loadVehicleModel(renderer, road, () => {}, false, profile, signal)
         let pending = true
 
         function dispose() {
@@ -489,11 +491,19 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
 
         function activate() {
             if (!pending || signal?.aborted) return dispose()
-            const next = createPlayer()
             pending = false
             releaseEntryMaterials()
             releaseFence()
             releaseOpponents()
+            smoke.reset()
+            opponentColors.length = 0
+            if (reuse) {
+                models.clear()
+                models.set(profile, playerModels)
+                return
+            }
+
+            const next = createPlayer()
             showroom.clearCar()
             scene.remove(...player.objects)
             player.resources.dispose()
@@ -501,14 +511,12 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
             playerModels.exterior?.dispose()
             models.clear()
             renderer.renderLists.dispose()
-            smoke.reset()
 
             player = next
             playerModels = {}
             models.set(profile, playerModels)
             playerModel = ghostModel = interior = bodyColor = undefined
             clippedWheelsPrepared = false
-            opponentColors.length = 0
             shadow.scale.set(...shadowScale())
             scene.add(...player.objects)
             setDiagnostics(axes.visible)
@@ -762,11 +770,12 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         versions.loadingCompact = true
         try {
             const compact = await versions.exterior.loadCompact()
-            if (models.get(profile) !== versions) return
+            const owner = versions === playerModels ? selectedVehicle : profile
+            if (models.get(owner) !== versions) return
             versions.compact = compact
-            if (profile === selectedVehicle) selectPlayerModel()
+            if (versions === playerModels) selectPlayerModel()
             for (const opponent of opponents) {
-                if (opponent?.profile === profile) opponent.addCompactModel(versions.compact)
+                if (opponent?.profile === owner) opponent.addCompactModel(versions.compact)
             }
         } catch (error) {
             if (models.get(profile) === versions) console.warn('Сохранена подробная модель.', error)

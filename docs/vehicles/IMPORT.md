@@ -210,7 +210,7 @@ npm.cmd run vehicle:import -- "$data" .\references\gr86-usdm.json --geometry --f
 
 ### Sodi RT10 GX270
 
-Использован Alpadev 0.9.2 из каталога `ad_sodi_rt10`. Для других вариантов RT10 параметры не проверялись. Открытую папку data получили штатной командой Unpack data в Content Manager. Из корня проекта на Node 24 в PowerShell выполните
+Использован Alpadev 0.9.2 из каталога `ad_sodi_rt10`. Открытую папку data получили штатной командой Unpack data в Content Manager. Из корня проекта на Node 24 в PowerShell выполните
 
 ```powershell
 $data = 'C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content\cars\ad_sodi_rt10\data'
@@ -262,6 +262,20 @@ node tools/vehicle/sound.mjs references/tbb_toyota_gr86_premium/sfx --measuremen
 В результате проверьте `sound` и записи `sound.*` в `provenance`. Отсутствие отдельных измерений оставляет общий синтез соответствующего источника. Совпадение имени банка и машины не подтверждает состав воспроизводимых событий. [Метод и ограничения](../SOUND.md#индивидуальный-профиль-автомобиля).
 
 Для [спектра по оборотам](../SOUND.md#спектр-двигателя-по-оборотам) список peaksHz должен быть отсортирован по убыванию мощности. В точках `sound.exterior` и `sound.cabin` за оборотами, уровнем, яркостью и весом соседнего порядка могут следовать ещё три числа. Это нормированные веса частоты вспышек, соседнего порядка и удвоенной частоты вспышек. В выпуске остаются четыре поля. Схема 3 принимает оба варианта точек двигателя. Для получения весов из исходных данных повторите импорт.
+
+## Sodi RT10 GX390
+
+Для Alpadev 0.9.2 распакуйте data через Content Manager у GX390. Для запуска из корня проекта в PowerShell задайте `$ac` как путь к каталогу assettocorsa.
+
+```powershell
+$car = "$ac/content/cars/ad_sodi_rt10_gx390"
+node --experimental-strip-types tools/vehicle/import.mjs "$car/data" references/gx390.json --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2
+node --experimental-strip-types tools/vehicle/model.mjs "$car" references/gx390.json references/models/ad_sodi_rt10_gx390 --skin "default (0)"
+```
+
+У GX390 оставлена штатная главная пара 68//31 (2,848623367). Обе оси используют Slicks Soft с индексом 2. Задний ход симметричен первой передаче. Пять литров учитываются в массе и инерции, расход отключён. Сверьте ревизию профиля и view.json (4bd539677e6dbc98 для этой редакции). В сборке профиль хранится в `src/vehicle/profiles/gx390.json`, его камера и ревизия — в `public/cars/ad_sodi_rt10_gx390/view.json`. Для штатной ливреи все четыре GLB совпадают с GX270. Перед повторным использованием сравните SHA-256 каждого файла с одноимённым из `public/cars/ad_sodi_rt10`. При расхождении уберите связь в `sharedModels` и подключите собственный комплект GX390.
+
+Следующий карт добавляйте в список `karts` в [каталоге](../../src/vehicle/catalog.ts). Группа не подразумевает общую геометрию. Связь в `sharedModels` указывайте только после проверки файлов, совместимости кузова, осей, камеры и оформления. Базовый профиль должен идти в каталоге раньше использующего его модель.
 
 ## Локальная модель KN5
 

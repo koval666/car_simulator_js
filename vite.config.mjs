@@ -1,4 +1,4 @@
-import { vehicles } from './src/vehicle/catalog.ts'
+import { sharedModels, vehicleGroups, vehicles } from './src/vehicle/catalog.ts'
 import { courseMap } from './src/timing/courseMap.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -20,12 +20,11 @@ for (const { id, name, configurations } of tracks) {
 const configurations = tracks.flatMap(track => track.configurations)
 const ids = new Set(reserved)
 const slugs = new Set(reserved)
-for (const { id, slug, name, length, allowedVehicles, cutawayHeight } of configurations) {
+for (const { id, slug, name, length, allowedGroup, cutawayHeight } of configurations) {
     if (cutawayHeight !== undefined && !Number.isFinite(cutawayHeight)) {
         throw new Error('Проверьте высоту среза для ' + slug)
     }
-    if (allowedVehicles !== undefined && (!Array.isArray(allowedVehicles) || !allowedVehicles.length ||
-        allowedVehicles.some(key => !vehicles.some(profile => profile.id === key)))) {
+    if (allowedGroup !== undefined && !vehicleGroups.get(allowedGroup)?.size) {
         throw new Error('Проверьте допуск машин для ' + slug)
     }
     if (!Number.isFinite(length) || length <= 0 || !slug || !/^[a-z0-9-]+$/.test(slug) || !id || !name || ids.has(id) || slugs.has(slug)) {
@@ -39,20 +38,35 @@ function multiplayerTracks() {
         parking: { configuration: 'parking', trackVersion: 'parking-1' },
         bridge: { configuration: 'bridge', trackVersion: 'bridge-1' },
     }
-    for (const { id, slug, allowedVehicles } of configurations) {
+    for (const { id, slug, allowedGroup } of configurations) {
         const path = 'public/tracks/' + slug + '/manifest.json'
         if (!existsSync(path)) continue
         const manifest = JSON.parse(readFileSync(path, 'utf8'))
         if (manifest.id !== id) throw new Error('Неверный пакет для ' + slug)
         versions[slug] = {
             configuration: id, trackVersion: manifest.physicsVersion,
-            ...(allowedVehicles && { pitCount: manifest.pitStarts.length })
+            ...(allowedGroup && { pitCount: manifest.pitStarts.length })
         }
     }
     return versions
 }
 
-function packageModel(profile, build) {
+function packageModel(profile, build, models) {
+    const shared = sharedModels.get(profile.id)
+    if (shared) {
+        const base = vehicles.find(item => item.id === shared)
+        const model = models[shared]
+        if (!base || !model || ['body', 'front', 'rear', 'presentation'].some(key =>
+            JSON.stringify(profile[key]) !== JSON.stringify(base[key]))) {
+            throw new Error('Проверьте совместимость общей модели ' + profile.id)
+        }
+        const camera = modelCamera(profile, 'public/cars/' + profile.id + '/', 'public/cars/' + shared + '/')
+        if (JSON.stringify(camera.eye) !== JSON.stringify(model.view.eye) || camera.pitch !== model.view.pitch) {
+            throw new Error('Проверьте положение камеры общей модели ' + profile.id)
+        }
+        return { view: model.view, files: [] }
+    }
+
     const premium = profile === vehicles[0]
     const car = 'cars/' + (premium ? 'gr86' : profile.id) + '/'
     const camera = premium ? {} : modelCamera(profile, 'public/' + car)
@@ -88,7 +102,7 @@ function localCarModel(profile) {
     }
 }
 
-function modelCamera(profile, directory) {
+function modelCamera(profile, directory, parts = directory) {
     const metadata = directory + 'view.json'
     const { id, revision, eye, pitch } = JSON.parse(readFileSync(metadata, 'utf8'))
     if (id !== profile.id || revision !== profile.revision) {
@@ -98,7 +112,7 @@ function modelCamera(profile, directory) {
         throw new Error('Некорректная камера водителя в ' + metadata)
     }
     for (const part of ['exterior', 'interior', 'distant', 'far']) {
-        if (!existsSync(directory + part + '.glb')) throw new Error('Нет части модели ' + directory + part)
+        if (!existsSync(parts + part + '.glb')) throw new Error('Нет части модели ' + parts + part)
     }
     return { eye, pitch }
 }
@@ -117,7 +131,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
     for (const profile of vehicles) {
         validateVehicleProfile(profile)
         if (models[profile.id]) throw new Error('Повтор автомобиля ' + profile.id)
-        models[profile.id] = packageModel(profile, command === 'build')
+        models[profile.id] = packageModel(profile, command === 'build', models)
     }
     const catalogHash = createHash('sha256').update(JSON.stringify(vehicles)).digest('hex').slice(0, 20)
     const revision = process.env.GITHUB_SHA?.slice(0, 12) ||

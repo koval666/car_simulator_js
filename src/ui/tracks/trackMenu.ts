@@ -1,5 +1,5 @@
 import { allowsVehicle } from '../../world/tracks/access'
-import { selectedVehicle, elRioPromo } from '../../vehicle/catalog'
+import { activePromo, defaultKartTrack, isKart, selectedVehicle } from '../../vehicle/catalog'
 import { readText, trySaveText } from '../../storage/preferences'
 import { bridge, findConfiguration, tracks, type Position } from '../../world/tracks/trackChoice'
 import { LapRecord, lapTime } from '../../timing/lapRecord'
@@ -22,10 +22,8 @@ function availableConfigurations() {
     return [bridge, ...availableLayouts().flatMap(track => track.configurations)]
 }
 
-export const kartTrack = 'elrio-samara'
-
 export function trackForVehicle(position: Position, vehicleId: string) {
-    if (vehicleId === 'ad_sodi_rt10' && previews[kartTrack]) return kartTrack
+    if (isKart(vehicleId) && previews[defaultKartTrack]) return defaultKartTrack
     if (position === 'parking' || !allowsVehicle(position.slug, vehicleId)) return 'parking'
     return position.slug
 }
@@ -125,7 +123,7 @@ export function saveQuality(quality: Choice['quality']) {
 
 export function initialChoice(): Choice {
     const query = new URLSearchParams(location.search)
-    const slug = elRioPromo ? kartTrack : query.get('track') ?? readText(preference) ?? 'kazan'
+    const slug = activePromo?.track ?? query.get('track') ?? readText(preference) ?? 'kazan'
     return {
         position: availableConfigurations().find(entry => entry.slug === slug) ?? 'parking',
         quality: initialQuality()

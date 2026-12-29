@@ -30,8 +30,8 @@ import { nowMs } from './simulation/clock'
 import { FrameHistory } from './app/frameHistory'
 import { updateInstruments } from './ui/instruments'
 import { createStand } from './rendering/scene'
-import { initialChoice, kartTrack, locationName, savePosition, trackPosition } from './ui/tracks/trackMenu'
-import { elRioPromo } from './vehicle/catalog'
+import { initialChoice, locationName, savePosition, trackPosition } from './ui/tracks/trackMenu'
+import { activePromo } from './vehicle/catalog'
 import { setupMultiplayerMenu } from './app/pairMenu'
 import { setupRoomMenu } from './app/roomMenu'
 import { setupPromoRoom } from './app/promoRoom'
@@ -377,13 +377,13 @@ async function changeVehicle(profile: VehicleProfile) {
     return true
 }
 
-let promoPending = elRioPromo
+let promoPending = activePromo
 function enableMultiplayer() {
     multiplayerMenu.enable()
     roomMenu.enable()
     if (promoPending && session.canLaunch) {
-        promoPending = false
-        const position = trackPosition(kartTrack)
+        const position = trackPosition(promoPending.track)
+        promoPending = undefined
         void launch(promoDrive, locationName(position), position)
     }
 }
@@ -442,7 +442,7 @@ try {
     updateInput()
     showHome()
     const loading = cameraControls.loadExterior()
-    if (elRioPromo) promo.prepare()
+    if (activePromo) promo.prepare()
     void revealHome(mainMenu, canvas, loading, stand.showroom.draw)
         .then(() => {
             if (!start.hidden) enableMultiplayer()

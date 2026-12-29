@@ -9,6 +9,7 @@ import type { VehicleProfile } from './vehicle/profile'
 import { refreshVehicleSetup } from './vehicle/setup'
 import { createDriveController } from './app/driveController'
 import { createNavigation } from './app/navigation'
+import { startGameUpdates } from './app/gameUpdate'
 import { setupKeyboardShortcuts } from './app/keyboardShortcuts'
 import { createCameraControls } from './app/cameraControls'
 import { setupScreen } from './ui/screen'
@@ -286,7 +287,9 @@ const drive = createDriveController(session, choice, garage, stand, sound, {
 const { pauseForInterruption, resume, togglePause, restart, reset, launch,
     preparation } = drive
 
+let checkGameUpdate: (() => void) | undefined
 const navigation = createNavigation(session, stand, choice, {
+    homeOpened: () => checkGameUpdate?.(),
     get diagnostics() { return engineering.active },
     get rideName() { return display.rideName },
     monitor: mixer.monitor, describeInput: input.describe, pauseForInterruption,
@@ -446,6 +449,7 @@ try {
     void revealHome(mainMenu, canvas, loading, stand.showroom.draw)
         .then(() => {
             if (!start.hidden) enableMultiplayer()
+            if (import.meta.env.PROD) checkGameUpdate = startGameUpdates(navigation.atHome)
             requestAnimationFrame(render)
         })
         .catch(failWorker)

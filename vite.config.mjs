@@ -170,6 +170,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
                 JSON.stringify(previews).replaceAll('<', '\\u003c'))
         },
         generateBundle() {
+            this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version }) })
             this.emitFile({
                 type: 'asset', fileName: 'licenses/Exo-2.txt',
                 source: readFileSync('node_modules/@fontsource/exo-2/LICENSE')

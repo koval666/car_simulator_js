@@ -18,6 +18,7 @@ type Navigation = {
     togglePause(): void
     startDrive(title: string): void
     cancelRoomEntry(): void
+    homeOpened(): void
 }
 
 export function createNavigation(session: Session,
@@ -71,6 +72,7 @@ export function createNavigation(session: Session,
         solo.hidden = true
         element('home-card').scrollTop = 0
         if (!mainMenu.inert) (continuation.hidden ? soloButton : continuation).focus({ preventScroll: true })
+        actions.homeOpened()
     }
 
     soloButton.onclick = () => {
@@ -133,5 +135,10 @@ export function createNavigation(session: Session,
     }
     start.onclick = () => actions.startDrive(locationName(choice.position))
 
-    return { showHome, leaveMenu, describeSettings, allowStart }
+    function atHome() {
+        return mainMenu.open && !mainMenu.inert && !modes.hidden && session.canLaunch &&
+            !session.multiplayer && !document.querySelector('dialog[open]:not(#start-screen)')
+    }
+
+    return { showHome, leaveMenu, describeSettings, allowStart, atHome }
 }

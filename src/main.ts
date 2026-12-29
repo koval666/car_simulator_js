@@ -164,7 +164,7 @@ function acceptDisplay(data: Display) {
     const current = renderLoop.accept(data)
     sound.append(data.first, data.signals, data.instruments, current.orientation, session.reflector)
     if (!session.paused && !session.pending && session.mode.kind === 'drive') {
-        vibration?.play(data.signals, data.instruments.absActive)
+        vibration?.play(data.signals, data.vibrationMasks, data.instruments.absActive)
     }
 }
 

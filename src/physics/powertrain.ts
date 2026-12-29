@@ -95,8 +95,12 @@ export class Powertrain {
     omega = idleRpm * radiansPerRpm
     readonly driveline = new Driveline()
     private limiting = false
+    private curveSteps = 0
+    private sampledFullTorque = 0
     private limitTime = 0
     private readonly pressures = new Float64Array(turbos.length)
+    private readonly boostTargets = new Float64Array(turbos.length)
+    private boostSteps = 0
     boost = 0
     ratio = 0
     shifted = false
@@ -146,10 +150,19 @@ export class Powertrain {
     }
 
     private updateBoost(rpm: number) {
+        const boosting = this.firing && this.throttle > 0
+        if (boosting && (!this.boostSteps || this.shifted)) {
+            for (let i = 0; i < turbos.length; i++) {
+                this.boostTargets[i] = boostTarget(turbos[i], rpm, this.throttle)
+            }
+            this.boostSteps = 5
+        }
+        this.boostSteps = boosting ? this.boostSteps - 1 : 0
+
         this.boost = 0
         for (let i = 0; i < turbos.length; i++) {
             const turbo = turbos[i]
-            const target = this.firing ? boostTarget(turbo, rpm, this.throttle) : 0
+            const target = boosting ? this.boostTargets[i] : 0
             const difference = target - this.pressures[i]
             const lag = difference > 0 ? turbo.riseTime : turbo.fallTime
             this.pressures[i] += difference * (lag ? -Math.expm1(-this.dt / lag) : 1)
@@ -166,9 +179,13 @@ export class Powertrain {
         if (rpm <= engine.resumeRpm && this.limitTime <= 0) this.limiting = false
         if (this.limitTime > 0) this.limitTime -= this.dt
 
-        this.drag = engineDrag(rpm)
         this.cranking = this.starterUnlocked && rpm < ignitionRpm && (this.cranking || startEngine)
         this.firing = rpm >= ignitionRpm && !this.limiting
+        if (!this.firing || !this.curveSteps || this.shifted) {
+            this.drag = engineDrag(rpm)
+            if (this.firing) this.sampledFullTorque = fullThrottleTorque(rpm)
+            this.curveSteps = this.firing ? 2 : 0
+        }
         if (turbos.length) this.updateBoost(rpm)
         if (!this.firing) {
             this.torque = this.drag + (this.cranking ? starterTorque : 0)
@@ -176,7 +193,8 @@ export class Powertrain {
             return
         }
 
-        const full = fullThrottleTorque(rpm) * (1 + this.boost)
+        this.curveSteps--
+        const full = this.sampledFullTorque * (1 + this.boost)
         const idleTorque = Math.max(this.drag, Math.min(80, 0.3 * (idleRpm - rpm)))
         this.torque = idleTorque + this.throttle * (full - idleTorque)
         this.load = full > this.drag ? Math.max(0, Math.min(1, (this.torque - this.drag) / (full - this.drag))) : 0

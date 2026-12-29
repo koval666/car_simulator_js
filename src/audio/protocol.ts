@@ -17,13 +17,15 @@ export type PackedAudio = { values: Float64Array, events: SoundEvent[][] }
 export type WorkletPacket = PackedAudio & { first: number }
 
 const wheelCount = 4
-export const audioFrameSize = 13 + wheelCount * 13
+const wheelValues = wheelCount * 13
+export const audioFrameSize = 13 + wheelValues
 
 export function packAudioFrames(frames: Frame[],
     values = new Float64Array(frames.length * audioFrameSize)): PackedAudio {
 
     const events: SoundEvent[][] = []
     let offset = 0
+    let previousWheels: WheelSignal[] | undefined
     for (const frame of frames) {
         events.push(frame.events)
         values[offset++] = frame.rpm
@@ -40,6 +42,14 @@ export function packAudioFrames(frames: Frame[],
         values[offset++] = frame.scrape
         values[offset++] = frame.scrapedWheel
 
+        if (frame.wheels === previousWheels) {
+            const start = offset - audioFrameSize
+            values.copyWithin(offset, start, start + wheelValues)
+            offset += wheelValues
+            continue
+        }
+
+        previousWheels = frame.wheels
         for (const wheel of frame.wheels) {
             values[offset++] = Number(wheel.contact)
             values[offset++] = wheel.speed

@@ -1,4 +1,5 @@
 import type { Wheel } from '../physics/contact'
+import { wheelVibrationMask } from '../simulation/vibration'
 import { staticLoad, vehicleProfile } from '../vehicle/coupe'
 import { carrierSpeed } from '../physics/driveline'
 import type { Dynamics } from '../physics/dynamics'
@@ -33,11 +34,53 @@ function wheelSignal(wheel: Wheel, dt: number) {
     }
 }
 
+function sampleFrame(car: Dynamics,
+    dt: number,
+    rpm: number,
+    scrape: number,
+    scrapedWheel: number,
+    events: SoundEvent[],
+    vibrationMask: number) {
+
+    const drive = car.drive
+    const [fl, fr, rl, rr] = car.wheels
+    const front = (fl.omega + fr.omega) / 2
+    const rear = (rl.omega + rr.omega) / 2
+    const carrier = carrierSpeed(front, rear)
+    const frontTorque = fl.driveTorque + fr.driveTorque
+    const centerLock = frontTorque - vehicleProfile.transmission.frontShare * drive.axleTorque
+    const differential = Math.abs(centerLock * (front - rear))
+        + Math.abs((fl.driveTorque - fr.driveTorque) * (fl.omega - fr.omega)) / 2
+        + Math.abs((rl.driveTorque - rr.driveTorque) * (rl.omega - rr.omega)) / 2
+    const input = carrier * drive.ratio
+    const torque = drive.clutchTorque
+    return {
+        rpm,
+        load: drive.load,
+        throttle: drive.throttle,
+        firing: drive.firing,
+        gear: drive.gear,
+        shaft: carrier * finalDrive,
+        input,
+        torque,
+        clutch: Math.abs(torque * (drive.omega - input)),
+        differential,
+        speed: car.linear.length(),
+        scrape,
+        scrapedWheel,
+        wheels: car.wheels.map(wheel => wheelSignal(wheel, dt)),
+        events,
+        vibrationMask
+    }
+}
+
 export type WheelSignal = ReturnType<typeof wheelSignal>
-export type Frame = ReturnType<Signals['step']>
+type SimulationFrame = ReturnType<typeof sampleFrame>
+export type Frame = Omit<SimulationFrame, 'vibrationMask'>
 
 export class PlaybackSignals {
     private frames: Frame[] = []
+    private vibrationMasks: number[] = []
     private events: SoundEvent[] = []
     private duration = 0
     private count = 0
@@ -51,8 +94,9 @@ export class PlaybackSignals {
         this.packet.length = 0
     }
 
-    private emit(frame: Frame) {
+    private emit(frame: SimulationFrame) {
         this.frames.push(frame)
+        this.vibrationMasks.push(frame.vibrationMask)
         this.count++
         if (!this.output) return
 
@@ -67,7 +111,7 @@ export class PlaybackSignals {
         this.packet.length = 0
     }
 
-    append(frame: Frame, rate: number) {
+    append(frame: SimulationFrame, rate: number) {
         this.duration += 1 / rate
         const end = Math.round(this.duration)
         if (end === this.count) {
@@ -88,8 +132,10 @@ export class PlaybackSignals {
 
     take() {
         const signals = this.frames
+        const vibrationMasks = this.vibrationMasks
         this.frames = []
-        return { first: this.count - signals.length + 1, signals }
+        this.vibrationMasks = []
+        return { first: this.count - signals.length + 1, signals, vibrationMasks }
     }
 }
 
@@ -142,6 +188,7 @@ export class Signals {
     private direction = 0
     private loadedTime = 0
     private backfireTime = 0
+    private held?: SimulationFrame
 
     private backfire(throttle: number, rpm: number, dt: number, events: SoundEvent[]) {
         const settings = vehicleProfile.sound.backfire
@@ -226,39 +273,23 @@ export class Signals {
     step(car: Dynamics, dt: number) {
         const events: SoundEvent[] = []
         this.transmission(car, dt, events)
-        for (const wheel of car.wheels) this.suspension[wheel.index].step(wheel, dt, events)
-        const { scrape, scrapedWheel } = this.walls(car.barriers, dt, events)
-
         const drive = car.drive
+        let vibrationMask = 0
+        for (const wheel of car.wheels) {
+            this.suspension[wheel.index].step(wheel, dt, events)
+            vibrationMask |= wheelVibrationMask(wheel, drive.throttle)
+        }
+        const { scrape, scrapedWheel } = this.walls(car.barriers, dt, events)
         const rpm = drive.omega * 30 / Math.PI
         this.backfire(drive.throttle, rpm, dt, events)
-        const [fl, fr, rl, rr] = car.wheels
-        const front = (fl.omega + fr.omega) / 2
-        const rear = (rl.omega + rr.omega) / 2
-        const carrier = carrierSpeed(front, rear)
-        const frontTorque = fl.driveTorque + fr.driveTorque
-        const centerLock = frontTorque - vehicleProfile.transmission.frontShare * drive.axleTorque
-        const differential = Math.abs(centerLock * (front - rear))
-            + Math.abs((fl.driveTorque - fr.driveTorque) * (fl.omega - fr.omega)) / 2
-            + Math.abs((rl.driveTorque - rr.driveTorque) * (rl.omega - rr.omega)) / 2
-        const input = carrier * drive.ratio
-        const torque = drive.clutchTorque
-        return {
-            rpm,
-            load: drive.load,
-            throttle: drive.throttle,
-            firing: drive.firing,
-            gear: drive.gear,
-            shaft: carrier * finalDrive,
-            input,
-            torque,
-            clutch: Math.abs(torque * (drive.omega - input)),
-            differential,
-            speed: car.linear.length(),
-            scrape,
-            scrapedWheel,
-            wheels: car.wheels.map(wheel => wheelSignal(wheel, dt)),
-            events
+
+        const held = this.held
+        if (held && held.gear === drive.gear && held.firing === drive.firing) {
+            this.held = undefined
+            return { ...held, scrape, scrapedWheel, events, vibrationMask }
         }
+
+        this.held = sampleFrame(car, dt, rpm, scrape, scrapedWheel, events, vibrationMask)
+        return this.held
     }
 }

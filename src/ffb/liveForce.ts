@@ -142,7 +142,7 @@ export async function runLiveForce(device: HidDevice,
             ...frame?.forceTiming, publishedMs: sample?.publishedMs, receivedMs: sample?.receivedMs,
             ackSentMs: sample?.ackSentMs, selectedMs: sample?.selectedMs,
             step: frame?.current.step, inputMs: frame?.steeringInputMs, steeringNm: frame?.steeringNm,
-            steering: frame?.current.pose.steering, forceDetails: frame?.forceDetails,
+            steering: frame?.current.steering, forceDetails: frame?.forceDetails,
             dueMs, deadlineMs: deadline, ...levels, sentMs,
         })
         await effect.setMagnitude(units)

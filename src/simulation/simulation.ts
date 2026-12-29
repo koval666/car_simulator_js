@@ -2,7 +2,7 @@ import { LapTrace } from '../timing/lapTrace'
 import { Quaternion, Vector3 } from 'three'
 import { BoxContacts, WallContacts } from '../physics/collision'
 import { bounds, parkingSurface, storeBox } from '../world/parking/parking'
-import { Dynamics } from '../physics/dynamics'
+import { Dynamics, type Command } from '../physics/dynamics'
 import { LivePair } from '../multiplayer/livePair'
 import { BotLine, botVehicle } from '../multiplayer/botLine'
 import { selectedVehicle } from '../vehicle/catalog'
@@ -19,8 +19,8 @@ import { Recording, Replay, type Run } from './recording'
 import { maneuvers } from '../scenarios/maneuvers'
 import { Measurement, Trial } from '../scenarios/trials'
 import { PlaybackSignals, Signals } from '../audio/signals'
-import { captureForceContact, captureInstruments, capturePose } from './telemetry'
-import { SimulationClock, dt, nowMs } from './clock'
+import { captureBody, captureForceContact, captureInstruments, capturePose, type BodyPose } from './telemetry'
+import { SimulationClock, dt, nowMs, stepsPerSecond, viewHz } from './clock'
 import { supportsLapTiming, type Course } from '../world/tracks/course'
 import { LapTimer, type LapEvent } from '../timing/lapTimer'
 import type { TrackSurface } from '../world/tracks/trackSurface'
@@ -199,6 +199,7 @@ export class Simulation {
     private pendingElectronics?: Electronics
     private timer?: LapTimer
     private trace?: LapTrace
+    private traceBody?: BodyPose
     private readonly surface?: TrackSurface
     private readonly measurement?: Measurement
     private readonly audio = new Signals()
@@ -207,7 +208,8 @@ export class Simulation {
     private previous: Snapshot
     private current: Snapshot
     private distance = 0
-    private handbrake = 0
+    private lastCommand?: Command
+    private dueMs: number
     private readonly playbackSignals = new PlaybackSignals()
     private chase: ChaseStep[] = []
 
@@ -264,7 +266,8 @@ export class Simulation {
             startLane(this.car, run.lane, run.speed)
             this.measurement = new Measurement(run)
         }
-        this.previous = this.current = { pose: capturePose(this.car), step: 0, dueMs: nowMs() }
+        this.previous = this.current = { pose: capturePose(this.car), poseStep: 0 }
+        this.dueMs = nowMs()
     }
 
     attachRoom(slot: GroupSlot,
@@ -277,6 +280,7 @@ export class Simulation {
         this.inRoom = true
         this.timer = new LapTimer(circuit.course, circuit.surface, this.car.center, event => send({ type: 'trackDay', event }))
         this.trace = new LapTrace()
+        this.traceBody = captureBody(this.car)
     }
 
     get driverPaused() { return this.clock.paused || this.controls.inMenu }
@@ -291,7 +295,7 @@ export class Simulation {
     }
 
     get fallen() { return !this.replay && this.surface && this.car.center.y < this.surface.minimumHeight - 3 }
-    get steering() { return this.current.pose.steering }
+    get steering() { return this.lastCommand?.steering ?? 0 }
 
     result() {
         if (!this.measurement) return
@@ -318,7 +322,7 @@ export class Simulation {
         const command = this.replay ? this.replay.command(clock.steps) : this.controls.command(car, dueMs)
         if (!this.replay && !this.multiplayer) this.recording.append(command, electronics)
 
-        this.handbrake = command.handbrake
+        this.lastCommand = command
         this.acceleration.copy(car.linear)
         const { x, z } = car.center
         car.step(dt, command, this.group?.dragReduction)
@@ -329,11 +333,27 @@ export class Simulation {
         this.playbackSignals.append(this.audio.step(car, dt), clock.playbackRate)
         this.measurement?.sample(car, clock.steps)
         this.acceleration.sub(car.linear).multiplyScalar(-1 / dt).applyQuaternion(this.inverse.copy(car.orientation).invert())
-        const pose = capturePose(car, command)
-        this.trace?.record(this.current.pose, pose, clock.steps * dt, dt, finish)
+        if (this.trace) {
+            const body = captureBody(car)
+            this.trace.record(this.traceBody ?? this.current.pose, body, clock.steps * dt, dt, finish)
+            this.traceBody = body
+        }
+
+        clock.steps++
+        this.dueMs = dueMs
+        if (clock.playbackRate < 1 || clock.steps * viewHz % stepsPerSecond < viewHz) this.captureView()
+    }
+
+    private captureView() {
+        const { car, clock } = this
+        const spanSteps = clock.steps - this.current.poseStep
+        if (!spanSteps) return
+
+        const pose = capturePose(car, this.lastCommand, this.traceBody)
         this.previous = this.current
-        this.current = { step: ++clock.steps, dueMs, pose }
+        this.current = { poseStep: clock.steps, pose }
         this.chase.push({
+            spanSteps,
             orientation: pose.orientation, height: pose.position[1],
             velocity: car.linear.toArray(), acceleration: -this.acceleration.z
         })
@@ -345,17 +365,24 @@ export class Simulation {
 
     takeDisplay(diagnostics: boolean, measureGaps = diagnostics): Display {
         const { clock, car } = this
+        if (clock.paused || this.finished) this.captureView()
+
         const data: Display = {
             replayElectronics: this.mode === 'replay' ? normalizeElectronics(car.setup) : undefined,
             pair: this.pair?.display(),
             group: this.group?.display(measureGaps),
-            previous: this.previous, current: this.current, playbackRate: clock.playbackRate,
+            previous: this.previous,
+            current: {
+                step: clock.steps, dueMs: this.dueMs, steering: this.steering,
+                poseStep: this.current.poseStep, pose: this.current.pose
+            },
+            playbackRate: clock.playbackRate,
             completedLap: this.trace?.takeCompleted(),
             distance: this.distance, results: this.timer?.takeResults(),
             timing: this.timer?.snapshot(clock.steps * dt),
             acceleration: this.acceleration.toArray(), stepMs: clock.stepMs, lagMs: clock.lag(nowMs()),
             recordedSteps: this.recording.steps,
-            instruments: captureInstruments(this.car, this.handbrake, diagnostics),
+            instruments: captureInstruments(car, this.lastCommand?.handbrake ?? 0, diagnostics),
             ...this.playbackSignals.take(), chase: this.chase
         }
         if (car.steeringTorque) {

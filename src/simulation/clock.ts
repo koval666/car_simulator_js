@@ -1,5 +1,6 @@
 export const stepsPerSecond = 500
 export const forceHz = 250
+export const viewHz = 120
 export const dt = 1 / stepsPerSecond
 
 export function nowMs() {

@@ -17,6 +17,8 @@ export class WheelBrake {
     private readonly axleShare: number
     private readonly handbrakeTorque: number
     private serviceShare = 0
+    private performanceSteps = 0
+    private sampledPerformance = 1
     temperature = ambientTemperature
 
     constructor(front: boolean) {
@@ -30,7 +32,12 @@ export class WheelBrake {
         const parking = this.handbrakeTorque * handbrake
         if (!this.thermal) return service + parking
 
-        const adjusted = service * this.thermal.performance(this.temperature)
+        if (!this.performanceSteps) {
+            this.sampledPerformance = this.thermal.performance(this.temperature)
+            this.performanceSteps = 10
+        }
+        this.performanceSteps--
+        const adjusted = service * this.sampledPerformance
         const limit = adjusted + parking
         this.serviceShare = limit > 0 ? adjusted / limit : 0
         return limit

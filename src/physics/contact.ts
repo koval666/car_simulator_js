@@ -1,12 +1,12 @@
 import { Vector3, type Quaternion } from 'three'
 import { coupe, hubs, mountHeight, sprungCenter, vehicleProfile, wheelAxles } from '../vehicle/coupe'
 import { createHubPose, sampleHub } from '../vehicle/kinematics'
-import { addScaled, Constraint, dot, Inertia } from './inertia'
+import { addScaled, applyContact, Constraint, dot, Inertia } from './inertia'
 import type { SurfaceFriction, Surface } from '../world/surface'
 import { ContactPatch } from './tires/patch'
 import { WheelBrake } from './brakes'
 import { Tire } from './tires/tire'
-import { type ContactWork, longitudinalSlipRatio, Traction } from './tires/traction'
+import { type ContactWork, longitudinalSlipRatio, PatchImpulse, Traction } from './tires/traction'
 
 const gravelResistance = .25
 const gravelTransitionSpeed = 3
@@ -39,6 +39,10 @@ export class Wheel {
     readonly tire: Tire
     readonly patch: ContactPatch
     readonly traction: Traction[]
+    private readonly activeTraction: Traction[] = []
+    private activeCount = 0
+    private longitudinalInverseMass = NaN
+    private readonly patchImpulse = new PatchImpulse()
     readonly arm = new Vector3()
     readonly axle: typeof wheelAxles[number]
     readonly hub = createHubPose()
@@ -238,6 +242,7 @@ export class Wheel {
         this.fx = this.fy = this.patchMoment = this.slipAngle = this.slipRatio = 0
         this.impulseLimit = 0
         this.gravelImpulseLimit = 0
+        this.activeCount = 0
         if (!this.load) {
             for (const part of this.traction) part.reset()
             return
@@ -248,6 +253,7 @@ export class Wheel {
         this.forward.prepare(matrix)
         this.left.prepare(matrix)
         this.twist.prepare(matrix)
+        this.longitudinalInverseMass = this.forward.inverseMass + this.rollingRadius ** 2 / this.axle.tire.inertia
         const vx = dot(this.forward.row, velocity)
         const vy = dot(this.left.row, velocity)
         if (this.patch.gravelLoad > 0) this.prepareGravelDrag(matrix, vx, vy, dt)
@@ -258,6 +264,10 @@ export class Wheel {
         for (const part of this.traction) {
             part.prepare(this.patch, this.tire, this.forwardAxis, this.leftAxis, vx, vy, yaw,
                 this.steeringRate, this.camber, rim, dt, previousX, previousY)
+            if (part.capacity) {
+                part.prepareSolver(this.longitudinalInverseMass, this.left.inverseMass)
+                this.activeTraction[this.activeCount++] = part
+            }
             this.trail += Math.abs(part.x) * part.weight
             this.slipRatio += part.weight * part.slipRatio
             this.slipAngle += part.weight * part.slipAngle
@@ -323,24 +333,17 @@ export class Wheel {
     }
 
     private solveTraction(velocity: Float64Array) {
-        const slip = dot(this.forward.row, velocity) - this.rollingRadius * this.omega
-        const vy = dot(this.left.row, velocity)
-        const yaw = dot(this.twist.row, velocity)
-        const along = this.forward.inverseMass + this.rollingRadius ** 2 / this.axle.tire.inertia
-        let jx = 0
-        let jy = 0
-        let moment = 0
-        for (const part of this.traction) {
-            if (!part.capacity) continue
-            part.solve(slip, vy, yaw, along, this.left.inverseMass, this.forward.impulse, this.left.impulse)
-            jx += part.impulseX
-            jy += part.impulseY
-            moment += part.momentImpulse(this.trail)
-        }
+        const forward = this.forward
+        const left = this.left
+        const twist = this.twist
+        const slip = dot(forward.row, velocity) - this.rollingRadius * this.omega
+        const vy = dot(left.row, velocity)
+        const yaw = dot(twist.row, velocity)
+        const result = this.patchImpulse
+        Traction.solvePatch(this.activeTraction, this.activeCount, slip, vy, yaw, this.longitudinalInverseMass,
+            left.inverseMass, forward.impulse, left.impulse, this.trail, result)
 
-        this.omega -= (jx - this.forward.impulse) * this.rollingRadius / this.axle.tire.inertia
-        this.forward.apply(velocity, jx)
-        this.left.apply(velocity, jy)
-        this.twist.apply(velocity, moment)
+        this.omega -= (result.x - forward.impulse) * this.rollingRadius / this.axle.tire.inertia
+        applyContact(velocity, forward, left, twist, result.x, result.y, result.moment)
     }
 }

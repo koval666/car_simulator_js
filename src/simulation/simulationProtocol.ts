@@ -42,8 +42,14 @@ export type Input = {
 }
 
 export type Button = { code: string, pressed: boolean }
-export type Snapshot = { pose: PoseData, step: number, dueMs: number }
-export type ChaseStep = { orientation: number[], height: number, velocity: number[], acceleration: number }
+export type Snapshot = { pose: PoseData, poseStep: number }
+export type ChaseStep = {
+    spanSteps: number
+    orientation: number[]
+    height: number
+    velocity: number[]
+    acceleration: number
+}
 export type Display = {
     replayElectronics?: Electronics
     pair?: { remote: OpponentPose | null, ghost: boolean, contacts: number, gap: number | null, ageMs: number | null }
@@ -71,7 +77,7 @@ export type Display = {
         axis: number | null
     }
     previous: Snapshot
-    current: Snapshot
+    current: Snapshot & { step: number, dueMs: number, steering: number }
     instruments: Instruments
     acceleration: number[]
     lagMs: number
@@ -79,6 +85,7 @@ export type Display = {
     recordedSteps: number
     first: number
     signals: Frame[]
+    vibrationMasks: number[]
     chase: ChaseStep[]
 }
 

@@ -14,6 +14,12 @@ export type ContactWork = {
 
 type Sample = ContactPatch['samples'][number]
 
+export class PatchImpulse {
+    x = NaN
+    y = NaN
+    moment = NaN
+}
+
 function slipSpeedScale(rim: number, along: number) {
     return Math.max(.1, Math.abs(rim), Math.abs(along))
 }
@@ -40,6 +46,10 @@ export class Traction {
     private softnessX = 0
     private softnessY = 0
     private limit = 0
+    private limitSquared = NaN
+    private denominatorX = NaN
+    private denominatorY = NaN
+    private projectedDenominatorY = NaN
     private lateralScale = 1
     weight = 0
     x = 0
@@ -154,10 +164,77 @@ export class Traction {
         this.twistResponseY = response * stiffnessY / lengthY
     }
 
-    momentImpulse(trail: number) {
-        const usedSquared = (this.impulseX ** 2 + (this.impulseY * this.lateralScale) ** 2) / this.limit ** 2
-        const arm = this.x - trail * Math.max(0, 1 - usedSquared)
+    momentImpulse(trail: number, squared = this.impulseX ** 2 + (this.impulseY * this.lateralScale) ** 2) {
+        const arm = this.x - trail * Math.max(0, 1 - squared / this.limitSquared)
         return arm * this.impulseY - this.y * this.impulseX
+    }
+
+    prepareSolver(along: number, across: number) {
+        this.limitSquared = this.limit ** 2
+        this.denominatorX = along + this.softnessX
+        this.denominatorY = across + this.softnessY
+        this.projectedDenominatorY = this.denominatorY / this.lateralScale ** 2
+    }
+
+    static solvePatch(parts: readonly Traction[],
+        count: number,
+        slip: number,
+        vy: number,
+        yaw: number,
+        along: number,
+        across: number,
+        totalX: number,
+        totalY: number,
+        trail: number,
+        result: PatchImpulse) {
+
+        let jx = 0
+        let jy = 0
+        let moment = 0
+        for (let i = 0; i < count; i++) {
+            const part = parts[i]
+            const x = part.x
+            const y = part.y
+            const weight = part.weight
+            const oldX = part.impulseX
+            const oldY = part.impulseY
+            const sx = slip - yaw * y + part.steeringX
+            const sy = vy + yaw * x + part.steeringY
+            let bx = along * oldX + part.memoryX - weight * sx
+            let by = across * oldY + part.memoryY - weight * (sy + part.camberSpeed)
+            if (part.staticShare) {
+                const twist = yaw + part.steeringTwist
+                const relativeX = -twist * y
+                const relativeY = twist * x
+                const elasticX = weight * totalX + part.twistMemoryX - part.twistResponseX * relativeX
+                const elasticY = weight * totalY + part.twistMemoryY - part.twistResponseY * relativeY
+                bx += part.staticShare * along * (elasticX - oldX) + part.twistShareX * weight * relativeX
+                by += part.staticShare * across * (elasticY - oldY) + part.twistShareY * weight * relativeY
+            }
+
+            const dx = part.denominatorX
+            const dy = part.denominatorY
+            const scale = part.lateralScale
+            const limitSquared = part.limitSquared
+            let ix = bx / dx
+            let iy = by / dy
+            let squared = ix ** 2 + (iy * scale) ** 2
+            if (squared > limitSquared) {
+                part.projectImpulse(bx, by / scale, dx, part.projectedDenominatorY)
+                ix = part.impulseX
+                iy = part.impulseY / scale
+                squared = ix ** 2 + (iy * scale) ** 2
+            }
+            part.impulseX = ix
+            part.impulseY = iy
+            jx += ix
+            jy += iy
+            moment += part.momentImpulse(trail, squared)
+        }
+
+        result.x = jx
+        result.y = jy
+        result.moment = moment
     }
 
     accumulateWork(work: ContactWork, slip: number, vy: number, yaw: number) {
@@ -175,38 +252,6 @@ export class Traction {
         work.longitudinal += energy * sx ** 2 / (sx ** 2 + sy ** 2)
         if (material === 'curb') work.curbSlip += energy
         if (material === 'grass' || material === 'gravel') work.looseSlip += energy
-    }
-
-    solve(slip: number,
-        vy: number,
-        yaw: number,
-        along: number,
-        across: number,
-        totalX: number,
-        totalY: number) {
-
-        const sx = slip - yaw * this.y + this.steeringX
-        const sy = vy + yaw * this.x + this.steeringY
-        let bx = along * this.impulseX + this.memoryX - this.weight * sx
-        let by = across * this.impulseY + this.memoryY - this.weight * (sy + this.camberSpeed)
-        if (this.staticShare) {
-            const twist = yaw + this.steeringTwist
-            const relativeX = -twist * this.y
-            const relativeY = twist * this.x
-            const elasticX = this.weight * totalX + this.twistMemoryX - this.twistResponseX * relativeX
-            const elasticY = this.weight * totalY + this.twistMemoryY - this.twistResponseY * relativeY
-            bx += this.staticShare * along * (elasticX - this.impulseX) + this.twistShareX * this.weight * relativeX
-            by += this.staticShare * across * (elasticY - this.impulseY) + this.twistShareY * this.weight * relativeY
-        }
-
-        const dx = along + this.softnessX
-        const dy = across + this.softnessY
-        this.impulseX = bx / dx
-        this.impulseY = by / dy
-        if (this.impulseX ** 2 + (this.impulseY * this.lateralScale) ** 2 > this.limit ** 2) {
-            this.projectImpulse(bx, by / this.lateralScale, dx, dy / this.lateralScale ** 2)
-            this.impulseY /= this.lateralScale
-        }
     }
 
     private projectImpulse(bx: number, by: number, dx: number, dy: number) {

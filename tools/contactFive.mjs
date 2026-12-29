@@ -74,15 +74,22 @@ function groupWheel(source) {
         this.index = index`)
     source = replaceOnce(source, 'for (const part of this.traction) part.reset()', `for (const part of this.traction) part.reset()
             for (const column of this.columns) column.solver.reset()`)
+    const activate = `if (part.capacity) {
+                part.prepareSolver(this.longitudinalInverseMass, this.left.inverseMass)
+                this.activeTraction[this.activeCount++] = part
+            }`
+    source = replaceOnce(source, activate, '')
     source = replaceOnce(source, 'const rolling = Math.tanh(rim / .15)', `for (const column of this.columns) {
             if (!column.locate(this.tire.grip)) continue
             column.solver.prepare(this.patch, this.tire, this.forwardAxis, this.leftAxis, vx, vy, yaw,
                 this.steeringRate, this.camber, rim, dt, previousX, previousY)
         }
 
+        for (const part of this.solvers) {
+            ${activate}
+        }
+
         const rolling = Math.tanh(rim / .15)`)
-    source = replaceOnce(source, 'for (const part of this.traction) {\n            if (!part.capacity) continue',
-        'for (const part of this.solvers) {\n            if (!part.capacity) continue')
     source = replaceOnce(source, 'if (this.patch.gravelLoad < this.load) {', `if (this.patch.gravelLoad < this.load) {
             for (const column of this.columns) column.distribute()`)
     source = replaceOnce(source, 'if (this.appliedLoad) {', `if (this.appliedLoad) {

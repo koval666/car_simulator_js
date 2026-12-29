@@ -186,7 +186,7 @@ export function createInputController(session: Session,
             const forward = (!autoShift.checked && speed >= 0) || canChange
             const visible = reverse || (speed < 0 && forward)
             touch.updateButtons(autoShift.checked, autoClutch.checked, { visible, reverse, forward }, drive.stalled || drive.cranking)
-            touch.showSteering(frame.current.pose.steering, tilt.active ? tilt.target : undefined)
+            touch.showSteering(frame.current.steering, tilt.active ? tilt.target : undefined)
         }
     }
 

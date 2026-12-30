@@ -3,6 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { createPanelPaint } from './body'
+import { paints } from '../../profile'
 import { selectedVehicle, vehicles } from '../../vehicle/catalog'
 import type { VehicleProfile } from '../../vehicle/profile'
 
@@ -284,19 +285,41 @@ export function setBrakeLights(lights: Set<T.MeshStandardMaterial>, braking: boo
     for (const light of lights) light.emissiveIntensity = braking ? 3 : .03
 }
 
+function createKartStickerPaint(material: T.MeshStandardMaterial) {
+    const paint = new T.Color(-1, -1, -1)
+    material.onBeforeCompile = shader => {
+        shader.uniforms.kartPaint = { value: paint }
+        // Синие полосы и белые надписи запечены в одну текстуру без отдельной маски.
+        shader.fragmentShader = 'uniform vec3 kartPaint;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+            #include <map_fragment>
+            if (kartPaint.r >= 0.0) {
+                vec3 sticker = diffuseColor.rgb;
+                float blue = smoothstep(0.01, 0.08, sticker.b - max(sticker.r, sticker.g));
+                float base = min(sticker.r, sticker.g);
+                vec3 painted = vec3(base) + kartPaint * (sticker.b - base);
+                diffuseColor.rgb = mix(sticker, painted, blue);
+            }
+        `)
+    }
+    return (color?: number) => {
+        if (color === undefined || color === paints.neptune.hex) paint.setRGB(-1, -1, -1)
+        else paint.setHex(color)
+    }
+}
+
 export function createBodyPaint(body: T.Object3D) {
-    const colors = new Map<T.MeshStandardMaterial, T.Color>()
-    let panels: ReturnType<typeof createPanelPaint> | undefined
+    const painters = new Map<T.MeshStandardMaterial, (color?: number) => void>()
     forEachMaterial(body, material => {
-        if (!(material instanceof T.MeshStandardMaterial)) return
-        if (material.name === 'panels') panels = createPanelPaint(material)
-        if (['ext_body', 'ext_door_handle_divet', 'body', 'RT_Skin', 'PaintedMetal'].includes(material.name)) {
-            colors.set(material, material.color.clone())
+        if (!(material instanceof T.MeshStandardMaterial) || painters.has(material)) return
+        if (material.name === 'panels') painters.set(material, createPanelPaint(material))
+        else if (material.name === 'Stickers') painters.set(material, createKartStickerPaint(material))
+        else if (['ext_body', 'ext_door_handle_divet', 'body', 'RT_Skin'].includes(material.name)) {
+            const original = material.color.clone()
+            painters.set(material, color => material.color.set(color ?? original))
         }
     })
     return (color?: number) => {
-        panels?.(color)
-        for (const [material, original] of colors) material.color.set(color ?? original)
+        for (const paint of painters.values()) paint(color)
     }
 }
 

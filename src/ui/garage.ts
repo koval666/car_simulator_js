@@ -1,5 +1,6 @@
 import { isPaintId, paints, type PaintId } from '../profile'
 import { driverProfile, saveDriver } from '../storage/driver'
+import { isKart } from '../vehicle/catalog'
 import { defaultSetup, minimumColdPressure, type VehicleSetup } from '../vehicle/setup'
 import { vehicleProfile } from '../vehicle/coupe'
 
@@ -126,6 +127,7 @@ export function createGarage(preview: (page: Page) => void,
     let describeAction: () => void
 
     function read(): VehicleSetup {
+        if (isKart(vehicleProfile.id)) return { ...defaultSetup, pressure: pressure.value }
         return { differential: diff.value as VehicleSetup['differential'],
             lsdPreload: preload.value, lsdDrive: drive.value / 100, lsdCoast: coast.value / 100,
             pressure: pressure.value, abs: abs.checked, tc: tc.checked, tcStrength: strength.value / 100 }
@@ -184,11 +186,17 @@ export function createGarage(preview: (page: Page) => void,
         fill(setup)
         paint.value = driverProfile.color
         dialog.returnValue = ''
+        const kart = isKart(vehicleProfile.id)
+        for (const tab of tabs) {
+            tab.hidden = kart && (tab.dataset.page === 'diff' || tab.dataset.page === 'electronics')
+        }
         dialog.showModal()
-        select('diff')
+        select(kart ? 'tires' : 'diff')
     }
 
     function display(setup: VehicleSetup) {
+        const kart = isKart(vehicleProfile.id)
+        name.hidden = absState.hidden = tcState.hidden = kart
         name.textContent = names[setup.differential]
         absState.classList.toggle('armed',setup.abs)
         tcState.classList.toggle('armed',setup.tc)

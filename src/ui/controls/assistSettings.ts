@@ -6,8 +6,7 @@ export function setupAssistSettings() {
     const autoShift = document.querySelector<HTMLInputElement>('#shift')!
     const steeringAssist = document.querySelector<HTMLInputElement>('#steering-assist')!
     const steeringGyro = document.querySelector<HTMLInputElement>('#steering-gyro')!
-    const touchSmoothing = document.querySelector<HTMLInputElement>('#touch-smoothing')!
-    const assists = { autoClutch, autoShift, steeringAssist, steeringGyro, touchSmoothing }
+    const assists = { autoClutch, autoShift, steeringAssist, steeringGyro }
 
     function assistSettingsKey() {
         return 'car-simulator.assists.v1.' + selectedVehicle.id

@@ -30,6 +30,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+        env:
+          VITE_TURN_WORKER_ORIGIN: ${{ vars.VITE_TURN_WORKER_ORIGIN }}
+          VITE_TURN_ACCESS_MODE: ${{ vars.VITE_TURN_ACCESS_MODE }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.VITE_TURNSTILE_SITE_KEY }}
       - name: Подготовить временный доступ Turnix
         id: turnix
         if: github.ref == 'refs/heads/main' && vars.TURNIX_ENABLED == 'true'

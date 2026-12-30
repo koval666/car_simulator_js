@@ -1,5 +1,6 @@
 import { issueCredentials, revokeCredentials } from './cloudflare.js';
 import { TurnBudget } from './budget.js';
+import { accessHash, turnAccess, TurnSessions } from './sessions.js';
 
 const minute = 60000;
 const issueWindow = 5 * minute;
@@ -15,10 +16,21 @@ function validOrigin(origin) {
         || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)));
 }
 
-function invitations(env) {
-    const hashes = JSON.parse(env.TURN_INVITATION_HASHES);
-    if (!Array.isArray(hashes) || hashes.some(hash => typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash))) throw new Error();
-    return new Set(hashes);
+async function readSessionBody(request) {
+    if (!request.body || request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+        return null;
+    }
+    const bytes = new Uint8Array(4096);
+    let length = 0;
+    for await (const chunk of request.body) {
+        if (length + chunk.length > bytes.length) return null;
+        bytes.set(chunk, length);
+        length += chunk.length;
+    }
+
+    const data = JSON.parse(new TextDecoder().decode(bytes.subarray(0, length)));
+    if (typeof data?.token !== 'string' || !/^[!-~]{1,2048}$/.test(data.token)) return null;
+    return data;
 }
 
 async function hasEmptyBody(request) {
@@ -37,12 +49,48 @@ async function hasEmptyBody(request) {
     }
 }
 
-async function invitationHash(request) {
-    const match = /^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(request.headers.get('Authorization'));
-    if (!match) return null;
+async function requestSession(request, access, gate, remoteip) {
+    const body = await readSessionBody(request).catch(() => null);
+    if (!body) return reply(400);
 
-    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(match[1]));
-    return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+    const authorization = request.headers.get('Authorization');
+    const bearer = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(authorization)?.[1];
+    if (authorization !== null && !bearer) return reply(401);
+
+    let invitationHash;
+    if (access.mode === 'pilot' && (!bearer || body.invitation !== undefined)) {
+        if (typeof body.invitation !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(body.invitation)) return reply(403);
+        invitationHash = await accessHash(body.invitation);
+        if (!access.invitations.has(invitationHash)) return reply(403);
+    }
+
+    return gate.fetch(new Request('https://turn.internal/session', {
+        method: 'POST',
+        body: JSON.stringify({ token: body.token, remoteip, invitationHash, bearer }),
+    }));
+}
+
+async function requestCredentials(request, access, gate) {
+    if (!await hasEmptyBody(request).catch(() => false)) return reply(400);
+    const authorization = request.headers.get('Authorization');
+    const bearer = /^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(authorization)?.[1];
+    if (!bearer || (access.useTurnstile && bearer.length !== 43)) return reply(access.useTurnstile ? 401 : 403);
+    const hash = await accessHash(bearer);
+    if (!access.useTurnstile && !access.invitations.has(hash)) return reply(403);
+
+    const headers = new Headers({ 'X-Access-Hash': hash });
+    if (request.headers.get('Accept') === renewalAccept) headers.set('Accept', renewalAccept);
+    const renewalId = request.headers.get(renewalHeader);
+    if (renewalId !== null) {
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(renewalId)) {
+            return reply(429);
+        }
+        headers.set(renewalHeader, renewalId);
+    }
+
+    return gate.fetch(new Request('https://turn.internal/issue', {
+        method: 'POST', headers,
+    }));
 }
 
 function reply(status, origin, body = null) {
@@ -50,7 +98,7 @@ function reply(status, origin, body = null) {
     if (origin) {
         headers.set('Access-Control-Allow-Origin', origin);
         headers.set('Access-Control-Allow-Methods', 'POST');
-        headers.set('Access-Control-Allow-Headers', `Authorization, ${renewalHeader}`);
+        headers.set('Access-Control-Allow-Headers', `Authorization, Content-Type, ${renewalHeader}`);
     }
     if (body) headers.set('Content-Type', 'application/json');
     return new Response(body, { status, headers });
@@ -59,33 +107,30 @@ function reply(status, origin, body = null) {
 export default {
     async fetch(request, env) {
         const url = new URL(request.url);
-        if (url.pathname !== '/turn-credentials' || url.search) return reply(404);
+        const session = url.pathname === '/turn-session';
+        if ((!session && url.pathname !== '/turn-credentials') || url.search) return reply(404);
 
         const origin = request.headers.get('Origin');
         if (origin !== env.TURN_ALLOWED_ORIGIN || !validOrigin(origin)) return reply(403);
         if (request.method === 'OPTIONS') return reply(204, origin);
         if (request.method !== 'POST') return reply(405, origin);
-        if (!await hasEmptyBody(request).catch(() => false)) return reply(400, origin);
         if (env.TURN_ENABLED !== 'true') return reply(503, origin);
 
         try {
-            const hash = await invitationHash(request);
-            if (!hash || !invitations(env).has(hash)) return reply(403, origin);
+            const access = turnAccess(env);
+            if (session && !access.useTurnstile) return reply(403, origin);
 
-            const headers = new Headers({ 'X-Invitation-Hash': hash });
-            if (request.headers.get('Accept') === renewalAccept) headers.set('Accept', renewalAccept);
-            const renewalId = request.headers.get(renewalHeader);
-            if (renewalId !== null) {
-                if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(renewalId)) {
-                    return reply(429, origin);
-                }
-                headers.set(renewalHeader, renewalId);
+            const ip = request.headers.get('CF-Connecting-IP');
+            if (access.useTurnstile) {
+                if (!ip) return reply(503, origin);
+                const limit = await env.TURN_IP_LIMIT.limit({ key: `${url.pathname}:${ip}` });
+                if (!limit.success) return reply(429, origin);
             }
 
             const gate = env.TURN_GATE.getByName('account');
-            const response = await gate.fetch(new Request('https://turn.internal/issue', {
-                method: 'POST', headers,
-            }));
+            const response = session
+                ? await requestSession(request, access, gate, ip)
+                : await requestCredentials(request, access, gate);
             return reply(response.status, origin, response.body);
         } catch {
             return reply(503, origin);
@@ -105,7 +150,8 @@ function hasInitialCapacity(attempts, pending, limit, reserve) {
     return attempts.length + remaining < limit;
 }
 
-function tryReserveIssue(kv, hash, renewalId, allowed) {
+function tryReserveIssue(kv, admission, renewalId, access) {
+    const { hash, sessionId } = admission;
     const now = Date.now();
     const attempts = (kv.get('attempts') ?? []).filter(entry => now - entry.time < issueWindow);
     const recent = attempts.filter(entry => now - entry.time < minute);
@@ -115,9 +161,9 @@ function tryReserveIssue(kv, hash, renewalId, allowed) {
     // Запись попытки живёт дольше окна продления и гасит метку до первого await.
     const spent = new Set(attempts.map(entry => entry.renewalId));
     const pending = (kv.get('active') ?? []).filter(entry => entry.renewalId && !spent.has(entry.renewalId)
-        && allowed.has(entry.hash) && entry.expiresAt > now && entry.expiresAt <= now + renewalWindow + issueWindow);
+        && access.allows(entry) && entry.expiresAt > now && entry.expiresAt <= now + renewalWindow + issueWindow);
     if (renewalId !== null) {
-        if (!pending.some(entry => entry.hash === hash && entry.renewalId === renewalId
+        if (!pending.some(entry => entry.hash === hash && entry.sessionId === sessionId && entry.renewalId === renewalId
             && entry.expiresAt <= now + renewalWindow)) return false;
     } else {
         if (!hasInitialCapacity(attempts, pending, 100, 30)) return false;
@@ -137,29 +183,40 @@ export class TurnGate {
         this.storage = ctx.storage;
         this.kv = ctx.storage.kv;
         this.budget = new TurnBudget(env, this.kv);
+        this.sessions = undefined;
     }
 
     async fetch(request) {
         try {
             if (!canUseAccount(this.env)) return reply(503);
-            const hash = request.headers.get('X-Invitation-Hash');
-            const allowed = invitations(this.env);
-            if (!allowed.has(hash)) return reply(403);
-            const previousId = request.headers.get(renewalHeader);
-            if (!tryReserveIssue(this.kv, hash, previousId, allowed)) return reply(429);
-            if (!await this.budget.allowsIssue()) return reply(503);
+            const access = turnAccess(this.env);
+            if (access.useTurnstile) this.sessions ??= new TurnSessions(this.storage, this.env);
+            if (new URL(request.url).pathname === '/session') {
+                if (!access.useTurnstile) return reply(403);
+                return await this.sessions.admit(await request.json(), access, this.budget);
+            }
 
-            const { server, expiresAt, customIdentifier } = await issueCredentials(this.env);
-            const renewalId = request.headers.get('Accept') === renewalAccept ? customIdentifier : undefined;
+            const hash = request.headers.get('X-Access-Hash');
+            const admission = access.useTurnstile ? this.sessions.find(hash) : { hash };
+            if (!admission || admission.expiresAt <= Date.now()) return reply(401);
+            if (!access.allows(admission)) return reply(403);
+            const previousId = request.headers.get(renewalHeader);
+            if (!tryReserveIssue(this.kv, admission, previousId, access)) return reply(429);
+            if (!await this.budget.allowsIssue()) return reply(503);
+            if (admission.expiresAt <= Date.now()) return reply(401);
+
+            const renewalId = request.headers.get('Accept') === renewalAccept ? crypto.randomUUID() : undefined;
+            const { server, expiresAt } = await issueCredentials(this.env, admission.sessionId ?? renewalId);
             const now = Date.now();
             const active = (this.kv.get('active') ?? []).filter(entry => entry.expiresAt > now);
-            active.push({ hash, username: server.username, expiresAt, renewalId });
+            active.push({ ...admission, username: server.username, expiresAt, renewalId });
             this.kv.put('active', active);
             if (await this.storage.getAlarm() === null) {
                 await this.storage.setAlarm(Date.now() + checkInterval);
             }
 
             if (!this.budget.isCurrent()) return reply(503);
+            if (admission.expiresAt <= Date.now()) return reply(401);
             return Response.json({
                 provider: 'cloudflare',
                 iceServers: [server],
@@ -172,9 +229,9 @@ export class TurnGate {
         }
     }
 
-    async allowedInvitations() {
-        if (!canUseAccount(this.env) || !await this.budget.allowsIssue()) return new Set();
-        return invitations(this.env);
+    async currentAccess() {
+        if (!canUseAccount(this.env) || !await this.budget.allowsIssue()) return null;
+        return turnAccess(this.env);
     }
 
     async alarm() {
@@ -185,10 +242,10 @@ export class TurnGate {
         if (!pending.length) return;
 
         await this.storage.setAlarm(now + checkInterval);
-        const allowed = await this.allowedInvitations().catch(() => new Set());
+        const access = await this.currentAccess().catch(() => null);
         if (!/^[0-9a-f]{32}$/.test(this.env.TURN_KEY_ID) || !this.env.TURN_KEY_API_TOKEN) return;
 
-        const blocked = pending.filter(entry => !allowed.has(entry.hash)).slice(0, 24);
+        const blocked = pending.filter(entry => !access?.allows(entry)).slice(0, 24);
         const revoked = new Set();
         await Promise.all(blocked.map(async ({ username }) => {
             if (await revokeCredentials(this.env, username).catch(() => false)) revoked.add(username);

@@ -14,6 +14,7 @@ const fields = new Set(('version track result available preview ms action stage 
     + 'interruptions reason recoveries maxRecoveryMs recovering hostChanges viaBackup mode cause lagMs inputAgeMs '
     + 'relay searchTotalMs searchMaxMs missingListings comparedListings mismatches comparisons '
     + 'direct turn signal channel denied catalog directFailed recovered relayRecovered seconds enabled agreed agreedFailed '
+    + 'tsAuto tsManual tsRequired tsFail tsReuse '
     + 'source udpMs tlsMs httpStatus remainingSeconds ice701 pairs passed').split(' '))
 const counter = /^(search|subscribe|publish|refresh|signal)(_(ok|blocked|restricted|rate-limited|timeout|error))?$/
 const ice = /^(ice\d{1,2}|access_(ok|disabled|cancelled|timeout|network|http|invalid|expired|quota|plan)|((direct|local|remote|both)-(udp|tcp|tls|unknown)|unknown)(Ms)?)$/

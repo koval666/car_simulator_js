@@ -7,11 +7,16 @@
     "observability": { "enabled": false },
     "vars": {
         "TURN_ENABLED": "false",
+        "TURN_ACCESS_MODE": "invitation",
+        "TURN_BLOCKED_SESSION_IDS": "[]",
         "TURN_ALLOWED_ORIGIN": "",
         "TURN_PERIOD_START": "",
         "TURN_PERIOD_END": "",
         "TURN_OTHER_REALTIME_BYTES": ""
     },
+    "ratelimits": [
+        { "name": "TURN_IP_LIMIT", "namespace_id": "238901", "simple": { "limit": 90, "period": 60 } }
+    ],
     "durable_objects": {
         "bindings": [{ "name": "TURN_GATE", "class_name": "TurnGate" }]
     },

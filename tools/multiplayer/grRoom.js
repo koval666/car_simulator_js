@@ -32,19 +32,26 @@ const ticketPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[
 const keyPattern = /^[0-9a-f]{64}$/
 
 function waitForEntry(signal) {
-    const deadline = performance.now() + linkTimeout
+    let deadline = performance.now() + linkTimeout
     let resolve, reject
     const promise = new Promise((accept, fail) => {
         resolve = accept
         reject = fail
     })
-    const timeout = () => reject(new Error('Хост или участник не ответил за 30 секунд'))
-    const timer = setTimeout(timeout, linkTimeout)
+    const timeout = () => reject(new Error('Истекло время подключения к комнате'))
+    let timer = setTimeout(timeout, linkTimeout)
     const cancel = () => reject(signal.reason)
     signal.addEventListener('abort', cancel, { once: true })
     return {
         resolve: () => performance.now() < deadline ? resolve() : timeout(),
-        reject, deadline, promise: promise.finally(() => {
+        extend(extraMs) {
+            deadline += extraMs
+            clearTimeout(timer)
+            timer = setTimeout(timeout, Math.max(0, deadline - performance.now()))
+        },
+        reject,
+        get deadline() { return deadline },
+        promise: promise.finally(() => {
             clearTimeout(timer)
             signal.removeEventListener('abort', cancel)
         }),
@@ -845,11 +852,22 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         if (links.has(peer)) disconnect(links.get(peer), 'Заезд участника завершён')
         const link = { peer, key, ticket, allowTurn, quality: new LinkQuality() }
         links.set(peer, link)
-        startChannel(link)
-        link.timer = setTimeout(() => {
+        link.deadline = performance.now() + linkTimeout
+        function expire() {
             link.channel.expire()
             disconnect(link, 'Участник не ответил')
-        }, linkTimeout)
+        }
+        if (!established && peer === room.host || slot === room.host && !occupants[peer]) {
+            link.extendEntry = extraMs => {
+                if (links.get(peer) !== link || link.offset !== undefined) return
+                if (!established) entry.extend(extraMs)
+                link.deadline += extraMs
+                clearTimeout(link.timer)
+                link.timer = setTimeout(expire, Math.max(0, link.deadline - performance.now()))
+            }
+        }
+        startChannel(link)
+        link.timer = setTimeout(expire, linkTimeout)
         return link
     }
 
@@ -862,7 +880,9 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
             slot, peer, room: ticket, track: drive.track, endpoint, tunnel, traffic, relay: true, limit: room.limit,
             ice, turnEnabled: !tunnel && turnEnabled && link.allowTurn,
             turnPreferredSlot: admission ? room.host : undefined,
-            turnDeadline: !established ? entry.deadline : performance.now() + linkTimeout,
+            turnDeadline: !established ? entry.deadline : link.deadline,
+            turnJoining: !established && peer === room.host,
+            extendEntry: link.extendEntry,
             onTurnAvailable() {
                 ice.agreed(peer)
                 if (peer !== room.host && slot !== room.host) {

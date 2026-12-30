@@ -45,6 +45,9 @@ body:has(#start-screen[open]) canvas { height: 100%; border-radius: 0 }
 .game-menu.loading-dialog h2 { margin: 10px 0 16px; font-size: 20px }
 .loading-dialog progress { width: 100%; accent-color: #65f1fa }
 .loading-dialog p { color: #c3d6e9; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.turn-check { text-align: center; line-height: 1.45; margin-bottom: 16px }
+.turn-check > div { margin: 12px auto 0; line-height: 0 }
+#room-loading:has(.turn-check:not([hidden])) progress { display: none }
 .game-menu :is(button,select) {
     border-radius: 3px; background: var(--surface); border-color: var(--line); color: var(--text);
 }

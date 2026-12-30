@@ -42,6 +42,8 @@ export type RoomConnection = {
     turnEnabled: boolean
     turnPreferredSlot?: number
     turnDeadline?: number
+    turnJoining?: boolean
+    extendEntry?(extraMs: number): void
     onTurnAvailable(): void
 }
 type ChannelOptions<S, E> = Partial<RoomConnection> & Omit<PairCallbacks, 'track' | 'onSnapshot' | 'onEvent' | 'onClock'> & {
@@ -421,7 +423,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             if (turn?.route && endpoint && (turn.route.renewable || turn.route.expiresAt !== undefined)) {
                 renewal = createTurnRenewal({
                     role: options.role, route: turn.route, traffic,
-                    stun: turn.route.iceServers ? [] : endpoint.pc.getConfiguration().iceServers ?? [],
+                    stun: turn.route.stun,
                     pause: () => { pendingEvents = [] },
                     replace, dispose,
                     onRenewal: applied => options.ice?.renewal(applied),

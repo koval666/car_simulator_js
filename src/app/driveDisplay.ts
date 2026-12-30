@@ -1,5 +1,6 @@
 import { vehicleTitle } from '../vehicle/catalog'
 import { createPlayback } from '../ui/playback'
+import { cancelPauseConfirmation } from '../ui/turnstile'
 import { setupHudPreferences } from '../ui/hudPreferences'
 import { LapPanel } from '../ui/lapPanel'
 import { locationName } from '../ui/tracks/trackMenu'
@@ -100,6 +101,7 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
         const hidden = !visible
         if (pauseMenu.hidden !== hidden) {
             pauseMenu.hidden = hidden
+            if (hidden) cancelPauseConfirmation()
             document.querySelector('main')!.inert = visible
             pauseMenu.scrollTop = 0
             cameras.open = false

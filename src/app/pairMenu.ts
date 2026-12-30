@@ -2,6 +2,7 @@ import { canStartPair, createGroupInvitation, createPairInvitation, invitedGroup
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
 import { selectedVehicle, vehicleTitle } from '../vehicle/catalog'
 import { createTrackDayPanel } from '../ui/trackDayPanel'
+import { turnConfirmationHint } from '../ui/turnstile'
 import { addTrackOptions, trackPosition } from '../ui/tracks/trackMenu'
 import type { PairTrack } from '../multiplayer/types'
 import type { GroupStats } from '../multiplayer/groupTypes'
@@ -265,9 +266,10 @@ export function setupMultiplayerMenu(client: SimulationClient,
         const stats = client.networkStats()
         const room = client.room
         const connected = stats && (room || stats.connected)
-        const hint = roomWarning || room?.joinHint || (connected ? '' : connectionStatus)
+        const warning = roomWarning || turnConfirmationHint()
+        const hint = warning || room?.joinHint || (connected ? '' : connectionStatus)
         if (joinHint.textContent !== hint) joinHint.textContent = hint
-        joinHint.classList.toggle('room-warning', !!roomWarning)
+        joinHint.classList.toggle('room-warning', !!warning)
         joinHint.hidden = !hint
         summary.hidden = !connected
         hud.hidden = !engineering || !connected

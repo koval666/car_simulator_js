@@ -172,10 +172,20 @@ function iceConnections(lines, events) {
     }
     const stages = []
     const access = []
+    const turnstile = []
     for (const [label, rows] of [['Входы гостей', entries], ['Итоги заездов', finals]]) {
         if (!rows.length) continue
         stages.push([label, sum(rows, 'direct'), sum(rows, 'agreed'), sum(rows, 'turn'), sum(rows, 'signal'), sum(rows, 'channel'),
             rows === entries ? sum(rows, 'catalog') : '—', rows === entries ? sum(rows, 'denied') : '—'])
+        const auto = sum(rows, 'tsAuto')
+        const manual = sum(rows, 'tsManual')
+        const required = sum(rows, 'tsRequired')
+        const failed = sum(rows, 'tsFail')
+        const reused = sum(rows, 'tsReuse')
+        const checks = auto + manual + required + failed
+        if (checks || reused) {
+            turnstile.push([label, ratio(auto + manual, checks), auto, manual, required, failed, reused])
+        }
         for (const outcome of ['ok', 'quota', 'plan', 'expired', 'http', 'network', 'timeout', 'invalid', 'cancelled', 'disabled']) {
             const total = sum(rows, 'access_' + outcome)
             if (total) access.push([label, outcome, total])
@@ -183,6 +193,8 @@ function iceConnections(lines, events) {
     }
     table(lines, 'Попытки и отказы WebRTC',
         ['Наблюдение', 'Прямых', 'Согласован TURN', 'Попыток TURN', 'Отказ сигнализации', 'Отказ канала', 'Сбой до запроса места', 'Отказ хоста'], stages)
+    table(lines, 'Допуск через Turnstile',
+        ['Наблюдение', 'Успешных проверок', 'Автоматически', 'Вручную', 'Нужно участие в паузе', 'Ошибки', 'Повторных применений допуска'], turnstile)
     table(lines, 'Загрузка доступа к TURN', ['Наблюдение', 'Результат', 'Запросов'], access)
     lines.push('', 'Входы включают перебор комнат. Итоги и входы пересекаются, их нельзя складывать. Квота учитывается только по явному ответу quota.')
     if (!finals.length) return

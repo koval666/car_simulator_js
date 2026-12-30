@@ -211,6 +211,7 @@ function receiveSignal(peer, event, seen, onMessage, onCandidate, onRoom) {
     if (message.turn === 'available' && message.turnVersion === 2) {
         envelope.turnVersion = 2
         envelope.turnTls = message.turnTls === true
+        envelope.turnAdmission = message.turnAdmission === true
     }
     if (message.turnStage !== undefined || message.turnMode !== undefined) {
         if (message.turn !== 'relay' || ![1, 2, 3].includes(message.turnStage)

@@ -18,6 +18,13 @@
     padding: clamp(14px, 3vw, 30px); display: grid;
     grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(14px, 3vw, 32px);
 }
+#turn-reminder {
+    grid-column: 1 / -1; padding: 10px; color: var(--text); background: var(--surface);
+    border-left: 2px solid var(--accent); line-height: 1.4; text-align: center;
+}
+#turn-reminder button { padding-inline: 16px; margin: 4px 8px; color: var(--accent) }
+#turn-reminder .turn-check { margin: 0 }
+#turn-reminder:has(.turn-check:not([hidden])) button { display: none }
 .pause-card h2 { font-size: clamp(28px,4vw,42px); margin: 0; line-height: 1.05 }
 #pause-location { color: var(--secondary); font-size: 14px; margin: 8px 0 20px; overflow-wrap: anywhere }
 #pause-menu .pause-card { background: linear-gradient(130deg,#222632f7,#101114fa 60%) }

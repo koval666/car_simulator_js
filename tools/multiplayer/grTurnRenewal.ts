@@ -1,7 +1,7 @@
 import { readIceCandidate } from './nostr.js'
 import { createEndpoint } from './rtcLink.js'
 import { createTrickleIce } from './trickleIce.js'
-import { loadTurnAccess } from './turnAccess.js'
+import { backgroundCheckMs, maintainTurnSession, requestRelay } from './turnAdmission'
 import type { ChannelTraffic, Endpoint } from './grChannel'
 import type { TurnRoute } from './grTurn'
 
@@ -38,7 +38,7 @@ type RenewalMessage = {
 type Attempt = {
     controller: AbortController
     ice: ReturnType<typeof createTrickleIce>
-    phase: 'loading' | 'ready' | 'exchanging' | 'offered' | 'checking' | 'verified' | 'barrier' | 'committing'
+    phase: 'waiting' | 'loading' | 'ready' | 'exchanging' | 'offered' | 'checking' | 'verified' | 'barrier' | 'committing'
     remoteReady?: boolean
     remoteFailure?: 'retry' | 'stop'
     endpoint?: Endpoint
@@ -49,6 +49,8 @@ type Attempt = {
 
 export function createTurnRenewal(options: RenewalOptions) {
     const { role, route, traffic, access, onRenewal, send, fail } = options
+    const attemptLimit = attemptTimeoutMs + (route.admission ? 2 * backgroundCheckMs : 0)
+    let stopMaintenance: (() => void) | undefined
     let expiresAt = route.expiresAt
     let renewalId = route.renewalId
     let expiryTimer: number
@@ -75,6 +77,7 @@ export function createTurnRenewal(options: RenewalOptions) {
     function close(dropped = false) {
         if (closed) return
         closed = true
+        stopMaintenance?.()
         if (dropped && role === 'host' && attempts && !blocked) onRenewal?.(false)
         clearTimeout(expiryTimer)
         clearTimeout(dueTimer)
@@ -92,7 +95,13 @@ export function createTurnRenewal(options: RenewalOptions) {
     function schedule() {
         clearTimeout(expiryTimer)
         clearTimeout(dueTimer)
-        if (expiresAt === undefined) return
+        if (expiresAt === undefined) {
+            stopMaintenance?.()
+            stopMaintenance = undefined
+            acceptRenewalAt = 0
+            return
+        }
+        stopMaintenance ??= maintainTurnSession(access)
         const left = expiresAt - Date.now()
         expiryTimer = window.setTimeout(failed, Math.max(0, left))
         if (!route.renewable) return
@@ -115,7 +124,7 @@ export function createTurnRenewal(options: RenewalOptions) {
         retire()
         clearTimeout(dueTimer)
         const left = expiresAt === undefined ? Infinity : expiresAt - Date.now()
-        const repeat = retry && attempts < 2 && left > retryDelayMs + attemptTimeoutMs
+        const repeat = retry && attempts < 2 && left > retryDelayMs + attemptLimit
         if ((notify || retry && !repeat) && !transmit(repeat ? 'retry' : 'stop')) return
         if (!repeat) {
             blocked = true
@@ -230,7 +239,7 @@ export function createTurnRenewal(options: RenewalOptions) {
         if (transmit('description', { description })) attempt.ice.sendCandidates()
     }
 
-    async function start() {
+    function start() {
         if (closed || current || blocked) return
         if (expiresAt !== undefined && expiresAt <= Date.now()) return failed()
         clearTimeout(dueTimer)
@@ -242,32 +251,44 @@ export function createTurnRenewal(options: RenewalOptions) {
         const ice = createTrickleIce(signal,
             (candidate: RTCIceCandidateInit) => !signal.aborted && transmit('candidate', { candidate }),
             () => { if (!signal.aborted) defer(true) })
-        const attempt: Attempt = { phase: 'loading', controller, ice }
+        const attempt: Attempt = { phase: 'waiting', controller, ice }
         current = attempt
-        attemptTimer = window.setTimeout(() => { if (current === attempt) defer(true) }, attemptTimeoutMs)
+        attemptTimer = window.setTimeout(() => { if (current === attempt) defer(true) }, attemptLimit)
         if (role === 'guest' && !transmit('request')) return
+        if (!route.admission || expiresAt !== undefined) void prepare(attempt, expiresAt !== undefined)
+    }
+
+    async function prepare(attempt: Attempt, relay: boolean) {
+        attempt.phase = 'loading'
         try {
-            if (expiresAt !== undefined) {
+            if (relay) {
                 const previousId = attempts === 1 ? renewalId : undefined
-                const result = await loadTurnAccess(signal, route.tlsOnly, route.renewable, previousId)
-                if (signal.aborted) return
-                access(result.status)
-                if (result.status === 'timeout' || result.status === 'network') return defer(attempt.remoteFailure !== 'stop')
-                if (result.status === 'http') {
-                    const code = result.httpStatus
-                    if (code === 429 || code === 503) return defer(false)
-                    if (code === 408 || code >= 500) return defer(attempt.remoteFailure !== 'stop')
-                }
-                if (result.status !== 'ok' || result.expiresAt <= expiresAt) return failed()
+                const result = await requestRelay(attempt.controller.signal, route, access, false, previousId)
+                if (current !== attempt) return
+                if (result.status !== 'admission') access(result.status)
                 if (attempt.remoteFailure) return defer(attempt.remoteFailure === 'retry', false)
-                attempt.endpoint = createEndpoint(result.iceServers, 'relay')
-                attempt.expiresAt = result.expiresAt
-                attempt.renewalId = result.renewalId
-            } else {
-                attempt.endpoint = createEndpoint(options.stun)
+                if (result.status === 'ok') {
+                    if (expiresAt !== undefined && result.expiresAt <= expiresAt) return failed()
+                    attempt.endpoint = createEndpoint(result.iceServers, 'relay')
+                    attempt.expiresAt = result.expiresAt
+                    attempt.renewalId = result.renewalId
+                } else if (!route.admission || expiresAt !== undefined && result.status !== 'admission'
+                    && !(result.status === 'http' && [401, 403].includes(result.httpStatus))) {
+                    if (result.status === 'admission') return defer(false)
+                    if (result.status === 'timeout' || result.status === 'network') return defer(true)
+                    if (result.status === 'http') {
+                        const code = result.httpStatus
+                        if (code === 429 || code === 503) return defer(false)
+                        if (code === 408 || code >= 500) return defer(true)
+                    }
+                    return failed()
+                }
             }
+            if (route.admission && expiresAt !== undefined
+                && !transmit(attempt.endpoint ? 'relay' : 'direct')) return
+            attempt.endpoint ??= createEndpoint(options.stun)
             verifyChannels(attempt)
-            ice.selectPeer(attempt.endpoint.pc, 'peer', round)
+            attempt.ice.selectPeer(attempt.endpoint.pc, 'peer', round)
             attempt.phase = 'ready'
             if (role === 'host') transmit('ready')
             else if (attempt.remoteReady) await describe(attempt)
@@ -300,7 +321,9 @@ export function createTurnRenewal(options: RenewalOptions) {
         const attempt = current
         if (!attempt) return
         try {
-            if (action === 'retry') defer(true, false)
+            if (attempt.phase === 'waiting' && (action === 'direct' || action === 'relay')) {
+                await prepare(attempt, action === 'direct')
+            } else if (action === 'retry') defer(true, false)
             else if (action === 'candidate') {
                 const value = readIceCandidate(candidate)
                 if (value) attempt.ice.receive('peer', { candidate: value, attempt: round })

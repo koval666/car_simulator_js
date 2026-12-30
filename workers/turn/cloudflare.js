@@ -22,12 +22,11 @@ function credentialsUrl(env) {
 function isTemporaryValue(value, env) {
     return typeof value === 'string' && /^[!-~]{1,512}$/.test(value)
         && value !== env.TURN_KEY_API_TOKEN && value !== env.CLOUDFLARE_ANALYTICS_TOKEN
-        && value !== env.TURN_KEY_ID && value !== env.CLOUDFLARE_ACCOUNT_ID;
+        && value !== env.TURN_KEY_ID && value !== env.CLOUDFLARE_ACCOUNT_ID && value !== env.TURNSTILE_SECRET_KEY;
 }
 
-export async function issueCredentials(env) {
+export async function issueCredentials(env, customIdentifier = crypto.randomUUID()) {
     const expiresAt = Date.now() + ttl * 1000;
-    const customIdentifier = crypto.randomUUID();
     const response = await post(`${credentialsUrl(env)}/generate-ice-servers`,
         env.TURN_KEY_API_TOKEN, { ttl, customIdentifier }, 1000);
     if (!response.ok) throw new Error();

@@ -1,4 +1,4 @@
-import { loadTurnAccess } from './turnAccess.js'
+import { backgroundCheckMs, interactiveCheckMs, requestRelay } from './turnAdmission'
 
 const directWaitMs = 5000
 const singleRelayMs = 5000
@@ -10,6 +10,8 @@ type Role = 'host' | 'guest'
 type Mode = Role | 'both'
 export type TurnStage = { turnStage?: number, turnMode?: Mode }
 export type TurnRoute = {
+    stun: RTCIceServer[]
+    admission: boolean
     iceServers?: RTCIceServer[]
     expiresAt?: number
     renewalId?: string
@@ -27,6 +29,9 @@ type TurnOptions = {
     role: Role
     signal: AbortSignal
     deadline?: number
+    stun: RTCIceServer[]
+    joining: boolean
+    extendEntry?(extraMs: number): void
     preferHost: boolean
     cloudflare: boolean
     tlsOnly: boolean
@@ -50,9 +55,11 @@ export function sameTurnStage(a: TurnStage, b: TurnStage) {
 
 export function createTurnFallback(options: TurnOptions) {
     const { role, signal, cloudflare, tlsOnly, access, begin, offer, failed } = options
-    const deadline = Math.min(options.deadline ?? Infinity, performance.now() + 30000) - admissionMs
+    let deadline = Math.min(options.deadline ?? Infinity, performance.now() + 30000) - admissionMs
     let available: boolean | undefined
     let negotiated = false
+    let admission = false
+    let extended = false
     let modes: Mode[] = []
     let current: TurnAttempt | undefined
     let lastStage: TurnStage | undefined
@@ -100,14 +107,34 @@ export function createTurnFallback(options: TurnOptions) {
         stopStage()
         clearTimeout(deadlineTimer)
         available = false
-        if (replaced) finish(reason)
+        if (replaced || admission && lastStage) finish(reason)
         else if (directError) finish(directError)
         else if (notify) send('turnUnavailable', lastStage)
+    }
+
+    function allowCheckTime() {
+        if (!admission || extended || !options.extendEntry) return
+        extended = true
+        const extra = interactiveCheckMs + backgroundCheckMs
+        deadline += extra
+        options.extendEntry(extra)
+        if (role === 'host') {
+            clearTimeout(deadlineTimer)
+            deadlineTimer = window.setTimeout(() => disable(), Math.max(0, deadline - performance.now()))
+        }
+    }
+
+    function checkTime(mode: Mode) {
+        if (!admission) return 0
+        if (!options.extendEntry) return backgroundCheckMs
+        const joining = options.joining ? role : role === 'host' ? 'guest' : 'host'
+        return mode === 'both' || mode === joining ? interactiveCheckMs : backgroundCheckMs
     }
 
     function next() {
         if (!available || signal.aborted || role !== 'guest') return
         stopStage()
+        allowCheckTime()
         const remaining = deadline - performance.now()
         if (negotiated && remaining <= 0) return disable()
         if (negotiated && remaining < singleRelayMs + finalRelayMs && modes.includes('both')) modes = ['both']
@@ -117,7 +144,7 @@ export function createTurnFallback(options: TurnOptions) {
         const stage = negotiated ? { turnStage: ++step, turnMode: mode } : {}
         if (negotiated) {
             const duration = mode === 'both' ? finalRelayMs : singleRelayMs
-            timer = window.setTimeout(next, Math.min(remaining, duration))
+            timer = window.setTimeout(next, Math.min(remaining, duration + checkTime(mode)))
         }
         send('turnRequest', stage)
         void prepare(stage)
@@ -126,6 +153,11 @@ export function createTurnFallback(options: TurnOptions) {
     function tryOffer(attempt: TurnAttempt) {
         if (attempt.switched || !remoteReady || !attempt.route || attempt.signal.aborted) return
         if (negotiated && performance.now() >= deadline) return disable()
+        if (admission) {
+            clearTimeout(timer)
+            const duration = attempt.stage.turnMode === 'both' ? finalRelayMs : singleRelayMs
+            timer = window.setTimeout(next, Math.min(deadline - performance.now(), duration))
+        }
         attempt.switched = replaced = true
         offer(attempt)
     }
@@ -137,13 +169,13 @@ export function createTurnFallback(options: TurnOptions) {
         current = attempt
         remoteReady = false
         begin(attempt)
-        const route: TurnRoute = { renewable: negotiated, tlsOnly }
+        const route: TurnRoute = { renewable: negotiated, tlsOnly, admission, stun: options.stun }
         if (!negotiated || stage.turnMode === 'both' || stage.turnMode === role) {
-            const result = await loadTurnAccess(attempt.signal, tlsOnly, route.renewable)
+            const result = await requestRelay(attempt.signal, route, access, options.joining)
             if (attempt.signal.aborted) return
-            access(result.status)
+            if (result.status !== 'admission') access(result.status)
             if (result.status !== 'ok') {
-                if (negotiated && (result.status === 'timeout' || result.status === 'network')) {
+                if (negotiated && (admission || result.status === 'timeout' || result.status === 'network')) {
                     if (role === 'guest') {
                         modes = modes.filter(mode => mode === 'host')
                         next()
@@ -166,11 +198,12 @@ export function createTurnFallback(options: TurnOptions) {
         else tryOffer(attempt)
     }
 
-    function agreed(enabled: boolean, versioned: boolean, remoteTls: boolean) {
+    function agreed(enabled: boolean, versioned: boolean, remoteTls: boolean, supportsAdmission: boolean) {
         if (signal.aborted || available !== undefined) return
         if (!enabled) return disable()
         available = true
         negotiated = cloudflare && versioned
+        admission = negotiated && supportsAdmission
         const guestTls = role === 'guest' ? tlsOnly : remoteTls
         const hostTls = role === 'guest' ? remoteTls : tlsOnly
         modes = negotiated ? relayModes(options.preferHost, guestTls, hostTls) : ['both']
@@ -213,6 +246,7 @@ export function createTurnFallback(options: TurnOptions) {
             if (negotiated) {
                 if (stage.turnStage! <= step || !stage.turnMode || !modes.includes(stage.turnMode)
                     || performance.now() >= deadline) return
+                allowCheckTime()
                 step = stage.turnStage!
                 modes = stage.turnMode === 'both' ? [] : modes.filter(mode => mode !== stage.turnMode)
             } else if (current) return

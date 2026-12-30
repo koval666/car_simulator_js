@@ -1,3 +1,4 @@
+import { MathUtils } from 'three'
 import type { Command, Dynamics } from '../physics/dynamics'
 import { availableAxleTorque, coupledRpm, directionSpeedLimit, idleRpm, revLimit, topGear } from '../physics/powertrain'
 import { carrierSpeed } from '../physics/driveline'
@@ -37,7 +38,8 @@ function keyboardSteering(current: number, turn: number, speed: number, dt: numb
     if (!turn || current * turn < 0) return approach(current, 0, 3.2 * dt)
 
     if (isKart(vehicleProfile.id)) {
-        const rate = 1.6 / (1 + (speed / 10.5) ** 2)
+        const lowSpeed = 1 - MathUtils.smoothstep(Math.abs(speed) * 3.6, 20, 35)
+        const rate = 1.6 * (1 + .1 * lowSpeed) / (1 + (speed / 10.5) ** 2)
         return approach(current, turn, rate * dt)
     }
 

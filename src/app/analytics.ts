@@ -18,7 +18,7 @@ function loadTracker() {
         script.async = true
         script.src = 'https://cloud.umami.is/script.js'
         Object.assign(script.dataset, {
-            websiteId: '373540da-b820-46ac-b09c-0320a4718720',
+            websiteId: 'c1849003-da3e-402e-b4ea-9f31edb69339',
             tag: __GAME_VERSION__,
             autoTrack: 'false',
             saltRotation: 'daily',

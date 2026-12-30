@@ -5,7 +5,10 @@ import { createGunzip } from 'node:zlib'
 import { pipeline } from 'node:stream/promises'
 import { parse } from 'csv-parse'
 
-const website = '373540da-b820-46ac-b09c-0320a4718720'
+const websites = new Set([
+    '373540da-b820-46ac-b09c-0320a4718720',
+    'c1849003-da3e-402e-b4ea-9f31edb69339',
+])
 const relevant = /^(room_(search|entry|shared)|(?:solo|room)_(start|session|progress)|relay_health|turnix_health|simulation_interruption|track_load_error)$/
 const fields = new Set(('version track result available preview ms action stage role minutes repeat activeSeconds fps bots '
     + 'interruptions reason recoveries maxRecoveryMs recovering hostChanges viaBackup mode cause lagMs inputAgeMs '
@@ -71,7 +74,7 @@ async function readTable(path, consume) {
     try {
         await pipeline(...streams, csv, async rows => {
             for await (const row of rows) {
-                if (type && (!row.websiteid || row.websiteid === website)) consume(type, row)
+                if (type && (!row.websiteid || websites.has(row.websiteid))) consume(type, row)
             }
         })
     } catch (error) {

@@ -65,7 +65,7 @@ function events(operation, report, version) {
 
 async function send(data) {
     const payload = {
-        website: '373540da-b820-46ac-b09c-0320a4718720',
+        website: 'c1849003-da3e-402e-b4ea-9f31edb69339',
         hostname: 'ya-gonka.teadev.ru',
         url: '/turnix-health',
         name: 'turnix_health',

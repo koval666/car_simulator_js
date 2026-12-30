@@ -61,7 +61,8 @@ export function captureInstruments(car: Dynamics, handbrake: number, diagnostics
         roll: car.roll, yawRate: car.angular.y, handbrake,
         absActive: car.absActive, tcActive: car.tcActive,
         drive: {
-            gear: drive.gear, omega: drive.omega, stalled: drive.stalled,
+            gear: drive.gear, omega: drive.omega, revLimiterActive: drive.revLimiterActive,
+            stalled: drive.stalled,
             cranking: drive.cranking, canStartEngine: drive.canStartEngine,
             clutchSlip: drive.clutchSlip, lockingTorque: drive.lockingTorque
         },

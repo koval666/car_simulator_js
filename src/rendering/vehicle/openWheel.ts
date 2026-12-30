@@ -216,8 +216,8 @@ function buildCockpit(carbon: T.Material, trim: T.Material) {
     bar.position.x = -.055
     rim.add(bar)
     function setRpm(rpm: number) {
-        bar.scale.x = T.MathUtils.clamp(rpm / vehicleProfile.engine.revLimit, 0, 1)
-        screen.color.setHex(bar.scale.x > .94 ? 0xff462b : 0x71dfde)
+        bar.scale.x = T.MathUtils.clamp(Math.round(rpm) / vehicleProfile.engine.revLimit, 0, 1)
+        screen.color.setHex(bar.scale.x === 1 ? 0xff462b : 0x71dfde)
     }
 
     finishParts(cabin)

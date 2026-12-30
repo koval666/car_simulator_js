@@ -13,12 +13,13 @@
 }
 .hud { isolation: isolate }
 .tach {
-    grid-column: 1/-1; background: linear-gradient(to right,#ffffff47 87%,#ff4739cf 87%);
+    grid-column: 1/-1; background: #ffffff47; box-shadow: inset -2px 0 #ff4739cf;
     height: .17em; transform: skewX(-28deg) translateX(.1em);
-    mask-image: repeating-linear-gradient(90deg,black 0 5.8%,transparent 5.8% 6.66667%);
+    mask-image: repeating-linear-gradient(90deg,black 0 5.92%,transparent 5.92% 6.72%);
 }
 .tach i { display: block; background: var(--accent); width: var(--revs); height: 100% }
-.tach.limit i, .shift-now #gear::before { background: #ff674a }
+.tach.limit i { background: #ff674a }
+.shift-now #gear::before { background: #ffc26b }
 #speed { font: inherit; min-width: 0; text-align: right; letter-spacing: -.045em }
 .units { font-size: max(11px,.29em); white-space: nowrap }
 #direction { position: absolute; right: 100%; color: var(--accent); font-size: 1.4em }

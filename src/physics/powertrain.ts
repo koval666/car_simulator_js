@@ -117,6 +117,10 @@ export class Powertrain {
     private shiftTime = 0
     private shiftDirection = 0
 
+    get revLimiterActive() {
+        return this.limiting
+    }
+
     get stalled() {
         return !this.cranking && this.omega < ignitionRpm * radiansPerRpm
     }

@@ -11,7 +11,7 @@ const driveFlags = ['limiting', 'shifted', 'firing', 'cranking', 'starterUnlocke
 const drivelineNumbers = ['clutchSlip', 'dt', 'impulse', 'transmitted', 'front', 'rear', 'center'] as const
 const wheelNumbers = [
     'travel', 'speed', 'steer', 'steeringRate', 'omega', 'spin', 'appliedLoad', 'slipRatio',
-    'contactSpeed', 'rimSpeed', 'load', 'rollingRadius',
+    'contactSpeed', 'rimSpeed', 'load',
 ] as const
 const hubNumbers = ['offsetX', 'offsetZ'] as const
 const tireNumbers = ['temperature', 'pressure', 'wear', 'rate', 'distanceKm'] as const

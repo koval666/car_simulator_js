@@ -48,6 +48,7 @@ export class Wheel {
     readonly hub = createHubPose()
     readonly travelAxis = new Vector3(0, 1, 0)
     readonly mount = new Vector3()
+    readonly rollingRadius: number
     readonly preload: number
     readonly restLength: number
     private readonly normal = new Constraint()
@@ -93,7 +94,6 @@ export class Wheel {
     driveTorque = 0
     slipRatio = 0
     slipAngle = 0
-    rollingRadius: number
 
     contactSpeed = 0
     rimSpeed = 0
@@ -174,7 +174,6 @@ export class Wheel {
         this.patch.update(this.mount, orientation, up, this.arm, length, this.restLength,
             this.steer, this.steeringRate, velocity, this.index, this.camber, this.travelAxis, this.tire.rate)
         this.deflection = this.patch.samples[4].deflection
-        this.rollingRadius = this.axle.tire.radius - this.deflection
         this.load = this.patch.load
         if (this.load === 0) {
             this.fx = this.fy = this.patchMoment = 0

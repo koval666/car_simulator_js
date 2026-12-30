@@ -57,25 +57,46 @@ export function sampleHub(pose: HubPose,
     pose.camber = mirror * (camber + v * (samples[b + 3] + u * (samples[d + 3] - samples[b + 3]) - camber))
 }
 
-export function staticHubGeometry(axle: AxleProfile, load: number, rate: number) {
+export function contactRateScale(meanSquaredDeflection: number, shoulderGap: number) {
+    const gapSquared = shoulderGap ** 2
+    if (2 * meanSquaredDeflection <= gapSquared) return 2
+    return 1 + shoulderGap / Math.sqrt(4 * meanSquaredDeflection - gapSquared)
+}
+
+function solveHubGeometry(axle: AxleProfile,
+    load: number,
+    rate: number,
+    rateScale: typeof contactRateScale) {
     const { tire, kinematics } = axle
     const shoulderGap = tire.radius - Math.sqrt(tire.radius ** 2 - tire.halfPatchLength ** 2)
-    if (!kinematics) return { shoulderGap, hubHeight: tire.radius - load / rate - shoulderGap / 2 }
-
     const hub = createHubPose()
-    sampleHub(hub, kinematics, axle.bump, axle.droop, 0, 0, false)
+    if (kinematics) sampleHub(hub, kinematics, axle.bump, axle.droop, 0, 0, false)
     const c = Math.cos(hub.camber), s = Math.sin(hub.camber)
     let lower = 0, upper = Math.hypot(tire.radius, tire.halfPatchWidth)
     for (let i = 0; i < 48; i++) {
         const height = (lower + upper) / 2
         let compression = 0
+        let meanSquaredDeflection = 0
         for (const radius of [tire.radius, tire.radius - shoulderGap]) {
             const center = radius * c - height
             const edge = s * tire.halfPatchWidth
-            compression += (Math.max(0, center - edge) + 2 * Math.max(0, center) + Math.max(0, center + edge)) / 8
+            const left = Math.max(0, center - edge)
+            const middle = Math.max(0, center)
+            const right = Math.max(0, center + edge)
+            compression += (left + 2 * middle + right) / 8
+            meanSquaredDeflection += (left ** 2 + 2 * middle ** 2 + right ** 2) / 8
         }
-        if (compression * rate > load) lower = height
+        if (compression * rate * rateScale(meanSquaredDeflection, shoulderGap) > load) lower = height
         else upper = height
     }
     return { shoulderGap, hubHeight: (lower + upper) / 2 }
+}
+
+export function staticHubGeometry(axle: AxleProfile, load: number, rate: number) {
+    return solveHubGeometry(axle, load, rate, contactRateScale)
+}
+
+export function modelHubHeight(axle: AxleProfile, load: number) {
+    // Привязка кузова и камеры в выпущенных моделях рассчитана без поправки жёсткости на кривизну протектора.
+    return solveHubGeometry(axle, load, axle.tire.rate, () => 1).hubHeight
 }

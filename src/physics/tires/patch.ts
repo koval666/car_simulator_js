@@ -1,6 +1,7 @@
 import type { Surface, SurfaceFriction, SurfaceMaterial } from '../../world/surface'
 import { Vector3, Quaternion } from 'three'
 import type { wheelAxles } from '../../vehicle/coupe'
+import { contactRateScale } from '../../vehicle/kinematics'
 
 type Axle = typeof wheelAxles[number]
 
@@ -257,6 +258,10 @@ export class ContactPatch {
         tireRate: number) {
         this.locateSamples(mount, orientation, up, length, restLength, steer, camber)
 
+        let meanSquaredDeflection = 0
+        for (const part of this.samples) meanSquaredDeflection += part.weight * part.deflection ** 2
+        const contactRate = tireRate * contactRateScale(meanSquaredDeflection, this.axle.shoulderGap)
+
         this.load = 0
         this.gravelLoad = 0
         this.hasSlope = false
@@ -281,7 +286,7 @@ export class ContactPatch {
             v.z += velocity[2] - steeringRate * offset.x
             const rate = -v.applyQuaternion(orientation).dot(part.ray.normal)
             const damping = this.axle.tire.damping * Math.min(1, part.deflection / .003)
-            part.load = part.weight * Math.max(0, tireRate * part.deflection + damping * rate)
+            part.load = part.weight * Math.max(0, contactRate * part.deflection + damping * rate)
             this.load += part.load
             if (part.ray.material === 'gravel') this.gravelLoad += part.load
             if (part.ray.normal.x || part.ray.normal.z) this.hasSlope = true

@@ -8,11 +8,65 @@ import { Quaternion, Vector3 } from 'three'
 import { Wheel } from './contact'
 import { captureSteeringTorque } from './steeringTorque'
 import { coupe, gravity, hubs, sprungCenter, sprungInertia, sprungInertiaYZ, vehicleProfile, wheelAxles } from '../vehicle/coupe'
-import { addScaled, Inertia } from './inertia'
+import { addScaled, Constraint, Inertia } from './inertia'
 import { Powertrain, type DriveInput } from './powertrain'
 
 export type Command = DriveInput & { steering: number }
 const neutral: Command = { steering: 0, gear: 0, clutch: 1, throttle: 0, brake: 0, handbrake: 0 }
+
+class WheelSpin {
+    private readonly axis = new Vector3()
+    private readonly reaction = new Constraint()
+    private absoluteSpeed = 0
+    private relativeSpeed = 0
+    private bodySpeed = 0
+
+    private orient(wheel: Wheel) {
+        const c = Math.cos(wheel.camber)
+        this.axis.set(-Math.cos(wheel.steer) * c, Math.sin(wheel.camber), Math.sin(wheel.steer) * c)
+    }
+
+    capture(wheel: Wheel, angular: Vector3) {
+        this.orient(wheel)
+        this.absoluteSpeed = wheel.omega + this.axis.dot(angular)
+    }
+
+    addMomentum(wheel: Wheel, momentum: Vector3, torque: Vector3, dt: number) {
+        const { x, y, z } = this.axis
+        this.orient(wheel)
+        const spin = this.absoluteSpeed * wheel.axle.tire.inertia
+        momentum.addScaledVector(this.axis, spin)
+        torque.x += (x - this.axis.x) * spin / dt
+        torque.y += (y - this.axis.y) * spin / dt
+        torque.z += (z - this.axis.z) * spin / dt
+    }
+
+    private projection(velocity: Float64Array) {
+        return this.axis.x * velocity[3] + this.axis.y * velocity[4] + this.axis.z * velocity[5]
+    }
+
+    prepare(wheel: Wheel, matrix: Inertia, velocity: Float64Array) {
+        this.axis.toArray(this.reaction.row, 3)
+        this.reaction.prepare(matrix)
+        this.bodySpeed = this.projection(velocity)
+        wheel.omega = this.absoluteSpeed - this.bodySpeed
+    }
+
+    beginIteration(wheel: Wheel) {
+        this.relativeSpeed = wheel.omega
+    }
+
+    applyReaction(wheel: Wheel, velocity: Float64Array) {
+        const impulse = (this.relativeSpeed - wheel.omega) * wheel.axle.tire.inertia
+        if (impulse) addScaled(velocity, this.reaction.response, impulse)
+    }
+
+    updateSpeed(wheel: Wheel, velocity: Float64Array) {
+        const speed = this.projection(velocity)
+        wheel.omega += this.bodySpeed - speed
+        this.bodySpeed = speed
+    }
+}
 
 export class Dynamics {
     readonly center = new Vector3().fromArray(sprungCenter)
@@ -32,6 +86,7 @@ export class Dynamics {
     private readonly velocity = new Float64Array(10)
     private readonly forces = new Float64Array(10)
     private readonly inertia = new Inertia()
+    private readonly spins = wheelAxles.map(() => new WheelSpin())
     private readonly scratch = new Vector3()
     private readonly axis = new Vector3()
     private readonly rotation = new Quaternion()
@@ -108,10 +163,12 @@ export class Dynamics {
             momentum.y += sprungInertiaYZ * omega.z
             momentum.z += sprungInertiaYZ * omega.y
         }
-        const torque = momentum.cross(omega)
+        const torque = this.axis.set(0, 0, 0)
+        for (const w of this.wheels) this.spins[w.index].addMomentum(w, momentum, torque, dt)
+        torque.add(momentum.cross(omega))
         if (force) {
             force.toArray(this.forces)
-            if (arm) torque.add(this.axis.crossVectors(arm, force))
+            if (arm) torque.add(this.scratch.crossVectors(arm, force))
         }
         torque.toArray(this.forces, 3)
         addAirDrag(this.forces, this.velocity, coupe.dragArea, dragReduction)
@@ -132,6 +189,7 @@ export class Dynamics {
 
     private solveContacts(dt: number, input: Command) {
         for (const wheel of this.wheels) {
+            this.spins[wheel.index].prepare(wheel, this.inertia, this.velocity)
             const brake = this.slipControl.serviceBrake(input, wheel.index)
             const limit = wheel.brake.prepareLimit(brake, input.handbrake)
             wheel.prepare(this.inertia, this.velocity, dt, limit, this.rollingResistance)
@@ -142,6 +200,7 @@ export class Dynamics {
         const normalPasses = 12
         let passes = normalPasses
         for (let iteration = 0; iteration < passes; iteration++) {
+            for (let i = 0; i < 4; i++) this.spins[i].beginIteration(this.wheels[i])
             this.drive.solveClutch(this.wheels)
             for (let i = 0; i < 4; i++) {
                 const index = iteration % 2 === 0 ? i : 3 - i
@@ -150,6 +209,8 @@ export class Dynamics {
             this.drive.driveline.solveDifferentials(this.wheels, this.setup)
             this.barriers?.solve(this.velocity)
             this.ground.solve(this.velocity)
+            for (let i = 0; i < 4; i++) this.spins[i].applyReaction(this.wheels[i], this.velocity)
+            for (let i = 0; i < 4; i++) this.spins[i].updateSpeed(this.wheels[i], this.velocity)
 
             if (iteration + 1 === normalPasses && (this.barriers?.hasCandidates() || this.ground.hasNormalImpulse())) {
                 passes = 24
@@ -179,6 +240,7 @@ export class Dynamics {
     }
 
     step(dt: number, input = neutral, dragReduction = 0, bodyForce?: Vector3, bodyArm?: Vector3) {
+        for (const w of this.wheels) this.spins[w.index].capture(w, this.angular)
         this.refresh(input.steering, dt)
         const throttle = this.slipControl.update(input, this.setup, this.wheels, this.speed, dt)
         this.drive.begin(dt, input, this.speed, throttle, this.wheels)

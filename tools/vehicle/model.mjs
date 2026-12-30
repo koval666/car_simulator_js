@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util'
 import { Box3, Matrix4, Quaternion, Vector3 } from 'three'
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer'
 import { bodyModelOffset, validateVehicleProfile } from '../../src/vehicle/profile.ts'
-import { staticHubGeometry } from '../../src/vehicle/kinematics.ts'
+import { modelHubHeight } from '../../src/vehicle/kinematics.ts'
 import { readKn5 } from '../kn5.mjs'
 import { Glb, saveModels } from '../glb.mjs'
 import { openData } from './data.mjs'
@@ -80,7 +80,7 @@ function wheelGeometry(meshes, profile, side) {
     const frontShare = profile.body.frontWeightShare
     const axleShare = side[1] === 'F' ? frontShare : 1 - frontShare
     const load = profile.body.mass * 9.81 * axleShare / 2
-    const {hubHeight} = staticHubGeometry(axle, load, axle.tire.rate)
+    const hubHeight = modelHubHeight(axle, load)
     const position = new Vector3(
         (side[0] === 'L' ? -1 : 1) * axle.track / 2,
         hubHeight,

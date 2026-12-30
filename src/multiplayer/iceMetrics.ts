@@ -103,12 +103,9 @@ export class IceMetrics {
     }
 
     access(status: string) {
-        const turnstile = ['tsAuto', 'tsManual', 'tsRequired', 'tsFail', 'tsReuse'].includes(status)
-        if (!turnstile && !['ok', 'disabled', 'cancelled', 'timeout', 'network', 'http', 'invalid', 'expired', 'quota', 'plan'].includes(status)) return
-
-        const key = turnstile ? status : 'access_' + status
-        add(this.counts, key)
-        if (this.entry) add(this.entry, key)
+        if (!['ok', 'disabled', 'cancelled', 'timeout', 'network', 'http', 'invalid', 'expired', 'quota', 'plan'].includes(status)) return
+        add(this.counts, 'access_' + status)
+        if (this.entry) add(this.entry, 'access_' + status)
     }
 
     renewal(applied: boolean) {

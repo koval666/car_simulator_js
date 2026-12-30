@@ -1,4 +1,4 @@
-import { backgroundCheckMs, interactiveCheckMs, requestRelay } from './turnAdmission'
+import { loadTurnAccess, turnAccessTimeoutMs } from './turnAccess.js'
 
 const directWaitMs = 5000
 const singleRelayMs = 5000
@@ -11,10 +11,9 @@ type Mode = Role | 'both'
 export type TurnStage = { turnStage?: number, turnMode?: Mode }
 export type TurnRoute = {
     stun: RTCIceServer[]
-    admission: boolean
+    swap: boolean
     iceServers?: RTCIceServer[]
     expiresAt?: number
-    renewalId?: string
     renewable: boolean
     tlsOnly: boolean
 }
@@ -33,7 +32,6 @@ type TurnOptions = {
     joining: boolean
     extendEntry?(extraMs: number): void
     preferHost: boolean
-    cloudflare: boolean
     tlsOnly: boolean
     send(message: string, stage?: TurnStage): Promise<unknown>
     access(status: string): void
@@ -54,11 +52,11 @@ export function sameTurnStage(a: TurnStage, b: TurnStage) {
 }
 
 export function createTurnFallback(options: TurnOptions) {
-    const { role, signal, cloudflare, tlsOnly, access, begin, offer, failed } = options
+    const { role, signal, tlsOnly, access, begin, offer, failed } = options
     let deadline = Math.min(options.deadline ?? Infinity, performance.now() + 30000) - admissionMs
     let available: boolean | undefined
     let negotiated = false
-    let admission = false
+    let swap = false
     let extended = false
     let modes: Mode[] = []
     let current: TurnAttempt | undefined
@@ -107,15 +105,15 @@ export function createTurnFallback(options: TurnOptions) {
         stopStage()
         clearTimeout(deadlineTimer)
         available = false
-        if (replaced || admission && lastStage) finish(reason)
+        if (replaced || negotiated && lastStage) finish(reason)
         else if (directError) finish(directError)
         else if (notify) send('turnUnavailable', lastStage)
     }
 
-    function allowCheckTime() {
-        if (!admission || extended || !options.extendEntry) return
+    function allowAccessTime() {
+        if (!negotiated || extended || !options.extendEntry) return
         extended = true
-        const extra = interactiveCheckMs + backgroundCheckMs
+        const extra = 2 * turnAccessTimeoutMs
         deadline += extra
         options.extendEntry(extra)
         if (role === 'host') {
@@ -124,17 +122,10 @@ export function createTurnFallback(options: TurnOptions) {
         }
     }
 
-    function checkTime(mode: Mode) {
-        if (!admission) return 0
-        if (!options.extendEntry) return backgroundCheckMs
-        const joining = options.joining ? role : role === 'host' ? 'guest' : 'host'
-        return mode === 'both' || mode === joining ? interactiveCheckMs : backgroundCheckMs
-    }
-
     function next() {
         if (!available || signal.aborted || role !== 'guest') return
         stopStage()
-        allowCheckTime()
+        allowAccessTime()
         const remaining = deadline - performance.now()
         if (negotiated && remaining <= 0) return disable()
         if (negotiated && remaining < singleRelayMs + finalRelayMs && modes.includes('both')) modes = ['both']
@@ -144,7 +135,7 @@ export function createTurnFallback(options: TurnOptions) {
         const stage = negotiated ? { turnStage: ++step, turnMode: mode } : {}
         if (negotiated) {
             const duration = mode === 'both' ? finalRelayMs : singleRelayMs
-            timer = window.setTimeout(next, Math.min(remaining, duration + checkTime(mode)))
+            timer = window.setTimeout(next, Math.min(remaining, duration + turnAccessTimeoutMs))
         }
         send('turnRequest', stage)
         void prepare(stage)
@@ -153,7 +144,7 @@ export function createTurnFallback(options: TurnOptions) {
     function tryOffer(attempt: TurnAttempt) {
         if (attempt.switched || !remoteReady || !attempt.route || attempt.signal.aborted) return
         if (negotiated && performance.now() >= deadline) return disable()
-        if (admission) {
+        if (negotiated) {
             clearTimeout(timer)
             const duration = attempt.stage.turnMode === 'both' ? finalRelayMs : singleRelayMs
             timer = window.setTimeout(next, Math.min(deadline - performance.now(), duration))
@@ -169,13 +160,13 @@ export function createTurnFallback(options: TurnOptions) {
         current = attempt
         remoteReady = false
         begin(attempt)
-        const route: TurnRoute = { renewable: negotiated, tlsOnly, admission, stun: options.stun }
+        const route: TurnRoute = { renewable: negotiated, tlsOnly, swap, stun: options.stun }
         if (!negotiated || stage.turnMode === 'both' || stage.turnMode === role) {
-            const result = await requestRelay(attempt.signal, route, access, options.joining)
+            const result = await loadTurnAccess(attempt.signal, tlsOnly)
             if (attempt.signal.aborted) return
-            if (result.status !== 'admission') access(result.status)
+            access(result.status)
             if (result.status !== 'ok') {
-                if (negotiated && (admission || result.status === 'timeout' || result.status === 'network')) {
+                if (negotiated) {
                     if (role === 'guest') {
                         modes = modes.filter(mode => mode === 'host')
                         next()
@@ -187,10 +178,7 @@ export function createTurnFallback(options: TurnOptions) {
                 return
             }
             route.iceServers = result.iceServers
-            if (cloudflare) {
-                route.expiresAt = result.expiresAt
-                route.renewalId = result.renewalId
-            }
+            route.expiresAt = result.expiresAt
         }
 
         attempt.route = route
@@ -198,15 +186,16 @@ export function createTurnFallback(options: TurnOptions) {
         else tryOffer(attempt)
     }
 
-    function agreed(enabled: boolean, versioned: boolean, remoteTls: boolean, supportsAdmission: boolean) {
+    function agreed(enabled: boolean, versioned: boolean, remoteTls: boolean, supportsSwap: boolean) {
         if (signal.aborted || available !== undefined) return
         if (!enabled) return disable()
         available = true
-        negotiated = cloudflare && versioned
-        admission = negotiated && supportsAdmission
+        negotiated = versioned
+        swap = negotiated && supportsSwap
         const guestTls = role === 'guest' ? tlsOnly : remoteTls
         const hostTls = role === 'guest' ? remoteTls : tlsOnly
-        modes = negotiated ? relayModes(options.preferHost, guestTls, hostTls) : ['both']
+        const preferHost = options.joining ? role === 'guest' : options.preferHost
+        modes = negotiated ? relayModes(preferHost, guestTls, hostTls) : ['both']
         if (role === 'host') {
             if (negotiated) deadlineTimer = window.setTimeout(() => disable(), Math.max(0, deadline - performance.now()))
             if (directError) send('turnNeeded')
@@ -246,7 +235,7 @@ export function createTurnFallback(options: TurnOptions) {
             if (negotiated) {
                 if (stage.turnStage! <= step || !stage.turnMode || !modes.includes(stage.turnMode)
                     || performance.now() >= deadline) return
-                allowCheckTime()
+                allowAccessTime()
                 step = stage.turnStage!
                 modes = stage.turnMode === 'both' ? [] : modes.filter(mode => mode !== stage.turnMode)
             } else if (current) return

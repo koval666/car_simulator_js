@@ -1,37 +1,25 @@
 import { readTurnixCredentials, turnixUrls } from './turnix.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
-const cloudflareUrls = {
-    udp: 'turn:turn.cloudflare.com:3478?transport=udp',
-    tcp: 'turn:turn.cloudflare.com:3478?transport=tcp',
-    tls: 'turns:turn.cloudflare.com:443?transport=tcp',
-};
 const results = [];
 let active;
 
 function configuration(mode) {
     if (mode === 'local') return { provider: null, options: { iceServers: [] } };
     if (mode === 'direct') {
-        return { provider: 'Cloudflare', options: { iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] } };
+        return { provider: 'Google', options: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] } };
     }
 
     const input = JSON.parse(ui.credentials.value);
-    const servers = input.iceServers ?? input;
-    const list = Array.isArray(servers) ? servers : [servers];
-    const cloudflare = list.find(server => [server.urls].flat().includes(cloudflareUrls[mode]));
-    const provider = cloudflare ? 'Cloudflare' : 'Turnix';
-    const urls = cloudflare ? cloudflareUrls[mode] : turnixUrls[mode];
-    const server = cloudflare ?? readTurnixCredentials(input).iceServers[0];
-    const { username, credential } = server;
-    if (![server.urls].flat().includes(urls) || ![username, credential].every(value => typeof value === 'string' && value.trim())) {
-        throw new Error();
-    }
-    return { provider, options: { iceTransportPolicy: 'relay', iceServers: [{ urls, username, credential }] } };
+    const server = readTurnixCredentials(input).iceServers[0];
+    const urls = turnixUrls[mode];
+    if (!server.urls.includes(urls)) throw new Error();
+    return { provider: 'Turnix', options: { iceTransportPolicy: 'relay', iceServers: [{ ...server, urls }] } };
 }
 
 function refresh() {
     const waiting = active?.phase === 'answer';
-    ui.access.hidden = !cloudflareUrls[ui.mode.value];
+    ui.access.hidden = !turnixUrls[ui.mode.value];
     ui.mode.disabled = ui.credentials.disabled = ui.offer.disabled = ui.clear.disabled = !!active;
     ui.stop.disabled = !active;
     ui.incoming.disabled = ui.accept.disabled = !!active && !waiting;
@@ -198,7 +186,7 @@ async function start(offer) {
     }
     const { provider, options } = config;
     if (offer && offer.provider !== provider) {
-        ui.status.textContent = 'Выберите одного провайдера на обоих устройствах и повторно вставьте предложение и данные доступа.';
+        ui.status.textContent = 'Проверьте версию стенда и маршрут на обоих устройствах. Снова вставьте предложение и данные доступа.';
         return;
     }
     let pc;

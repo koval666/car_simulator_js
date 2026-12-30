@@ -4,7 +4,7 @@ import { externalRelay, nowSeconds, openSignalPeer, pairIceServers } from './nos
 import { stunServers } from './stunServers.js'
 import { createTrickleIce } from './trickleIce.js'
 import { createTurnFallback, sameTurnStage, type TurnAttempt, type TurnStage } from './grTurn'
-import { isTurnEnabled, usesCloudflareTurn, usesTurnstile } from './turnAccess.js'
+import { isTurnEnabled } from './turnAccess.js'
 
 type PairSignal = TurnStage & {
     roomId: string
@@ -13,7 +13,7 @@ type PairSignal = TurnStage & {
     turn?: 'available' | 'relay'
     turnVersion?: number
     turnTls?: boolean
-    turnAdmission?: boolean
+    turnSwap?: boolean
 }
 
 type InvitationOptions = {
@@ -47,7 +47,7 @@ export const publicRelays = {
 
 function externalRoute(urls: string[]) {
     const relay = urls.map(externalRelay)
-    const stun = stunServers.find(server => server.name === 'Cloudflare')!
+    const [stun] = stunServers
     return { relay, iceServers: pairIceServers(relay, stun.url), refreshMs: refreshSeconds * 1000, timeoutMs: 15000 }
 }
 
@@ -75,9 +75,7 @@ export async function connectGrPair(pc: RTCPeerConnection,
     const { fail } = connection
     const { role, room, onRoom, onStatus, turnDeadline, turnPreferredSlot, slot, onTurnAvailable, ice } = options
     const turnEnabled = !!options.turnEnabled && isTurnEnabled()
-    const cloudflare = turnEnabled && usesCloudflareTurn()
-    const admission = cloudflare && usesTurnstile()
-    const tlsOnly = cloudflare && import.meta.env.VITE_TURN_TLS_ONLY === '1'
+    const tlsOnly = turnEnabled && import.meta.env.VITE_TURN_TLS_ONLY === '1'
     const preferHost = turnPreferredSlot !== undefined && turnPreferredSlot === (role === 'host' ? slot : options.peer)
     const route = pairRoute()
     if (!room || room.length > 256) throw new Error('Неверный код заезда')
@@ -100,7 +98,7 @@ export async function connectGrPair(pc: RTCPeerConnection,
             else fail(reason)
         })
     const fallback = turnEnabled && createTurnFallback({
-        role, signal, cloudflare, tlsOnly, preferHost, deadline: turnDeadline,
+        role, signal, tlsOnly, preferHost, deadline: turnDeadline,
         joining: !!options.turnJoining, extendEntry: options.extendEntry, stun: route.iceServers,
         send: (room, stage) => peer.send(partner, { roomId, attempt, proof, room, turn: stage && 'relay', ...stage }),
         access: status => ice?.access(status),
@@ -111,7 +109,7 @@ export async function connectGrPair(pc: RTCPeerConnection,
     if (fallback) connection.onDirectFailure(fallback.directFailed)
     const peer = await openSignalPeer(route.relay, receive, {
         signal, relayTimeoutMs: route.timeoutMs, onCandidate: receiveCandidate,
-        onRoom: receiveControl, extendedTurn: cloudflare,
+        onRoom: receiveControl, extendedTurn: turnEnabled,
         onDisconnect: () => fail('Потеряна связь с реле заезда'),
     })
     signal.throwIfAborted()
@@ -137,8 +135,8 @@ export async function connectGrPair(pc: RTCPeerConnection,
 
     async function sendDescription(ice: ReturnType<typeof createTrickleIce>, turn?: PairSignal['turn'], stage?: TurnStage) {
         const description = await ice.prepareDescription(role)
-        const capability = cloudflare && turn === 'available'
-            ? { turnVersion: 2, turnTls: tlsOnly, turnAdmission: admission } : undefined
+        const capability = turn === 'available'
+            ? { turnVersion: 2, turnTls: tlsOnly, turnSwap: true } : undefined
         const confirmation = peer.send(partner, { roomId, attempt, description, proof, turn, ...stage, ...capability })
         ice.sendCandidates()
         await confirmation
@@ -213,7 +211,7 @@ export async function connectGrPair(pc: RTCPeerConnection,
             if (available) onTurnAvailable?.()
             if (fallback) {
                 fallback.agreed(available, message.turnVersion === 2, message.turnTls === true,
-                    admission && message.turnAdmission === true)
+                    message.turnSwap === true)
             }
             if (role === 'host' && !signal.aborted) await sendDescription(trickle, available ? 'available' : undefined)
         } catch {

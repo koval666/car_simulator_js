@@ -4,7 +4,8 @@ import { parseArgs } from 'node:util'
 import { runLab } from './multiplayer/headless.js'
 
 const sizes = [2, 4, 8, 16]
-const usage = 'node tools/turn-usage.js [--share 0.25] [--used-gb 0] [--seconds 10] | --provider файл.json [--used-gb 0]'
+const usage = 'node tools/turn-usage.js ([--share 0.25] [--seconds 10] | --provider файл.json) '
+    + '[--quota-gb N [--used-gb 0]] [--usd-per-gb N]'
 
 async function measureRooms(page, durationMs) {
     const rooms = []
@@ -35,28 +36,30 @@ function validateSession({ count, elapsedMs, share, relayReceivedBytes, provider
     }
 }
 
-function estimate(session, availableGB) {
+function estimate(session, { availableGB, usdPerGB }) {
     const { count, elapsedMs, providerBytes, relayReceivedBytes } = session
     const personHours = count * elapsedMs / 3600000
     const gbPerPersonHour = (providerBytes ?? relayReceivedBytes) / 1e9 / personHours
     return {
         ...session, personHours, gbPerPersonHour,
         deltaBytes: providerBytes == null ? null : providerBytes - relayReceivedBytes,
-        availablePersonHours: gbPerPersonHour > 0 ? Math.floor(availableGB / gbPerPersonHour) : null,
-        overageUsdPerPersonHour: gbPerPersonHour * 0.05
+        availablePersonHours: availableGB != null && gbPerPersonHour > 0 ? Math.floor(availableGB / gbPerPersonHour) : null,
+        overageUsdPerPersonHour: usdPerGB == null ? null : gbPerPersonHour * usdPerGB
     }
 }
 
 function summary(report) {
     const local = report.source === 'local'
     const lines = [
-        local ? '# Локальная оценка TURN' : '# Сверка с учётом Cloudflare TURN',
+        local ? '# Локальная оценка TURN' : '# Сверка с данными провайдера TURN',
         '',
         local
             ? 'Chrome ' + report.chrome + '. Прямой WebRTC, плотная группа, без смены хоста. Входящий транспорт с подключением. Доля задана по байтам. Расход TURN и накладные расходы сервера здесь не измерены.'
             : 'Для расчёта взяты байты провайдера. Δ = провайдер минус входящие байты WebRTC на локальных relay-кандидатах за тот же сеанс.',
         '',
-        `Остаток TURN и SFU — ${report.availableGB} ГБ. Цена сверх квоты — 0,05 USD/ГБ. 1 ГБ = 10⁹ Б. При нуле байтов прогноз часов не приводится.`,
+        '1 ГБ = 10⁹ Б. При нуле байтов прогноз часов не приводится.',
+        ...(report.availableGB == null ? [] : [`Остаток трафика — ${report.availableGB} ГБ.`]),
+        ...(report.usdPerGB == null ? [] : [`Цена сверх квоты — ${report.usdPerGB} USD/ГБ.`]),
         '',
         '| Игроки | Секунды | Доля | Приём через TURN, Б | Провайдер, Б | Δ, Б | ГБ/чел·ч | Осталось чел·ч | USD/чел·ч сверх квоты |',
         '| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
@@ -64,7 +67,7 @@ function summary(report) {
     for (const row of report.sessions) {
         const cells = [row.count, (row.elapsedMs / 1000).toFixed(3), row.share,
             row.relayReceivedBytes, row.providerBytes, row.deltaBytes, row.gbPerPersonHour.toFixed(6),
-            row.availablePersonHours, row.overageUsdPerPersonHour.toFixed(6)]
+            row.availablePersonHours, row.overageUsdPerPersonHour?.toFixed(6)]
         lines.push('| ' + cells.map(value => value ?? '—').join(' | ') + ' |')
     }
     if (local) {
@@ -77,23 +80,33 @@ function summary(report) {
     return lines.join('\n') + '\n'
 }
 
+function amount(value) {
+    if (value === undefined) return null
+    const number = Number(value)
+    if (!value.trim() || !Number.isFinite(number) || number < 0) throw new Error(usage)
+    return number
+}
+
 async function main() {
     const { values } = parseArgs({ options: {
         provider: { type: 'string' }, share: { type: 'string' }, seconds: { type: 'string' },
-        'used-gb': { type: 'string' }, help: { type: 'boolean', short: 'h' }
+        'quota-gb': { type: 'string' }, 'used-gb': { type: 'string' },
+        'usd-per-gb': { type: 'string' }, help: { type: 'boolean', short: 'h' }
     } })
     if (values.help) return console.log(usage)
-    const usedGB = Number(values['used-gb'] ?? 0)
+    const quotaGB = amount(values['quota-gb'])
+    const usedGB = amount(values['used-gb'])
+    const usdPerGB = amount(values['usd-per-gb'])
     const share = Number(values.share ?? 0.25)
     const seconds = Number(values.seconds ?? 10)
-    if (!Number.isFinite(usedGB) || usedGB < 0 || values['used-gb']?.trim() === ''
+    if (quotaGB == null && usedGB != null
         || !(share > 0 && share < 1) || !Number.isInteger(seconds) || seconds < 1 || seconds > 3600
         || values.provider?.trim() === '' || (values.provider && (values.share || values.seconds))) {
         throw new Error(usage)
     }
 
-    const availableGB = Math.max(0, 1000 - usedGB)
-    const report = { source: values.provider ? 'provider' : 'local', availableGB }
+    const availableGB = quotaGB == null ? null : Math.max(0, quotaGB - (usedGB ?? 0))
+    const report = { source: values.provider ? 'provider' : 'local', availableGB, usdPerGB }
     let sessions
     if (values.provider) {
         const data = JSON.parse((await readFile(values.provider, 'utf8')).replace(/^\uFEFF/, ''))
@@ -112,7 +125,7 @@ async function main() {
         })))
     }
 
-    report.sessions = sessions.map(session => estimate(session, availableGB))
+    report.sessions = sessions.map(session => estimate(session, report))
     report.completedAt = new Date().toISOString()
     const directory = join(import.meta.dirname, '../reports/multiplayer')
     await mkdir(directory, { recursive: true })

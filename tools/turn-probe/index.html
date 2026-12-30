@@ -11,13 +11,13 @@
 <main>
   <header>
     <small>СЕТЕВАЯ ДИАГНОСТИКА</small>
-    <h1>WebRTC и TURN · Cloudflare и Turnix</h1>
-    <p>Откройте стенд на обоих устройствах. Выберите одинаковый маршрут и используйте одного провайдера. В игре искать комнату не нужно.</p>
+    <h1>WebRTC и TURN · Turnix</h1>
+    <p>Откройте стенд на обоих устройствах. Выберите одинаковый маршрут. В игре искать комнату не нужно.</p>
   </header>
   <section>
     <label for="mode">Проверяемый маршрут</label>
     <select id="mode">
-      <option value="direct">Напрямую · Cloudflare STUN</option>
+      <option value="direct">Напрямую · Google STUN</option>
       <option value="udp">TURN · UDP 3478</option>
       <option value="tls">TURN · TLS поверх TCP 443</option>
       <option value="tcp">TURN · TCP 3478</option>
@@ -25,7 +25,7 @@
     </select>
     <div id="access" hidden>
       <label for="credentials">Временный JSON с iceServers</label>
-      <p>Вставьте временный JSON Cloudflare или Turnix на каждом устройстве. Для Turnix нужен регион eu-central и действующий срок expiresAt. Провайдер определяется по адресу TURN.</p>
+      <p>Вставьте временный JSON Turnix на каждом устройстве. Нужен регион eu-central и действующий срок expiresAt.</p>
       <p>Не вводите ключ API. Поле очищается при запуске.</p>
       <input id="credentials" type="password" autocomplete="off" spellcheck="false">
     </div>

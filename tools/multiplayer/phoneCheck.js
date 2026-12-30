@@ -4,7 +4,7 @@ import { startPhoneSession } from './phoneSession.js'
 import { failureText, formatPhoneReport } from './phoneReport.js'
 
 const $ = id => document.getElementById(id)
-const invitation = /^#([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})\/(host|guest)\/(wifi|mobile|unknown)\/([012])$/
+const invitation = /^#([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})\/(host|guest)\/(wifi|mobile|unknown)\/([01])$/
 const stages = {
     relay: 'Подключение к реле…',
     publish: 'Ожидание подтверждения публикации…',
@@ -42,10 +42,6 @@ function phoneStunServices(configuredUrl) {
 
     const configured = stunServers.find(server => server.url === configuredUrl)
     services.set('1', configured ?? { url: configuredUrl })
-    if (!import.meta.env.VITE_MULTIPLAYER_STATIC) {
-        const cloudflare = stunServers.find(server => server.name === 'Cloudflare')
-        if (cloudflare) services.set('2', cloudflare)
-    }
     return services
 }
 

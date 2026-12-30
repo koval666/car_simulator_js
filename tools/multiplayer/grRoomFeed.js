@@ -8,6 +8,19 @@ function newRoute() {
     return { next: 0, band: 0, order: 0, last: undefined }
 }
 
+function* publicationOrder(channels, tick) {
+    const direct = []
+    const tunnels = []
+    for (const recipient of channels) {
+        const [, , via] = recipient
+        const group = via === undefined ? direct : tunnels
+        group.push(recipient)
+    }
+    for (const group of [direct, tunnels]) {
+        for (let i = 0; i < group.length; i++) yield group[(tick + i) % group.length]
+    }
+}
+
 export class RoomFeed {
     #states = new Map()
     #stopped = new Map()
@@ -42,9 +55,7 @@ export class RoomFeed {
 
     publish(host, channels, reserves, connected) {
         this.#tick++
-        const recipients = [...channels]
-        for (let i = 0; i < recipients.length; i++) {
-            const [peer, channel] = recipients[(this.#tick + i) % recipients.length]
+        for (const [peer, channel] of publicationOrder(channels, this.#tick)) {
             const reserve = reserves.includes(peer)
             const recipient = this.#states.get(peer)
             const routes = this.#routes[peer]

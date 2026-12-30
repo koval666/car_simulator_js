@@ -72,7 +72,7 @@ function createGapProbe() {
     const distant = createGapSeries()
     const empty = {
         age: 0, sequence: 0, duplicate: 0, appearance: 0, generation: 0,
-        congested: 0, loss: 0, queue: 0, minAgeMs: Infinity, maxAgeMs: 0
+        congested: 0, loss: 0, queue: 0, budget: 0, minAgeMs: Infinity, maxAgeMs: 0
     }
     const declinedByRoute = Array.from({ length: count * count }, () => ({ ...empty }))
     const lastDeclined = new Float64Array(count * count)

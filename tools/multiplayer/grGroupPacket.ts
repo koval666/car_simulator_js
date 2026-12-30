@@ -6,7 +6,7 @@ import {
     type GroupSignal, type GroupSlot, type GroupSnapshot,
 } from '../../src/multiplayer/groupTypes'
 import type { Response } from '../../src/multiplayer/types'
-import { startChannel, type ChannelTraffic, type Endpoint, type Tunnel } from './grChannel'
+import { startChannel, type ChannelTraffic, type Endpoint, type RoomConnection, type Tunnel } from './grChannel'
 import { readTrackPacket, writeTrackPacket } from './grChannelPacket'
 
 const groupVersion = 5
@@ -111,7 +111,7 @@ function readGroupPacket(packet: DataView, recipient: GroupSlot, seats: GroupSlo
     return valid(snapshot, seats.length) ? snapshot : null
 }
 
-type RoomLink = {
+type RoomLink = Partial<RoomConnection> & {
     limit?: number
     relay?: boolean
     endpoint?: Endpoint
@@ -122,6 +122,7 @@ type RoomLink = {
     onProfile?(profile: DriverProfile): void
 }
 type Channel = GroupChannel & {
+    expire(): void
     sendRoom(payload: unknown): boolean
     sendTransit(packet: Uint8Array<ArrayBuffer>): boolean
     sendSnapshots(host: GroupSnapshot, snapshots: GroupSnapshot[]): number

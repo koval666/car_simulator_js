@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { chromium } from 'playwright-core'
 import { createServer as createViteServer } from 'vite'
+import { viteFiles } from '../viteFiles.mjs'
 import { compareReports, reportCounts, validateReports } from './trafficReport.js'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -111,7 +112,7 @@ export async function runLab(run) {
         envFile: false,
         publicDir: false,
         optimizeDeps: { noDiscovery: true, include: [] },
-        server: { middlewareMode: true, watch: null, hmr: { server } }
+        server: { middlewareMode: true, watch: null, hmr: { server }, fs: viteFiles }
     })
     try {
         server.on('request', vite.middlewares)

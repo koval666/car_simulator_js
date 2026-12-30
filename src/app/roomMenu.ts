@@ -13,7 +13,7 @@ import type { Session } from './session'
 import type { SimulationClient } from './simulationClient'
 import { recordGameEvent } from './analytics'
 
-type Admission = (signal: AbortSignal, pitCount?: number) => Promise<RoomSession>
+type Admission = (signal: AbortSignal, pitCount: number | undefined, attempts: Record<string, number>) => Promise<RoomSession>
 type PreparedRoom = { room: RoomSession, botLine?: Float32Array }
 
 const rotationMs = 5 * 60 * 1000
@@ -214,10 +214,10 @@ export function setupRoomMenu(client: SimulationClient,
         for (const room of entries) {
             expires = Math.min(expires, room.expires * 1000)
             display(room, () => {
-                void enter(room, 'join', async (signal, pitCount) => {
+                void enter(room, 'join', async (signal, pitCount, attempts) => {
                     const { joinRoom } = await import('../multiplayer/roomSession')
                     signal.throwIfAborted()
-                    return joinRoom(room, signal, pitCount)
+                    return joinRoom(room, signal, pitCount, attempts)
                 })
             })
         }
@@ -351,6 +351,7 @@ export function setupRoomMenu(client: SimulationClient,
         pausePolling()
         creation.close()
         const signal = begin('enter')
+        const attempts = {}
         const start = performance.now()
         let phase = 'vehicle'
         let result = 'error'
@@ -370,7 +371,7 @@ export function setupRoomMenu(client: SimulationClient,
                 status.textContent = ''
                 showAttempt(action, name, track)
                 loading.showModal()
-                const room = await admit(signal, pitCount)
+                const room = await admit(signal, pitCount, attempts)
                 if (signal.aborted) {
                     await room.close()
                     signal.throwIfAborted()
@@ -396,6 +397,7 @@ export function setupRoomMenu(client: SimulationClient,
             }
             recordGameEvent('room_entry', {
                 action, track, stage: phase, result: signal.aborted ? 'cancelled' : result,
+                ...attempts,
                 ms: Math.round(performance.now() - start)
             })
         }

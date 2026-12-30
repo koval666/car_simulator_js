@@ -3,6 +3,7 @@ import { courseMap } from './src/timing/courseMap.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { defineConfig, loadEnv, transformWithEsbuild } from 'vite'
+import { viteFiles } from './tools/viteFiles.mjs'
 import { attachPhoneRelay, phoneRelayPath } from './tools/multiplayer/relay.js'
 import { validateVehicleProfile } from './src/vehicle/profile.ts'
 
@@ -243,6 +244,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
         },
         optimizeDeps: { entries: ['index.html', 'tools/track-inspect.html', 'tools/multiplayer/index.html'] },
         server: {
+            fs: viteFiles,
             host: '127.0.0.1',
             port: 5173,
             strictPort: true,

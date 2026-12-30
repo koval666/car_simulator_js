@@ -13,8 +13,12 @@ const relevant = /^(room_(search|entry|shared)|(?:solo|room)_(start|session|prog
 const fields = new Set(('version track result available preview ms action stage role minutes repeat activeSeconds fps bots '
     + 'interruptions reason recoveries maxRecoveryMs recovering hostChanges viaBackup mode cause lagMs inputAgeMs '
     + 'relay searchTotalMs searchMaxMs missingListings comparedListings mismatches comparisons '
+    + 'direct turn signal channel denied catalog directFailed recovered relayRecovered seconds enabled agreed agreedFailed '
     + 'source udpMs tlsMs httpStatus remainingSeconds ice701 pairs passed').split(' '))
 const counter = /^(search|subscribe|publish|refresh|signal)(_(ok|blocked|restricted|rate-limited|timeout|error))?$/
+const ice = /^(ice\d{1,2}|access_(ok|disabled|cancelled|timeout|network|http|invalid|expired|quota|plan)|((direct|local|remote|both)-(udp|tcp|tls|unknown)|unknown)(Ms)?)$/
+const accepted = key => fields.has(key) || counter.test(key) || ice.test(key)
+const summaryPart = /^summary\d+$/
 
 function clean(value) {
     return value === '\\N' ? '' : value
@@ -41,9 +45,19 @@ function expandEvent(name, data) {
             return { ...counters, relay }
         })
     }
+    const parts = Object.keys(data).filter(key => summaryPart.test(key))
+    if (parts.length) {
+        if (data.summary !== undefined || parts.some((_, i) => data['summary' + i] === undefined)) {
+            throw new Error('Нарушена нумерация частей сводки Umami.')
+        }
+        data.summary = parts.map((_, i) => data['summary' + i]).join('')
+    }
     if (data.summary === undefined) return [data]
     const { summary, ...dimensions } = data
     const metrics = decodeSummary(summary)
+    if (metrics.ice0 && typeof metrics.ice0 === 'object' && !Array.isArray(metrics.ice0)) {
+        metrics.ice0 = JSON.stringify(metrics.ice0)
+    }
     if (!Object.keys(metrics).some(key => fields.has(key))
         || !Object.values(metrics).every(value => ['number', 'string'].includes(typeof value))) {
         throw new Error('Некорректные показатели Umami.')
@@ -145,8 +159,8 @@ export async function readExport(dir, { start, end, version }) {
                 const time = eventTime(row.createdat)
                 if (time >= start && time < end) recordUsage('properties', row, time, event?.name)
             } else undated++
-            if (!event || !(fields.has(row.datakey) || counter.test(row.datakey)
-                || row.datakey === 'summary' || row.datakey === 'relays')) return
+            if (!event || !(accepted(row.datakey)
+                || row.datakey === 'summary' || summaryPart.test(row.datakey) || row.datakey === 'relays')) return
             const value = clean(row.stringvalue) || clean(row.numbervalue) || clean(row.value)
             if (value) event.data[row.datakey] = value
         })
@@ -168,7 +182,7 @@ export async function readExport(dir, { start, end, version }) {
             for (const metrics of expandEvent(name, data)) {
                 const values = Object.create(null)
                 for (const [key, value] of Object.entries(metrics)) {
-                    if (fields.has(key) || counter.test(key)) values[key] = String(value)
+                    if (accepted(key)) values[key] = String(value)
                 }
                 if (data.version) values.version = data.version
                 selected.push({ name, data: values, build, device: device || devices.get(session) || 'неизвестно' })

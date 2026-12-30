@@ -13,6 +13,8 @@ export type GroupStats = PairStats & {
     host: GroupSlot
     peers: number
     via?: GroupSlot
+    snapshotVia?: GroupSlot
+    snapshotRelays?: { peer: GroupSlot, via: GroupSlot }[]
     recovering?: boolean
     controlLossPct?: number | null
     txBytesPerSecond?: number | null

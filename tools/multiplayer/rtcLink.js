@@ -1,8 +1,8 @@
 const queueLimit = 16 * 1024
 const connectionTimeoutMs = 20000
 
-export function createEndpoint(iceServers = []) {
-    const pc = new RTCPeerConnection({ iceServers })
+export function createEndpoint(iceServers = [], iceTransportPolicy = 'all') {
+    const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy })
     try {
         const events = pc.createDataChannel('events', { negotiated: true, id: 0, ordered: true })
         const snapshots = pc.createDataChannel('snapshots', {
@@ -151,6 +151,10 @@ export class RtcLink {
         this.metrics.bytes += packet.byteLength
         this.metrics.peakBufferedAmount = Math.max(this.metrics.peakBufferedAmount, channel.bufferedAmount)
         return true
+    }
+
+    bufferedAmount(from) {
+        return (from === this.a ? this.#left : this.#right).snapshots.bufferedAmount
     }
 
     close() {

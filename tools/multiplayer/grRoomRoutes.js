@@ -23,6 +23,8 @@ export class RoomRoutes {
     #probeReady
     #tried = new Set()
     #guests = []
+    #coordinators = []
+    #revision
     reserves = []
     probe
 
@@ -31,7 +33,13 @@ export class RoomRoutes {
         if (afterTransfer) this.#nextTransfer = performance.now() + 60000
     }
 
-    update(host, slots, links) {
+    update({ host, coordinators, revision }, slots, links) {
+        this.#coordinators = coordinators
+        if (this.#revision !== revision) {
+            this.#revision = revision
+            for (const pair of this.#pairs.values()) pair.quality = undefined
+        }
+
         const count = reserveCount(slots.length)
         const guests = slots.filter(peer => peer !== host)
         if (guests.length !== this.#guests.length || guests.some((peer, i) => this.#guests[i] !== peer)) {
@@ -70,8 +78,24 @@ export class RoomRoutes {
         }
     }
 
+    #coverageTarget(links, now) {
+        let best
+        for (const peer of this.reserves) {
+            const link = links.get(peer)
+            if (!link?.synced || link.offset === undefined || link.via !== undefined || link.departing) continue
+            const missing = this.#guests.filter(other => other !== peer && !this.connected(peer, other))
+            const needsMandate = this.#coordinators.length === 2 && !this.#coordinators.includes(peer)
+            const unavailable = missing.some(other => this.#pairs.get(pairId(peer, other))?.failedUntil > now)
+            if (best && (unavailable !== best.unavailable ? unavailable
+                : needsMandate !== best.needsMandate ? !needsMandate : missing.length >= best.missing)) continue
+            best = { peer, unavailable, needsMandate, missing: missing.length }
+        }
+        return best?.peer
+    }
+
     connect(links) {
         const now = performance.now()
+        const target = this.#coverageTarget(links, now)
         for (const pair of this.#pairs.values()) {
             if (pair.ready.size === 2 || now < pair.retryAt) continue
             const a = links.get(pair.a)
@@ -81,13 +105,18 @@ export class RoomRoutes {
 
             const ticket = crypto.randomUUID()
             const replace = pair.retryAt > 0
+            const quorum = this.reserves.includes(pair.a) && this.reserves.includes(pair.b)
+            const coverage = pair.a === target || pair.b === target
+            const allowTurn = quorum || replace && coverage
             pair.ready.clear()
             pair.quality = undefined
             pair.ticket = ticket
+            pair.allowTurn = allowTurn
             pair.retryAt = now + pair.timeoutMs
             pair.timeoutMs = Math.min(pair.timeoutMs * 2, maxAttemptMs)
-            a.channel.sendRoom({ type: 'connect', peer: b.peer, key: b.key, ticket, replace })
-            b.channel.sendRoom({ type: 'connect', peer: a.peer, key: a.key, ticket, replace })
+            const message = { type: 'connect', ticket, replace, allowTurn }
+            a.channel.sendRoom({ ...message, peer: b.peer, key: b.key })
+            b.channel.sendRoom({ ...message, peer: a.peer, key: a.key })
         }
     }
 
@@ -102,15 +131,29 @@ export class RoomRoutes {
         return !!this.#pairForTicket(a, b, ticket)
     }
 
+    pending(sender, { peer, ticket }) {
+        const pair = this.#pairForTicket(sender, peer, ticket)
+        if (pair && pair.pending !== ticket) {
+            pair.pending = ticket
+            pair.retryAt = performance.now() + maxAttemptMs
+        }
+    }
+
     report(sender, { peer, ticket, connected }) {
         const pair = this.#pairForTicket(sender, peer, ticket)
         if (!pair) return
-        if (connected === true) pair.ready.add(sender)
-        else {
+        if (connected === true) {
+            pair.ready.add(sender)
+            if (pair.ready.size === 2) {
+                pair.timeoutMs = firstAttemptMs
+                pair.failedUntil = undefined
+            }
+        } else {
+            const now = performance.now()
+            if (pair.allowTurn && pair.ready.size !== 2) pair.failedUntil = now + maxAttemptMs
             pair.ready.clear()
             pair.ticket = undefined
-            pair.retryAt = performance.now() + 3000
-            pair.timeoutMs = firstAttemptMs
+            pair.retryAt = now + (pair.allowTurn || pair.timeoutMs <= 2 * firstAttemptMs ? 3000 : pair.timeoutMs)
         }
     }
 
@@ -118,6 +161,9 @@ export class RoomRoutes {
 
     reportQuality(sender, samples) {
         if (!this.reserves.includes(sender) && sender !== this.probe) return
+        for (const pair of this.#pairs.values()) {
+            if (pair.measuredBy === sender) pair.quality = undefined
+        }
         if (!Array.isArray(samples) || samples.length > 14) return
         const now = performance.now()
         for (const sample of samples) {
@@ -126,6 +172,7 @@ export class RoomRoutes {
             const pair = this.#pairForTicket(sender, peer, ticket)
             if (pair?.ready.size !== 2 || !validQuality(data)) continue
             pair.quality = data
+            pair.measuredBy = sender
             pair.measuredAt = now
         }
     }
@@ -133,6 +180,42 @@ export class RoomRoutes {
     #incumbent(guests, links, now, sample) {
         const direct = guests.map(peer => links.get(peer).quality.read(now))
         if (direct.every(Boolean)) return hostQuality(direct, 0, sample, { incumbent: true })
+    }
+
+    #relayQuality(via, peer, links, now) {
+        const first = links.get(via)?.quality.read(now)
+        const pair = this.#pairs.get(pairId(via, peer))
+        const second = pair?.ready.size === 2 && pair.measuredBy === via && routeQuality(pair, now)
+        if (first && second) return first.map((value, i) => value + second[i])
+    }
+
+    relayFor(guest, links, ice, now, measuredRtt) {
+        if (this.probe !== undefined || this.reserves.includes(guest.peer) || !guest.synced
+            || guest.via !== undefined || guest.departing || now - guest.reportedAt >= 3000
+            || !guest.directReserves?.length || ice.path(guest.peer) !== 'turn') return
+        const current = guest.quality.read(now)
+        if (!current) return
+        const rttLimit = Math.min(180, current[2] + 20)
+        if (measuredRtt !== undefined && measuredRtt > rttLimit) return
+
+        let best
+        for (const via of this.reserves) {
+            if (guest.snapshotRoute && guest.snapshotRoute.via !== via) continue
+            if (!this.#coordinators.includes(via) || !guest.directReserves.includes(via)
+                || !this.#ready(via, this.#guests, links) || ice.path(via) !== 'direct'
+                || this.#guests.some(peer => links.get(peer)?.via === via
+                    || peer !== guest.peer && links.get(peer)?.snapshotRoute?.via === via)) continue
+            const relay = links.get(via)
+            const load = relay.performance
+            if (relay.departing || relay.revision !== guest.revision
+                || now - relay.reportedAt >= 3000 || !load || load.stops
+                || !Number.isFinite(load.relayMissed) || load.relayMissed < 0 || load.relayMissed > .02
+                || load.load > .65 || load.queue > .2 || load.missed > .02 || load.lagMs > 20) continue
+            const path = this.#relayQuality(via, guest.peer, links, now)
+            if (!path || path[0] > 40 || path[1] || path[2] > rttLimit) continue
+            if (!best || path[2] < best.rtt) best = { via, rtt: path[2] }
+        }
+        return best?.via
     }
 
     #quality(peer, guests, links, now, host) {

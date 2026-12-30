@@ -79,6 +79,8 @@ class DistributionLinks {
         return this.#start
     }
 
+    bufferedAmount = (from, to) => this.#routes[from][to].bufferedAmount(from)
+
     send = (from, to, packet, count) => {
         const host = this.#feed.host
         this.#transport.peakBufferedAmount = 0
@@ -231,7 +233,7 @@ export async function runDistribution(settings) {
             const step = stepAtTick(tick, 60)
             feed.sample(tick, step, sample, nowMs, settings.agreement)
             metrics.tick(nowMs, step, feed.host)
-            feed.publish(tick, nowMs, links.send)
+            feed.publish(tick, nowMs, links.send, links.bufferedAmount)
             metrics.work(performance.now() - before + receiveMs)
             if (nowMs >= progressMs) {
                 onProgress?.(nowMs / durationMs)

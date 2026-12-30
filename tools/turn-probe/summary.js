@@ -11,7 +11,9 @@ const causes = {
     token: 'не задан секрет TURNIX_API_TOKEN',
     forbidden: 'отказ в доступе, проверьте разрешения проекта',
     region: 'проверьте регион и параметры запроса',
-    quota: 'проверьте квоту и ограничения в панели Turnix',
+    usage: 'не удалось подтвердить текущий период, расход и квоту Turnix',
+    plan: 'выдача разрешена только на тарифе Free без платного превышения',
+    quota: 'выдача остановлена из-за исчерпания квоты организации в Turnix',
     upstream: 'ошибка сервиса выдачи Turnix',
     timeout: 'истекло время ожидания ответа',
     write: 'не удалось записать временные данные',
@@ -61,8 +63,16 @@ async function main() {
     console.log(`## Turnix · ${title}\n`)
     const report = JSON.parse(await readFile(file, 'utf8'))
     console.log(`**${statuses[report.status] ?? 'нет результата'}**`)
+    if (report.request === 'usage') console.log(' · проверка расхода')
+    if (report.request === 'credentials') console.log(' · запрос пароля')
     if (report.httpStatus) console.log(` · HTTP ${number(report.httpStatus)}`)
     if (report.error) console.log(` · ${causes[report.error] ?? 'неизвестная ошибка'}`)
+    if (report.request === 'usage' && report.httpStatus === 401) {
+        console.log(' · проверьте также наличие активной подписки у организации')
+    }
+    if (Number.isFinite(report.usageGb) && Number.isFinite(report.limitGb)) {
+        console.log(`\nРасход организации за период — ${report.usageGb} из ${report.limitGb} ГБ.`)
+    }
     if (report.remainingSeconds > 0) {
         console.log(`\nСрок действия пароля истекает через ${Math.floor(report.remainingSeconds / 60)} мин.`)
     }

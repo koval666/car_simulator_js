@@ -2,10 +2,16 @@ import { isPaintId, validNickname, type DriverProfile } from '../../src/profile'
 import { driveRoute } from '../../src/multiplayer/availability'
 import { nowMs } from '../../src/simulation/clock'
 import { createEndpoint } from './rtcLink.js'
+import { ForwardBudget } from './forwardBudget.js'
 import { flatProtocol, trackProtocol } from './grChannelPacket'
 import { connectGrPair } from './grChannelSignal'
+import { createTurnRenewal, snapshotProbe } from './grTurnRenewal'
+import type { TurnAttempt } from './grTurn'
 import type { DriveEvent, DriveSnapshot } from './grDriveTypes'
 import type { PairCallbacks, PairChannel } from '../../src/multiplayer/types'
+import type { IceMetrics } from '../../src/multiplayer/iceMetrics'
+
+const turnTimeoutMs = 10000
 
 type Protocol<S, E> = {
     invitation: string
@@ -29,7 +35,16 @@ export type Tunnel = {
 }
 
 type SnapshotHeader = Pick<DriveSnapshot, 'generation' | 'sequence' | 'step'>
-type ChannelOptions<S, E> = Omit<PairCallbacks, 'track' | 'onSnapshot' | 'onEvent' | 'onClock'> & {
+export type RoomConnection = {
+    ice: IceMetrics
+    slot: number
+    peer: number
+    turnEnabled: boolean
+    turnPreferredSlot?: number
+    turnDeadline?: number
+    onTurnAvailable(): void
+}
+type ChannelOptions<S, E> = Partial<RoomConnection> & Omit<PairCallbacks, 'track' | 'onSnapshot' | 'onEvent' | 'onClock'> & {
     onClock(offsetMs: number, rttMs: number): void
     onSnapshot(snapshot: S): void
     onEvent(event: E): void
@@ -107,11 +122,20 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     const { snapshotBytes, writeSnapshot, readSnapshot, isDriveEvent } = protocol
     const { tunnel } = options
     const traffic = tunnel ? undefined : options.traffic
-    const endpoint = tunnel ? undefined : options.endpoint ?? createEndpoint()
+    let endpoint = tunnel ? undefined : options.endpoint ?? createEndpoint()
+    let relay = false
+    let signaled = false
+    let directFailure: ((reason: string) => void) | undefined
+    let relayFailure: ((reason: string) => void) | undefined
+    let turn: TurnAttempt | undefined
+    let renewal: ReturnType<typeof createTurnRenewal> | undefined
+    let pendingEvents: { data: string, size: number }[] | undefined
+    let pendingBytes = 0
     const signaling = new AbortController()
     const packet = new DataView(new ArrayBuffer(snapshotBytes))
     const forwardBytes = protocol.forwardBytes ?? snapshotBytes
     const queueLimit = protocol.queueLimit ?? 4 * snapshotBytes
+    const budget = new ForwardBudget(queueLimit, snapshotBytes, forwardBytes)
     const capacity = protocol.batch ? Math.max(1, Math.floor(1100 / forwardBytes)) : 1
     const buffer = new ArrayBuffer(forwardBytes * capacity)
     const blocks = Array.from({ length: capacity }, (_, index) =>
@@ -132,6 +156,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     let pingAt: number | null = null
     let pendingPing: number | null = null
     let heartbeat: number | undefined
+    let turnTimeout: number | undefined
     let sent = 0
     let received = 0
     let txHz = 0
@@ -141,7 +166,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     let sampleAt = performance.now()
     const timeout = window.setTimeout(() => fail('За три минуты второй водитель не подключился'), 180000)
 
-    function close() {
+    function close(reason: 'channel' | 'signal' | 'closed' | 'cancelled' | 'drop' = connected ? 'closed' : 'cancelled') {
         if (closed) return
         closed = true
         connected = false
@@ -149,11 +174,23 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         rttMs = null
         txHz = rxHz = sent = received = 0
         clearTimeout(timeout)
+        clearTimeout(turnTimeout)
         clearInterval(heartbeat)
+        renewal?.close(reason === 'drop')
+        pendingEvents = undefined
+        pendingBytes = 0
         signaling.abort()
         if (tunnel) tunnel.onMessage = tunnel.onPacket = undefined
+        closeEndpoint(reason)
+    }
+
+    function closeEndpoint(reason: Parameters<IceMetrics['end']>[1]) {
         if (!endpoint) return
-        const { pc, events, snapshots } = endpoint
+        options.ice?.end(endpoint.pc, reason)
+        dispose(endpoint)
+    }
+
+    function dispose({ pc, events, snapshots }: Endpoint) {
         pc.onconnectionstatechange = events.onmessage = snapshots.onmessage = null
         for (const channel of [events, snapshots]) {
             channel.onopen = channel.onclose = channel.onerror = null
@@ -162,10 +199,22 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         pc.close()
     }
 
-    function fail(reason: string, code?: 'initialConnectionFailed') {
+    function fail(reason: string, code?: 'initialConnectionFailed', stage: 'signal' | 'channel' = signaled ? 'channel' : 'signal') {
         if (closed) return
-        close()
+        close(connected ? 'drop' : stage)
         options.onClose(reason, code)
+    }
+
+    function connectionFailed(reason: string) {
+        if (closed || renewal?.waitingForCommit()) return
+        if (!connected && relay && relayFailure) {
+            relayFailure(reason)
+        } else if (!connected && !relay && directFailure && (options.role === 'host' || heartbeat === undefined)) {
+            clearInterval(heartbeat)
+            heartbeat = undefined
+            pingAt = null
+            directFailure(reason)
+        } else fail(reason, connected || relay ? undefined : 'initialConnectionFailed', 'channel')
     }
 
     function stats() {
@@ -181,7 +230,9 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     }
 
     function recordQueue() {
-        if (endpoint) queueBytes = Math.max(queueBytes, endpoint.snapshots.bufferedAmount + endpoint.events.bufferedAmount)
+        if (endpoint) {
+            queueBytes = Math.max(queueBytes, endpoint.snapshots.bufferedAmount + endpoint.events.bufferedAmount + pendingBytes)
+        }
     }
 
     function trySendPacket(packet: Uint8Array<ArrayBuffer> | ArrayBuffer) {
@@ -226,14 +277,14 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
 
     function sendSnapshots(host: S, states: S[]) {
         const queued = endpoint?.snapshots.bufferedAmount ?? 0
+        const available = budget.capacity(queued)
         if (!trySendSnapshot(host)) {
             dropped += states.length
             traffic?.recordBatch(queued / queueLimit, states.length + 1, 0)
             return 0
         }
 
-        const available = Math.floor((queueLimit - (endpoint?.snapshots.bufferedAmount ?? 0)) / forwardBytes)
-        const limit = Math.min(states.length, available)
+        const limit = Math.min(states.length, available - 1)
         let accepted = 0
         while (accepted < limit) {
             const count = Math.min(capacity, limit - accepted)
@@ -288,10 +339,20 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     function send(message: object) {
         const data = JSON.stringify(message)
         const size = encoder.encode(data).length
-        if (size > eventLimit || (endpoint?.events.bufferedAmount ?? 0) + size > eventLimit * 4) {
+        if (size > eventLimit || (endpoint?.events.bufferedAmount ?? 0) + pendingBytes + size > eventLimit * 4) {
             fail('Переполнена очередь событий')
             return false
         }
+        if (pendingEvents) {
+            pendingEvents.push({ data, size })
+            pendingBytes += size
+            recordQueue()
+            return true
+        }
+        return sendData(data, size)
+    }
+
+    function sendData(data: string, size: number) {
         try {
             if (tunnel) tunnel.sendMessage(data)
             else endpoint!.events.send(data)
@@ -302,6 +363,21 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             fail('Не удалось отправить событие WebRTC')
             return false
         }
+    }
+
+    function replace(next: Endpoint) {
+        const previous = endpoint!
+        const queued = pendingEvents!
+        pendingEvents = undefined
+        pendingBytes = 0
+        endpoint = next
+        options.ice?.replace(previous.pc, next.pc)
+        listen(next)
+        dispose(previous)
+        for (const { data, size } of queued) {
+            if (!sendData(data, size)) return false
+        }
+        return true
     }
 
     function sendEvent(event: E) {
@@ -332,6 +408,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         if (pingAt === null || time !== pingAt || !Number.isFinite(remote)) return fail('Неверный ответ часов')
         pingAt = null
         rttMs = Math.max(0, arrival - time)
+        if (endpoint) options.ice?.clock(endpoint.pc, rttMs)
         samples.push({ rtt: rttMs, offset: remote - (time + arrival) / 2 })
         if (samples.length > 10) samples.shift()
         const best = samples.reduce((a, b) => a.rtt <= b.rtt ? a : b)
@@ -340,8 +417,21 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             options.onClock(offsetMs, rttMs)
         } else {
             clearTimeout(timeout)
+            clearTimeout(turnTimeout)
+            if (turn?.route && endpoint && (turn.route.renewable || turn.route.expiresAt !== undefined)) {
+                renewal = createTurnRenewal({
+                    role: options.role, route: turn.route, traffic,
+                    stun: turn.route.iceServers ? [] : endpoint.pc.getConfiguration().iceServers ?? [],
+                    pause: () => { pendingEvents = [] },
+                    replace, dispose,
+                    onRenewal: applied => options.ice?.renewal(applied),
+                    access: status => options.ice?.access(status), send, fail,
+                })
+            }
             signaling.abort()
+            directFailure = relayFailure = undefined
             connected = true
+            if (endpoint) options.ice?.ready(endpoint.pc)
             sampleAt = performance.now()
             options.onStatus('Соединение WebRTC установлено')
             options.onReady(offsetMs)
@@ -372,6 +462,8 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             else send({ type: 'pong', time: message.time, remote: arrival })
         } else if (message?.type === 'pong') {
             acceptPong(message.time, message.remote, arrival)
+        } else if (connected && renewal && message?.type === 'turnRenewal') {
+            void renewal.receive(message)
         } else if (connected && options.profiles && message?.type === 'profile') {
             const { nickname, color } = message
             if (!validNickname(nickname) || !isPaintId(color)) return fail('Неверный профиль водителя')
@@ -386,25 +478,70 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         }
     }
 
+    function listen({ pc, events, snapshots }: Endpoint) {
+        if (!connected) options.ice?.start(pc, options.slot!, options.peer!, relay)
+        const active = () => !closed && endpoint?.pc === pc
+        events.onmessage = event => { if (active()) receiveMessage(event.data) }
+        snapshots.onmessage = event => {
+            if (!active()) return
+            if (renewal && event.data === snapshotProbe) {
+                if (traffic) traffic.receivedBytes += snapshotProbe.length
+                return
+            }
+            receivePacket(event.data)
+        }
+        for (const channel of [events, snapshots]) {
+            channel.onopen = () => { if (active()) handshake() }
+            channel.onclose = () => { if (active()) connectionFailed('Канал WebRTC закрыт') }
+            channel.onerror = () => { if (active()) connectionFailed('Связь по WebRTC прервана') }
+        }
+        pc.onconnectionstatechange = () => {
+            if (active() && pc.connectionState === 'failed') {
+                connectionFailed(relay ? 'Нет соединения через TURN' : 'Нет прямого соединения WebRTC')
+            }
+        }
+    }
+
+    function switchToTurn(current: TurnAttempt, stun: RTCIceServer[], failed: (reason: string) => void) {
+        const { iceServers } = current.route!
+        const replacement = iceServers ? createEndpoint(iceServers, 'relay') : createEndpoint(stun)
+        closeEndpoint('channel')
+        clearInterval(heartbeat)
+        clearTimeout(turnTimeout)
+        heartbeat = undefined
+        pingAt = null
+        endpoint = replacement
+        turn = current
+        relayFailure = failed
+        relay = true
+        signaled = false
+        pendingPing = null
+        directFailure = undefined
+        turnTimeout = window.setTimeout(() => failed('Истекло время подключения через TURN'), turnTimeoutMs)
+        current.signal.addEventListener('abort', () => {
+            if (signaling.signal.aborted || endpoint !== replacement) return
+            clearTimeout(turnTimeout)
+            clearInterval(heartbeat)
+            heartbeat = undefined
+            closeEndpoint('channel')
+            endpoint = undefined
+        }, { once: true })
+        listen(endpoint)
+        return endpoint.pc
+    }
+
     if (tunnel) {
         tunnel.onMessage = receiveMessage
         tunnel.onPacket = receivePacket
         queueMicrotask(handshake)
     } else if (endpoint) {
-        const { pc, events, snapshots } = endpoint
-        events.onmessage = event => receiveMessage(event.data)
-        snapshots.onmessage = event => receivePacket(event.data)
-        for (const channel of [events, snapshots]) {
-            channel.onopen = handshake
-            channel.onclose = () => fail('Канал WebRTC закрыт')
-            channel.onerror = () => fail('Связь по WebRTC прервана')
-        }
-        pc.onconnectionstatechange = () => {
-            if (pc.connectionState === 'failed') {
-                fail('Нет прямого соединения WebRTC', connected ? undefined : 'initialConnectionFailed')
-            }
-        }
-        connectGrPair(pc, options, protocol.invitation, signaling.signal, fail).catch(error => {
+        listen(endpoint)
+        connectGrPair(endpoint.pc, options, protocol.invitation, signaling.signal, {
+            fail: (reason, code) => fail(reason, code, code ? 'channel' : 'signal'),
+            connectionFailed, switchToTurn,
+            exchanging: () => { signaled = true },
+            onDirectFailure: handler => { directFailure = handler },
+        }).catch(error => {
             if (!signaling.signal.aborted) fail(error.message)
         })
     }
@@ -414,6 +551,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
 
     return {
         close, sendSnapshot, sendSnapshots, sendEvent, sendRoom, sendTransit, stats, setDriverProfile,
+        expire: () => close(signaled ? 'channel' : 'signal'),
         get opponentProfile() { return opponentProfile },
     }
 }

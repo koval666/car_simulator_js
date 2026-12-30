@@ -33,7 +33,7 @@ jobs:
       - name: Подготовить временный доступ Turnix
         id: turnix
         if: github.ref == 'refs/heads/main' && vars.TURNIX_ENABLED == 'true'
-        continue-on-error: ${{ github.event_name != 'schedule' }}
+        continue-on-error: true
         shell: bash
         env:
           TURNIX_API_TOKEN: ${{ secrets.TURNIX_API_TOKEN }}

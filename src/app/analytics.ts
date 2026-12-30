@@ -140,7 +140,9 @@ class RoomStats {
     private pingSum = 0
     private maxPingMs = 0
 
-    constructor(private readonly listing: RoomSession['room'], private readonly slot: number) {
+    constructor(private readonly listing: RoomSession['room'],
+        private readonly slot: number,
+        private readonly ice: RoomSession['ice']) {
         this.host = listing.host
         this.peakPlayers = listing.slots.length
     }
@@ -190,6 +192,8 @@ class RoomStats {
             hostChanges: this.hostChanges, recoveries: this.recoveries, viaBackup: Number(this.viaBackup),
             endRole: this.host === this.slot ? 'host' : 'guest'
         }
+        const ice = this.ice.summary()
+        if (ice) data.ice = ice
         if (this.recoveries) {
             data.maxRecoveryMs = this.maxRecoveryMs()
             data.recovering = Number(this.recoveryStart !== undefined)
@@ -231,7 +235,7 @@ class DriveStats {
         started.add(key)
         if (admission) {
             const { room, options } = admission
-            this.room = new RoomStats(room, options.slot)
+            this.room = new RoomStats(room, options.slot, admission.ice)
             this.initial.role = room.host === options.slot ? 'host' : 'guest'
             this.initial.players = room.slots.length
             this.initial.bots = Number(!!room.botRoster)

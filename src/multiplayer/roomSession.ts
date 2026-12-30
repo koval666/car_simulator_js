@@ -2,6 +2,7 @@ import type { DriverProfile } from '../profile'
 import type { LapEvent } from '../timing/lapTimer'
 import type { TrackDayView } from './trackDay'
 import { canStartRooms } from './availability'
+import { IceMetrics } from './iceMetrics'
 import type { GroupInput, GroupMessage, GroupOptions, GroupSlot, GroupStats } from './groupTypes'
 import type { PairTrack } from './types'
 
@@ -12,6 +13,7 @@ export type RoomPerformance = { load: number, lagMs: number, stops: 0 | 1 }
 export type HostReleased = { type: 'hostReleased', release: string }
 
 export type RoomSession = {
+    readonly ice: IceMetrics
     readonly options: GroupOptions & { pit: number }
     readonly room: RoomListing & { readonly joinHint: string, readonly generation: number }
     readonly trackDay: {
@@ -54,7 +56,8 @@ type Transport = {
     openRoom(settings: RoomSettings & { pitCount?: number },
         signal: AbortSignal,
         listing?: RoomListing,
-        observer?: RelayObserver): Promise<RoomSession>
+        observer?: RelayObserver,
+        ice?: IceMetrics): Promise<RoomSession>
 }
 
 async function transport() {
@@ -71,8 +74,20 @@ export async function createRoom(settings: RoomSettings, signal: AbortSignal, pi
     return (await transport()).openRoom({ ...settings, pitCount }, signal, undefined, relayObserver)
 }
 
-export async function joinRoom(room: RoomListing, signal: AbortSignal, pitCount?: number) {
-    return (await transport()).openRoom({ ...room, pitCount }, signal, room, relayObserver)
+export async function joinRoom(room: RoomListing,
+    signal: AbortSignal,
+    pitCount?: number,
+    attempts: Record<string, number> = {}) {
+
+    const ice = new IceMetrics()
+    let success = false
+    try {
+        const session = await (await transport()).openRoom({ ...room, pitCount }, signal, room, relayObserver, ice)
+        success = true
+        return session
+    } finally {
+        ice.finishEntry(attempts, success, signal.aborted)
+    }
 }
 
 function availableRooms(rooms: RoomListing[], { track, vehicleId }: RoomSettings, skipped: Set<string>) {
@@ -85,7 +100,8 @@ function availableRooms(rooms: RoomListing[], { track, vehicleId }: RoomSettings
 export async function findOrCreateRoom(settings: RoomSettings,
     signal: AbortSignal,
     pitCount: number | undefined,
-    showAttempt: (action: 'join' | 'create', name: string) => void) {
+    showAttempt: (action: 'join' | 'create', name: string) => void,
+    attempts?: Record<string, number>) {
 
     const skipped = new Set<string>()
     async function tryJoin(rooms: RoomListing[]) {
@@ -94,7 +110,7 @@ export async function findOrCreateRoom(settings: RoomSettings,
             if (room.expires * 1000 <= Date.now()) continue
             showAttempt('join', room.name)
             try {
-                return await joinRoom(room, signal, pitCount)
+                return await joinRoom(room, signal, pitCount, attempts)
             } catch {
                 signal.throwIfAborted()
                 skipped.add(room.id)

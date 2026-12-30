@@ -102,6 +102,113 @@ function relays(lines, events) {
     table(lines, 'Чтение реле, включая фоновые запросы', ['Реле', 'Сводок', 'Среднее, мс', 'Максимум, мс', 'Пропуски объявлений', 'Расхождения поисков'], comparisons)
 }
 
+const routeName = /^(unknown|(direct|local|remote|both)-(udp|tcp|tls|unknown))$/
+const isTurn = path => /^(local|remote|both)-/.test(path)
+
+function iceSummary(data) {
+    const parts = Object.keys(data).filter(key => /^ice\d+$/.test(key))
+    if (!parts.length) return
+    if (parts.some((_, index) => data['ice' + index] === undefined)) {
+        throw new Error('Нарушена нумерация частей ICE.')
+    }
+    const { counts, routes } = JSON.parse(parts.map((_, index) => data['ice' + index]).join(''))
+    const valid = row => row && typeof row === 'object' && !Array.isArray(row)
+        && Object.values(row).every(value => Number.isSafeInteger(value) && value >= 0)
+    if (!valid(counts) || !routes || typeof routes !== 'object' || Array.isArray(routes)
+        || Object.entries(routes).some(([path, row]) => !routeName.test(path) || !valid(row))) {
+        throw new Error('Некорректные счётчики ICE.')
+    }
+    return { counts, routes }
+}
+
+function roomRoutes(lines, finals) {
+    const total = key => sum(finals, key)
+    const attempts = total('viaTry')
+    const active = total('viaOn')
+    const transit = total('transit')
+    if (attempts || active || transit || total('viaMs')) {
+        table(lines, 'Перенос снимков через посредника',
+            ['Включено из предложенных', 'Отказы до включения', 'Возвраты', 'Время путей, с', 'Отказы отправки на втором участке'],
+            [[ratio(active, attempts), total('viaFail'), total('viaBack'), (total('viaMs') / 1000).toFixed(1),
+                ratio(total('transitMiss'), transit)]])
+        lines.push('', 'Переходы учитывает хост, отказы пересылки — посредник. Смена состава может прервать подготовку без отказа.')
+    }
+    const applied = total('renew')
+    const failed = total('renewFail')
+    if (applied + failed) {
+        lines.push('', 'Продления TURN с подтверждённым применением ICE — ' + ratio(applied, applied + failed)
+            + '. Подтверждение не гарантирует доставку снимков после продления.')
+    }
+}
+
+function iceConnections(lines, events) {
+    const entries = named(events, 'room_entry').filter(e => e.data.result !== 'cancelled'
+        && (e.data.direct || e.data.signal || e.data.catalog || e.data.denied))
+    const admitted = entries.filter(e => e.data.result === 'admitted')
+    const finals = []
+    const links = []
+    for (const { data } of named(events, 'room_session')) {
+        const ice = iceSummary(data)
+        if (!ice) continue
+        finals.push({ data: { ...ice.counts, seconds: data.seconds } })
+        for (const [path, row] of Object.entries(ice.routes)) links.push({ path, data: row })
+    }
+    if (!entries.length && !finals.length) return
+
+    if (entries.length) {
+        const failures = sum(entries, 'directFailed')
+        lines.push('', 'После отказа прямого канала допущено через резервную попытку — '
+            + ratio(sum(admitted, 'recovered'), failures) + ', из них с подтверждённым relay — '
+            + ratio(sum(admitted, 'relayRecovered'), sum(admitted, 'recovered')) + '.')
+        const available = entries.filter(e => Number(e.data.enabled) > 0)
+        const control = entries.filter(e => Number(e.data.enabled) === 0)
+        lines.push('', 'Отказы прямого канала без включённого TURN — '
+            + ratio(sum(control, 'directFailed'), sum(control, 'direct')) + ', с включённым — '
+            + ratio(sum(available, 'directFailed'), sum(available, 'direct')) + '. После отказа при взаимной поддержке допущено — '
+            + ratio(sum(admitted, 'recovered'), sum(entries, 'agreedFailed')) + '.')
+        const paths = new Set(admitted.flatMap(({ data }) => Object.keys(data).filter(key => routeName.test(key))))
+        table(lines, 'Вход по выбранной паре ICE', ['Путь', 'Входов', 'Среднее от запроса места, мс'],
+            [...paths].sort().map(path => [path, sum(admitted, path), mean(sum(admitted, path + 'Ms'), sum(admitted, path))]))
+    }
+    const stages = []
+    const access = []
+    for (const [label, rows] of [['Входы гостей', entries], ['Итоги заездов', finals]]) {
+        if (!rows.length) continue
+        stages.push([label, sum(rows, 'direct'), sum(rows, 'agreed'), sum(rows, 'turn'), sum(rows, 'signal'), sum(rows, 'channel'),
+            rows === entries ? sum(rows, 'catalog') : '—', rows === entries ? sum(rows, 'denied') : '—'])
+        for (const outcome of ['ok', 'quota', 'plan', 'expired', 'http', 'network', 'timeout', 'invalid', 'cancelled', 'disabled']) {
+            const total = sum(rows, 'access_' + outcome)
+            if (total) access.push([label, outcome, total])
+        }
+    }
+    table(lines, 'Попытки и отказы WebRTC',
+        ['Наблюдение', 'Прямых', 'Согласован TURN', 'Попыток TURN', 'Отказ сигнализации', 'Отказ канала', 'Сбой до запроса места', 'Отказ хоста'], stages)
+    table(lines, 'Загрузка доступа к TURN', ['Наблюдение', 'Результат', 'Запросов'], access)
+    lines.push('', 'Входы включают перебор комнат. Итоги и входы пересекаются, их нельзя складывать. Квота учитывается только по явному ответу quota.')
+    if (!finals.length) return
+
+    roomRoutes(lines, finals)
+    const relay = links.filter(row => isTurn(row.path))
+    const local = links.filter(row => /^(local|both)-/.test(row.path))
+    const hours = sum(finals, 'seconds') / 3600
+    const cost = hours ? (sum(local, 'rx') / 1e9 / hours).toFixed(5) : '—'
+    lines.push('', 'Смешанные маршруты наблюдались в ' + ratio(count(finals, 'mixed'), finals.length)
+        + ' итогов с ICE. Смен пар — ' + sum(finals, 'changes') + '. Доля TURN по времени связей — '
+        + ratio(sum(relay, 'ms'), sum(links, 'ms')) + ', по входящим байтам — ' + ratio(sum(relay, 'rx'), sum(links, 'rx')) + '.',
+        '', 'Приём через локальный relay — ' + sum(local, 'rx') + ' Б за ' + hours.toFixed(3) + ' чел·ч с ICE. '
+        + 'Клиентская оценка — ' + cost + ' ГБ/чел·ч. Показания поставщика сверяются отдельно.')
+    table(lines, 'Фактические пути по итогам заездов',
+        ['Путь', 'Открыто напрямую / с резервом', 'Установка, мс', 'Время, с', 'Приём, Б', 'RTT, мс', 'Потеря проб', 'Обрывы'],
+        groups(links, row => row.path).map(([path, rows]) => {
+            const direct = sum(rows, 'directOpened')
+            const turn = sum(rows, 'turnOpened')
+            return [path, direct + ' / ' + turn, mean(sum(rows, 'connect'), direct + turn), (sum(rows, 'ms') / 1000).toFixed(1),
+                sum(rows, 'rx'), mean(sum(rows, 'ping'), sum(rows, 'samples')), ratio(sum(rows, 'lost'), sum(rows, 'sent')), sum(rows, 'drops')]
+        }))
+    lines.push('', 'local, remote и both отмечают relay на своей, удалённой или обеих сторонах. unknown входит в знаменатель. '
+        + 'Время, открытия, RTT и обрывы учитывает меньший слот. Приём и отправленные контрольные пробы считаются по направлениям.')
+}
+
 function turnix(lines, events) {
     const checks = named(events, 'turnix_health').filter(e => e.data.source === 'github')
     const scheduled = checks.filter(e => e.data.result === 'ok' && e.data.stage === 'relay')
@@ -139,6 +246,7 @@ export function summarize({ selected, selectedEvents = selected.length, missingV
         lines.push('', '## ' + build)
         requests(lines, events)
         drives(lines, events)
+        iceConnections(lines, events)
         relays(lines, events)
         turnix(lines, events)
         table(lines, 'Ошибки подготовки трасс, включая повторные попытки', ['Трасса / этап', 'Ошибки'],

@@ -28,13 +28,13 @@ export function updateVehicleAddress(vehicleId: string, track: string) {
 export function setupVehicleMenu(home: HTMLDialogElement,
     choice: Choice,
     session: Session,
-    changeVehicle: (profile: VehicleProfile, report: ModelProgress) => Promise<boolean>) {
+    changeVehicle: (profile: VehicleProfile, report: ModelProgress, cancellation: AbortSignal) => Promise<boolean>) {
 
     if (import.meta.env.VITE_LOCAL_VEHICLE === '1') return async () => false
 
     const confirmation = document.querySelector<HTMLDialogElement>('#vehicle-confirm')!
     const loading = document.querySelector<HTMLDialogElement>('.vehicle-loading')!
-    loading.oncancel = event => event.preventDefault()
+    const cancel = loading.querySelector('button')!
     const title = loading.querySelector('h2')!
     const menu = createSelect()
     home.querySelector('.build-version')!.before(menu)
@@ -69,8 +69,15 @@ export function setupVehicleMenu(home: HTMLDialogElement,
             const position = trackPosition(track)
             title.textContent = name
             const report = startModelProgress(loading, 'exterior')
+            const controller = new AbortController()
+            cancel.onclick = () => controller.abort()
+            loading.oncancel = event => {
+                event.preventDefault()
+                controller.abort()
+            }
             loading.showModal()
-            if (!await changeVehicle(profile, report)) {
+            if (!await changeVehicle(profile, report, controller.signal)) {
+                if (controller.signal.aborted) return false
                 const error = 'Не удалось загрузить автомобиль'
                 if (room) throw new Error(error)
                 current.text = error
@@ -86,6 +93,7 @@ export function setupVehicleMenu(home: HTMLDialogElement,
             return true
         } finally {
             session.endSelection(selection)
+            cancel.onclick = loading.oncancel = null
             loading.close()
             if (!room) menu.focus({ preventScroll: true })
         }

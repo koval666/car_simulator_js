@@ -329,11 +329,15 @@ const roomMenu = setupRoomMenu(client, session, requestRoomVehicle, (slug, enter
     return launch({ kind: 'drive' }, locationName(position), position, enter)
 })
 
-async function prepareVehicle(profile: VehicleProfile, report: ModelProgress) {
+async function prepareVehicle(profile: VehicleProfile, report: ModelProgress, cancellation: AbortSignal) {
     const controller = new AbortController()
     const { signal } = controller
     let timeout: number | undefined
     try {
+        cancellation.throwIfAborted()
+        const cancelled = new Promise<never>((_, reject) => {
+            cancellation.onabort = () => reject(cancellation.reason)
+        })
         const context = prepareVehicleContext(profile)
         const model = stand.prepareVehicle(profile, report, signal).then(scene => {
             if (signal.aborted) scene.dispose()
@@ -343,21 +347,27 @@ async function prepareVehicle(profile: VehicleProfile, report: ModelProgress) {
             }
             return scene
         })
-        const [scene, worker] = await Promise.all([model, client.prepareVehicle(profile, signal)])
+        const [scene, worker] = await Promise.race([
+            Promise.all([model, client.prepareVehicle(profile, signal)]),
+            cancelled
+        ])
+        cancellation.throwIfAborted()
         worker.assertReady()
         if (session.failed) throw new Error('Симуляция остановлена')
         signal.removeEventListener('abort', scene.dispose)
         return { context, scene, worker }
     } catch (error) {
         controller.abort()
+        if (cancellation.aborted) return
         console.error('Не удалось подготовить автомобиль', profile.id, error)
     } finally {
+        cancellation.onabort = null
         clearTimeout(timeout)
     }
 }
 
-async function changeVehicle(profile: VehicleProfile, report: ModelProgress) {
-    const next = await prepareVehicle(profile, report)
+async function changeVehicle(profile: VehicleProfile, report: ModelProgress, cancellation: AbortSignal) {
+    const next = await prepareVehicle(profile, report, cancellation)
     if (!next) return false
 
     promo.cancel()

@@ -51,6 +51,7 @@ function createControl(control: Control, label: string) {
     const button = createButton(label)
     button.className = control
     let pointer: number | undefined
+    let released = false
     let value = 0
     let origin = 0
     let range = 1
@@ -72,13 +73,16 @@ function createControl(control: Control, label: string) {
     function clear() {
         if (pointer !== undefined && button.hasPointerCapture(pointer)) button.releasePointerCapture(pointer)
         pointer = undefined
+        released = false
         value = 0
         button.classList.remove('held')
         button.style.removeProperty('--level')
     }
 
     function release(event: PointerEvent) {
-        if (event.pointerId === pointer) clear()
+        if (event.pointerId !== pointer) return
+        clear()
+        released = event.type === 'pointerup'
     }
 
     button.onpointerdown = event => {
@@ -101,7 +105,14 @@ function createControl(control: Control, label: string) {
     button.onpointerup = release
     button.onpointercancel = release
     button.onlostpointercapture = release
-    return { button, clear, get value() { return value } }
+    return {
+        button, clear,
+        get value() { return value },
+        get gesture(): 'drag' | 'release' | undefined {
+            if (pointer !== undefined) return 'drag'
+            if (released) return 'release'
+        }
+    }
 }
 
 export function createTouch(press: (code: string) => void, requestCalibration: () => void) {
@@ -206,5 +217,8 @@ export function createTouch(press: (code: string) => void, requestCalibration: (
     }
 
     setTilt(false)
-    return { panel, sample, clear, setTilt, updateButtons, showSteering }
+    return {
+        panel, sample, clear, setTilt, updateButtons, showSteering,
+        get steeringGesture() { return steering.gesture }
+    }
 }

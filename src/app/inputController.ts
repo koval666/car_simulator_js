@@ -80,6 +80,7 @@ export function createInputController(session: Session,
         element('touch-options').hidden = !touchEnabled
         element('steering-option').hidden = !!controller
         element('gyro-option').hidden = !!controller
+        element('touch-smoothing-option').hidden = steeringSource() !== 'touch'
 
         document.querySelector('main')!.classList.toggle('touch-mode', useTouch)
         element('wheel').classList.toggle('active', !!controller)
@@ -145,9 +146,11 @@ export function createInputController(session: Session,
         }
         const axes = touchEnabled ? touch.sample() : controller ? wheel.sample() : undefined
         if (axes && tilt.active) axes.steering = tilt.travel
+        const source = steeringSource()
         const input: Input = {
             axes,
-            steeringSource: steeringSource(),
+            steeringSource: source,
+            touchSmoothing: source === 'touch' && touchSmoothing.checked ? touch.steeringGesture : undefined,
             steeringAssist: !controller && steeringAssist.checked,
             steeringGyro: !controller && steeringGyro.checked,
             tilt: tilt.active ? tilt.response : undefined,
@@ -163,7 +166,7 @@ export function createInputController(session: Session,
         return input
     }
 
-    const { autoClutch, autoShift, steeringAssist, steeringGyro, restoreAssistSettings } = setupAssistSettings()
+    const { autoClutch, autoShift, steeringAssist, steeringGyro, touchSmoothing, restoreAssistSettings } = setupAssistSettings()
 
     function refreshVehicle() {
         restoreAssistSettings()
@@ -172,9 +175,11 @@ export function createInputController(session: Session,
 
     function describe() {
         const controls = { wheel: 'Руль', gamepad: 'Геймпад', tilt: 'Наклоном', touch: 'Пальцем', keyboard: 'Клавиатура' }
-        element('controls-menu').querySelector('small')!.textContent = controls[steeringSource()]
-        const assists = [autoClutch, autoShift, steeringAssist, steeringGyro]
-        const available = controller ? assists.slice(0, 2) : assists
+        const source = steeringSource()
+        element('controls-menu').querySelector('small')!.textContent = controls[source]
+        const available = [autoClutch, autoShift]
+        if (!controller) available.push(steeringAssist, steeringGyro)
+        if (source === 'touch') available.push(touchSmoothing)
         openAssists.querySelector('small')!.textContent = 'Включено ' + available.filter(item => item.checked).length + ' из ' + available.length
     }
 

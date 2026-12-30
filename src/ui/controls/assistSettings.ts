@@ -6,7 +6,8 @@ export function setupAssistSettings() {
     const autoShift = document.querySelector<HTMLInputElement>('#shift')!
     const steeringAssist = document.querySelector<HTMLInputElement>('#steering-assist')!
     const steeringGyro = document.querySelector<HTMLInputElement>('#steering-gyro')!
-    const assists = { autoClutch, autoShift, steeringAssist, steeringGyro }
+    const touchSmoothing = document.querySelector<HTMLInputElement>('#touch-smoothing')!
+    const assists = { autoClutch, autoShift, steeringAssist, steeringGyro, touchSmoothing }
 
     function assistSettingsKey() {
         return 'car-simulator.assists.v1.' + selectedVehicle.id
@@ -21,12 +22,8 @@ export function setupAssistSettings() {
     }
 
     function saveAssistSettings() {
-        trySaveJson(assistSettingsKey(), {
-            autoClutch: autoClutch.checked,
-            autoShift: autoShift.checked,
-            steeringAssist: steeringAssist.checked,
-            steeringGyro: steeringGyro.checked,
-        })
+        const values = Object.entries(assists).map(([key, input]) => [key, input.checked])
+        trySaveJson(assistSettingsKey(), Object.fromEntries(values))
     }
 
     restoreAssistSettings()

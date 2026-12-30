@@ -78,6 +78,12 @@ type Control = Extract<ToSimulation, { type: 'input' | 'resume' | 'singleStep' |
 const menuBrakeTarget = .35
 const menuBrakeRiseSeconds = .7
 
+function touchSmoothingMs(gesture: Input['touchSmoothing'], current: number, target: number) {
+    if (!gesture) return 0
+    if (gesture === 'release') return 60
+    return current * target < 0 ? 25 : 40
+}
+
 class Controls {
     readonly queue: Control[] = []
     private readonly keys = new Keyboard()
@@ -171,8 +177,10 @@ class Controls {
         } else if (touch) {
             const tilt = input.tilt
             const target = tilt ? tiltTarget(axes.steering, car.speed, tilt) : axes.steering
-            const t = tilt?.smoothing ? -Math.expm1(-dt * 1000 / tilt.smoothing) : 1
+            const smoothing = tilt?.smoothing ?? touchSmoothingMs(input.touchSmoothing, this.steering, target)
+            const t = smoothing ? -Math.expm1(-dt * 1000 / smoothing) : 1
             this.steering += (target - this.steering) * t
+            if (input.touchSmoothing && !target && Math.abs(this.steering) < .001) this.steering = 0
             controls.steering = assist ? assist.limit(this.steering, car, dt, offset) : this.steering
         }
 

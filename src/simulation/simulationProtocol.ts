@@ -32,6 +32,7 @@ export type Input = {
     steeringSource: 'keyboard' | 'touch' | 'tilt' | 'wheel' | 'gamepad'
     steeringAssist: boolean
     steeringGyro: boolean
+    touchSmoothing?: 'drag' | 'release'
     rawAxis?: number | null
     tilt?: TiltResponse
     autoClutch: boolean

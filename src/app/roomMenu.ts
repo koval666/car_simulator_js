@@ -2,6 +2,7 @@ import { canStartRooms, networkTrack, roomCapacity } from '../multiplayer/availa
 import { botTracks, botVehicle, loadBotLine } from '../multiplayer/botLine'
 import { maxRoomSize } from '../multiplayer/groupTypes'
 import { botDrivers } from '../profile'
+import { readObject, trySaveJson } from '../storage/preferences'
 import { setupDriverButton, withNickname } from '../ui/driverDialog'
 import { addTrackFilterOptions, addTrackOptions, createRouteMap, locationName, trackPosition, venueName } from '../ui/tracks/trackMenu'
 import { selectedVehicle, vehicles, vehicleTitle } from '../vehicle/catalog'
@@ -16,6 +17,7 @@ type Admission = (signal: AbortSignal, pitCount?: number) => Promise<RoomSession
 type PreparedRoom = { room: RoomSession, botLine?: Float32Array }
 
 const rotationMs = 5 * 60 * 1000
+const roomFiltersKey = 'yaGonka.roomFilters'
 
 function roomName(track: PairTrack, number: number) {
     return venueName(trackPosition(track)) + ' ' + number
@@ -131,6 +133,10 @@ export function setupRoomMenu(client: SimulationClient,
     const route = document.querySelector<HTMLSelectElement>('#room-track')!
 
     addTrackFilterOptions(filter)
+    const savedFilters = readObject(roomFiltersKey)
+    filter.value = Array.from(filter.options).find(option => option.value === savedFilters.track)?.value ?? 'all'
+    available.checked = savedFilters.hideFull === true
+
     addTrackOptions(route)
 
     let entries: RoomListing[] = []
@@ -472,7 +478,10 @@ export function setupRoomMenu(client: SimulationClient,
     back.onclick = cancel
     document.getElementById('room-cancel')!.onclick = cancelAdmission
     refresh.onclick = () => updateCatalog(true)
-    filter.onchange = available.onchange = showRooms
+    filter.onchange = available.onchange = () => {
+        trySaveJson(roomFiltersKey, { track: filter.value, hideFull: available.checked })
+        showRooms()
+    }
     route.onchange = updateRoomDefaults
     document.getElementById('room-new')!.onclick = () => {
         pausePolling()

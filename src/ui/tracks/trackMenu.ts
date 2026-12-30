@@ -47,7 +47,6 @@ function appendOptions(select: HTMLSelectElement, entries: ReturnType<typeof ava
 
 export function addTrackFilterOptions(select: HTMLSelectElement) {
     appendOptions(select, [bridge, ...installed.flatMap(track => track.configurations)])
-    if (initialRoomTrack) select.value = initialRoomTrack
 }
 
 export function addTrackOptions(select: HTMLSelectElement, preferred = initialRoomTrack ?? 'kazan') {

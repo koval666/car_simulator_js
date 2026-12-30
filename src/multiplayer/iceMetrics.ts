@@ -178,6 +178,25 @@ export class IceMetrics {
         link.ready = link.last = performance.now()
         link.route = initialRoute(pc)
         if (this.entry && this.host === link.peer) this.admitted = link
+        this.observe(pc, link)
+    }
+
+    replace(previous: RTCPeerConnection, next: RTCPeerConnection) {
+        const link = this.links.get(previous)
+        if (!link) return
+        this.links.delete(previous)
+        clearInterval(link.timer)
+        this.accountTime(link, performance.now())
+        this.recordOpening(link)
+        link.route = initialRoute(next)
+        link.received = 0
+        link.pair = link.sampledAt = undefined
+        link.pending = false
+        this.links.set(next, link)
+        this.observe(next, link)
+    }
+
+    private observe(pc: RTCPeerConnection, link: Link) {
         void this.sample(pc, link)
         link.timer = window.setInterval(() => void this.sample(pc, link), 2000)
     }
@@ -192,7 +211,7 @@ export class IceMetrics {
     }
 
     private async sample(pc: RTCPeerConnection, link: Link) {
-        if (link.pending) return
+        if (this.links.get(pc) !== link || link.pending) return
         link.pending = true
         const started = performance.now()
         try {
@@ -228,9 +247,9 @@ export class IceMetrics {
             if (direct && turn) this.counts.mixed = 1
         } catch {
             // Получение RTCStatsReport может завершиться после закрытия транспорта.
-            link.sampledAt = undefined
+            if (this.links.get(pc) === link) link.sampledAt = undefined
         } finally {
-            link.pending = false
+            if (this.links.get(pc) === link) link.pending = false
         }
     }
 

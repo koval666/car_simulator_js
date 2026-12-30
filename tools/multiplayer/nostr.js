@@ -208,8 +208,8 @@ function receiveSignal(peer, event, seen, onMessage, onCandidate, onRoom) {
         if (message.turn !== 'available' && message.turn !== 'relay') return
         envelope.turn = message.turn
     }
-    if (message.turn === 'available' && message.turnVersion === 1) {
-        envelope.turnVersion = 1
+    if (message.turn === 'available' && message.turnVersion === 2) {
+        envelope.turnVersion = 2
         envelope.turnTls = message.turnTls === true
     }
     if (message.turnStage !== undefined || message.turnMode !== undefined) {

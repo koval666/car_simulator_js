@@ -80,7 +80,9 @@ export async function loadTurnAccess(signal, tlsOnly = false) {
             ...request, redirect: 'error', credentials: 'omit', cache: 'no-store',
             referrerPolicy: 'no-referrer', signal: controller.signal
         })
-        if (!response.ok || workerOrigin && response.status !== 200) return { status: 'http' }
+        if (!response.ok || workerOrigin && response.status !== 200) {
+            return { status: 'http', httpStatus: response.status }
+        }
 
         const raw = await response.text()
         controller.signal.throwIfAborted()

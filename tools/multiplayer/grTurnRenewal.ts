@@ -1,6 +1,8 @@
 import { readIceCandidate } from './nostr.js'
+import { createEndpoint } from './rtcLink.js'
 import { createTrickleIce } from './trickleIce.js'
 import { loadTurnAccess } from './turnAccess.js'
+import type { ChannelTraffic, Endpoint } from './grChannel'
 import type { TurnRoute } from './grTurn'
 
 const renewalMarginMs = 180000
@@ -8,15 +10,21 @@ const renewalJitterMs = 30000
 const legacyMarginMs = 60000
 const legacyMaxRemainingMs = 300000 + legacyMarginMs
 const peerToleranceMs = 15000
-const restartTimeoutMs = 20000
+const attemptTimeoutMs = 20000
+const retryDelayMs = 5000
+export const snapshotProbe = 'turnProbe'
 
 type RenewalOptions = {
     role: 'host' | 'guest'
-    pc: RTCPeerConnection
     route: TurnRoute
+    stun: RTCIceServer[]
+    traffic?: ChannelTraffic
     access(status: string): void
     onRenewal?(applied: boolean): void
     send(message: object): boolean
+    pause(): void
+    replace(next: Endpoint): boolean
+    dispose(endpoint: Endpoint): void
     fail(reason: string): void
 }
 
@@ -27,29 +35,48 @@ type RenewalMessage = {
     description?: RTCSessionDescriptionInit
 }
 
-export function createTurnRenewal({ role, pc, route, access, onRenewal, send, fail }: RenewalOptions) {
+type Attempt = {
+    controller: AbortController
+    ice: ReturnType<typeof createTrickleIce>
+    phase: 'loading' | 'ready' | 'exchanging' | 'offered' | 'checking' | 'verified' | 'barrier' | 'committing'
+    remoteReady?: boolean
+    remoteFailure?: 'retry' | 'stop'
+    endpoint?: Endpoint
+    expiresAt?: number
+    probeTimer?: number
+}
+
+export function createTurnRenewal(options: RenewalOptions) {
+    const { role, route, traffic, access, onRenewal, send, fail } = options
     let expiresAt = route.expiresAt
-    let nextExpiry: number | undefined
     let expiryTimer: number
     let dueTimer: number
     let acceptRenewalAt = 0
-    let restartTimer: number
+    let attemptTimer: number
     let round = 0
+    let attempts = 0
+    let blocked = false
     let closed = false
-    let phase: 'idle' | 'loading' | 'ready' | 'exchanging' | 'offered' | 'confirming' = 'idle'
-    let remoteReady = false
-    let controller: AbortController | undefined
-    let ice: ReturnType<typeof createTrickleIce> | undefined
+    let current: Attempt | undefined
     let started = performance.now()
+
+    function retire() {
+        clearTimeout(attemptTimer)
+        const attempt = current
+        current = undefined
+        if (!attempt) return
+        clearInterval(attempt.probeTimer)
+        attempt.controller.abort()
+        if (attempt.endpoint) options.dispose(attempt.endpoint)
+    }
 
     function close(dropped = false) {
         if (closed) return
         closed = true
-        if (dropped && role === 'host' && phase !== 'idle') onRenewal?.(false)
+        if (dropped && role === 'host' && attempts && !blocked) onRenewal?.(false)
         clearTimeout(expiryTimer)
         clearTimeout(dueTimer)
-        clearTimeout(restartTimer)
-        controller?.abort()
+        retire()
     }
 
     function failed() {
@@ -57,7 +84,7 @@ export function createTurnRenewal({ role, pc, route, access, onRenewal, send, fa
     }
 
     function transmit(action: string, payload?: object) {
-        if (!closed) send({ type: 'turnRenewal', round, action, ...payload })
+        return !closed && send({ type: 'turnRenewal', round, action, ...payload })
     }
 
     function schedule() {
@@ -74,104 +101,223 @@ export function createTurnRenewal({ role, pc, route, access, onRenewal, send, fa
         acceptRenewalAt = expiresAt - earliestMargin - peerToleranceMs
 
         dueTimer = window.setTimeout(() => {
-            if (phase !== 'idle') return
+            if (attempts) return
             if (role === 'guest') void start()
             else transmit('due')
         }, Math.max(0, left - margin))
     }
 
-    function finish() {
-        clearTimeout(restartTimer)
-        phase = 'idle'
-        expiresAt = nextExpiry
-        schedule()
+    function defer(retry: boolean, notify = true) {
+        if (closed || blocked) return
+        if (current?.phase === 'barrier' || current?.phase === 'committing') return failed()
+        retire()
+        clearTimeout(dueTimer)
+        const left = expiresAt === undefined ? Infinity : expiresAt - Date.now()
+        const repeat = retry && attempts < 2 && left > retryDelayMs + attemptTimeoutMs
+        if ((notify || retry && !repeat) && !transmit(repeat ? 'retry' : 'stop')) return
+        if (!repeat) {
+            blocked = true
+            if (role === 'host') onRenewal?.(false)
+        } else if (role === 'guest') {
+            dueTimer = window.setTimeout(start, retryDelayMs)
+        }
     }
 
-    async function describe() {
-        phase = 'exchanging'
-        if (role === 'guest') pc.restartIce()
-        const description = await ice!.prepareDescription(role)
-        if (closed) return
-        phase = role === 'guest' ? 'offered' : 'confirming'
-        transmit('description', { description })
-        ice!.sendCandidates()
+    function finish(attempt: Attempt) {
+        if (expiresAt !== undefined && expiresAt <= Date.now()) return failed()
+        const next = attempt.endpoint!
+        attempt.endpoint = undefined
+        retire()
+        if (!options.replace(next)) return
+        attempts = 0
+        expiresAt = attempt.expiresAt
+        schedule()
+        if (role === 'host') onRenewal?.(true)
+    }
+
+    function sendControl(attempt: Attempt, data: string) {
+        if (current !== attempt) return false
+        const { events, snapshots } = attempt.endpoint!
+        try {
+            const channel = data === snapshotProbe ? snapshots : events
+            channel.send(data)
+            if (traffic) traffic.sentBytes += data.length
+            return true
+        } catch {
+            defer(true)
+            return false
+        }
+    }
+
+    function barrier(attempt: Attempt) {
+        attempt.ice.stop()
+        attempt.phase = 'barrier'
+        if (transmit('barrier')) options.pause()
+    }
+
+    function verifyChannels(attempt: Attempt) {
+        const { pc, events, snapshots } = attempt.endpoint!
+        let probing = false
+        let eventReceived = false
+        let snapshotReceived = false
+        let acknowledged = false
+        let sentAck = false
+
+        function confirm() {
+            if (!probing || !eventReceived || !snapshotReceived || attempt.phase !== 'checking') return
+            if (!sentAck) {
+                if (!sendControl(attempt, 'ack')) return
+                sentAck = true
+            }
+            if (!acknowledged) return
+            attempt.phase = 'verified'
+            if (role === 'host') sendControl(attempt, 'verified')
+        }
+
+        function open() {
+            if (probing || events.readyState !== 'open' || snapshots.readyState !== 'open') return
+            probing = true
+            if (!sendControl(attempt, 'probe') || !sendControl(attempt, snapshotProbe)) return
+            attempt.probeTimer = window.setInterval(() => sendControl(attempt, snapshotProbe), 250)
+            confirm()
+        }
+
+        function lost() {
+            if (current === attempt) defer(true)
+        }
+
+        pc.onconnectionstatechange = () => {
+            if (pc.connectionState === 'failed') lost()
+        }
+        for (const channel of [events, snapshots]) {
+            channel.onopen = open
+            channel.onclose = channel.onerror = lost
+        }
+        snapshots.onmessage = ({ data }) => {
+            if (current !== attempt || data !== snapshotProbe) return
+            if (traffic) traffic.receivedBytes += data.length
+            snapshotReceived = true
+            confirm()
+        }
+        events.onmessage = ({ data }) => {
+            if (current !== attempt) return
+            if (typeof data !== 'string' || data.length > 8) return failed()
+            if (traffic) traffic.receivedBytes += data.length
+            if (data === 'probe') eventReceived = true
+            else if (data === 'ack' && probing) {
+                acknowledged = true
+                clearInterval(attempt.probeTimer)
+            } else if (role === 'guest' && data === 'verified' && attempt.phase === 'verified') {
+                return barrier(attempt)
+            } else if (role === 'host' && data === 'commit' && attempt.phase === 'barrier') {
+                if (sendControl(attempt, 'done')) finish(attempt)
+                return
+            } else if (role === 'guest' && data === 'done' && attempt.phase === 'committing') {
+                return finish(attempt)
+            } else return failed()
+            confirm()
+        }
+    }
+
+    async function describe(attempt: Attempt) {
+        attempt.phase = 'exchanging'
+        const description = await attempt.ice.prepareDescription(role)
+        if (current !== attempt) return
+        attempt.phase = role === 'guest' ? 'offered' : 'checking'
+        if (transmit('description', { description })) attempt.ice.sendCandidates()
     }
 
     async function start() {
-        if (closed || phase !== 'idle') return
+        if (closed || current || blocked) return
         if (expiresAt !== undefined && expiresAt <= Date.now()) return failed()
         clearTimeout(dueTimer)
         started = performance.now()
         round++
-        phase = 'loading'
-        remoteReady = false
-        nextExpiry = undefined
-        controller?.abort()
-        controller = new AbortController()
+        attempts++
+        const controller = new AbortController()
         const { signal } = controller
-        restartTimer = window.setTimeout(failed, restartTimeoutMs)
-        ice = createTrickleIce(signal, (candidate: RTCIceCandidateInit) => transmit('candidate', { candidate }), failed)
-        ice.selectPeer(pc, 'peer', round)
-        if (role === 'guest') transmit('request')
+        const ice = createTrickleIce(signal,
+            (candidate: RTCIceCandidateInit) => !signal.aborted && transmit('candidate', { candidate }),
+            () => { if (!signal.aborted) defer(true) })
+        const attempt: Attempt = { phase: 'loading', controller, ice }
+        current = attempt
+        attemptTimer = window.setTimeout(() => { if (current === attempt) defer(true) }, attemptTimeoutMs)
+        if (role === 'guest' && !transmit('request')) return
         try {
             if (expiresAt !== undefined) {
                 const result = await loadTurnAccess(signal, route.tlsOnly)
                 if (signal.aborted) return
                 access(result.status)
+                if (result.status === 'timeout' || result.status === 'network') return defer(attempt.remoteFailure !== 'stop')
+                if (result.status === 'http') {
+                    const code = result.httpStatus
+                    if (code === 429 || code === 503) return defer(false)
+                    if (code === 408 || code >= 500) return defer(attempt.remoteFailure !== 'stop')
+                }
                 if (result.status !== 'ok' || result.expiresAt <= expiresAt) return failed()
-                pc.setConfiguration({ ...pc.getConfiguration(), iceServers: result.iceServers, iceTransportPolicy: 'relay' })
-                nextExpiry = result.expiresAt
+                if (attempt.remoteFailure) return defer(attempt.remoteFailure === 'retry', false)
+                attempt.endpoint = createEndpoint(result.iceServers, 'relay')
+                attempt.expiresAt = result.expiresAt
+            } else {
+                attempt.endpoint = createEndpoint(options.stun)
             }
-            phase = 'ready'
+            verifyChannels(attempt)
+            ice.selectPeer(attempt.endpoint.pc, 'peer', round)
+            attempt.phase = 'ready'
             if (role === 'host') transmit('ready')
-            else if (remoteReady) await describe()
+            else if (attempt.remoteReady) await describe(attempt)
         } catch {
-            failed()
+            if (current === attempt) defer(true)
         }
     }
 
-    async function apply(description: RTCSessionDescriptionInit) {
-        phase = 'exchanging'
-        const fragment = (sdp?: string) => sdp?.match(/^a=ice-ufrag:(\S+)/m)?.[1]
-        if (!fragment(description.sdp) || fragment(description.sdp) === fragment(pc.remoteDescription?.sdp)) return failed()
-        await ice!.applyDescription(description)
-        if (closed) return
-        if (role === 'host') {
-            await describe()
-        } else {
-            transmit('applied')
-            finish()
-        }
+    async function apply(attempt: Attempt, description: RTCSessionDescriptionInit) {
+        attempt.phase = 'exchanging'
+        await attempt.ice.applyDescription(description)
+        if (current !== attempt) return
+        if (role === 'host') await describe(attempt)
+        else attempt.phase = 'checking'
     }
 
     async function receive({ action, round: id, description, candidate }: RenewalMessage) {
-        if (closed || !route.renewable) return
-        if (phase === 'idle' && (role === 'guest' && action === 'due' && id === round
+        if (closed || blocked || !route.renewable) return
+        if (!current && (role === 'guest' && !attempts && action === 'due' && id === round
             || role === 'host' && action === 'request' && id === round + 1)) {
-            if (performance.now() - started < 30000 || Date.now() < acceptRenewalAt) return
+            if (!attempts && (performance.now() - started < 30000 || Date.now() < acceptRenewalAt)) return
             return start()
         }
-        if (id !== round || !ice) return
+        if (id !== round) return
+        if (current?.phase === 'loading' && (action === 'retry' || action === 'stop')) {
+            if (current.remoteFailure !== 'stop') current.remoteFailure = action
+            return
+        }
+        if (attempts && action === 'stop') return defer(false, false)
+        const attempt = current
+        if (!attempt) return
         try {
-            if (action === 'candidate') {
+            if (action === 'retry') defer(true, false)
+            else if (action === 'candidate') {
                 const value = readIceCandidate(candidate)
-                if (value) ice.receive('peer', { candidate: value, attempt: round })
+                if (value) attempt.ice.receive('peer', { candidate: value, attempt: round })
             } else if (action === 'ready' && role === 'guest') {
-                remoteReady = true
-                if (phase === 'ready') await describe()
+                attempt.remoteReady = true
+                if (attempt.phase === 'ready') await describe(attempt)
             } else if (action === 'description' && description && typeof description.sdp === 'string'
-                && (role === 'host' && phase === 'ready' && description.type === 'offer'
-                    || role === 'guest' && phase === 'offered' && description.type === 'answer')) {
-                await apply({ type: description.type, sdp: description.sdp })
-            } else if (action === 'applied' && role === 'host' && phase === 'confirming') {
-                onRenewal?.(true)
-                finish()
+                && (role === 'host' && attempt.phase === 'ready' && description.type === 'offer'
+                    || role === 'guest' && attempt.phase === 'offered' && description.type === 'answer')) {
+                await apply(attempt, { type: description.type, sdp: description.sdp })
+            } else if (action === 'barrier') {
+                if (role === 'host' && attempt.phase === 'verified') barrier(attempt)
+                else if (role === 'guest' && attempt.phase === 'barrier') {
+                    attempt.phase = 'committing'
+                    sendControl(attempt, 'commit')
+                }
             }
         } catch {
-            failed()
+            if (current === attempt) defer(true)
         }
     }
 
     schedule()
-    return { receive, close }
+    return { receive, close, waitingForCommit: () => current?.phase === 'committing' }
 }

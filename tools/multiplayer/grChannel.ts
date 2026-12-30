@@ -5,7 +5,7 @@ import { createEndpoint } from './rtcLink.js'
 import { ForwardBudget } from './forwardBudget.js'
 import { flatProtocol, trackProtocol } from './grChannelPacket'
 import { connectGrPair } from './grChannelSignal'
-import { createTurnRenewal } from './grTurnRenewal'
+import { createTurnRenewal, snapshotProbe } from './grTurnRenewal'
 import type { TurnAttempt } from './grTurn'
 import type { DriveEvent, DriveSnapshot } from './grDriveTypes'
 import type { PairCallbacks, PairChannel } from '../../src/multiplayer/types'
@@ -129,6 +129,8 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     let relayFailure: ((reason: string) => void) | undefined
     let turn: TurnAttempt | undefined
     let renewal: ReturnType<typeof createTurnRenewal> | undefined
+    let pendingEvents: { data: string, size: number }[] | undefined
+    let pendingBytes = 0
     const signaling = new AbortController()
     const packet = new DataView(new ArrayBuffer(snapshotBytes))
     const forwardBytes = protocol.forwardBytes ?? snapshotBytes
@@ -175,6 +177,8 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         clearTimeout(turnTimeout)
         clearInterval(heartbeat)
         renewal?.close(reason === 'drop')
+        pendingEvents = undefined
+        pendingBytes = 0
         signaling.abort()
         if (tunnel) tunnel.onMessage = tunnel.onPacket = undefined
         closeEndpoint(reason)
@@ -182,8 +186,11 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
 
     function closeEndpoint(reason: Parameters<IceMetrics['end']>[1]) {
         if (!endpoint) return
-        const { pc, events, snapshots } = endpoint
-        options.ice?.end(pc, reason)
+        options.ice?.end(endpoint.pc, reason)
+        dispose(endpoint)
+    }
+
+    function dispose({ pc, events, snapshots }: Endpoint) {
         pc.onconnectionstatechange = events.onmessage = snapshots.onmessage = null
         for (const channel of [events, snapshots]) {
             channel.onopen = channel.onclose = channel.onerror = null
@@ -199,7 +206,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     }
 
     function connectionFailed(reason: string) {
-        if (closed) return
+        if (closed || renewal?.waitingForCommit()) return
         if (!connected && relay && relayFailure) {
             relayFailure(reason)
         } else if (!connected && !relay && directFailure && (options.role === 'host' || heartbeat === undefined)) {
@@ -223,7 +230,9 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     }
 
     function recordQueue() {
-        if (endpoint) queueBytes = Math.max(queueBytes, endpoint.snapshots.bufferedAmount + endpoint.events.bufferedAmount)
+        if (endpoint) {
+            queueBytes = Math.max(queueBytes, endpoint.snapshots.bufferedAmount + endpoint.events.bufferedAmount + pendingBytes)
+        }
     }
 
     function trySendPacket(packet: Uint8Array<ArrayBuffer> | ArrayBuffer) {
@@ -330,10 +339,20 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     function send(message: object) {
         const data = JSON.stringify(message)
         const size = encoder.encode(data).length
-        if (size > eventLimit || (endpoint?.events.bufferedAmount ?? 0) + size > eventLimit * 4) {
+        if (size > eventLimit || (endpoint?.events.bufferedAmount ?? 0) + pendingBytes + size > eventLimit * 4) {
             fail('Переполнена очередь событий')
             return false
         }
+        if (pendingEvents) {
+            pendingEvents.push({ data, size })
+            pendingBytes += size
+            recordQueue()
+            return true
+        }
+        return sendData(data, size)
+    }
+
+    function sendData(data: string, size: number) {
         try {
             if (tunnel) tunnel.sendMessage(data)
             else endpoint!.events.send(data)
@@ -344,6 +363,21 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             fail('Не удалось отправить событие WebRTC')
             return false
         }
+    }
+
+    function replace(next: Endpoint) {
+        const previous = endpoint!
+        const queued = pendingEvents!
+        pendingEvents = undefined
+        pendingBytes = 0
+        endpoint = next
+        options.ice?.replace(previous.pc, next.pc)
+        listen(next)
+        dispose(previous)
+        for (const { data, size } of queued) {
+            if (!sendData(data, size)) return false
+        }
+        return true
     }
 
     function sendEvent(event: E) {
@@ -386,7 +420,10 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             clearTimeout(turnTimeout)
             if (turn?.route && endpoint && (turn.route.renewable || turn.route.expiresAt !== undefined)) {
                 renewal = createTurnRenewal({
-                    role: options.role, pc: endpoint.pc, route: turn.route,
+                    role: options.role, route: turn.route, traffic,
+                    stun: turn.route.iceServers ? [] : endpoint.pc.getConfiguration().iceServers ?? [],
+                    pause: () => { pendingEvents = [] },
+                    replace, dispose,
                     onRenewal: applied => options.ice?.renewal(applied),
                     access: status => options.ice?.access(status), send, fail,
                 })
@@ -442,10 +479,17 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     }
 
     function listen({ pc, events, snapshots }: Endpoint) {
-        options.ice?.start(pc, options.slot!, options.peer!, relay)
+        if (!connected) options.ice?.start(pc, options.slot!, options.peer!, relay)
         const active = () => !closed && endpoint?.pc === pc
         events.onmessage = event => { if (active()) receiveMessage(event.data) }
-        snapshots.onmessage = event => { if (active()) receivePacket(event.data) }
+        snapshots.onmessage = event => {
+            if (!active()) return
+            if (renewal && event.data === snapshotProbe) {
+                if (traffic) traffic.receivedBytes += snapshotProbe.length
+                return
+            }
+            receivePacket(event.data)
+        }
         for (const channel of [events, snapshots]) {
             channel.onopen = () => { if (active()) handshake() }
             channel.onclose = () => { if (active()) connectionFailed('Канал WebRTC закрыт') }

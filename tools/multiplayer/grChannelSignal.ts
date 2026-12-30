@@ -132,7 +132,7 @@ export async function connectGrPair(pc: RTCPeerConnection,
 
     async function sendDescription(ice: ReturnType<typeof createTrickleIce>, turn?: PairSignal['turn'], stage?: TurnStage) {
         const description = await ice.prepareDescription(role)
-        const capability = cloudflare && turn === 'available' ? { turnVersion: 1, turnTls: tlsOnly } : undefined
+        const capability = cloudflare && turn === 'available' ? { turnVersion: 2, turnTls: tlsOnly } : undefined
         const confirmation = peer.send(partner, { roomId, attempt, description, proof, turn, ...stage, ...capability })
         ice.sendCandidates()
         await confirmation
@@ -205,7 +205,7 @@ export async function connectGrPair(pc: RTCPeerConnection,
             connection.exchanging()
             const available = !!fallback && message.turn === 'available'
             if (available) onTurnAvailable?.()
-            if (fallback) fallback.agreed(available, message.turnVersion === 1, message.turnTls === true)
+            if (fallback) fallback.agreed(available, message.turnVersion === 2, message.turnTls === true)
             if (role === 'host' && !signal.aborted) await sendDescription(trickle, available ? 'available' : undefined)
         } catch {
             if (!signal.aborted && !usingTurn) fail('Ошибка согласования WebRTC')

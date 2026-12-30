@@ -41,6 +41,9 @@ export const historySteps = 8
 
 export class PoseHistory {
     private readonly samples: { step: number, pose: Pose }[] = []
+    private displayStep = 0
+
+    get latest() { return this.samples.at(-1) }
 
     keepLatest() {
         if (this.samples.length > 1) this.samples.splice(0, this.samples.length - 1)
@@ -48,17 +51,21 @@ export class PoseHistory {
 
     push(step: number, pose: Pose) {
         const samples = this.samples
-        const latest = samples.at(-1)?.step
+        const latest = this.latest?.step
         if (step > 0 && step === latest) return
-        if (latest !== undefined && step <= latest) samples.length = 0
+        if (latest !== undefined && step <= latest) {
+            samples.length = 0
+            this.displayStep = 0
+        }
         samples.push({ step, pose })
-        while (samples.length > 1 && samples[0].step < step - historySteps) samples.shift()
+        while (samples.length > 1 && samples[1].step <= step - historySteps) samples.shift()
     }
 
     interpolate(target: Pose, stepsAgo: number) {
         const samples = this.samples
         const latest = samples[samples.length - 1].step
-        const step = MathUtils.clamp(latest - stepsAgo, samples[0].step, latest)
+        const step = MathUtils.clamp(latest - stepsAgo, Math.max(samples[0].step, this.displayStep), latest)
+        this.displayStep = step
         let i = samples.length - 1
         while (i > 0 && samples[i - 1].step >= step) i--
         const a = samples[Math.max(0, i - 1)]

@@ -35,16 +35,31 @@ export function createEngineering(session: Session,
     const engineeringRuns = element('engineering-runs')
     type Panels = ReturnType<typeof import('../engineering/panels').createPanels>
     let panels: Panels | undefined
+    let forcePanels: ReturnType<Panels['createForcePanels']> | undefined
+    let wheelForceFeedback = false
+    let resetTorque = false
     let openingPanels = false
 
+    function setWheelForceFeedback(enabled: boolean) {
+        if (enabled === wheelForceFeedback) return
+        wheelForceFeedback = enabled
+        element('live-force').hidden = !enabled
+        element('open-ffb-lab').hidden = !enabled
+        if (forcePanels) forcePanels.torque.panel.hidden = !enabled
+        resetTorque = enabled
+    }
+
     function stopTorque(reason: string) {
-        if (panels) panels.torque.stop(reason)
+        if (!wheelForceFeedback) return
+        if (forcePanels) forcePanels.torque.stop(reason)
         else session.send({ type: 'torque', data: { type: 'stop', reason } })
     }
 
     async function loadPanels() {
         const { createPanels } = await import('../engineering/panels')
-        const tools = createPanels(ffbRestriction, data => session.send({ type: 'torque', data }), {
+        return createPanels(ffbRestriction, data => {
+            if (wheelForceFeedback) session.send({ type: 'torque', data })
+        }, {
             pauseForPanel() {
                 resumeOnClose = !session.paused
                 pause()
@@ -54,9 +69,6 @@ export function createEngineering(session: Session,
             },
             startTrial: actions.startTrial, reset
         })
-        document.querySelector('aside')!.append(tools.torque.panel)
-        if (session.generation) tools.torque.reset()
-        return tools
     }
 
     async function toggleDiagnostics() {
@@ -100,7 +112,18 @@ export function createEngineering(session: Session,
             panels.showReport(report)
             report = undefined
         }
-        panels?.torque.frame(time, diagnostics)
+        if (wheelForceFeedback && panels) {
+            if (!forcePanels) {
+                forcePanels = panels.createForcePanels()
+                document.querySelector('aside')!.append(forcePanels.torque.panel)
+                resetTorque = true
+            }
+            if (resetTorque) {
+                forcePanels.torque.reset()
+                resetTorque = false
+            }
+            forcePanels.torque.frame(time, diagnostics)
+        }
         if (diagnostics && panels && contactFrame) {
             const { instruments, acceleration, current } = contactFrame
             panels.updateDiagnostics(instruments, acceleration, restorePose(current.pose).orientation)
@@ -109,15 +132,15 @@ export function createEngineering(session: Session,
     }
 
     return {
-        stopTorque, toggleDiagnostics, frame,
+        stopTorque, setWheelForceFeedback, toggleDiagnostics, frame,
         get active() { return diagnostics },
-        receive(data: TorqueResponse) { panels?.receive(data) },
+        receive(data: TorqueResponse) { if (wheelForceFeedback) forcePanels?.receive(data) },
         accept(data: Display) { if (data.instruments.wheels) contactFrame = data },
         finish(result?: TrialReport) { report = result },
         preventPanelResume() { resumeOnClose = false },
         reset() {
             report = contactFrame = undefined
-            panels?.torque.reset()
+            resetTorque = wheelForceFeedback
         }
     }
 }

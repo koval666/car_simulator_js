@@ -1,7 +1,8 @@
+import { stepMs } from './distributionFeed.js'
 import { clearUntilPrediction, carLength, windowMs } from './distributionAgreement.js'
 
 function expired(frame, nowMs, allowedMs = windowMs) {
-    return !frame || nowMs - frame[3] * 2 > allowedMs
+    return !frame || nowMs - frame[3] * stepMs > allowedMs
 }
 
 export function createReturnProbe(from, to, middleMs) {

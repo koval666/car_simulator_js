@@ -2,7 +2,7 @@ import { sharedModels, vehicleGroups, vehicles } from './src/vehicle/catalog.ts'
 import { courseMap } from './src/timing/courseMap.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig, loadEnv, transformWithEsbuild } from 'vite'
 import { viteFiles } from './tools/viteFiles.mjs'
 import { attachPhoneRelay, phoneRelayPath } from './tools/multiplayer/relay.js'
 import { validateVehicleProfile } from './src/vehicle/profile.ts'
@@ -150,6 +150,25 @@ export default defineConfig(({ mode, command, isPreview }) => {
             }
         }
     }
+    const startup = {
+        name: 'game-startup',
+        apply: 'build',
+        transformIndexHtml: {
+            order: 'post',
+            async handler(html) {
+                const entry = /<script type="module" crossorigin src="([^"]+)"><\/script>/
+                const match = html.match(entry)
+                if (!match) throw new Error('Не найден входной модуль игры')
+
+                const path = 'src/app/gameVersion.ts'
+                const source = readFileSync(path, 'utf8') +
+                    `\nawait startGame("${version}", () => import("${match[1]}"))`
+                const { code } = await transformWithEsbuild(source, path, { target: 'es2022', minify: true })
+                return html.replace(entry, () => `<meta name="game-version" content="${version}">
+  <script type="module">${code}</script>`)
+            }
+        }
+    }
     const resources = {
         name: 'simulator-resources',
         transformIndexHtml(html) {
@@ -171,7 +190,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
                 JSON.stringify(previews).replaceAll('<', '\\u003c'))
         },
         generateBundle() {
-            this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version }) })
+            this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version, revision }) })
             this.emitFile({
                 type: 'asset', fileName: 'licenses/Exo-2.txt',
                 source: readFileSync('node_modules/@fontsource/exo-2/LICENSE')
@@ -232,6 +251,6 @@ export default defineConfig(({ mode, command, isPreview }) => {
             allowedHosts: [host].filter(Boolean)
         },
         build: { copyPublicDir: false },
-        plugins: [markup, resources, phoneRelay]
+        plugins: [markup, resources, startup, phoneRelay]
     }
 })

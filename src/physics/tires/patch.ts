@@ -87,14 +87,24 @@ class TreadArc {
         this.height = height
         this.offset = 0
 
+        let minimumVerticalSquared = -Infinity
+        if (surface.staticContacts && surface.maximumHeightIn) {
+            const dx = Math.abs(axis.x * radius)
+            const dz = Math.abs(axis.z * radius)
+            const maximum = surface.maximumHeightIn(center.x - dx, center.z - dz, center.x + dx, center.z + dz)
+            if (maximum <= this.minimumHeight) return depth
+            if (maximum < center.y) minimumVerticalSquared = (center.y - maximum) ** 2
+        }
+
         let step = radius / Math.ceil(radius / .03)
         for (let d = step; d < radius; d += step) {
+            if (minimumVerticalSquared + d ** 2 >= this.distanceSquared) break
             this.probe(center, axis, d, surface)
             this.probe(center, axis, -d, surface)
         }
         if (this.distanceSquared === Infinity) return depth
 
-        const refinements = this.distanceSquared < step ** 2 ? 16 : 6
+        const refinements = this.distanceSquared < step ** 2 ? 16 : 3
         for (let i = 0; i < refinements; i++) {
             const d = this.offset
             step *= .5

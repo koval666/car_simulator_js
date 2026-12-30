@@ -1,6 +1,6 @@
     <dialog id="calibration">
-        <div class="heading"><small>РУЛЬ И ПЕДАЛИ: FFB ОТКЛЮЧЁН</small><button id="close-wheel">Закрыть</button></div>
-        <div class="hid-panel">
+        <div class="heading"><small>РУЛЬ, ПЕДАЛИ И ГЕЙМПАД</small><button id="close-wheel">Закрыть</button></div>
+        <div class="hid-panel" hidden>
             <div class="wheel-actions">
                 <button id="hid-scan">Диагностика FFB</button>
                 <span>WebHID: Без запуска эффектов</span>
@@ -55,5 +55,10 @@
             </details>
         </div>
         <div id="assignments"></div>
-        <div class="wheel-actions"><button id="use-wheel" disabled>За руль</button><button id="use-keys">Клавиатура</button></div>
+        <p>В режиме руля игра рассчитывает FFB. Усилие на руле включается отдельно.</p>
+        <div class="wheel-actions">
+            <button id="use-wheel" disabled>Руль</button>
+            <button id="use-gamepad" disabled>Геймпад без FFB</button>
+            <button id="use-keys">Клавиатура</button>
+        </div>
     </dialog>

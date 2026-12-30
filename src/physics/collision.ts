@@ -58,6 +58,10 @@ export abstract class BarrierContacts {
     protected readonly halfAxes = [new Vector3(), new Vector3(), new Vector3()]
     private readonly correction = new Vector3();
 
+    hasCandidates() {
+        return this.count > 0
+    }
+
     *activeContacts() {
         for (let i = 0; i < this.count; i++) {
             const contact = this.contacts[i]
@@ -344,6 +348,7 @@ class GroundContact extends ContactNormal {
 }
 
 export class GroundContacts {
+    private pendingInertia?: Inertia
     private readonly contacts: GroundContact[] = []
     private count = 0
     private readonly ray = new AsphaltRay()
@@ -362,6 +367,7 @@ export class GroundContacts {
         inverse: Quaternion,
         inertia: Inertia,
         dt: number) {
+        this.pendingInertia = inertia
         this.count = 0
         for (const arm of shell) {
             const gap = this.gap(arm, center, orientation)
@@ -373,17 +379,53 @@ export class GroundContacts {
             this.count++
             contact.minimumSpeed = -Math.max(0, gap) * normal.y / dt
             contact.setPoint(arm, this.localNormal.copy(normal).applyQuaternion(inverse))
-            contact.prepare(inertia)
+            contact.impulse = 0
             this.axis.set(normal.y, -normal.x, 0).normalize()
             contact.across.setPoint(arm, this.axis.applyQuaternion(inverse))
-            contact.across.prepare(inertia)
+            contact.across.impulse = 0
             contact.along.setPoint(arm, this.axis.cross(this.localNormal))
+            contact.along.impulse = 0
+        }
+    }
+
+    private canSkipImpulses(velocity: Float64Array) {
+        // При сложении с нулевым импульсом знак отрицательного нуля может измениться.
+        for (let i = 0; i < velocity.length; i++) {
+            if (Object.is(velocity[i], -0)) return false
+        }
+        for (let i = 0; i < this.count; i++) {
+            const contact = this.contacts[i]
+            if (!(contact.minimumSpeed <= dot(contact.row, velocity))) return false
+        }
+        return true
+    }
+
+    private prepareResponses(inertia: Inertia) {
+        for (let i = 0; i < this.count; i++) {
+            const contact = this.contacts[i]
+            contact.prepare(inertia)
+            contact.across.prepare(inertia)
             contact.along.prepare(inertia)
         }
     }
 
     solve(velocity: Float64Array) {
+        if (!this.count) return
+        const inertia = this.pendingInertia
+        if (inertia) {
+            if (this.canSkipImpulses(velocity)) return
+            this.prepareResponses(inertia)
+            this.pendingInertia = undefined
+        }
+
         for (let i = 0; i < this.count; i++) this.contacts[i].solve(velocity)
+    }
+
+    hasNormalImpulse() {
+        for (let i = 0; i < this.count; i++) {
+            if (this.contacts[i].impulse > 0) return true
+        }
+        return false
     }
 
     separate(center: Vector3, orientation: Quaternion) {

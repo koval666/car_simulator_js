@@ -68,7 +68,7 @@ export function createChase(canvas: HTMLCanvasElement) {
     canvas.addEventListener('lostpointercapture', release)
 
     const forward = new Vector3()
-    const current = { heading: 0, height: 0, offset: 0 }
+    const current = { spanSteps: 0, heading: 0, height: 0, offset: 0 }
     const history = Array.from({ length: historySteps + 1 }, () => ({ ...current }))
     let cursor = 0
     let count = 0
@@ -80,9 +80,11 @@ export function createChase(canvas: HTMLCanvasElement) {
     const orientation = new Quaternion()
     const velocity = new Vector3()
 
-    function step(data: ChaseStep, dt: number) {
+    function step(data: ChaseStep, stepSeconds: number) {
         if (!enabled) return
-        const { acceleration, height } = data
+        const { acceleration, height, spanSteps } = data
+        const dt = spanSteps * stepSeconds
+        current.spanSteps = spanSteps
         orientation.fromArray(data.orientation)
         velocity.fromArray(data.velocity)
         forward.set(0,0,-1).applyQuaternion(orientation).setY(0).normalize()
@@ -139,10 +141,19 @@ export function createChase(canvas: HTMLCanvasElement) {
         distance = MathUtils.damp(distance, desiredDistance, 14, (now - previousTime) / 1000)
         previousTime = now
 
-        const age = Math.min(stepsAgo, Math.max(0, count - 1))
-        const from = history[(cursor + history.length - Math.ceil(age)) % history.length]
-        const to = history[(cursor + history.length - Math.floor(age)) % history.length]
-        const alpha = Math.ceil(age) - age
+        let to = history[cursor]
+        let from = to
+        let alpha = 1
+        for (let i = 1; i < count && stepsAgo > 0; i++) {
+            from = history[(cursor + history.length - i) % history.length]
+            if (stepsAgo < to.spanSteps) {
+                alpha = 1 - stepsAgo / to.spanSteps
+                break
+            }
+            stepsAgo -= to.spanSteps
+            to = from
+        }
+
         const heading = count ? MathUtils.lerp(from.heading, to.heading, alpha)
             : Math.atan2(-displayForward.x, -displayForward.z)
         const offset = count ? MathUtils.lerp(from.offset, to.offset, alpha) : 0

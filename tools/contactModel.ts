@@ -1,14 +1,15 @@
 import { Vector3 } from 'three'
 import { Wheel } from '../src/physics/contact'
-import { dot } from '../src/physics/inertia'
+import { applyContact, dot } from '../src/physics/inertia'
 import { AsphaltRay, type ContactPatch } from '../src/physics/tires/patch'
-import { Traction } from '../src/physics/tires/traction'
+import { PatchImpulse, Traction } from '../src/physics/tires/traction'
 
 const contacts = new WeakMap<Wheel, CombinedContact>()
 
 class CombinedContact {
     private readonly center: ContactPatch['samples'][number]
-    private readonly traction: Traction
+    private readonly traction: [Traction]
+    private readonly impulse = new PatchImpulse()
     private capacity = 0
     private centerX = 0
     private centerY = 0
@@ -28,11 +29,11 @@ class CombinedContact {
             offset: new Vector3(),
             ray: new AsphaltRay()
         }
-        this.traction = new Traction(this.center)
+        this.traction = [new Traction(this.center)]
     }
 
     prepare(wheel: Wheel, velocity: Float64Array, rim: number, dt: number) {
-        const contact = this.traction
+        const contact = this.traction[0]
         if (!wheel['impulseLimit']) {
             contact.reset()
             this.twistX = this.twistY = 0
@@ -72,6 +73,7 @@ class CombinedContact {
         const yaw = dot(wheel['twist'].row, velocity)
         contact.prepare(patch, tire, wheel['forwardAxis'], wheel['leftAxis'], vx, vy, yaw,
             wheel.steeringRate, wheel.camber, rim, dt, contact.impulseX, contact.impulseY)
+        contact.prepareSolver(wheel['longitudinalInverseMass'], wheel.left.inverseMass)
 
         const distance = dt * Math.max(.1, Math.abs(vx), Math.abs(rim))
         this.memoryX = this.twistX * tire.relaxationX / (tire.relaxationX + distance)
@@ -81,7 +83,7 @@ class CombinedContact {
     }
 
     private distributeImpulse(wheel: Wheel, yaw: number) {
-        const { impulseX, impulseY } = this.traction
+        const { impulseX, impulseY } = this.traction[0]
         const rate = yaw + wheel.steeringRate * wheel['twist'].row[4]
         const twistX = this.memoryX + this.responseX * rate
         const twistY = this.memoryY + this.responseY * rate
@@ -109,14 +111,13 @@ class CombinedContact {
         const slip = dot(forward.row, velocity) - rollingRadius * wheel.omega
         const vy = dot(left.row, velocity)
         const yaw = dot(twist.row, velocity)
-        const along = forward.inverseMass + rollingRadius ** 2 / wheelInertia
-        this.traction.solve(slip, vy, yaw, along, left.inverseMass, forward.impulse, left.impulse)
+        Traction.solvePatch(this.traction, 1, slip, vy, yaw, wheel['longitudinalInverseMass'],
+            left.inverseMass, forward.impulse, left.impulse, wheel['trail'], this.impulse)
         const moment = this.distributeImpulse(wheel, yaw)
 
-        wheel.omega -= (this.traction.impulseX - forward.impulse) * rollingRadius / wheelInertia
-        forward.apply(velocity, this.traction.impulseX)
-        left.apply(velocity, this.traction.impulseY)
-        twist.apply(velocity, moment)
+        const { impulseX, impulseY } = this.traction[0]
+        wheel.omega -= (impulseX - forward.impulse) * rollingRadius / wheelInertia
+        applyContact(velocity, forward, left, twist, impulseX, impulseY, moment)
     }
 }
 

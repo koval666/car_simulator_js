@@ -1,5 +1,6 @@
 import type { Frame } from '../audio/signals'
 import { stepsPerSecond } from '../simulation/clock'
+import { wheelSpinMask } from '../simulation/vibration'
 
 const pulses = {
     wall: { duration: 110, interval: 210, priority: 7 },
@@ -13,7 +14,6 @@ export type Effect = keyof typeof pulses
 export type VibrationSettings = Record<Effect, boolean> & { enabled: boolean, intensity: number }
 
 class SuspensionFeedback {
-    private static readonly minimumDamperPowerW = 700
     private readonly levels = new Float64Array(4)
     private remaining = 0
     private peak = 0
@@ -23,14 +23,13 @@ class SuspensionFeedback {
         this.remaining = this.peak = 0
     }
 
-    step(frame: Frame) {
+    step(frame: Frame, vibrationMask: number) {
         for (const event of frame.events) {
             if (event.kind === 'impact') {
                 if (event.boost && !this.levels[event.wheel]) continue
                 const level = event.boost ? this.levels[event.wheel] + event.level : event.level
                 this.levels[event.wheel] = level
-                const wheel = frame.wheels[event.wheel]
-                if (!wheel.rough && Math.abs(wheel.damper) < SuspensionFeedback.minimumDamperPowerW) continue
+                if (!(vibrationMask & (1 << event.wheel))) continue
                 if (level >= .36) this.peak = Math.max(this.peak, Math.min(.75, level * level))
             } else if (event.kind === 'stop' && event.level >= .35) {
                 this.peak = Math.max(this.peak, event.level >= .7 ? 1 : event.level)
@@ -60,7 +59,7 @@ export function createVibration(settings: VibrationSettings) {
         next = priority = 0
     }
 
-    function play(frames: Frame[], abs: boolean) {
+    function play(frames: Frame[], vibrationMasks: number[], abs: boolean) {
         if (!settings.enabled || document.hidden) return
         const now = performance.now()
         let selected: Effect | undefined
@@ -78,19 +77,18 @@ export function createVibration(settings: VibrationSettings) {
         }
 
         if (abs) offer('abs')
-        for (const frame of frames) {
+        for (let index = 0; index < frames.length; index++) {
+            const frame = frames[index]
+            const mask = vibrationMasks[index]
             if (settings.suspension) {
-                const level = suspension.step(frame)
+                const level = suspension.step(frame, mask)
                 if (level) offer('suspension', level)
             }
             for (const event of frame.events) {
                 if (event.kind === 'shift') offer('shift')
                 if (event.kind === 'wall' && event.level >= .08) offer('wall', .3 + .7 * event.level)
             }
-            for (const wheel of frame.wheels) {
-                if (!wheel.contact) continue
-                if (frame.throttle > .1 && wheel.spin - wheel.speed > Math.max(2, wheel.speed * .12)) offer('spin')
-            }
+            if (mask & wheelSpinMask) offer('spin')
         }
 
         if (!selected || now < (cooldown.get(selected) ?? 0)) return

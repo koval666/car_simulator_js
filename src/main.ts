@@ -3,7 +3,7 @@ import { createVibration } from './app/vibration'
 import { setupVibrationSettings } from './ui/vibrationSettings'
 import { simulationEvents } from './app/simulationEvents'
 import { createDriveDisplay } from './app/driveDisplay'
-import { setupVehicleMenu } from './app/vehicleMenu'
+import { setupVehicleMenu, updateVehicleAddress } from './app/vehicleMenu'
 import { activateVehicle, prepareVehicleContext } from './vehicle/coupe'
 import type { VehicleProfile } from './vehicle/profile'
 import { refreshVehicleSetup } from './vehicle/setup'
@@ -90,7 +90,7 @@ const engineering = createEngineering(session, stand, {
     refresh(active) {
         restoreInterface()
         closePauseMenu()
-        if (active) liveForce.redraw()
+        if (active && input.wheelEnabled) liveForce.redraw()
         if (document.querySelector('#settings[open]')) describeSettings()
         displayClock()
     }
@@ -102,6 +102,7 @@ element('audio').addEventListener('click', () => {
     stopTorque('Настройки звука')
 })
 const liveForce = setupLiveForcePanel(forceMode => {
+    if (!input.wheelEnabled || !input.steeringConfirmed) return 'Назначьте и подтвердите ось руля'
     if (document.hidden || !document.hasFocus() || document.querySelector('dialog[open]')) return 'Окно игры неактивно'
     if (session.pending || session.failed || session.mode.kind !== 'drive') return 'Нужен свободный заезд'
     if (isPulse(forceMode)) return session.paused ? undefined : 'Для импульса поставьте игру на паузу'
@@ -112,6 +113,7 @@ const liveForce = setupLiveForcePanel(forceMode => {
 const input = createInputController(session, liveForce, stopTorque, {
     button, pause: () => drive.pause(), pauseForInterruption: () => drive.pauseForInterruption(),
     describeSettings: () => navigation.describeSettings(), ffbRestriction,
+    setWheelForceFeedback: engineering.setWheelForceFeedback,
     speed: () => frame?.instruments.speed ?? 0,
     diagnostics: () => engineering.active,
     closeGarage() { if (garage.dialog.open) garage.dialog.close() }
@@ -135,7 +137,7 @@ const display = createDriveDisplay(session, {
     get fps() { return renderLoop.fps },
     get diagnostics() { return engineering.active },
     get touchEnabled() { return input.touchEnabled },
-    get wheelEnabled() { return input.wheelEnabled },
+    get wheelEnabled() { return input.controllerEnabled },
     togglePause: () => drive.togglePause(),
     pause: () => drive.pause('menu'),
     startEngine: () => button('KeyI')
@@ -162,7 +164,7 @@ function acceptDisplay(data: Display) {
     const current = renderLoop.accept(data)
     sound.append(data.first, data.signals, data.instruments, current.orientation, session.reflector)
     if (!session.paused && !session.pending && session.mode.kind === 'drive') {
-        vibration?.play(data.signals, data.instruments.absActive)
+        vibration?.play(data.signals, data.vibrationMasks, data.instruments.absActive)
     }
 }
 
@@ -381,6 +383,8 @@ async function changeVehicle(profile: VehicleProfile) {
 }
 
 let promoPending = activePromo
+if (promoPending) updateVehicleAddress(promoPending.vehicleId, promoPending.track)
+
 function enableMultiplayer() {
     multiplayerMenu.enable()
     roomMenu.enable()

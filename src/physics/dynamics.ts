@@ -20,7 +20,7 @@ export class Dynamics {
     readonly linear = new Vector3()
     readonly angular = new Vector3()
     readonly wheels: Wheel[]
-    steeringTorque: ReturnType<typeof captureSteeringTorque>
+    steeringTorque?: ReturnType<typeof captureSteeringTorque>
     readonly drive = new Powertrain()
     private readonly slipControl = new SlipControl()
     private readonly ground: GroundContacts
@@ -43,7 +43,8 @@ export class Dynamics {
         rollingResistance?: number,
         frictionAt?: SurfaceFriction,
         environment?: { surface: Surface, barriers?: BarrierContacts },
-        readonly setup: VehicleSetup = defaultSetup) {
+        readonly setup: VehicleSetup = defaultSetup,
+        calculateSteeringTorque = true) {
 
         const surface = environment?.surface
         this.ground = new GroundContacts(surface)
@@ -51,7 +52,7 @@ export class Dynamics {
         this.barriers = environment?.barriers
         const pressureChange = setup.pressure - defaultSetup.pressure
         this.wheels = wheelAxles.map((axle, i) => new Wheel(i, frictionAt, surface, axle.tire.coldPressure + pressureChange))
-        this.steeringTorque = captureSteeringTorque(this.wheels)
+        this.setSteeringTorqueEnabled(calculateSteeringTorque)
         this.rollingResistance = rollingResistance
         this.orientation.setFromAxisAngle(this.axis.set(0,0,1), roll)
         this.center.y += lift
@@ -70,6 +71,10 @@ export class Dynamics {
     get tcActive() { return this.slipControl.tcActive }
     get roll() { return Math.atan2(this.normal.x, this.normal.y) }
     get speed() { return -this.velocity[2] }
+
+    setSteeringTorqueEnabled(enabled: boolean) {
+        this.steeringTorque = enabled ? captureSteeringTorque(this.wheels) : undefined
+    }
 
     startRolling(x: number, z: number, yaw: number, speed: number) {
         this.center.x = x
@@ -133,7 +138,10 @@ export class Dynamics {
         }
         this.ground.prepare(this.center, this.orientation, this.inverse, this.inertia, dt)
         this.barriers?.prepare(this.center, this.orientation, this.inertia, this.velocity, dt)
-        for (let iteration = 0; iteration < 24; iteration++) {
+
+        const normalPasses = 12
+        let passes = normalPasses
+        for (let iteration = 0; iteration < passes; iteration++) {
             this.drive.solveClutch(this.wheels)
             for (let i = 0; i < 4; i++) {
                 const index = iteration % 2 === 0 ? i : 3 - i
@@ -142,7 +150,12 @@ export class Dynamics {
             this.drive.driveline.solveDifferentials(this.wheels, this.setup)
             this.barriers?.solve(this.velocity)
             this.ground.solve(this.velocity)
+
+            if (iteration + 1 === normalPasses && (this.barriers?.hasCandidates() || this.ground.hasNormalImpulse())) {
+                passes = 24
+            }
         }
+
         this.drive.driveline.finish(this.wheels)
         const speed = Math.hypot(this.velocity[0], this.velocity[2])
         for (const wheel of this.wheels) wheel.finishStep(this.velocity, speed, dt)
@@ -171,7 +184,7 @@ export class Dynamics {
         this.drive.begin(dt, input, this.speed, throttle, this.wheels)
         this.predict(dt, input, dragReduction, bodyForce, bodyArm)
         this.solveContacts(dt, input)
-        this.steeringTorque = captureSteeringTorque(this.wheels)
+        if (this.steeringTorque) this.steeringTorque = captureSteeringTorque(this.wheels)
         this.integrate(dt)
         this.barriers?.separate(this.center)
         this.ground.separate(this.center, this.orientation)

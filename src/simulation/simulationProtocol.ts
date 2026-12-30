@@ -2,6 +2,7 @@ import type { TiltResponse } from '../input/tiltInput'
 import type { LapSample } from '../timing/lapTrace'
 import type { Electronics, VehicleSetup } from '../vehicle/setup'
 import type { Frame } from '../audio/signals'
+import type { PackedAudio } from '../audio/protocol'
 import type { LapEvent, LapTimer } from '../timing/lapTimer'
 import type { TrackPackage } from '../world/tracks/trackPackage'
 import type { TrialReport } from '../scenarios/trials'
@@ -28,22 +29,27 @@ export type Selection = { mode: Mode, setup: VehicleSetup, track?: TrackStart }
 export type Axes = { steering: number, throttle: number, brake: number, clutch: number, handbrake: number }
 export type Input = {
     axes?: Axes
-    steeringSource: 'keyboard' | 'touch' | 'tilt' | 'wheel'
+    steeringSource: 'keyboard' | 'touch' | 'tilt' | 'wheel' | 'gamepad'
     steeringAssist: boolean
     steeringGyro: boolean
-    rawAxis: number | null
+    rawAxis?: number | null
     tilt?: TiltResponse
     autoClutch: boolean
     autoShift: boolean
     restriction?: string
-    polled: boolean
     liveForce?: boolean
     diagnostics: boolean
 }
 
 export type Button = { code: string, pressed: boolean }
-export type Snapshot = { pose: PoseData, step: number, dueMs: number }
-export type ChaseStep = { orientation: number[], height: number, velocity: number[], acceleration: number }
+export type Snapshot = { pose: PoseData, poseStep: number }
+export type ChaseStep = {
+    spanSteps: number
+    orientation: number[]
+    height: number
+    velocity: number[]
+    acceleration: number
+}
 export type Display = {
     replayElectronics?: Electronics
     pair?: { remote: OpponentPose | null, ghost: boolean, contacts: number, gap: number | null, ageMs: number | null }
@@ -58,8 +64,8 @@ export type Display = {
         previousAckMs?: number
         blockedStep?: number
     }
-    steeringNm: number
-    steeringInputMs: number
+    steeringNm?: number
+    steeringInputMs?: number
     forceDetails?: {
         left: ReturnType<typeof captureForceContact>
         right: ReturnType<typeof captureForceContact>
@@ -71,7 +77,7 @@ export type Display = {
         axis: number | null
     }
     previous: Snapshot
-    current: Snapshot
+    current: Snapshot & { step: number, dueMs: number, steering: number }
     instruments: Instruments
     acceleration: number[]
     lagMs: number
@@ -79,6 +85,7 @@ export type Display = {
     recordedSteps: number
     first: number
     signals: Frame[]
+    vibrationMasks: number[]
     chase: ChaseStep[]
 }
 
@@ -117,7 +124,9 @@ export type Interruption = {
     wheels?: ReturnType<LapTimer['countOutsideWheels']>
 }
 
-export type Response =
+export type PackedDisplay = Omit<Display, 'signals'> & { signals: PackedAudio }
+
+export type Response<SnapshotDisplay = Display> =
     | GroupMessage
     | HostReleased
     | PairMessage
@@ -127,7 +136,7 @@ export type Response =
     | { type: 'maneuvers', vehicleId: string, names: string[] }
     | { type: 'prepared' }
     | { type: 'ready', title: string, setup: VehicleSetup, surface?: 'split' | 'slippery', data: Display }
-    | { type: 'snapshots', data: Display, paused: boolean }
+    | { type: 'snapshots', data: SnapshotDisplay, paused: boolean }
     | { type: 'state', paused: boolean, interruption?: Interruption }
     | { type: 'finished', result?: TrialReport }
     | { type: 'reset', continueDriving: boolean }
@@ -136,4 +145,4 @@ export type Response =
 
 type Envelope = { generation: number, seq: number, timeMs: number }
 export type ToSimulation = Request & Envelope
-export type FromSimulation = Response & Envelope & { request: number }
+export type FromSimulation<SnapshotDisplay = Display> = Response<SnapshotDisplay> & Envelope & { request: number }

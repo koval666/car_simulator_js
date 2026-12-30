@@ -6,7 +6,7 @@ import { stepsPerSecond } from './clock'
 import { vehicleHash } from '../vehicle/catalog'
 
 export function modelVersion() {
-    return ['26-v5', vehicleProfile.id, vehicleHash].join('.')
+    return ['26-v8', vehicleProfile.id, vehicleHash].join('.')
 }
 
 export type Run = {

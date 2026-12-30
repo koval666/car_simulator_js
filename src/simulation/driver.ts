@@ -3,6 +3,7 @@ import { availableAxleTorque, coupledRpm, directionSpeedLimit, idleRpm, revLimit
 import { carrierSpeed } from '../physics/driveline'
 import { gravity, vehicleProfile } from '../vehicle/coupe'
 import type { SteeringAssist } from '../assists/steeringAssist'
+import { stepsPerSecond } from './clock'
 
 const { transmission } = vehicleProfile
 const { automatic, frontShare } = transmission
@@ -168,6 +169,8 @@ export class DriverAssists {
     private manualHold = 0
     private hold = 0
     private unloadTime = 0
+    private selectionSteps = 0
+    private unloading = false
     private braking = 0
     private lift = 0
     private demand = 0
@@ -198,15 +201,14 @@ export class DriverAssists {
         return gear
     }
 
+    private shouldUnload(gear: number, input: Pedals, axle: AxleSpeed) {
+        return gear >= 3 && input.throttle >= .85 && !input.brake && !axle.reliable && this.unloadTime < .45 &&
+            coupledRpm(1, axle.rolling) <= firstKickdownRpm && coupledRpm(1, axle.projected) > firstKickdownRpm
+    }
+
     private sportGear(car: Dynamics, input: Pedals, axle: AxleSpeed) {
-        const { gear, shifting } = car.drive
-        const { throttle, brake, handbrake } = input
-        if (gear < 0 || shifting || this.shift) return gear
-        if (!gear) {
-            if (!throttle) return 0
-            return car.speed < 0 ? this.trySelectGear('drive', car, axle) ?? 0 : 1
-        }
-        if (handbrake || !axle.grounded) return gear
+        const { gear } = car.drive
+        const { throttle, brake } = input
 
         const rpm = coupledRpm(gear, axle.omega)
         if (automatic) {
@@ -230,10 +232,7 @@ export class DriverAssists {
         if (gear < topGear && throttle > .08 && !brake && (nearLimit || ready)) return gear + 1
         if (gear === 1 || this.hold) return gear
 
-        if (gear >= 3 && throttle >= .85 && !brake && !axle.reliable && this.unloadTime < .45 &&
-            coupledRpm(1, axle.rolling) <= firstKickdownRpm && coupledRpm(1, axle.projected) > firstKickdownRpm) {
-            return 'unload'
-        }
+        if (this.shouldUnload(gear, input, axle)) return 'unload'
 
         const lowerRpm = coupledRpm(gear - 1, axle.projected)
         if (lowerRpm >= revLimit - 650) return gear
@@ -251,12 +250,44 @@ export class DriverAssists {
         return gear
     }
 
+    private selectGear(car: Dynamics, input: Pedals, axle: AxleSpeed, requested: number | undefined) {
+        const { gear, stalled, shifting } = car.drive
+        if (!this.autoShift || stalled || requested !== undefined || (this.shift && this.shift.gear !== gear)) {
+            this.shift = undefined
+            this.hold = 0
+        }
+        if (requested !== undefined) {
+            this.neutralSelected = requested === 0
+            this.manualHold = 1.2
+        }
+
+        const enabled = this.autoShift && !this.neutralSelected && !this.manualHold && !stalled && !shifting && !this.shift
+        if (!enabled || gear <= 0 || input.handbrake || !axle.grounded) {
+            this.selectionSteps = 0
+            this.unloading = false
+            if (enabled && gear === 0 && input.throttle) {
+                return car.speed < 0 ? this.trySelectGear('drive', car, axle) ?? 0 : 1
+            }
+            return requested ?? gear
+        }
+
+        if (!this.selectionSteps) {
+            const selection = this.sportGear(car, input, axle)
+            this.unloading = selection === 'unload'
+            this.selectionSteps = stepsPerSecond / 50 - 1
+            return selection
+        }
+
+        this.selectionSteps--
+        if (this.unloading) this.unloading = this.shouldUnload(gear, input, axle)
+        return this.unloading ? 'unload' : gear
+    }
+
     command(dt: number, input: Pedals, car: Dynamics): Command {
         const { steering, brake, throttle, handbrake, clutch } = input
         const { drive } = car
         const rpm = drive.omega * 30 / Math.PI
         const current = drive.gear
-        let selection: number | 'unload' = current
         const axle = axleSpeed(car, this.previousSpeed, dt)
         this.previousSpeed = axle.speed
         const requested = this.trySelectGear(input.requested, car, axle)
@@ -268,18 +299,7 @@ export class DriverAssists {
         this.demand = throttle >= .45 && !brake ? this.demand + dt : 0
         this.recentThrottle = Math.max(throttle, this.recentThrottle - dt)
 
-        if (!this.autoShift || drive.stalled || requested !== undefined || (this.shift && this.shift.gear !== current)) {
-            this.shift = undefined
-            this.hold = 0
-        }
-        if (requested !== undefined) {
-            this.neutralSelected = requested === 0
-            selection = requested
-            this.manualHold = 1.2
-        } else if (this.autoShift && !this.neutralSelected && !this.manualHold && !drive.stalled) {
-            selection = this.sportGear(car, input, axle)
-        }
-
+        const selection = this.selectGear(car, input, axle, requested)
         const gear = selection === 'unload' ? current : selection
         if (selection === 'unload') this.unloadTime += dt
         if (gear !== current || throttle < .85 || brake || handbrake || axle.reliable) this.unloadTime = 0

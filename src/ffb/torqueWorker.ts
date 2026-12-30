@@ -1,5 +1,6 @@
 import { nowMs, stepsPerSecond } from '../simulation/clock'
 import type { Dynamics } from '../physics/dynamics'
+import type { WheelTorque } from '../physics/steeringTorque'
 import type { StepTiming } from './ffbMetrics'
 import { FfbSimulation, simulationLimits } from './diagnostics/ffbSimulation'
 import { TorqueAnalysis } from './torqueAnalysis'
@@ -18,9 +19,8 @@ export type TorqueResponse =
     | { type: 'frame', data: ReturnType<TorqueDiagnostics['frame']> }
     | { type: 'log', data: ReturnType<TorqueDiagnostics['log']> }
 
-function contactSample(car: Dynamics, index: 0 | 1) {
+function contactSample(car: Dynamics, index: 0 | 1, torque: WheelTorque) {
     const { load, work } = car.wheels[index]
-    const torque = index === 0 ? car.steeringTorque.left : car.steeringTorque.right
     return { ...torque, loadN: load, contactAfterStep: load > 0, curbShare: work.curbShare }
 }
 
@@ -67,14 +67,15 @@ class TorqueDiagnostics {
 
     sample(car: Dynamics, steering: number, rawAxis: number | null, timing: StepTiming, simulation: FfbSimulation) {
         const { cursor } = this.analysis
-        const { totalNm } = car.steeringTorque
+        if (!car.steeringTorque) return
+        const { totalNm, left, right } = car.steeringTorque
         const groundSpeedMps = Math.hypot(car.linear.x, car.linear.z)
         this.originMs = timing.dueMs - timing.step * 1000 / stepsPerSecond
         this.analysis.sample({
             sessionId: simulation.state === 'Включено' ? simulation.sessionId : null,
             atMs: timing.completedMs, inputMs: timing.inputMs, dueMs: timing.dueMs,
             rawNm: totalNm, rawAxis, steering, firstInBatch: timing.first, speedMps: car.speed, groundSpeedMps,
-            left: contactSample(car,0), right: contactSample(car,1),
+            left: contactSample(car,0,left), right: contactSample(car,1,right),
         })
         const outputNm = simulation.sample(totalNm, timing, this.analysis.commandCenters(), groundSpeedMps)
         const command = simulation.command

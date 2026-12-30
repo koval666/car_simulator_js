@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three'
-import type { PoseData } from '../simulation/telemetry'
+import type { BodyPose } from '../simulation/telemetry'
 
 export type LapSample = [number, number, number, number, number, number, number, number]
 export type Finish = { time: number, improved: boolean }
@@ -10,8 +10,8 @@ export class LapTrace {
     private start?: number
     private completed?: LapSample[]
 
-    record(previous: PoseData,
-        current: PoseData,
+    record(previous: BodyPose,
+        current: BodyPose,
         elapsed: number,
         dt: number,
         finish?: Finish) {

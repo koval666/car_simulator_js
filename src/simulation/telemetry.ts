@@ -20,14 +20,20 @@ export function captureForceContact(wheel: Wheel, torque: WheelTorque) {
     }
 }
 
-export function capturePose(car: Dynamics, command?: Command) {
+export function captureBody(car: Dynamics) {
     const position = new Vector3().fromArray(sprungCenter).negate().applyQuaternion(car.orientation).add(car.center)
+    return { orientation: car.orientation.toArray(), position: position.toArray() }
+}
+
+export type BodyPose = ReturnType<typeof captureBody>
+
+export function capturePose(car: Dynamics, command?: Command, body = captureBody(car)) {
     return {
         steering: command?.steering ?? 0,
         brake: command?.brake ?? 0,
         rpm: car.drive.omega * 30 / Math.PI,
-        orientation: car.orientation.toArray(),
-        position: position.toArray(),
+        orientation: body.orientation,
+        position: body.position,
         wheels: car.wheels.map(w => ({
             camber: w.camber, travel: w.travel, load: w.load,
             normalX: w.patch.normal.x, normalY: w.patch.normal.y, normalZ: w.patch.normal.z,

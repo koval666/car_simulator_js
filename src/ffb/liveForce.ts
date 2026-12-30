@@ -142,7 +142,7 @@ export async function runLiveForce(device: HidDevice,
             ...frame?.forceTiming, publishedMs: sample?.publishedMs, receivedMs: sample?.receivedMs,
             ackSentMs: sample?.ackSentMs, selectedMs: sample?.selectedMs,
             step: frame?.current.step, inputMs: frame?.steeringInputMs, steeringNm: frame?.steeringNm,
-            steering: frame?.current.pose.steering, forceDetails: frame?.forceDetails,
+            steering: frame?.current.steering, forceDetails: frame?.forceDetails,
             dueMs, deadlineMs: deadline, ...levels, sentMs,
         })
         await effect.setMagnitude(units)
@@ -180,7 +180,8 @@ export async function runLiveForce(device: HidDevice,
                 continue
             }
             const { frame } = sample
-            if (!Number.isFinite(frame.steeringNm)) throw new Error('Нет расчёта момента')
+            if (frame.steeringNm === undefined || !Number.isFinite(frame.steeringNm)) throw new Error('Нет расчёта момента')
+            if (frame.steeringInputMs === undefined) throw new Error('Нет ввода руля')
             const { dueMs } = frame.current
             const expires = Math.min(dueMs, frame.steeringInputMs) + 50
             if (!Number.isFinite(expires) || expires <= nowMs()) throw new Error('Устарел расчёт или ввод руля')

@@ -16,6 +16,7 @@ type Controls = {
     pauseForInterruption(): void
     describeSettings(): void
     ffbRestriction(): string | undefined
+    setWheelForceFeedback(enabled: boolean): void
     speed(): number
     diagnostics(): boolean
     closeGarage(): void
@@ -30,22 +31,24 @@ export function createInputController(session: Session,
     const scene = document.querySelector('section')!
     const settings = document.querySelector<HTMLDialogElement>('#settings')!
     const wheelSettings = createWheelSettings(() => {
-        if (!wheelEnabled) return
+        if (!controller) return
         liveForce.stop('Состав устройств изменился')
         stopTorque('Состав устройств изменился')
     })
     const wheel = wheelSettings.input
     element('assignments').append(wheelSettings.panel)
-    setupHidPanel(wheel.startProfileObservation)
+    const hidPanel = document.querySelector<HTMLElement>('.hid-panel')!
+    let hidInitialized = false
     const dialog = document.querySelector<HTMLDialogElement>('#calibration')!
     const useWheel = document.querySelector<HTMLButtonElement>('#use-wheel')!
-    let wheelEnabled = false
+    const useGamepad = document.querySelector<HTMLButtonElement>('#use-gamepad')!
+    let controller: 'wheel' | 'gamepad' | undefined
     const openAssists = document.querySelector<HTMLButtonElement>('#open-assists')!
     const touch = createTouch(button, () => tilt.requestCalibration())
     scene.append(touch.panel)
     const tilt = new TiltPanel(controls.speed, pauseForInterruption, finger => {
         if (finger || tilt.active) {
-            wheelEnabled = false
+            controller = undefined
             touchEnabled = true
         }
         updateInput()
@@ -60,19 +63,26 @@ export function createInputController(session: Session,
         liveForce.stop('Смена ввода')
         stopTorque('Смена ввода')
         clearInput()
+        const forceFeedback = controller === 'wheel' && wheel.steeringConfirmed
+        if (forceFeedback && !hidInitialized) {
+            setupHidPanel(wheel.startProfileObservation)
+            hidInitialized = true
+        }
+        hidPanel.hidden = !forceFeedback
+        controls.setWheelForceFeedback(forceFeedback)
         const useTouch = touchEnabled && session.mode.kind === 'drive'
         if (!touchEnabled) tilt.disable()
         touch.setTilt(tilt.active)
         touch.panel.hidden = !useTouch
         element('tilt-steering').classList.toggle('active', tilt.active)
-        element('keyboard').classList.toggle('active', !wheelEnabled && !touchEnabled)
+        element('keyboard').classList.toggle('active', !controller && !touchEnabled)
         element('touch-help').hidden = !touchEnabled
         element('touch-options').hidden = !touchEnabled
-        element('steering-option').hidden = wheelEnabled
-        element('gyro-option').hidden = wheelEnabled
+        element('steering-option').hidden = !!controller
+        element('gyro-option').hidden = !!controller
 
         document.querySelector('main')!.classList.toggle('touch-mode', useTouch)
-        element('wheel').classList.toggle('active', wheelEnabled)
+        element('wheel').classList.toggle('active', !!controller)
         element('touch').classList.toggle('active', touchEnabled && !tilt.active)
         if (settings.open) describeSettings()
     }
@@ -81,10 +91,10 @@ export function createInputController(session: Session,
         document.querySelector<HTMLDialogElement>('#touch-settings')!.showModal()
     }
     element('tilt-steering').onclick = () => tilt.requestCalibration()
-    element('keyboard').onclick = () => selectWheel(false)
+    element('keyboard').onclick = () => selectController(undefined)
     element('touch').onclick = () => {
         tilt.disable()
-        wheelEnabled = false
+        controller = undefined
         touchEnabled = true
         updateInput()
     }
@@ -95,30 +105,32 @@ export function createInputController(session: Session,
     }
     element('close-wheel').onclick = () => dialog.close()
     dialog.addEventListener('close', wheelSettings.clear)
-    function selectWheel(enabled: boolean) {
-        wheelEnabled = enabled
+    function selectController(selected: typeof controller) {
+        controller = selected
         touchEnabled = false
         updateInput()
         dialog.close()
     }
     useWheel.onclick = () => {
-        if (wheel.connected) selectWheel(true)
+        if (wheel.steeringConfirmed) selectController('wheel')
     }
-    element('use-keys').onclick = () => selectWheel(false)
+    useGamepad.onclick = () => {
+        if (wheel.connected) selectController('gamepad')
+    }
+    element('use-keys').onclick = () => selectController(undefined)
 
     function steeringSource() {
-        return wheelEnabled ? 'wheel' : !touchEnabled ? 'keyboard' : tilt.active ? 'tilt' : 'touch'
+        return controller ?? (!touchEnabled ? 'keyboard' : tilt.active ? 'tilt' : 'touch')
     }
 
     function sampleInput(): Input | undefined {
-        const polled = dialog.open || wheelEnabled
-        if (polled) {
+        if (dialog.open || controller) {
             wheelSettings.poll(!session.paused && session.mode.kind === 'drive')
-            liveForce.poll()
-            useWheel.disabled = !wheel.connected
-            if (wheelEnabled && !wheel.connected) {
+            useWheel.disabled = !wheel.steeringConfirmed
+            useGamepad.disabled = !wheel.connected
+            if (controller && !wheel.connected) {
                 stopTorque('Руль отключён')
-                wheelEnabled = false
+                controller = undefined
                 pauseForInterruption()
                 updateInput()
                 controls.closeGarage()
@@ -127,21 +139,28 @@ export function createInputController(session: Session,
             }
         }
 
-        if (wheelEnabled) {
+        if (controller) {
             const shift = wheel.takeShift()
             if (shift) button(shift)
         }
-        const axes = touchEnabled ? touch.sample() : wheelEnabled ? wheel.sample() : undefined
+        const axes = touchEnabled ? touch.sample() : controller ? wheel.sample() : undefined
         if (axes && tilt.active) axes.steering = tilt.travel
-        return {
-            axes, rawAxis: wheelEnabled ? wheel.steering : null,
+        const input: Input = {
+            axes,
             steeringSource: steeringSource(),
-            steeringAssist: !wheelEnabled && steeringAssist.checked,
-            steeringGyro: !wheelEnabled && steeringGyro.checked,
+            steeringAssist: !controller && steeringAssist.checked,
+            steeringGyro: !controller && steeringGyro.checked,
             tilt: tilt.active ? tilt.response : undefined,
             autoClutch: autoClutch.checked, autoShift: autoShift.checked,
-            restriction: ffbRestriction(), polled, diagnostics: controls.diagnostics(), liveForce: liveForce.driving
+            diagnostics: controls.diagnostics()
         }
+        if (controller === 'wheel') {
+            liveForce.poll()
+            input.rawAxis = wheel.steering
+            input.restriction = ffbRestriction()
+            input.liveForce = liveForce.driving
+        }
+        return input
     }
 
     const { autoClutch, autoShift, steeringAssist, steeringGyro, restoreAssistSettings } = setupAssistSettings()
@@ -152,10 +171,10 @@ export function createInputController(session: Session,
     }
 
     function describe() {
-        const controls = { wheel: 'Руль', tilt: 'Наклоном', touch: 'Пальцем', keyboard: 'Клавиатура' }
+        const controls = { wheel: 'Руль', gamepad: 'Геймпад', tilt: 'Наклоном', touch: 'Пальцем', keyboard: 'Клавиатура' }
         element('controls-menu').querySelector('small')!.textContent = controls[steeringSource()]
         const assists = [autoClutch, autoShift, steeringAssist, steeringGyro]
-        const available = wheelEnabled ? assists.slice(0, 2) : assists
+        const available = controller ? assists.slice(0, 2) : assists
         openAssists.querySelector('small')!.textContent = 'Включено ' + available.filter(item => item.checked).length + ' из ' + available.length
     }
 
@@ -167,7 +186,7 @@ export function createInputController(session: Session,
             const forward = (!autoShift.checked && speed >= 0) || canChange
             const visible = reverse || (speed < 0 && forward)
             touch.updateButtons(autoShift.checked, autoClutch.checked, { visible, reverse, forward }, drive.stalled || drive.cranking)
-            touch.showSteering(frame.current.pose.steering, tilt.active ? tilt.target : undefined)
+            touch.showSteering(frame.current.steering, tilt.active ? tilt.target : undefined)
         }
     }
 
@@ -175,9 +194,10 @@ export function createInputController(session: Session,
         clearInput, updateInput, sampleInput, steeringSource, describe, displayTouch, refreshVehicle,
         get autoShift() { return autoShift.checked },
         get autoClutch() { return autoClutch.checked },
-        get wheelEnabled() { return wheelEnabled },
+        get wheelEnabled() { return controller === 'wheel' },
+        get controllerEnabled() { return !!controller },
         get touchEnabled() { return touchEnabled },
-        get polling() { return dialog.open || wheelEnabled },
+        get polling() { return dialog.open || !!controller },
         get steeringConfirmed() { return wheel.steeringConfirmed },
         get simucubeSteering() { return wheel.simucubeSteering },
         interrupt() { tilt.interrupt() }

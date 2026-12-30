@@ -131,7 +131,7 @@ export function setupRoomMenu(client: SimulationClient,
     const route = document.querySelector<HTMLSelectElement>('#room-track')!
 
     addTrackFilterOptions(filter)
-    addTrackOptions(route, 'kazan')
+    addTrackOptions(route)
 
     let entries: RoomListing[] = []
     let confirmed = false

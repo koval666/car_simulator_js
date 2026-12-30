@@ -46,6 +46,7 @@ export function createCircuitMap() {
     const map = document.getElementById('circuit-map')!
     const svg = map.querySelector('svg')!
     const route = document.getElementById('map-route')!
+    const pitLane = document.getElementById('map-pit-lane')!
     const gates = svg.querySelectorAll('#map-gates line')
     const layer = document.getElementById('map-opponents')!
     const arrow = document.getElementById('map-car')!
@@ -64,6 +65,7 @@ export function createCircuitMap() {
         scale = outline.scale
         svg.setAttribute('viewBox', outline.viewBox)
         route.setAttribute('d', outline.path)
+        pitLane.setAttribute('points', course === 'parking' ? '' : course.pitLane?.join(' ') ?? '')
         gates.forEach((mark, i) => {
             const gate = timed && course !== 'parking' ? course.gates[i] : undefined
             mark.setAttribute('display', gate ? 'inline' : 'none')

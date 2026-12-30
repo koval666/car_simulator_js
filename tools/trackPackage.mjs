@@ -49,21 +49,26 @@ export function writePackage(target, id, output, materials, {start, gridStart, p
         high: writeBinary(target, 'high.ktx2', scenery.high),
         compact: writeBinary(target, 'compact.ktx2', scenery.compact)
     }
+    if (output.banners) {
+        files.bannersHigh = writeBinary(target, 'banners-high.ktx2', output.banners.high)
+        files.bannersCompact = writeBinary(target, 'banners-compact.ktx2', output.banners.compact)
+    }
     const physics = [files.surface, files.walls, materials]
     if (course.validSurfaces) physics.push(course.validSurfaces, course.gates)
     const formatVersion = kerbs?.length ? 9 : 8
     if (formatVersion === 9) physics.push({formatVersion, kerbs})
     const physicsVersion = createHash('sha256').update(JSON.stringify(physics)).digest('hex')
     const manifest = {id, formatVersion, foliageStart, blendedVertices, physicsVersion, start, gridStart, pitStarts, materials, files, course}
+    if (output.ceilingLights) manifest.ceilingLights = output.ceilingLights
     if (formatVersion === 9) manifest.kerbs = kerbs
     writeManifest(target, manifest)
     return files
 }
 
 export function writeManifest(target, manifest) {
-    const json = JSON.stringify(manifest, null, 2).replace(/"(corridor|left|right)": \[[^\]]*\]/g,
+    const json = JSON.stringify(manifest, null, 2).replace(/"(corridor|left|right|pitLane)": \[[^\]]*\]/g,
         (_, key) => '"' + key + '": ' + JSON.stringify(manifest.course[key]))
-        .replace(/"sections": (\[\s*(?:\[[^\]]+\],?\s*)+\])/g,
-            (_, sections) => '"sections": ' + JSON.stringify(JSON.parse(sections)))
+        .replace(/"(sections|segments)": (\[\s*(?:\[[^\]]+\],?\s*)+\])/g,
+            (_, key, sections) => '"' + key + '": ' + JSON.stringify(JSON.parse(sections)))
     writeFileSync(join(target, 'manifest.json'), json + '\n')
 }

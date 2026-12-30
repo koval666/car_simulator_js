@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { createFloorReflections } from './floorReflections'
 import { shadowLength, shadowScale, shadowWidth } from '../vehicle/dimensions'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
@@ -164,7 +165,8 @@ function trackTexture(bitmap: ImageBitmap, detail: boolean) {
 function buildAsphalt(data: Float32Array,
     indices: Uint32Array,
     maps: T.Texture[],
-    shadows: ContactShadows) {
+    shadows: ContactShadows,
+    reflections?: ReturnType<typeof createFloorReflections>) {
 
     const geometry = new T.BufferGeometry()
     const vertices = new T.InterleavedBuffer(data, 8)
@@ -185,8 +187,10 @@ function buildAsphalt(data: Float32Array,
         map, roughnessMap, normalMap, normalScale: new T.Vector2(.65, -.65), roughness: .79
     })
     material.color.setRGB(2.42, 2.57, 2.94)
+    if (reflections) material.customProgramCacheKey = () => 'floor-reflections'
     material.onBeforeCompile = shader => {
         projectContactShadow(shader, shadows)
+        reflections?.apply(shader)
         shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
             vec3 stone = texture2D(roughnessMap, vRoughnessMapUv).rgb;
             float rubber = 1.0 - smoothstep(0.05, 0.11, diffuseColor.g);
@@ -233,32 +237,52 @@ async function decodeGeometry(buffer: ArrayBuffer) {
     return { plain, road, indices, scenery }
 }
 
-export async function decodeScenery(buffer: ArrayBuffer, renderer: T.WebGLRenderer) {
+export async function decodeScenery(data: TrackPackage['scenery'], renderer: T.WebGLRenderer) {
     const manager = new T.LoadingManager()
     manager.setURLModifier(path => path.endsWith('.wasm') ? wasm : wrapper)
     const loader = new KTX2Loader(manager).detectSupport(renderer)
-    try {
+    async function decode(buffer: ArrayBuffer, wrap: T.Wrapping) {
         const maps = await new Promise<T.CompressedTexture>((resolve, reject) => loader.parse(buffer, resolve, reject))
         if (!(maps instanceof T.CompressedArrayTexture)) {
             maps.dispose()
             throw new Error('Ожидался массив текстур окружения')
         }
         maps.colorSpace = T.SRGBColorSpace
-        maps.wrapS = maps.wrapT = T.RepeatWrapping
+        maps.wrapS = maps.wrapT = wrap
         maps.anisotropy = 4
         return maps
+    }
+
+    let base: T.CompressedArrayTexture | undefined
+    try {
+        base = await decode(data.base, T.RepeatWrapping)
+        const banners = data.banners && await decode(data.banners, T.ClampToEdgeWrapping)
+        return { base, banners, dispose() {
+            base?.dispose()
+            banners?.dispose()
+        } }
+    } catch (error) {
+        base?.dispose()
+        throw error
     } finally {
         loader.dispose()
     }
 }
 
+type SceneryMaps = Awaited<ReturnType<typeof decodeScenery>>
+
 function buildScenery(data: Float32Array,
-    maps: T.CompressedArrayTexture,
+    maps: SceneryMaps,
     { foliageStart, blendedVertices }: TrackPackage['manifest'],
     multisampled: boolean,
     groundHeight: number,
     shadows: ContactShadows) {
-    const sampler = { value: maps }
+    const sampler = { value: maps.base }
+    const banners = { value: maps.banners }
+    function replaceMaps(next: SceneryMaps) {
+        sampler.value = next.base
+        banners.value = next.banners
+    }
     const split = data.length - blendedVertices * 6
     if (split < 0) throw new Error('Неверное число полупрозрачных вершин трассы')
     function geometry(values: Float32Array) {
@@ -274,11 +298,16 @@ function buildScenery(data: Float32Array,
     const depth = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.DoubleSide })
     const bindLayers: T.MeshLambertMaterial['onBeforeCompile'] = shader => {
         shader.uniforms.trackMaps = sampler
+        if (banners.value) shader.uniforms.bannerMaps = banners
         shader.vertexShader = 'attribute vec3 layerUv; varying vec3 trackUv;\n' +
             shader.vertexShader.replace('#include <uv_vertex>', 'trackUv = layerUv;')
-        shader.fragmentShader = 'uniform highp sampler2DArray trackMaps; varying vec3 trackUv;\n' +
+        const bannerUniform = banners.value ? 'uniform highp sampler2DArray bannerMaps;\n' : ''
+        const sample = banners.value
+            ? 'trackUv.z < 0.0 ? texture(bannerMaps, vec3(trackUv.xy, -trackUv.z - 1.0)) : texture(trackMaps, trackUv)'
+            : 'texture(trackMaps, trackUv)'
+        shader.fragmentShader = bannerUniform + 'uniform highp sampler2DArray trackMaps; varying vec3 trackUv;\n' +
             shader.fragmentShader.replace('#include <map_fragment>', `
-                vec4 texel = texture(trackMaps, trackUv);
+                vec4 texel = ${sample};
                 #ifdef BLENDED_SCENERY
                     if (texel.a < .01) discard;
                 #elif defined(ALPHA_TO_COVERAGE)
@@ -291,6 +320,10 @@ function buildScenery(data: Float32Array,
     }
 
     depth.onBeforeCompile = bindLayers
+    if (maps.banners) {
+        material.customProgramCacheKey = () => 'track-banners'
+        depth.customProgramCacheKey = () => 'track-banners-depth'
+    }
     material.onBeforeCompile = (shader, renderer) => {
         bindLayers(shader, renderer)
         projectContactShadow(shader, shadows)
@@ -309,17 +342,18 @@ function buildScenery(data: Float32Array,
     }
     const mesh = new T.Mesh(geometry(data.subarray(0, split)), material)
     mesh.customDepthMaterial = depth
-    if (!blendedVertices) return { mesh, sampler }
+    if (!blendedVertices) return { mesh, replaceMaps }
 
     const net = new T.MeshLambertMaterial({ side: T.DoubleSide, transparent: true, depthWrite: false })
     net.forceSinglePass = true
+    if (maps.banners) net.customProgramCacheKey = () => 'track-banners-blended'
     net.onBeforeCompile = (shader, renderer) => {
         bindLayers(shader, renderer)
         shader.fragmentShader = '#define BLENDED_SCENERY\n' + shader.fragmentShader
     }
     const blended = new T.Mesh(geometry(data.subarray(split)), net)
     blended.receiveShadow = true
-    return { mesh, sampler, blended }
+    return { mesh, replaceMaps, blended }
 }
 
 export function addDaylight(group: T.Group, bounds: T.Box3) {
@@ -414,10 +448,12 @@ export async function createTrackScene(data: TrackPackage,
 
     const { plain, road, indices, scenery } = await decodeGeometry(data.scene)
     signal.throwIfAborted()
-    const maps = await decodeScenery(data.scenery, renderer)
+    let maps = await decodeScenery(data.scenery, renderer)
     const textures: T.Texture[] = []
     const mesh = new T.Group()
+    let reflections: ReturnType<typeof createFloorReflections> | undefined
     function dispose() {
+        reflections?.dispose()
         for (const texture of textures) {
             texture.image.close()
             texture.dispose()
@@ -447,8 +483,14 @@ export async function createTrackScene(data: TrackPackage,
             textures.push(trackTexture(image, textures.length > 0))
         }
         signal.throwIfAborted()
+        const lights = data.manifest.ceilingLights
+        if (lights) {
+            if (plain.length !== lights.segments.length * 20) throw new Error('Не совпадает число рассеивателей')
+            reflections = createFloorReflections(lights)
+        }
         const ground = buildTrackMesh(plain, textures[3], textures[4], shadows)
-        const asphalt = buildAsphalt(road, indices, textures, shadows)
+        if (lights) ground.material.emissive.setRGB(.88, .92, 1)
+        const asphalt = buildAsphalt(road, indices, textures, shadows, reflections)
         ground.castShadow = surroundings.mesh.castShadow = true
         ground.receiveShadow = surroundings.mesh.receiveShadow = asphalt.receiveShadow = true
         mesh.add(ground, asphalt)
@@ -497,14 +539,15 @@ export async function createTrackScene(data: TrackPackage,
     return {
         mesh, heightAt, limitCamera, cutaway, walls: surface.walls, quality,
         updateContactShadow: shadows.update,
-        replaceScenery(next: T.CompressedArrayTexture, level: Quality) {
-            surroundings.sampler.value.dispose()
-            surroundings.sampler.value = next
+        replaceScenery(next: SceneryMaps, level: Quality) {
+            surroundings.replaceMaps(next)
+            maps.dispose()
+            maps = next
             shadow.needsUpdate = true
             this.quality = level
         },
         dispose() {
-            surroundings.sampler.value.dispose()
+            maps.dispose()
             shadow.dispose()
             barriers.dispose()
             fence.material.dispose()

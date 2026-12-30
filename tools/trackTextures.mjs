@@ -11,7 +11,7 @@ import { PNG } from 'pngjs'
 
 const size = 256
 
-function decode(bytes, level = 0) {
+export function decode(bytes, level = 0) {
     if (bytes[0] === 255 && bytes[1] === 216) return jpeg.decode(bytes)
     if (bytes[0] === 137) return PNG.sync.read(bytes)
     const info = parseDDSHeader(bytes)
@@ -172,25 +172,29 @@ export class TrackTextures {
     }
 
     encodeScenery() {
-        if (this.layers.size < 2 || this.layers.size > 256) throw new Error('Ожидается от 2 до 256 слоёв окружения')
-        const binary = 'basisu' + (process.platform === 'win32' ? '.exe' : '')
-        const encoder = import.meta.resolve('@gpu-tex-enc/basis/bin/' + process.platform + '-' + process.arch + '/' + binary)
-        const cwd = mkdtempSync(join(tmpdir(), 'tsukuba-'))
-        try {
-            const sources = Array.from(this.layers.values(), ({index, image}) => {
-                const name = index + '.png'
-                writeFileSync(join(cwd, name), PNG.sync.write(image))
-                return name
-            })
-            function encode(side) {
-                const output = 'maps.ktx2'
-                execFileSync(fileURLToPath(encoder), ['-ktx2', '-tex_type', '2darray', '-mipmap', '-q', '200',
-                    '-resample', String(side), String(side), '-output_file', output, ...sources], {cwd, windowsHide: true})
-                return readFileSync(join(cwd, output))
-            }
-            return {high: encode(size), compact: encode(size / 2)}
-        } finally {
-            rmSync(cwd, {recursive: true, force: true})
+        return encodeTextureArray(Array.from(this.layers.values(), layer => layer.image), size, size)
+    }
+}
+
+export function encodeTextureArray(images, width, height) {
+    if (images.length < 2 || images.length > 256) throw new Error('Ожидается от 2 до 256 слоёв окружения')
+    const binary = 'basisu' + (process.platform === 'win32' ? '.exe' : '')
+    const encoder = import.meta.resolve('@gpu-tex-enc/basis/bin/' + process.platform + '-' + process.arch + '/' + binary)
+    const cwd = mkdtempSync(join(tmpdir(), 'tsukuba-'))
+    try {
+        const sources = images.map((image, index) => {
+            const name = index + '.png'
+            writeFileSync(join(cwd, name), PNG.sync.write(image))
+            return name
+        })
+        function encode(scale) {
+            const output = 'maps.ktx2'
+            execFileSync(fileURLToPath(encoder), ['-ktx2', '-tex_type', '2darray', '-mipmap', '-q', '200',
+                '-resample', String(width / scale), String(height / scale), '-output_file', output, ...sources], {cwd, windowsHide: true})
+            return readFileSync(join(cwd, output))
         }
+        return {high: encode(1), compact: encode(2)}
+    } finally {
+        rmSync(cwd, {recursive: true, force: true})
     }
 }

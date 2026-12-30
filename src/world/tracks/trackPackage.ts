@@ -22,8 +22,15 @@ export interface KerbProfile {
     phase: number
 }
 
+export type CeilingLights = {
+    height: number
+    segments: [number, number, number, number][]
+    timingBoard?: [number, number, number, number]
+}
+
 interface Manifest {
     id: string
+    ceilingLights?: CeilingLights
     formatVersion: 8 | 9
     kerbs?: KerbProfile[]
     blendedVertices: number
@@ -34,7 +41,7 @@ interface Manifest {
     gridStart: StartPose
     pitStarts: StartPose[]
     materials: { key: string, friction: number }[]
-    files: Record<Part, TrackFile>
+    files: Record<Part, TrackFile> & { bannersHigh?: TrackFile, bannersCompact?: TrackFile }
 }
 
 export interface TrackPackage {
@@ -43,7 +50,7 @@ export interface TrackPackage {
     walls: Float32Array
     scene: ArrayBuffer
     textures: ArrayBuffer[]
-    scenery: ArrayBuffer
+    scenery: { base: ArrayBuffer, banners?: ArrayBuffer }
 }
 
 function validPose(start: StartPose) {
@@ -94,6 +101,20 @@ function validate(manifest: Manifest, expectedId: string) {
         !manifest.materials.every(m => typeof m?.key === 'string' && Number.isFinite(m.friction))) {
         throw new Error('Несовместимая версия или идентификатор трассы. Обновите страницу.')
     }
+    const { pitLane } = manifest.course
+    if (pitLane !== undefined && (!Array.isArray(pitLane) || pitLane.length < 4 ||
+        pitLane.length % 2 || !pitLane.every(Number.isFinite))) {
+        throw new Error('Некорректная линия пит-лейна')
+    }
+    const lights = manifest.ceilingLights
+    const validSegment = (s: number[]) => Array.isArray(s) && s.length === 4 && s.every(Number.isFinite) &&
+        Math.hypot(s[2] - s[0], s[3] - s[1]) > .01
+    if (lights !== undefined && (!Number.isFinite(lights?.height) || !Array.isArray(lights.segments) ||
+        !lights.segments.length || lights.segments.length > 1024 ||
+        !lights.segments.every(validSegment) ||
+        (lights.timingBoard !== undefined && !validSegment(lights.timingBoard)))) {
+        throw new Error('Некорректная геометрия потолочных светильников')
+    }
     if (manifest.formatVersion === 9) {
         if (!Array.isArray(manifest.kerbs) || !manifest.kerbs.length || !manifest.kerbs.every(validKerb)) {
             throw new Error('Некорректное рифление поребриков')
@@ -104,7 +125,9 @@ function validate(manifest: Manifest, expectedId: string) {
         !valid.every(key => key !== 'PITS' && manifest.materials.some(m => m.key === key)))) {
         throw new Error('Некорректные покрытия для зачёта круга')
     }
-    for (const part of [...common, 'high', 'compact'] as const) {
+    const hasBanners = manifest.files?.bannersHigh !== undefined || manifest.files?.bannersCompact !== undefined
+    const banners = hasBanners ? ['bannersHigh', 'bannersCompact'] as const : []
+    for (const part of [...common, 'high', 'compact', ...banners] as const) {
         const file = manifest.files?.[part]
         if (!file || !/^[\w-]+\.(bin|jpg|ktx2)$/.test(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256) ||
             !Number.isSafeInteger(file.bytes) || file.bytes <= 0 || file.bytes > 128 * 1024 * 1024 ||
@@ -142,6 +165,11 @@ async function download(url: URL,
     return data
 }
 
+function sceneryFiles({ files }: Manifest, quality: Quality) {
+    const banners = quality === 'high' ? files.bannersHigh : files.bannersCompact
+    return banners ? [files[quality], banners] : [files[quality]]
+}
+
 export async function readTrack(url: URL,
     expectedId: string,
     progress: Progress,
@@ -153,10 +181,11 @@ export async function readTrack(url: URL,
     }
     const manifest: Manifest = await response.json()
     validate(manifest, expectedId)
-    const [surface, walls, scene, wear, grain, normal, grass, gravel, scenery] = await readFiles(url, manifest,
-        [...common, quality], progress, signal)
+    const files = [...common.map(part => manifest.files[part]), ...sceneryFiles(manifest, quality)]
+    const [surface, walls, scene, wear, grain, normal, grass, gravel, base, banners] =
+        await readFiles(url, files, progress, signal)
     return { manifest, surface: new Float32Array(surface), walls: new Float32Array(walls),
-        scene, textures: [wear, grain, normal, grass, gravel], scenery }
+        scene, textures: [wear, grain, normal, grass, gravel], scenery: { base, banners } }
 }
 
 export async function readScenery(url: URL,
@@ -164,13 +193,12 @@ export async function readScenery(url: URL,
     quality: Quality,
     progress: Progress,
     signal: AbortSignal) {
-    const [scenery] = await readFiles(url, manifest, [quality], progress, signal)
-    return scenery
+    const [base, banners] = await readFiles(url, sceneryFiles(manifest, quality), progress, signal)
+    return { base, banners }
 }
 
 async function readFiles(url: URL,
-    manifest: Manifest,
-    parts: Part[],
+    files: TrackFile[],
     progress: Progress,
     signal: AbortSignal) {
     signal.throwIfAborted()
@@ -180,34 +208,32 @@ async function readFiles(url: URL,
     } catch {
         cache = undefined
     }
-    const result = new Map<Part, ArrayBuffer>()
-    const missing: Part[] = []
+    const result = new Map<TrackFile, ArrayBuffer>()
+    const missing: TrackFile[] = []
     let total = 0
     let received = 0
     const key = (file: TrackFile) => new URL('../' + file.sha256, url).href
-    for (const part of parts) {
-        const file = manifest.files[part]
+    for (const file of files) {
         const stored = await cache?.match(key(file)).then(r => r?.arrayBuffer()).catch(() => undefined)
         signal.throwIfAborted()
         if (stored && verified(new Uint8Array(stored), file)) {
-            result.set(part, stored)
+            result.set(file, stored)
         } else {
-            missing.push(part)
+            missing.push(file)
             total += file.bytes
         }
     }
     if (total) await progress(0, total)
-    for (const part of missing) {
-        const file = manifest.files[part]
+    for (const file of missing) {
         signal.throwIfAborted()
         const data = await download(new URL(file.path, url), file, signal, bytes => {
             signal.throwIfAborted()
             received += bytes
             progress(received, total)
         })
-        result.set(part, data.buffer)
+        result.set(file, data.buffer)
         await cache?.put(key(file), new Response(data)).catch(() => undefined)
         signal.throwIfAborted()
     }
-    return parts.map(part => result.get(part)!)
+    return files.map(file => result.get(file)!)
 }

@@ -35,9 +35,12 @@ export function canSelectManualReverse(speed: number) {
 }
 
 function keyboardSteering(current: number, turn: number, speed: number, dt: number) {
-    if (!turn || current * turn < 0) return approach(current, 0, 3.2 * dt)
+    if (!turn) return approach(current, 0, 3.2 * dt)
 
-    if (isKart(vehicleProfile.id)) {
+    const kart = isKart(vehicleProfile.id)
+    if (current * turn < 0) return approach(current, 0, (kart ? 4.8 : 3.2) * dt)
+
+    if (kart) {
         const lowSpeed = 1 - MathUtils.smoothstep(Math.abs(speed) * 3.6, 20, 35)
         const rate = 1.6 * (1 + .5 * lowSpeed) / (1 + (speed / 10.5) ** 2)
         return approach(current, turn, rate * dt)

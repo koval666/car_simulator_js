@@ -2,6 +2,7 @@ import { readTurnixCredentials, turnixTimestamp, turnixTtlSeconds } from '../tur
 
 const loadingTimeoutMs = 2500
 const expiryMarginMs = 60000
+const cloudflareTtlMs = 900000
 const workerOrigin = import.meta.env?.VITE_TURN_WORKER_ORIGIN
 const cloudflareUrls = [
     'turn:turn.cloudflare.com:3478?transport=udp',
@@ -36,7 +37,7 @@ function readCloudflareAccess(data, tlsOnly) {
     const remaining = expiresAt - Date.now()
     if (remaining <= expiryMarginMs) return { status: 'expired' }
     const { urls, username, credential } = data?.iceServers?.[0] ?? {}
-    if (!Number.isFinite(remaining) || remaining > 300000 + expiryMarginMs
+    if (!Number.isFinite(remaining) || remaining > cloudflareTtlMs + expiryMarginMs
         || data?.provider !== 'cloudflare' || !Array.isArray(data.iceServers) || data.iceServers.length !== 1
         || !Array.isArray(urls) || urls.length > cloudflareUrls.length || !urls.every(url => cloudflareUrls.includes(url))
         || ![username, credential].every(value => typeof value === 'string' && /^[!-~]{1,1024}$/.test(value))) {

@@ -3,7 +3,7 @@ const turnUrls = new Set([
     'turn:turn.cloudflare.com:3478?transport=tcp',
     'turns:turn.cloudflare.com:443?transport=tcp',
 ]);
-const ttl = 300;
+const ttl = 900;
 
 function post(url, token, body, timeout) {
     return fetch(url, {

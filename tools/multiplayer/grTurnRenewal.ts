@@ -3,7 +3,11 @@ import { createTrickleIce } from './trickleIce.js'
 import { loadTurnAccess } from './turnAccess.js'
 import type { TurnRoute } from './grTurn'
 
-const marginMs = 60000
+const renewalMarginMs = 180000
+const renewalJitterMs = 30000
+const legacyMarginMs = 60000
+const legacyMaxRemainingMs = 300000 + legacyMarginMs
+const peerToleranceMs = 15000
 const restartTimeoutMs = 20000
 
 type RenewalOptions = {
@@ -28,6 +32,7 @@ export function createTurnRenewal({ role, pc, route, access, onRenewal, send, fa
     let nextExpiry: number | undefined
     let expiryTimer: number
     let dueTimer: number
+    let acceptRenewalAt = 0
     let restartTimer: number
     let round = 0
     let closed = false
@@ -62,11 +67,17 @@ export function createTurnRenewal({ role, pc, route, access, onRenewal, send, fa
         const left = expiresAt - Date.now()
         expiryTimer = window.setTimeout(failed, Math.max(0, left))
         if (!route.renewable) return
+
+        const legacy = left <= legacyMaxRemainingMs
+        const margin = legacy ? legacyMarginMs : renewalMarginMs + (2 * Math.random() - 1) * renewalJitterMs
+        const earliestMargin = legacy ? legacyMarginMs : renewalMarginMs + renewalJitterMs
+        acceptRenewalAt = expiresAt - earliestMargin - peerToleranceMs
+
         dueTimer = window.setTimeout(() => {
             if (phase !== 'idle') return
             if (role === 'guest') void start()
             else transmit('due')
-        }, Math.max(0, left - marginMs))
+        }, Math.max(0, left - margin))
     }
 
     function finish() {
@@ -137,7 +148,7 @@ export function createTurnRenewal({ role, pc, route, access, onRenewal, send, fa
         if (closed || !route.renewable) return
         if (phase === 'idle' && (role === 'guest' && action === 'due' && id === round
             || role === 'host' && action === 'request' && id === round + 1)) {
-            if (performance.now() - started < 30000 || expiresAt !== undefined && expiresAt - Date.now() > marginMs + 15000) return
+            if (performance.now() - started < 30000 || Date.now() < acceptRenewalAt) return
             return start()
         }
         if (id !== round || !ice) return

@@ -13,7 +13,8 @@
 }
 .hud { isolation: isolate }
 .tach {
-    grid-column: 1/-1; background: #ffffff47; box-shadow: inset -2px 0 #ff4739cf;
+    grid-column: 1/-1;
+    background: linear-gradient(to right, #ffffff47 87%, #ff4739cf 87%);
     height: .17em; transform: skewX(-28deg) translateX(.1em);
     mask-image: repeating-linear-gradient(90deg,black 0 5.92%,transparent 5.92% 6.72%);
 }

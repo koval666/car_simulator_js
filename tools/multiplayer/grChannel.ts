@@ -174,7 +174,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
         clearTimeout(timeout)
         clearTimeout(turnTimeout)
         clearInterval(heartbeat)
-        renewal?.close()
+        renewal?.close(reason === 'drop')
         signaling.abort()
         if (tunnel) tunnel.onMessage = tunnel.onPacket = undefined
         closeEndpoint(reason)
@@ -387,6 +387,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
             if (turn?.route && endpoint && (turn.route.renewable || turn.route.expiresAt !== undefined)) {
                 renewal = createTurnRenewal({
                     role: options.role, pc: endpoint.pc, route: turn.route,
+                    onRenewal: applied => options.ice?.renewal(applied),
                     access: status => options.ice?.access(status), send, fail,
                 })
             }

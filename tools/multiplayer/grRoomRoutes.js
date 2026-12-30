@@ -24,6 +24,7 @@ export class RoomRoutes {
     #tried = new Set()
     #guests = []
     #coordinators = []
+    #revision
     reserves = []
     probe
 
@@ -32,8 +33,13 @@ export class RoomRoutes {
         if (afterTransfer) this.#nextTransfer = performance.now() + 60000
     }
 
-    update(host, slots, links, coordinators = []) {
+    update({ host, coordinators, revision }, slots, links) {
         this.#coordinators = coordinators
+        if (this.#revision !== revision) {
+            this.#revision = revision
+            for (const pair of this.#pairs.values()) pair.quality = undefined
+        }
+
         const count = reserveCount(slots.length)
         const guests = slots.filter(peer => peer !== host)
         if (guests.length !== this.#guests.length || guests.some((peer, i) => this.#guests[i] !== peer)) {
@@ -155,6 +161,9 @@ export class RoomRoutes {
 
     reportQuality(sender, samples) {
         if (!this.reserves.includes(sender) && sender !== this.probe) return
+        for (const pair of this.#pairs.values()) {
+            if (pair.measuredBy === sender) pair.quality = undefined
+        }
         if (!Array.isArray(samples) || samples.length > 14) return
         const now = performance.now()
         for (const sample of samples) {
@@ -163,6 +172,7 @@ export class RoomRoutes {
             const pair = this.#pairForTicket(sender, peer, ticket)
             if (pair?.ready.size !== 2 || !validQuality(data)) continue
             pair.quality = data
+            pair.measuredBy = sender
             pair.measuredAt = now
         }
     }
@@ -175,16 +185,19 @@ export class RoomRoutes {
     #relayQuality(via, peer, links, now) {
         const first = links.get(via)?.quality.read(now)
         const pair = this.#pairs.get(pairId(via, peer))
-        const second = pair?.ready.size === 2 && routeQuality(pair, now)
+        const second = pair?.ready.size === 2 && pair.measuredBy === via && routeQuality(pair, now)
         if (first && second) return first.map((value, i) => value + second[i])
     }
 
-    relayFor(guest, links, ice, now) {
+    relayFor(guest, links, ice, now, measuredRtt) {
         if (this.probe !== undefined || this.reserves.includes(guest.peer) || !guest.synced
             || guest.via !== undefined || guest.departing || now - guest.reportedAt >= 3000
             || !guest.directReserves?.length || ice.path(guest.peer) !== 'turn') return
         const current = guest.quality.read(now)
         if (!current) return
+        const rttLimit = Math.min(180, current[2] + 20)
+        if (measuredRtt !== undefined && measuredRtt > rttLimit) return
+
         let best
         for (const via of this.reserves) {
             if (guest.snapshotRoute && guest.snapshotRoute.via !== via) continue
@@ -194,10 +207,12 @@ export class RoomRoutes {
                     || peer !== guest.peer && links.get(peer)?.snapshotRoute?.via === via)) continue
             const relay = links.get(via)
             const load = relay.performance
-            if (relay.departing || now - relay.reportedAt >= 3000 || !load || load.stops
+            if (relay.departing || relay.revision !== guest.revision
+                || now - relay.reportedAt >= 3000 || !load || load.stops
+                || !Number.isFinite(load.relayMissed) || load.relayMissed < 0 || load.relayMissed > .02
                 || load.load > .65 || load.queue > .2 || load.missed > .02 || load.lagMs > 20) continue
             const path = this.#relayQuality(via, guest.peer, links, now)
-            if (!path || path[0] > 40 || path[1] || path[2] > Math.min(180, current[2] + 20)) continue
+            if (!path || path[0] > 40 || path[1] || path[2] > rttLimit) continue
             if (!best || path[2] < best.rtt) best = { via, rtt: path[2] }
         }
         return best?.via

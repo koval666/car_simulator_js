@@ -11,6 +11,7 @@ type RenewalOptions = {
     pc: RTCPeerConnection
     route: TurnRoute
     access(status: string): void
+    onRenewal?(applied: boolean): void
     send(message: object): boolean
     fail(reason: string): void
 }
@@ -22,7 +23,7 @@ type RenewalMessage = {
     description?: RTCSessionDescriptionInit
 }
 
-export function createTurnRenewal({ role, pc, route, access, send, fail }: RenewalOptions) {
+export function createTurnRenewal({ role, pc, route, access, onRenewal, send, fail }: RenewalOptions) {
     let expiresAt = route.expiresAt
     let nextExpiry: number | undefined
     let expiryTimer: number
@@ -36,8 +37,10 @@ export function createTurnRenewal({ role, pc, route, access, send, fail }: Renew
     let ice: ReturnType<typeof createTrickleIce> | undefined
     let started = performance.now()
 
-    function close() {
+    function close(dropped = false) {
+        if (closed) return
         closed = true
+        if (dropped && role === 'host' && phase !== 'idle') onRenewal?.(false)
         clearTimeout(expiryTimer)
         clearTimeout(dueTimer)
         clearTimeout(restartTimer)
@@ -149,7 +152,10 @@ export function createTurnRenewal({ role, pc, route, access, send, fail }: Renew
                 && (role === 'host' && phase === 'ready' && description.type === 'offer'
                     || role === 'guest' && phase === 'offered' && description.type === 'answer')) {
                 await apply({ type: description.type, sdp: description.sdp })
-            } else if (action === 'applied' && role === 'host' && phase === 'confirming') finish()
+            } else if (action === 'applied' && role === 'host' && phase === 'confirming') {
+                onRenewal?.(true)
+                finish()
+            }
         } catch {
             failed()
         }

@@ -53,7 +53,7 @@ function waitForEntry(signal) {
 
 export async function openRoom(settings, signal, listing, observer, ice = new IceMetrics()) {
     const turnEnabled = isTurnEnabled()
-    const planRelay = turnEnabled && new URLSearchParams(globalThis.location.search).get('turnRelay') === '1'
+    const planRelay = turnEnabled && new URLSearchParams(globalThis.location.search).get('turnRelay') !== '0'
     const drive = driveSettings(settings)
     const dedicatedPits = networkTrack(drive.track).pitCount
     if (dedicatedPits !== undefined && settings.pitCount !== dedicatedPits) {
@@ -313,7 +313,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
     }
 
     function announceRoutes() {
-        routes.update(room.host, info.slots, links, room.coordinators)
+        routes.update(room, info.slots, links)
         reserves = routes.reserves
         probe = routes.probe
         room.reserves = reserves.map(peer => council.current.keys[peer])
@@ -324,7 +324,17 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         routes.connect(links)
     }
 
-    function reportQuality(now, sample) {
+    function takeRelayMissed() {
+        let worst = 0
+        for (const link of links.values()) {
+            if (!link.transit) continue
+            worst = Math.max(worst, link.transit.missed / link.transit.requested)
+            link.transit = undefined
+        }
+        return worst
+    }
+
+    function reportQuality(now, sample, relayMissed) {
         const host = channels.get(room.host)
         if (!host || links.get(room.host).via !== undefined) return
         const samples = []
@@ -336,7 +346,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
                 if (quality) samples.push([link.peer, link.ticket, quality])
                 if (reserves.includes(slot) && link.via === undefined) {
                     link.channel.sendRoom({
-                        type: 'relayPath', epoch: room.chain.length, ticket: link.ticket,
+                        type: 'relayPath', epoch: room.chain.length, revision: room.revision, ticket: link.ticket,
                         direct: directHost && ice.path(link.peer) === 'direct', planRelay,
                     })
                 }
@@ -344,7 +354,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         }
         host.sendRoom({
             type: 'quality', epoch: room.chain.length, revision: room.revision,
-            version: trackDay.version(), samples, performance: sample,
+            version: trackDay.version(), samples, performance: sample && { ...sample, relayMissed },
             directReserves: planRelay && ice.path(room.host) === 'turn'
                 ? reserves.filter(peer => canRelayThrough(peer, now)) : undefined,
         })
@@ -369,6 +379,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
 
     function reviewRoutes() {
         const pressure = traffic.takePressure()
+        const relayMissed = takeRelayMissed()
         const now = performance.now()
         if (planRelay) {
             for (const link of links.values()) {
@@ -377,7 +388,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         }
         if (closing || retired || !room.canServe() || info.slots.length < 2) return
         const sample = performanceHistory.read(now, pressure, slot === room.host)
-        if (slot !== room.host) return reportQuality(now, sample)
+        if (slot !== room.host) return reportQuality(now, sample, relayMissed)
         if (info.slots.some(peer => peer !== slot && !links.has(peer))) return
 
         const successor = routes.preferredHost(room, info.slots, links, stableRoom() ? sample : undefined, trackDay.version())
@@ -481,7 +492,8 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
     function prepareRelay(now) {
         if (room.coordinators.length !== 3 || probe !== undefined) return
         for (const link of links.values()) {
-            if (link.snapshotRoute || !reserves.every(peer => routes.connected(peer, link.peer))) continue
+            if (link.snapshotRoute || link.revision !== room.revision
+                || !reserves.every(peer => routes.connected(peer, link.peer))) continue
             const via = routes.relayFor(link, links, ice, now)
             if (via === undefined) continue
             beginSnapshotRoute(link, via, (link.snapshotAttempt ?? 0) + 1)
@@ -495,6 +507,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         nextRelayCheck = performance.now() + 20000
         link.snapshotRoute = {
             via, attempt, nextProbe: 0, revision: room.revision,
+            metrics: slot === room.host ? ice.startSnapshotRelay() : undefined,
             timer: setTimeout(() => stopSnapshotRoute(link), 4000),
         }
     }
@@ -511,9 +524,10 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         return link.channel.sendRoom({ type: 'relaySwitch', action, via, attempt, epoch: room.chain.length, revision })
     }
 
-    function stopSnapshotRoute(link, notify = true) {
+    function stopSnapshotRoute(link, notify = true, reason = 'fallback') {
         const route = link.snapshotRoute
         if (!route) return
+        route.metrics?.stop(closing || disposed || link.departing ? 'cancelled' : reason)
         link.snapshotRoute = undefined
         nextRelayCheck = performance.now() + 20000
         clearTimeout(route.timer)
@@ -524,7 +538,9 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
     function stopSnapshotRoutes(lost) {
         if (!planRelay) return
         for (const link of links.values()) {
-            if (!lost || link === lost || link.snapshotRoute?.via === lost.peer) stopSnapshotRoute(link, link !== lost)
+            if (!lost) stopSnapshotRoute(link, true, 'cancelled')
+            else if (link === lost) stopSnapshotRoute(link, false, 'lost')
+            else if (link.snapshotRoute?.via === lost.peer) stopSnapshotRoute(link)
         }
     }
 
@@ -542,7 +558,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
             || now - candidate.clockAt >= 2500 || now - snapshotAt >= 1500) return false
         if (slot !== room.host) return eligibleForRelay(link, via, now)
         return room.canServe() && stableRoom() && reserves.every(peer => routes.connected(peer, link.peer))
-            && routes.relayFor(link, links, ice, now) === via
+            && routes.relayFor(link, links, ice, now, measured) === via
     }
 
     function switchControl(link, { action, via, attempt, epoch, revision }) {
@@ -557,12 +573,13 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         }
         const route = link.snapshotRoute
         if (!route || via !== route.via || attempt !== route.attempt) return
-        if (action === 'cancel') return stopSnapshotRoute(link, false)
+        if (action === 'cancel') return stopSnapshotRoute(link, false, 'remote')
         if (route.phase !== 'confirmed' || action !== (slot === room.host ? 'ready' : 'start')) return
         if (!usableSnapshotRoute(link, performance.now())) return stopSnapshotRoute(link)
         if (slot === room.host && !sendSwitch(link, 'start')) return stopSnapshotRoute(link, false)
         clearTimeout(route.timer)
         route.phase = 'active'
+        route.metrics?.activate()
     }
 
     function sendProbe(link, type) {
@@ -595,19 +612,26 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         }
     }
 
-    function snapshotChannel(peer, snapshot) {
+    function snapshotLink(peer) {
         const link = links.get(peer)
-        const route = link?.snapshotRoute
-        if (route?.phase === 'active') return route.candidate.channel
-        if (route?.candidate?.offset !== undefined && !route.verified && performance.now() >= route.nextProbe) {
+        const route = link.snapshotRoute
+        return route?.phase === 'active' ? route.candidate : link
+    }
+
+    function* snapshotChannels() {
+        for (const peer of channels.keys()) {
+            const { channel, via } = snapshotLink(peer)
+            yield [peer, channel, via]
+        }
+    }
+
+    function sendSnapshotProbes(snapshot) {
+        for (const peer of channels.keys()) {
+            const route = links.get(peer).snapshotRoute
+            if (route?.candidate?.offset === undefined || route.verified || performance.now() < route.nextProbe) continue
             route.nextProbe = performance.now() + 250
             route.candidate.channel.sendSnapshot(snapshot)
         }
-        return channels.get(peer)
-    }
-
-    function* snapshotChannels(snapshot) {
-        for (const peer of channels.keys()) yield [peer, snapshotChannel(peer, snapshot)]
     }
 
     function transit(relay, guest, content, packet, ticket) {
@@ -617,8 +641,13 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
             if (!reserves.includes(slot) || relay.peer !== guest && relay.peer !== room.host) return
             const target = links.get(relay.peer === guest ? room.host : guest)
             if (!target || target.offset === undefined || target.via !== undefined) return
-            if (packet) target.channel.sendTransit(packet)
-            else target.channel.sendRoom({ type: 'relay', guest, content, ticket: links.get(guest).ticket })
+            if (packet) {
+                const transit = target.transit ??= { requested: 0, missed: 0 }
+                transit.requested++
+                const sent = target.channel.sendTransit(packet)
+                if (!sent) transit.missed++
+                ice.transit(sent)
+            } else target.channel.sendRoom({ type: 'relay', guest, content, ticket: links.get(guest).ticket })
             return
         }
 
@@ -791,12 +820,14 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
                     trackDay.recordBot(peer, frame.lap)
                 }
             }
-            feed.publish(snapshot, planRelay ? snapshotChannels(snapshot) : channels, reserves, routes.connected)
-        }
-        else {
-            snapshotChannel(room.host, snapshot)?.sendSnapshot(snapshot)
+            feed.publish(snapshot, snapshotChannels(), reserves, routes.connected)
+        } else {
+            const host = channels.has(room.host) ? snapshotLink(room.host) : undefined
+            if (host && host.via === undefined) host.channel.sendSnapshot(snapshot)
             for (const peer of reserves) channels.get(peer)?.sendSnapshot(snapshot)
+            if (host && host.via !== undefined) host.channel.sendSnapshot(snapshot)
         }
+        if (planRelay) sendSnapshotProbes(snapshot)
     }
 
     function connect(peer, key, ticket, allowTurn = true) {
@@ -946,6 +977,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         occupants = next
         for (const link of links.values()) {
             if (link.peer === room.host) continue
+            if (changed) link.directAt = undefined
             if (!slots.includes(link.peer) || !needsRoute(link.peer)) {
                 disconnect(link, 'Изменился состав комнаты')
             }
@@ -1009,8 +1041,9 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         }
         if (message.type === 'relayPath' && link.via === undefined && reserves.includes(link.peer)
             && message.epoch === room.chain.length && message.ticket === link.ticket) {
+            if (message.revision !== undefined && message.revision !== room.revision) return
             link.directAt = message.direct === true ? performance.now() : undefined
-            link.planRelay = message.planRelay === true
+            link.planRelay = message.planRelay === true && message.revision === room.revision
             return
         }
         if (message.type === 'handover' && !closing) {

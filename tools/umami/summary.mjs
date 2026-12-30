@@ -108,6 +108,9 @@ const isTurn = path => /^(local|remote|both)-/.test(path)
 function iceSummary(data) {
     const parts = Object.keys(data).filter(key => /^ice\d+$/.test(key))
     if (!parts.length) return
+    if (parts.some((_, index) => data['ice' + index] === undefined)) {
+        throw new Error('Нарушена нумерация частей ICE.')
+    }
     const { counts, routes } = JSON.parse(parts.map((_, index) => data['ice' + index]).join(''))
     const valid = row => row && typeof row === 'object' && !Array.isArray(row)
         && Object.values(row).every(value => Number.isSafeInteger(value) && value >= 0)
@@ -116,6 +119,26 @@ function iceSummary(data) {
         throw new Error('Некорректные счётчики ICE.')
     }
     return { counts, routes }
+}
+
+function roomRoutes(lines, finals) {
+    const total = key => sum(finals, key)
+    const attempts = total('viaTry')
+    const active = total('viaOn')
+    const transit = total('transit')
+    if (attempts || active || transit || total('viaMs')) {
+        table(lines, 'Перенос снимков через посредника',
+            ['Включено из предложенных', 'Отказы до включения', 'Возвраты', 'Время путей, с', 'Отказы отправки на втором участке'],
+            [[ratio(active, attempts), total('viaFail'), total('viaBack'), (total('viaMs') / 1000).toFixed(1),
+                ratio(total('transitMiss'), transit)]])
+        lines.push('', 'Переходы учитывает хост, отказы пересылки — посредник. Смена состава может прервать подготовку без отказа.')
+    }
+    const applied = total('renew')
+    const failed = total('renewFail')
+    if (applied + failed) {
+        lines.push('', 'Продления TURN с подтверждённым применением ICE — ' + ratio(applied, applied + failed)
+            + '. Подтверждение не гарантирует доставку снимков после продления.')
+    }
 }
 
 function iceConnections(lines, events) {
@@ -164,6 +187,7 @@ function iceConnections(lines, events) {
     lines.push('', 'Входы включают перебор комнат. Итоги и входы пересекаются, их нельзя складывать. Квота учитывается только по явному ответу quota.')
     if (!finals.length) return
 
+    roomRoutes(lines, finals)
     const relay = links.filter(row => isTurn(row.path))
     const local = links.filter(row => /^(local|both)-/.test(row.path))
     const hours = sum(finals, 'seconds') / 3600

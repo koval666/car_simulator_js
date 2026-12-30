@@ -55,6 +55,8 @@ export class IceMetrics {
     private links = new Map<RTCPeerConnection, Link>()
     private routes: Record<string, Counters> = {}
     private counts: Counters = {}
+    private activeRelays = 0
+    private relayTime = 0
     private entry?: Counters
     private requested?: number
     private host?: number
@@ -104,6 +106,40 @@ export class IceMetrics {
         if (!['ok', 'disabled', 'cancelled', 'timeout', 'network', 'http', 'invalid', 'expired', 'quota', 'plan'].includes(status)) return
         add(this.counts, 'access_' + status)
         if (this.entry) add(this.entry, 'access_' + status)
+    }
+
+    renewal(applied: boolean) {
+        add(this.counts, applied ? 'renew' : 'renewFail')
+    }
+
+    transit(sent: boolean) {
+        add(this.counts, 'transit')
+        if (!sent) add(this.counts, 'transitMiss')
+    }
+
+    private accountRelayTime(now: number) {
+        if (this.activeRelays) add(this.counts, 'viaMs', this.activeRelays * (now - this.relayTime))
+        this.relayTime = now
+    }
+
+    startSnapshotRelay() {
+        add(this.counts, 'viaTry')
+        let active = false
+        return {
+            activate: () => {
+                this.accountRelayTime(performance.now())
+                this.activeRelays++
+                active = true
+                add(this.counts, 'viaOn')
+            },
+            stop: (reason: 'fallback' | 'remote' | 'lost' | 'cancelled') => {
+                if (active) {
+                    this.accountRelayTime(performance.now())
+                    this.activeRelays--
+                    if (reason === 'fallback' || reason === 'remote') add(this.counts, 'viaBack')
+                } else if (reason === 'fallback' || reason === 'lost') add(this.counts, 'viaFail')
+            }
+        }
     }
 
     start(pc: RTCPeerConnection, slot: number, peer: number, turn: boolean) {
@@ -238,6 +274,7 @@ export class IceMetrics {
     summary() {
         const now = performance.now()
         for (const link of this.links.values()) this.accountTime(link, now)
+        this.accountRelayTime(now)
         if (!Object.keys(this.counts).length && !Object.keys(this.routes).length) return
         return JSON.stringify({ counts: this.counts, routes: this.routes },
             (_, value) => typeof value === 'number' ? Math.round(value) : value)

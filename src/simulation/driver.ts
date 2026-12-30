@@ -38,11 +38,11 @@ function keyboardSteering(current: number, turn: number, speed: number, dt: numb
     if (!turn) return approach(current, 0, 3.2 * dt)
 
     const kart = isKart(vehicleProfile.id)
-    if (current * turn < 0) return approach(current, 0, (kart ? 6 : 3.2) * dt)
+    if (current * turn < 0) return approach(current, 0, (kart ? 7.2 : 3.2) * dt)
 
     if (kart) {
         const lowSpeed = 1 - MathUtils.smoothstep(Math.abs(speed) * 3.6, 20, 35)
-        const rate = 1.6 * (1 + .6 * lowSpeed) / (1 + (speed / 10.5) ** 2)
+        const rate = 1.6 * (1 + .7 * lowSpeed) / (1 + (speed / 10.5) ** 2)
         return approach(current, turn, rate * dt)
     }
 

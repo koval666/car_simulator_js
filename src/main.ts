@@ -32,6 +32,7 @@ import { nowMs } from './simulation/clock'
 import { FrameHistory } from './app/frameHistory'
 import { updateInstruments } from './ui/instruments'
 import { createStand } from './rendering/scene'
+import type { ModelProgress } from './rendering/vehicle/gr86'
 import { initialChoice, locationName, savePosition, trackPosition } from './ui/tracks/trackMenu'
 import { activePromo } from './vehicle/catalog'
 import { setupMultiplayerMenu } from './app/pairMenu'
@@ -328,24 +329,21 @@ const roomMenu = setupRoomMenu(client, session, requestRoomVehicle, (slug, enter
     return launch({ kind: 'drive' }, locationName(position), position, enter)
 })
 
-async function prepareVehicle(profile: VehicleProfile) {
+async function prepareVehicle(profile: VehicleProfile, report: ModelProgress) {
     const controller = new AbortController()
     const { signal } = controller
     let timeout: number | undefined
-    const expired = new Promise<never>((_, reject) => {
-        timeout = window.setTimeout(() => reject(new Error('Время загрузки автомобиля истекло')), 30000)
-    })
     try {
         const context = prepareVehicleContext(profile)
-        const model = stand.prepareVehicle(profile, signal).then(scene => {
+        const model = stand.prepareVehicle(profile, report, signal).then(scene => {
             if (signal.aborted) scene.dispose()
-            else signal.addEventListener('abort', scene.dispose, { once: true })
+            else {
+                signal.addEventListener('abort', scene.dispose, { once: true })
+                timeout = window.setTimeout(() => controller.abort(new Error('Симуляция не запустилась')), 30000)
+            }
             return scene
         })
-        const [scene, worker] = await Promise.race([
-            Promise.all([model, client.prepareVehicle(profile, signal)]),
-            expired
-        ])
+        const [scene, worker] = await Promise.all([model, client.prepareVehicle(profile, signal)])
         worker.assertReady()
         if (session.failed) throw new Error('Симуляция остановлена')
         signal.removeEventListener('abort', scene.dispose)
@@ -358,8 +356,8 @@ async function prepareVehicle(profile: VehicleProfile) {
     }
 }
 
-async function changeVehicle(profile: VehicleProfile) {
-    const next = await prepareVehicle(profile)
+async function changeVehicle(profile: VehicleProfile, report: ModelProgress) {
+    const next = await prepareVehicle(profile, report)
     if (!next) return false
 
     promo.cancel()

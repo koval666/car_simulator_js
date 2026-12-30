@@ -69,12 +69,23 @@ export function modelFailureReason(error: unknown) {
     return error instanceof TypeError ? 'Проверьте подключение к сети.' : 'Не удалось прочитать модель.'
 }
 
+function readGlbSize(header: Uint8Array, offset: number, chunk: Uint8Array) {
+    const remaining = header.byteLength - offset
+    header.set(chunk.subarray(0, remaining), offset)
+    if (chunk.byteLength < remaining) return 0
+
+    const glb = new DataView(header.buffer)
+    if (glb.getUint32(0, true) !== 0x46546c67 || glb.getUint32(4, true) !== 2) return 0
+    return glb.getUint32(8, true)
+}
+
 async function download(url: string, report: ModelProgress, retry: boolean, signal?: AbortSignal) {
     signal?.throwIfAborted()
     const controller = new AbortController()
     const abort = () => controller.abort()
     signal?.addEventListener('abort', abort)
-    let timeout = window.setTimeout(abort, 15000)
+    const idleTimeoutMs = 60_000
+    let timeout = window.setTimeout(abort, idleTimeoutMs)
     try {
         const cache = retry ? 'reload' : import.meta.env.PROD ? 'force-cache' : 'default'
         const response = await fetch(url, { cache, signal: controller.signal })
@@ -84,12 +95,14 @@ async function download(url: string, report: ModelProgress, retry: boolean, sign
         }
         if (!response.body) throw new ModelError('Пустой ответ сервера.', true)
 
-        const total = response.headers.has('Content-Encoding') ? 0 : Number(response.headers.get('Content-Length'))
+        let total = response.headers.has('Content-Encoding') ? 0 : Number(response.headers.get('Content-Length'))
+        const header = new Uint8Array(12)
         let received = 0
         const stream = response.body.pipeThrough(new TransformStream({
             transform(chunk, output) {
                 clearTimeout(timeout)
-                timeout = window.setTimeout(abort, 15000)
+                timeout = window.setTimeout(abort, idleTimeoutMs)
+                if (!total && received < header.byteLength) total = readGlbSize(header, received, chunk)
                 received += chunk.byteLength
                 report(received, total, retry)
                 output.enqueue(chunk)
@@ -98,7 +111,7 @@ async function download(url: string, report: ModelProgress, retry: boolean, sign
         return await new Response(stream).arrayBuffer()
     } catch (error) {
         signal?.throwIfAborted()
-        if (controller.signal.aborted) throw new ModelError('Сервер не ответил за 15 секунд.', true)
+        if (controller.signal.aborted) throw new ModelError(`Нет данных от сервера ${idleTimeoutMs / 1000} секунд.`, true)
         throw error
     } finally {
         signal?.removeEventListener('abort', abort)

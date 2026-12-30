@@ -3,6 +3,8 @@ import type { Session } from './session'
 import { displayTrackButton, trackForVehicle, trackPosition } from '../ui/tracks/trackMenu'
 import { selectedVehicle, vehicles, vehicleTitle } from '../vehicle/catalog'
 import type { VehicleProfile } from '../vehicle/profile'
+import { startModelProgress } from '../ui/modelLoading'
+import type { ModelProgress } from '../rendering/vehicle/gr86'
 
 function createSelect() {
     const menu = document.createElement('select')
@@ -26,7 +28,7 @@ export function updateVehicleAddress(vehicleId: string, track: string) {
 export function setupVehicleMenu(home: HTMLDialogElement,
     choice: Choice,
     session: Session,
-    changeVehicle: (profile: VehicleProfile) => Promise<boolean>) {
+    changeVehicle: (profile: VehicleProfile, report: ModelProgress) => Promise<boolean>) {
 
     if (import.meta.env.VITE_LOCAL_VEHICLE === '1') return async () => false
 
@@ -66,8 +68,9 @@ export function setupVehicleMenu(home: HTMLDialogElement,
             const track = room?.track ?? trackForVehicle(choice.position, profile.id)
             const position = trackPosition(track)
             title.textContent = name
+            const report = startModelProgress(loading, 'exterior')
             loading.showModal()
-            if (!await changeVehicle(profile)) {
+            if (!await changeVehicle(profile, report)) {
                 const error = 'Не удалось загрузить автомобиль'
                 if (room) throw new Error(error)
                 current.text = error

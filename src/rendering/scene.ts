@@ -491,12 +491,12 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         displayExterior(exterior)
     }
 
-    async function prepareVehicle(profile: VehicleProfile, signal?: AbortSignal) {
-        signal?.throwIfAborted()
+    async function prepareVehicle(profile: VehicleProfile, report: ModelProgress, signal: AbortSignal) {
+        signal.throwIfAborted()
         const source = playerSource(profile)
         const reuse = !!playerModels.exterior && source?.directory === playerSource(selectedVehicle)?.directory
         const schematic = profile.presentation?.kind === 'open-wheel' && !source?.eye
-        const exterior = reuse || schematic ? undefined : await loadVehicleModel(renderer, road, () => {}, false, profile, signal)
+        const exterior = reuse || schematic ? undefined : await loadVehicleModel(renderer, road, report, false, profile, signal)
         let pending = true
 
         function dispose() {
@@ -506,7 +506,7 @@ export function createStand(canvas: HTMLCanvasElement, quality: Quality) {
         }
 
         function activate() {
-            if (!pending || signal?.aborted) return dispose()
+            if (!pending || signal.aborted) return dispose()
             pending = false
             releaseEntryMaterials()
             releaseFence()

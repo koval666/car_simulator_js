@@ -43,12 +43,14 @@ type Attempt = {
     remoteFailure?: 'retry' | 'stop'
     endpoint?: Endpoint
     expiresAt?: number
+    renewalId?: string
     probeTimer?: number
 }
 
 export function createTurnRenewal(options: RenewalOptions) {
     const { role, route, traffic, access, onRenewal, send, fail } = options
     let expiresAt = route.expiresAt
+    let renewalId = route.renewalId
     let expiryTimer: number
     let dueTimer: number
     let acceptRenewalAt = 0
@@ -131,6 +133,7 @@ export function createTurnRenewal(options: RenewalOptions) {
         if (!options.replace(next)) return
         attempts = 0
         expiresAt = attempt.expiresAt
+        renewalId = attempt.renewalId
         schedule()
         if (role === 'host') onRenewal?.(true)
     }
@@ -245,7 +248,8 @@ export function createTurnRenewal(options: RenewalOptions) {
         if (role === 'guest' && !transmit('request')) return
         try {
             if (expiresAt !== undefined) {
-                const result = await loadTurnAccess(signal, route.tlsOnly)
+                const previousId = attempts === 1 ? renewalId : undefined
+                const result = await loadTurnAccess(signal, route.tlsOnly, route.renewable, previousId)
                 if (signal.aborted) return
                 access(result.status)
                 if (result.status === 'timeout' || result.status === 'network') return defer(attempt.remoteFailure !== 'stop')
@@ -258,6 +262,7 @@ export function createTurnRenewal(options: RenewalOptions) {
                 if (attempt.remoteFailure) return defer(attempt.remoteFailure === 'retry', false)
                 attempt.endpoint = createEndpoint(result.iceServers, 'relay')
                 attempt.expiresAt = result.expiresAt
+                attempt.renewalId = result.renewalId
             } else {
                 attempt.endpoint = createEndpoint(options.stun)
             }

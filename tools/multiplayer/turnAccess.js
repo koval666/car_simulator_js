@@ -32,8 +32,19 @@ export function isTurnEnabled() {
         || page.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(page.hostname)
 }
 
-function readCloudflareAccess(data, tlsOnly) {
-    const expiresAt = turnixTimestamp(data?.expiresAt)
+function readCloudflareAccess(data, tlsOnly, requestedAt) {
+    let expiresAt = turnixTimestamp(data?.expiresAt)
+    const renewalId = data?.renewalId
+    if (renewalId !== undefined) {
+        const lifetime = expiresAt - turnixTimestamp(data.serverTime)
+        if (typeof renewalId !== 'string'
+            || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(renewalId)
+            || !Number.isFinite(lifetime) || lifetime <= 0 || lifetime > cloudflareTtlMs) {
+            return { status: 'invalid' }
+        }
+        expiresAt = requestedAt + lifetime
+    }
+
     const remaining = expiresAt - Date.now()
     if (remaining <= expiryMarginMs) return { status: 'expired' }
     const { urls, username, credential } = data?.iceServers?.[0] ?? {}
@@ -45,7 +56,7 @@ function readCloudflareAccess(data, tlsOnly) {
     }
     const routes = cloudflareUrls.filter(url => urls.includes(url) && (!tlsOnly || url.startsWith('turns:')))
     if (!routes.length) return { status: 'invalid' }
-    return { status: 'ok', iceServers: [{ urls: routes, username, credential }], expiresAt }
+    return { status: 'ok', iceServers: [{ urls: routes, username, credential }], expiresAt, renewalId }
 }
 
 function readAccess(data) {
@@ -62,7 +73,16 @@ function readAccess(data) {
     return { status: 'ok', iceServers, expiresAt }
 }
 
-export async function loadTurnAccess(signal, tlsOnly = false) {
+function cloudflareRequest(renewable, renewalId) {
+    const headers = { Authorization: 'Bearer ' + invitation() }
+    if (renewable) {
+        headers.Accept = 'application/json; renewal=1'
+        if (renewalId) headers['X-Turn-Renewal'] = renewalId
+    }
+    return { method: 'POST', mode: 'cors', headers }
+}
+
+export async function loadTurnAccess(signal, tlsOnly = false, renewable = false, renewalId = undefined) {
     if (!isTurnEnabled()) return { status: 'disabled' }
     if (signal.aborted) return { status: 'cancelled' }
 
@@ -73,9 +93,8 @@ export async function loadTurnAccess(signal, tlsOnly = false) {
     let status = 'network'
     try {
         const url = workerOrigin ? new URL('/turn-credentials', workerOrigin) : new URL('turn.json', location.href)
-        const request = workerOrigin
-            ? { method: 'POST', mode: 'cors', headers: { Authorization: 'Bearer ' + invitation() } }
-            : { mode: 'same-origin' }
+        const request = workerOrigin ? cloudflareRequest(renewable, renewalId) : { mode: 'same-origin' }
+        const requestedAt = Date.now()
         const response = await fetch(url, {
             ...request, redirect: 'error', credentials: 'omit', cache: 'no-store',
             referrerPolicy: 'no-referrer', signal: controller.signal
@@ -88,7 +107,7 @@ export async function loadTurnAccess(signal, tlsOnly = false) {
         controller.signal.throwIfAborted()
         status = 'invalid'
         const data = JSON.parse(raw)
-        return workerOrigin ? readCloudflareAccess(data, tlsOnly) : readAccess(data)
+        return workerOrigin ? readCloudflareAccess(data, tlsOnly, requestedAt) : readAccess(data)
     } catch {
         if (signal.aborted) return { status: 'cancelled' }
         if (controller.signal.aborted) return { status: 'timeout' }

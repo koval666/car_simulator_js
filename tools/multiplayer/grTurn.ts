@@ -12,6 +12,7 @@ export type TurnStage = { turnStage?: number, turnMode?: Mode }
 export type TurnRoute = {
     iceServers?: RTCIceServer[]
     expiresAt?: number
+    renewalId?: string
     renewable: boolean
     tlsOnly: boolean
 }
@@ -138,7 +139,7 @@ export function createTurnFallback(options: TurnOptions) {
         begin(attempt)
         const route: TurnRoute = { renewable: negotiated, tlsOnly }
         if (!negotiated || stage.turnMode === 'both' || stage.turnMode === role) {
-            const result = await loadTurnAccess(attempt.signal, tlsOnly)
+            const result = await loadTurnAccess(attempt.signal, tlsOnly, route.renewable)
             if (attempt.signal.aborted) return
             access(result.status)
             if (result.status !== 'ok') {
@@ -154,7 +155,10 @@ export function createTurnFallback(options: TurnOptions) {
                 return
             }
             route.iceServers = result.iceServers
-            if (cloudflare) route.expiresAt = result.expiresAt
+            if (cloudflare) {
+                route.expiresAt = result.expiresAt
+                route.renewalId = result.renewalId
+            }
         }
 
         attempt.route = route

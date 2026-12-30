@@ -2,6 +2,10 @@ import { issueCredentials, revokeCredentials } from './cloudflare.js';
 import { TurnBudget } from './budget.js';
 
 const minute = 60000;
+const issueWindow = 5 * minute;
+const renewalWindow = 4 * minute;
+const renewalAccept = 'application/json; renewal=1';
+const renewalHeader = 'X-Turn-Renewal';
 const checkInterval = 30000;
 
 function validOrigin(origin) {
@@ -46,7 +50,7 @@ function reply(status, origin, body = null) {
     if (origin) {
         headers.set('Access-Control-Allow-Origin', origin);
         headers.set('Access-Control-Allow-Methods', 'POST');
-        headers.set('Access-Control-Allow-Headers', 'Authorization');
+        headers.set('Access-Control-Allow-Headers', `Authorization, ${renewalHeader}`);
     }
     if (body) headers.set('Content-Type', 'application/json');
     return new Response(body, { status, headers });
@@ -68,10 +72,19 @@ export default {
             const hash = await invitationHash(request);
             if (!hash || !invitations(env).has(hash)) return reply(403, origin);
 
+            const headers = new Headers({ 'X-Invitation-Hash': hash });
+            if (request.headers.get('Accept') === renewalAccept) headers.set('Accept', renewalAccept);
+            const renewalId = request.headers.get(renewalHeader);
+            if (renewalId !== null) {
+                if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(renewalId)) {
+                    return reply(429, origin);
+                }
+                headers.set(renewalHeader, renewalId);
+            }
+
             const gate = env.TURN_GATE.getByName('account');
             const response = await gate.fetch(new Request('https://turn.internal/issue', {
-                method: 'POST',
-                headers: { 'X-Invitation-Hash': hash },
+                method: 'POST', headers,
             }));
             return reply(response.status, origin, response.body);
         } catch {
@@ -86,14 +99,34 @@ function canUseAccount(env) {
         && Boolean(env.TURN_KEY_API_TOKEN && env.CLOUDFLARE_ANALYTICS_TOKEN);
 }
 
-function tryReserveIssue(kv, hash) {
+function hasInitialCapacity(attempts, pending, limit, reserve) {
+    const renewed = attempts.filter(entry => entry.renewalId).length;
+    const remaining = Math.min(pending.length, Math.max(0, reserve - renewed));
+    return attempts.length + remaining < limit;
+}
+
+function tryReserveIssue(kv, hash, renewalId, allowed) {
     const now = Date.now();
-    const attempts = (kv.get('attempts') ?? []).filter(entry => now - entry.time < minute);
-    if (attempts.length >= 48 || attempts.filter(entry => entry.hash === hash).length >= 20) {
-        return false;
+    const attempts = (kv.get('attempts') ?? []).filter(entry => now - entry.time < issueWindow);
+    const recent = attempts.filter(entry => now - entry.time < minute);
+    const own = recent.filter(entry => entry.hash === hash);
+    if (attempts.length >= 100 || recent.length >= 48 || own.length >= 20) return false;
+
+    // Запись попытки живёт дольше окна продления и гасит метку до первого await.
+    const spent = new Set(attempts.map(entry => entry.renewalId));
+    const pending = (kv.get('active') ?? []).filter(entry => entry.renewalId && !spent.has(entry.renewalId)
+        && allowed.has(entry.hash) && entry.expiresAt > now && entry.expiresAt <= now + renewalWindow + issueWindow);
+    if (renewalId !== null) {
+        if (!pending.some(entry => entry.hash === hash && entry.renewalId === renewalId
+            && entry.expiresAt <= now + renewalWindow)) return false;
+    } else {
+        if (!hasInitialCapacity(attempts, pending, 100, 30)) return false;
+        const soon = pending.filter(entry => entry.expiresAt <= now + renewalWindow + minute);
+        if (!hasInitialCapacity(recent, soon, 48, 30)
+            || !hasInitialCapacity(own, soon.filter(entry => entry.hash === hash), 20, 15)) return false;
     }
 
-    attempts.push({ hash, time: now });
+    attempts.push({ hash, time: now, renewalId });
     kv.put('attempts', attempts);
     return true;
 }
@@ -110,13 +143,17 @@ export class TurnGate {
         try {
             if (!canUseAccount(this.env)) return reply(503);
             const hash = request.headers.get('X-Invitation-Hash');
-            if (!invitations(this.env).has(hash)) return reply(403);
-            if (!tryReserveIssue(this.kv, hash)) return reply(429);
+            const allowed = invitations(this.env);
+            if (!allowed.has(hash)) return reply(403);
+            const previousId = request.headers.get(renewalHeader);
+            if (!tryReserveIssue(this.kv, hash, previousId, allowed)) return reply(429);
             if (!await this.budget.allowsIssue()) return reply(503);
 
-            const { server, expiresAt } = await issueCredentials(this.env);
-            const active = this.kv.get('active') ?? [];
-            active.push({ hash, username: server.username, expiresAt });
+            const { server, expiresAt, customIdentifier } = await issueCredentials(this.env);
+            const renewalId = request.headers.get('Accept') === renewalAccept ? customIdentifier : undefined;
+            const now = Date.now();
+            const active = (this.kv.get('active') ?? []).filter(entry => entry.expiresAt > now);
+            active.push({ hash, username: server.username, expiresAt, renewalId });
             this.kv.put('active', active);
             if (await this.storage.getAlarm() === null) {
                 await this.storage.setAlarm(Date.now() + checkInterval);
@@ -127,6 +164,8 @@ export class TurnGate {
                 provider: 'cloudflare',
                 iceServers: [server],
                 expiresAt: new Date(expiresAt).toISOString(),
+                renewalId,
+                serverTime: renewalId ? new Date(Date.now()).toISOString() : undefined,
             });
         } catch {
             return reply(503);

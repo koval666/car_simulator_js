@@ -27,8 +27,9 @@ function isTemporaryValue(value, env) {
 
 export async function issueCredentials(env) {
     const expiresAt = Date.now() + ttl * 1000;
+    const customIdentifier = crypto.randomUUID();
     const response = await post(`${credentialsUrl(env)}/generate-ice-servers`,
-        env.TURN_KEY_API_TOKEN, { ttl, customIdentifier: crypto.randomUUID() }, 1000);
+        env.TURN_KEY_API_TOKEN, { ttl, customIdentifier }, 1000);
     if (!response.ok) throw new Error();
 
     const { iceServers } = await response.json();
@@ -42,7 +43,7 @@ export async function issueCredentials(env) {
     const allowed = urls.filter(url => turnUrls.has(url));
     if (!allowed.length) throw new Error();
 
-    return { expiresAt, server: { username, credential, urls: allowed } };
+    return { customIdentifier, expiresAt, server: { username, credential, urls: allowed } };
 }
 
 export async function revokeCredentials(env, username) {

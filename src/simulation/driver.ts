@@ -39,7 +39,7 @@ function keyboardSteering(current: number, turn: number, speed: number, dt: numb
 
     if (isKart(vehicleProfile.id)) {
         const lowSpeed = 1 - MathUtils.smoothstep(Math.abs(speed) * 3.6, 20, 35)
-        const rate = 1.6 * (1 + .4 * lowSpeed) / (1 + (speed / 10.5) ** 2)
+        const rate = 1.6 * (1 + .5 * lowSpeed) / (1 + (speed / 10.5) ** 2)
         return approach(current, turn, rate * dt)
     }
 

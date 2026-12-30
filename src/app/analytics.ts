@@ -48,8 +48,13 @@ async function send(name?: string, data?: Properties) {
 void send()
 
 const relayTotals = new Map<RelaySample['relay'], Record<string, number>>()
+let relayReportDue: number | undefined
+let relayProblem = false
 
 function observeRelay({ relay, operation, result, ms, missingListings, comparedListings }: RelaySample) {
+    relayReportDue ??= Date.now() + 60 * 60_000
+    if (result !== 'ok' || (missingListings ?? 0) > 0) relayProblem = true
+
     let totals = relayTotals.get(relay)
     if (!totals) {
         totals = {}
@@ -72,8 +77,12 @@ function observeRelay({ relay, operation, result, ms, missingListings, comparedL
 }
 
 function flushRelayStats() {
+    if (relayReportDue === undefined || (!relayProblem && Date.now() < relayReportDue)) return
+
     for (const report of relayReports(relayTotals)) void send('relay_health', report)
     relayTotals.clear()
+    relayReportDue = undefined
+    relayProblem = false
 }
 
 if (tracker) {

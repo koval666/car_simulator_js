@@ -26,6 +26,11 @@ function parseCurve(rows, separator, source) {
     return curve
 }
 
+function readLut(file, read, source) {
+    if (!/\.lut$/i.test(file)) throw new Error('Ожидается имя LUT в ' + source)
+    return parseCurve(lines(read(file)), '|', file)
+}
+
 class Section {
     fields = new Map()
 
@@ -70,8 +75,7 @@ class Section {
         if (value.startsWith('(') && value.endsWith(')')) {
             return parseCurve(value.slice(1, -1).split('|'), '=', source)
         }
-        if (!/\.lut$/i.test(value)) throw new Error('Ожидается имя LUT в ' + source)
-        return parseCurve(lines(this.read(value)), '|', value)
+        return readLut(value, this.read, source)
     }
 }
 
@@ -145,6 +149,7 @@ export function openData(directory) {
             if (!(ratio > 0)) throw new Error('Нет допустимой главной пары ' + pair + ' в ' + file)
             return ratio
         },
+        lut: name => readLut(name, read, name),
         ini: name => parseIni(name, read),
         optional: (name, options) => names.has(name) ? parseIni(name, read, options) : undefined,
         files

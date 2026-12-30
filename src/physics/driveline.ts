@@ -11,6 +11,11 @@ const rearInertia = vehicleProfile.rear.tire.inertia
 const carrierResponse = frontShare ** 2 / (2 * frontInertia) + rearShare ** 2 / (2 * rearInertia)
 const centerResponse = 1 / (2 * frontInertia) + 1 / (2 * rearInertia)
 const lockScale = transmission.lockBasis === 'difference' ? .5 : 1
+const { clutchHalfTorqueSlip, automatic } = transmission
+const clutchRange = automatic ? (automatic.maxClutchRpm - automatic.minClutchRpm) * Math.PI / 30 : 0
+const lockStart = clutchHalfTorqueSlip && clutchRange
+    ? Math.max(0, 1 - clutchHalfTorqueSlip / clutchRange) ** (automatic?.engagementExponent ?? 1)
+    : 0
 
 export function prepareGear(gearRatio: number) {
     const ratio = gearRatio * transmission.finalDrive
@@ -62,6 +67,14 @@ function accelerate(left: Wheel, right: Wheel, impulse: number, inertia: number)
     right.omega += change
 }
 
+function slippingClutchImpulse(target: number, limit: number, response: number, halfTorqueSlip: number) {
+    const freeSlip = Math.abs(target) * response
+    const maxChange = limit * response
+    const sum = freeSlip + maxChange + halfTorqueSlip
+    const root = Math.sqrt((freeSlip + halfTorqueSlip - maxChange) ** 2 + 4 * halfTorqueSlip * maxChange)
+    return Math.sign(target) * 2 * limit * freeSlip / (sum + root)
+}
+
 export class Driveline {
     private initialSpeed = 0
     private transmitted = 0
@@ -70,6 +83,7 @@ export class Driveline {
     private rear = 0
     private dt = 0
     private impulse = 0
+    private slipWeight = 0
     clutchSlip = 0
 
     get clutchTorque() {
@@ -84,7 +98,11 @@ export class Driveline {
         return this.dt ? (frontShare === 1 ? this.front : this.rear) / this.dt : 0
     }
 
-    begin(wheels: readonly Wheel[], dt: number) {
+    begin(wheels: readonly Wheel[], dt: number, closure: number) {
+        if (clutchHalfTorqueSlip) {
+            const phase = Math.min(1, (1 - closure) / (1 - lockStart))
+            this.slipWeight = phase * phase * (3 - 2 * phase)
+        }
         this.dt = dt
         this.impulse = this.transmitted = this.center = this.front = this.rear = 0
         this.clutchSlip = 0
@@ -103,6 +121,10 @@ export class Driveline {
         const target = this.impulse + slip / clutchResponse
         const previous = this.impulse
         this.impulse = Math.max(-limit, Math.min(limit, target))
+        if (clutchHalfTorqueSlip && this.slipWeight && limit) {
+            const sliding = slippingClutchImpulse(target, limit, clutchResponse, clutchHalfTorqueSlip)
+            this.impulse += (sliding - this.impulse) * this.slipWeight
+        }
         const engineChange = (this.impulse - previous) / engine.inertia
 
         const input = this.impulse * ratio

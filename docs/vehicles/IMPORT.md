@@ -214,7 +214,7 @@ npm.cmd run vehicle:import -- "$data" .\references\gr86-usdm.json --geometry --f
 
 ```powershell
 $data = 'C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content\cars\ad_sodi_rt10\data'
-node tools/vehicle/import.mjs $data references/sodi-6823.json --final-drive 68/23 --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2
+node tools/vehicle/import.mjs $data references/sodi-6823.json --final-drive 68/23 --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2 --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map
 ```
 
 С 2026.34.0 выбираем Slicks Soft по индексу 2 на обеих осях, включая температурную кривую и износ. Без `--compound 2` мод выбирает Slicks Medium по индексу 1, как в §99. После переноса профиля в сборку сверяйте его ревизию с `public/cars/ad_sodi_rt10/view.json`.
@@ -263,17 +263,25 @@ node tools/vehicle/sound.mjs references/tbb_toyota_gr86_premium/sfx --measuremen
 
 Для [спектра по оборотам](../SOUND.md#спектр-двигателя-по-оборотам) список peaksHz должен быть отсортирован по убыванию мощности. В точках `sound.exterior` и `sound.cabin` за оборотами, уровнем, яркостью и весом соседнего порядка могут следовать ещё три числа. Это нормированные веса частоты вспышек, соседнего порядка и удвоенной частоты вспышек. В выпуске остаются четыре поля. Схема 3 принимает оба варианта точек двигателя. Для получения весов из исходных данных повторите импорт.
 
+## Измерения двигателя и сцепления Sodi
+
+Флаг `--throttle-map` отдельно включает чтение `data/throttle.lut`. По горизонтали задано положение педали в процентах, по вертикали — доля между сопротивлением и полной тягой в процентах. В профиле обе шкалы нормированы к единице. У обоих Sodi пары 0/0, 5/17,5, 10/29, 22/50 и 100/100. Включать этот режим для других машин следует после проверки реакции на неполный газ. Без флага остаётся линейная зависимость.
+
+В 2026.45.2 обе команды импорта Sodi используют `--powertrain-measurement` с [данными из заездов](../../tools/vehicle/sodi-powertrain.json). Файл содержит источники, параметры исходных INI, предел измерений и коэффициенты [оценки по телеметрии](../physics/SODI.md#сброс-газа-на-нейтрали-и-на-передаче). Перед применением проверьте соответствие моду и версии. Импортёр сверяет холостой ход, инерцию, COAST_REF, предел момента и обороты включения сцепления. Совпадение этих параметров само по себе не доказывает применимость измерений к другой машине.
+
+Модуль сопротивления от 1400 до 3722 об/мин записывается в обычную таблицу engine.coast. Свыше 3722 действует последнее значение. Выше 3650 есть только один контрольный кадр при 3722 об/мин на GX390, поэтому точность у отсечки неизвестна. Для остановленного двигателя до порога зажигания сохранены точки прежней оценки. Нормировка звука при сбросе газа использует максимум обновлённой таблицы. Два параметра сцепления передаются через transmission. Без файла сохраняется обычный импорт. Ревизии после импорта необходимо перенести в соответствующие view.json обоих картов. Геометрию менять не требуется.
+
 ## Sodi RT10 GX390
 
 Для Alpadev 0.9.2 распакуйте data через Content Manager у GX390. Для запуска из корня проекта в PowerShell задайте `$ac` как путь к каталогу assettocorsa.
 
 ```powershell
 $car = "$ac/content/cars/ad_sodi_rt10_gx390"
-node --experimental-strip-types tools/vehicle/import.mjs "$car/data" references/gx390.json --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2
+node --experimental-strip-types tools/vehicle/import.mjs "$car/data" references/gx390.json --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2 --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map
 node --experimental-strip-types tools/vehicle/model.mjs "$car" references/gx390.json references/models/ad_sodi_rt10_gx390 --skin "default (0)"
 ```
 
-У GX390 оставлена штатная главная пара 68//31 (2,848623367). Обе оси используют Slicks Soft с индексом 2. Задний ход симметричен первой передаче. Пять литров учитываются в массе и инерции, расход отключён. Сверьте ревизию профиля и view.json (4bd539677e6dbc98 для этой редакции). В сборке профиль хранится в `src/vehicle/profiles/gx390.json`, его камера и ревизия — в `public/cars/ad_sodi_rt10_gx390/view.json`. Для штатной ливреи все четыре GLB совпадают с GX270. Перед повторным использованием сравните SHA-256 каждого файла с одноимённым из `public/cars/ad_sodi_rt10`. При расхождении уберите связь в `sharedModels` и подключите собственный комплект GX390.
+У GX390 оставлена штатная главная пара 68//31 (2,848623367). Обе оси используют Slicks Soft с индексом 2. Задний ход симметричен первой передаче. Пять литров учитываются в массе и инерции, расход отключён. Сверьте ревизию профиля и view.json (75ae54329a6fb632 для этой редакции). В сборке профиль хранится в `src/vehicle/profiles/gx390.json`, его камера и ревизия — в `public/cars/ad_sodi_rt10_gx390/view.json`. Для штатной ливреи все четыре GLB совпадают с GX270. Перед повторным использованием сравните SHA-256 каждого файла с одноимённым из `public/cars/ad_sodi_rt10`. При расхождении уберите связь в `sharedModels` и подключите собственный комплект GX390.
 
 Следующий карт добавляйте в список `karts` в [каталоге](../../src/vehicle/catalog.ts). Группа не подразумевает общую геометрию. Связь в `sharedModels` указывайте только после проверки файлов, совместимости кузова, осей, камеры и оформления. Базовый профиль должен идти в каталоге раньше использующего его модель.
 

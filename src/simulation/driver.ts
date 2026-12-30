@@ -325,11 +325,15 @@ export class DriverAssists {
         const min = automatic?.minClutchRpm ?? idleRpm
         const max = automatic?.maxClutchRpm ?? 1600
         const opening = gear === 0 || selection === 'unload' ? 1 : Math.max(0, Math.min(1, (max - rpm) / (max - min)))
-        let rate = 2.5
-        if (this.shift && !('shiftClutch' in transmission)) {
-            rate = automatic ? 1 / transmission.engagementTime : this.shift.up ? 3.6 : 5
+        if (automatic?.engagementExponent !== undefined) {
+            this.release = 1 - (1 - opening) ** automatic.engagementExponent
+        } else {
+            let rate = 2.5
+            if (this.shift && !('shiftClutch' in transmission)) {
+                rate = automatic ? 1 / transmission.engagementTime : this.shift.up ? 3.6 : 5
+            }
+            this.release = Math.max(opening, this.release - dt * rate)
         }
-        this.release = Math.max(opening, this.release - dt * rate)
         const gas = this.shift ? this.shiftThrottle(this.shift, dt, input, drive, axle, rpm)
             : selection === 'unload' ? 0 : throttle
         const startEngine = this.engineStartRequested

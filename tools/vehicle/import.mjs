@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { rotateBodyVector, validateVehicleProfile, vehicleFormat } from '../../src/vehicle/profile.ts'
 import { openData } from './data.mjs'
 import { readChassis } from './chassis.mjs'
 import { readDimensions } from './dimensions.mjs'
-import { readEngine, readTransmission } from './powertrain.mjs'
+import { applyPowertrainMeasurement, readEngine, readTransmission } from './powertrain.mjs'
 import { readWings } from './aero.mjs'
 import { readSound } from './sound.mjs'
 
@@ -208,8 +208,13 @@ export function importVehicle(dataDirectory, options = {}) {
     const chassis = readChassis(data, car, tyres, compound, fuel, bodyStyle, dimensions?.measureBody, alignment)
     const engineData = data.ini('engine.ini')
     const engine = readEngine(engineData)
-    const audio = readSound(data, directory, engine, { sfx, measurements, cylinders })
+    if (options.throttleMap) {
+        engine.throttleMap = data.lut('throttle.lut').map(([pedal, fraction]) => [pedal / 100, fraction / 100])
+    }
     const drive = readTransmission(data.ini('drivetrain.ini'), engine)
+    const measured = options.powertrainMeasurement === undefined ? undefined : applyPowertrainMeasurement(
+        engineData, engine, drive.transmission, JSON.parse(readFileSync(options.powertrainMeasurement, 'utf8')))
+    const audio = readSound(data, directory, engine, { sfx, measurements, cylinders })
     const finalDrive = options.finalDrive === undefined ? undefined : finalDriveRatio(data, options.finalDrive)
     if (finalDrive) drive.transmission.finalDrive = finalDrive.ratio
     if (options.reverseLikeFirst) {
@@ -237,6 +242,13 @@ export function importVehicle(dataDirectory, options = {}) {
             }),
             ...chassis.provenance,
             ...drive.provenance,
+            ...measured,
+            ...(engine.throttleMap && {
+                'engine.throttleMap': {
+                    kind: 'source',
+                    detail: 'throttle.lut по --throttle-map. Положение педали и доля момента между накатом и полной тягой из процентов в доли'
+                }
+            }),
             ...stopping.provenance,
             ...audio.provenance
         },
@@ -284,6 +296,8 @@ function main() {
         options: {
             id: { type: 'string' }, version: { type: 'string' }, compound: { type: 'string' }, fuel: { type: 'string' },
             sfx: { type: 'string' }, measurements: { type: 'string' }, cylinders: { type: 'string' },
+            'throttle-map': { type: 'boolean' },
+            'powertrain-measurement': { type: 'string', multiple: true },
             'final-drive': { type: 'string', multiple: true }, 'reverse-like-first': { type: 'boolean' },
             'body-style': { type: 'string' }, geometry: { type: 'boolean' }, alignment: { type: 'string', multiple: true }
         },
@@ -291,7 +305,7 @@ function main() {
     })
     const [input, output] = positionals
     if (positionals.length !== 2 || extname(output).toLowerCase() !== '.json') {
-        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--final-drive TEETH/TEETH] [--reverse-like-first] [--sfx PATH] [--measurements CSV] [--cylinders N] [--body-style open-wheel] [--geometry] [--alignment SESSION]')
+        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--throttle-map] [--powertrain-measurement JSON] [--final-drive TEETH/TEETH] [--reverse-like-first] [--sfx PATH] [--measurements CSV] [--cylinders N] [--body-style open-wheel] [--geometry] [--alignment SESSION]')
     }
     if (values.compound !== undefined && !/^\d+$/.test(values.compound)) throw new Error('Ожидается индекс состава шин')
     const compound = values.compound === undefined ? undefined : Number(values.compound)
@@ -300,9 +314,11 @@ function main() {
     const alignment = values.alignment?.[0]
     if (values['final-drive']?.length > 1) throw new Error('Укажите --final-drive один раз')
     const finalDrive = values['final-drive']?.[0]
+    if (values['powertrain-measurement']?.length > 1) throw new Error('Укажите --powertrain-measurement один раз')
+    const powertrainMeasurement = values['powertrain-measurement']?.[0]
     const profile = importVehicle(input, {
-        ...values, compound, fuel, alignment, finalDrive, reverseLikeFirst: values['reverse-like-first'],
-        bodyStyle: values['body-style']
+        ...values, compound, fuel, alignment, powertrainMeasurement, finalDrive, reverseLikeFirst: values['reverse-like-first'],
+        throttleMap: values['throttle-map'], bodyStyle: values['body-style']
     })
     mkdirSync(dirname(output), { recursive: true })
     writeFileSync(output, JSON.stringify(profile, null, 2) + '\n')

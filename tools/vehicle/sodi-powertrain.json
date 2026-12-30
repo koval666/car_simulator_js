@@ -1,0 +1,22 @@
+{
+  "source": "ReferenceDrive 30.12.2026, Sodi RT10 Alpadev 0.9.2, ks_drag",
+  "coast": {
+    "runs": "154956-413, 155042-185, верхняя граница по 155636-884",
+    "idleRpm": 1400,
+    "inertia": 0.025,
+    "referenceRpm": 4250,
+    "referenceTorque": 3.2,
+    "nonlinearity": 0.2,
+    "maxRpm": 3722,
+    "linearNmPerRpm": 0.00155352,
+    "quadraticNmPerRpmSquared": 0.00000430045
+  },
+  "clutch": {
+    "runs": "155158-471, 155230-262, 155346-632",
+    "minRpm": 2000,
+    "maxRpm": 2600,
+    "capacity": 27,
+    "engagementExponent": 1.5,
+    "halfTorqueSlipRadPerSecond": 4
+  }
+}

@@ -23,6 +23,7 @@ export const topGear = transmission.gearRatios.length
 export const directionSpeedLimit = 20 / 3.6
 const coastTorque = engine.coast && prepareCurve(engine.coast)
 const engineTorque = engine.coast && prepareCurve(torqueCurve)
+const torqueFraction = engine.throttleMap ? prepareCurve(engine.throttleMap) : (pedal: number) => pedal
 const limitPeriod = engine.limiterHz ? 1 / engine.limiterHz : 0
 const turbos = engine.turbos.map(turbo => ({
     ...turbo, limit: Math.min(turbo.maxBoost * turbo.adjustment, turbo.wastegate || turbo.maxBoost)
@@ -44,7 +45,7 @@ export function availableAxleTorque(gear: number, rpm: number, throttle: number)
     const drag = engineDrag(rpm)
     let boost = 0
     for (const turbo of turbos) boost += boostTarget(turbo, rpm, throttle)
-    return (drag + throttle * (fullThrottleTorque(rpm) * (1 + boost) - drag)) * ratioFor(gear) * transmissionEfficiency
+    return (drag + torqueFraction(throttle) * (fullThrottleTorque(rpm) * (1 + boost) - drag)) * ratioFor(gear) * transmissionEfficiency
 }
 
 function engineDrag(rpm: number) {
@@ -196,7 +197,7 @@ export class Powertrain {
         this.curveSteps--
         const full = this.sampledFullTorque * (1 + this.boost)
         const idleTorque = Math.max(this.drag, Math.min(80, 0.3 * (idleRpm - rpm)))
-        this.torque = idleTorque + this.throttle * (full - idleTorque)
+        this.torque = idleTorque + torqueFraction(this.throttle) * (full - idleTorque)
         this.load = full > this.drag ? Math.max(0, Math.min(1, (this.torque - this.drag) / (full - this.drag))) : 0
     }
 
@@ -227,7 +228,6 @@ export class Powertrain {
         throttle: number,
         wheels: readonly Wheel[]) {
         this.dt = dt
-        this.driveline.begin(wheels, dt)
         const requested = input.gear
         const reverseAllowed = requested !== -1 || Math.abs(speed) <= directionSpeedLimit
         const isDownshift = requested > 0 && requested < this.gear
@@ -246,7 +246,9 @@ export class Powertrain {
         this.starterUnlocked = this.gear === 0 || input.clutch >= .95
         this.updateEngineTorque(!!input.startEngine)
         this.omega += this.torque * dt / engineInertia
-        this.maxImpulse = clutchCapacity * Math.min(1 - input.clutch, engagement) * dt
+        const closure = Math.min(1 - input.clutch, engagement)
+        this.maxImpulse = clutchCapacity * closure * dt
+        this.driveline.begin(wheels, dt, closure)
     }
 
     solveClutch(wheels: readonly Wheel[]) {

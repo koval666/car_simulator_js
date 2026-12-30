@@ -234,6 +234,7 @@ export type VehicleProfile = typeof vehicleFormat & {
         limiterHz: number
         torque: Curve
         coast?: Curve
+        throttleMap?: Curve
         turbos: {
             maxBoost: number
             wastegate: number
@@ -250,6 +251,7 @@ export type VehicleProfile = typeof vehicleFormat & {
         finalDrive: number
         efficiency: number
         clutchCapacity: number
+        clutchHalfTorqueSlip?: number
         inertia: number
         upshiftDelay: number
         downshiftDelay: number
@@ -259,6 +261,7 @@ export type VehicleProfile = typeof vehicleFormat & {
         automatic?: {
             minClutchRpm: number
             maxClutchRpm: number
+            engagementExponent?: number
             slipThreshold: number
             cutoffTime: number
         }
@@ -541,6 +544,13 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
     curve(engine.torque)
     validateSound(profile.sound, engine)
     if (engine.coast) curve(engine.coast)
+    if (engine.throttleMap !== undefined) {
+        const map = engine.throttleMap
+        curve(map)
+        const last = map[map.length - 1]
+        requireValue(map[0][0] === 0 && map[0][1] === 0 && last[0] === 1 && last[1] === 1
+            && map.every((point, i) => i === 0 || point[1] >= map[i - 1][1]), 'характеристику педали газа')
+    }
     for (const turbo of engine.turbos) {
         numbers(turbo, ['referenceRpm', 'gamma'], Number.EPSILON)
         numbers(turbo, ['maxBoost', 'wastegate', 'adjustment', 'riseTime', 'fallTime'], 0)
@@ -550,7 +560,11 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
     numbers(transmission, ['upshiftDelay', 'downshiftDelay', 'inertia', 'cutoffTime', 'frontShare'], 0)
     const { gearRatios, reverse, frontShare, frontDifferential, centerDifferential, automatic, blip } = transmission
     requireValue(['transfer', 'difference'].includes(transmission.lockBasis), 'смысл коэффициента блокировки')
+    if (transmission.clutchHalfTorqueSlip !== undefined) {
+        numbers(transmission, ['clutchHalfTorqueSlip'], Number.EPSILON)
+    }
     if (automatic) {
+        if (automatic.engagementExponent !== undefined) numbers(automatic, ['engagementExponent'], Number.EPSILON)
         numbers(automatic, ['minClutchRpm', 'maxClutchRpm', 'slipThreshold', 'cutoffTime'], 0)
         requireValue(automatic.minClutchRpm < automatic.maxClutchRpm
             && automatic.maxClutchRpm < engine.revLimit && automatic.slipThreshold > 0, 'пороги автомата')

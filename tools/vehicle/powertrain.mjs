@@ -90,6 +90,52 @@ function readClutchRelease(ini, autoClutch, key) {
     return { start: profile.number('POINT_1') / 1000, end: profile.number('POINT_2') / 1000 }
 }
 
+export function applyPowertrainMeasurement(ini, engine, transmission, measurement) {
+    const { source, coast, clutch } = measurement
+    const { automatic } = transmission
+    const reference = ini.section('COAST_REF')
+    if (ini.section('HEADER').text('COAST_CURVE') !== 'FROM_COAST_REF'
+        || coast.idleRpm !== engine.idleRpm || coast.inertia !== engine.inertia
+        || coast.referenceRpm !== reference.number('RPM') || coast.referenceTorque !== reference.number('TORQUE')
+        || coast.nonlinearity !== reference.number('NON_LINEARITY')) {
+        throw new Error('Измерение наката не соответствует ENGINE_DATA или COAST_REF')
+    }
+    if (clutch.capacity !== transmission.clutchCapacity || clutch.minRpm !== automatic.minClutchRpm
+        || clutch.maxRpm !== automatic.maxClutchRpm) {
+        throw new Error('Измерение сцепления не соответствует CLUTCH или AUTOCLUTCH')
+    }
+
+    const { maxRpm, linearNmPerRpm: linear, quadraticNmPerRpmSquared: quadratic } = coast
+    if (![source, coast.runs, clutch.runs].every(value => typeof value === 'string' && value.trim())
+        || !Number.isFinite(maxRpm) || maxRpm <= engine.idleRpm || maxRpm > engine.revLimit
+        || ![linear, quadratic, clutch.halfTorqueSlipRadPerSecond, clutch.engagementExponent]
+            .every(value => Number.isFinite(value) && value > 0)) {
+        throw new Error('Проверьте источники, диапазон и коэффициенты измерений двигателя и сцепления')
+    }
+
+    const curve = engine.coast.filter(([rpm]) => rpm <= engine.ignitionRpm)
+    for (let i = 0; i <= 64; i++) {
+        const delta = (maxRpm - engine.idleRpm) * i / 64
+        curve.push([engine.idleRpm + delta, delta * (linear + quadratic * delta)])
+    }
+    engine.coast = curve
+    automatic.engagementExponent = clutch.engagementExponent
+    transmission.clutchHalfTorqueSlip = clutch.halfTorqueSlipRadPerSecond
+    return {
+        'engine.coast': {
+            kind: 'estimate',
+            detail: source + ', ' + coast.runs + '. Свободный выбег от ' + engine.idleRpm + ' до ' + maxRpm
+                + ' об/мин. Момент в Н·м по превышению холостых оборотов x равен ' + linear + ' x + '
+                + quadratic + ' x². Выше сохранено крайнее значение. Ниже зажигания оставлены точки COAST_REF'
+        },
+        'transmission.automatic.engagementExponent,transmission.clutchHalfTorqueSlip': {
+            kind: 'estimate',
+            detail: source + ', ' + clutch.runs + '. Степень замыкания по clutchState в диапазоне AUTOCLUTCH. '
+                + 'Разность угловых скоростей для половины доступного момента при частичном замыкании в рад/с'
+        }
+    }
+}
+
 export function readTransmission(ini, engine) {
     const { adjustable, ...drive } = readDrive(ini)
     const gears = ini.section('GEARS')

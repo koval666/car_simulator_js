@@ -10,6 +10,7 @@ import type { Display, Multiplayer } from '../simulation/simulationProtocol'
 import type { SimulationClient } from './simulationClient'
 import type { Session } from './session'
 import { currentDrive } from './analytics'
+import { createRoomInactivity } from './roomInactivity'
 
 function roomRoute(stats: GroupStats) {
     if (stats.recovering) return 'Ищем связь…'
@@ -65,7 +66,8 @@ function opponentStatus(pair: NonNullable<Display['pair']>) {
 export function setupMultiplayerMenu(client: SimulationClient,
     session: Session,
     launch: (multiplayer: Multiplayer, track: PairTrack) => void,
-    endDrive: () => void) {
+    endDrive: () => void,
+    displayIdleWarning: (seconds: number | undefined) => void) {
     setupDriverButton('pair-driver')
     const pairButton = document.querySelector<HTMLButtonElement>('#pair-open')!
     const groupButton = document.querySelector<HTMLButtonElement>('#group-open')!
@@ -93,6 +95,18 @@ export function setupMultiplayerMenu(client: SimulationClient,
     let nextUpdate = 0
     let roomWarning = ''
     let connectionStatus = ''
+    let inactivity: ReturnType<typeof createRoomInactivity> | undefined
+
+    function recordActivity() {
+        inactivity?.recordActivity()
+    }
+
+    function checkInactivity() {
+        inactivity?.check()
+    }
+
+    document.addEventListener('visibilitychange', checkInactivity)
+    window.addEventListener('pageshow', checkInactivity)
 
     function selectTrack() {
         const { hash } = window.location
@@ -152,17 +166,37 @@ export function setupMultiplayerMenu(client: SimulationClient,
         launch(driver, track)
     }
     leaving.oncancel = event => event.preventDefault()
-    leave.onclick = async () => {
-        if (!session.multiplayer || !session.canLaunch || leaving.open) return
+    leave.onclick = () => {
+        if (session.multiplayer && session.canLaunch && !leaving.open) void leaveMultiplayer()
+    }
+
+    function tryLeaveInactiveRoom(admitted: RoomSession) {
+        if (client.room !== admitted.room || !session.inRoom || leaving.open) return false
+        if (!session.canLaunch) {
+            document.querySelector<HTMLDialogElement>('#replace[open], #vehicle-confirm[open]')?.close('cancel')
+            return false
+        }
+        if (!admitted.tryCloseIfAlone()) return false
+
+        for (const dialog of document.querySelectorAll<HTMLDialogElement>('dialog[open]:not(#start-screen)')) {
+            dialog.close('cancel')
+        }
+        void leaveMultiplayer()
+        return true
+    }
+
+    async function leaveMultiplayer() {
+        const generation = session.generation
         if (client.room) leaving.showModal()
         await client.stopNetwork()
         leaving.close()
-        if (session.failed) return
+        if (session.failed || session.generation !== generation) return
         resetMultiplayer()
         endDrive()
     }
 
     function resetMultiplayer() {
+        inactivity = undefined
         clearStatus()
         trackDay.start()
         leave.hidden = true
@@ -194,6 +228,7 @@ export function setupMultiplayerMenu(client: SimulationClient,
         leave.hidden = !multiplayer
         clearStatus()
         if (!multiplayer) {
+            inactivity = undefined
             void client.stopNetwork()
             return
         }
@@ -211,8 +246,11 @@ export function setupMultiplayerMenu(client: SimulationClient,
                 roomWarning = message
                 nextUpdate = 0
             })
+            inactivity = createRoomInactivity(displayIdleWarning, () => tryLeaveInactiveRoom(admitted))
+            admitted.monitorInactivity(inactivity)
             return
         }
+        inactivity = undefined
         leave.textContent = 'slot' in multiplayer ? 'Выйти из группы' : 'Выйти из пары'
         connectionStatus = 'Подключение…'
         client.startNetwork({ ...multiplayer, room, track }, message => {
@@ -270,5 +308,5 @@ export function setupMultiplayerMenu(client: SimulationClient,
         }
     }
 
-    return { enable, ready, update, refreshVehicle }
+    return { enable, ready, update, refreshVehicle, recordActivity }
 }

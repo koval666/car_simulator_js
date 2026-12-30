@@ -35,6 +35,21 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
     const pauseMenu = element('pause-menu')
     const cameras = document.querySelector<HTMLDetailsElement>('#cameras')!
     const playback = createPlayback(state.togglePause, rate => session.setPlaybackRate(rate))
+    const idleWarning = element('room-idle-warning')
+    const idleCountdown = element('room-idle-countdown')
+
+    function displayIdleWarning(seconds: number | undefined) {
+        if (seconds === undefined) {
+            idleWarning.hidePopover?.()
+            idleWarning.hidden = true
+            return
+        }
+
+        idleCountdown.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+        if (!idleWarning.hidden) return
+        idleWarning.hidden = false
+        idleWarning.showPopover?.()
+    }
 
     function restoreInterface() {
         if (scene.classList.contains('film')) toggleInterface()
@@ -170,7 +185,7 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
 
     return {
         start, refreshVehicle, displayDriveMode, cameras, laps, displayTrip, displayClock, displayPauseMenu, requestEngineStart,
-        toggleInterface, restoreInterface, closePauseMenu, openPauseMenu,
+        toggleInterface, restoreInterface, closePauseMenu, openPauseMenu, displayIdleWarning,
         get rideName() { return rideName },
         get starterVisible() { return !starter.hidden }
     }

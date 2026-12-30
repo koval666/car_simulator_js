@@ -16,6 +16,7 @@ import { setupScreen } from './ui/screen'
 import { revealHome } from './ui/startup'
 import { createRenderLoop } from './app/renderLoop'
 import { createInputController } from './app/inputController'
+import { setupRoomActivity } from './app/roomActivity'
 import { SimulationClient } from './app/simulationClient'
 import { Session } from './app/session'
 import { TimeAttack } from './scenarios/timeAttack'
@@ -122,11 +123,13 @@ const { clearInput, updateInput, sampleInput, steeringSource } = input
 
 function button(code: string, pressed = true) {
     if (!session.generation || session.pending || session.mode.kind !== 'drive' || session.paused) return
+    if (pressed && client.room) multiplayerMenu.recordActivity()
     session.send({ type: 'button', data: { code, pressed } })
 }
 
 function sendCurrentInput() {
     const data = sampleInput()
+    observeRoomAxes(client.room && !document.hidden ? data?.axes : undefined)
     if (data) session.send({ type: 'input', data })
 }
 
@@ -317,7 +320,8 @@ function endDrive() {
 const multiplayerMenu = setupMultiplayerMenu(client, session, (multiplayer, slug) => {
     const position = trackPosition(slug)
     void launch({ kind: 'drive', multiplayer }, locationName(position), position)
-}, endDrive)
+}, endDrive, display.displayIdleWarning)
+const observeRoomAxes = setupRoomActivity(multiplayerMenu.recordActivity)
 const requestRoomVehicle = setupVehicleMenu(mainMenu, choice, session, changeVehicle)
 const roomMenu = setupRoomMenu(client, session, requestRoomVehicle, (slug, enter) => {
     const position = trackPosition(slug)

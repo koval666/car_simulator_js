@@ -1,3 +1,12 @@
+#room-idle-warning {
+    position: fixed; inset: max(12px, env(safe-area-inset-top)) 0 auto; z-index: 10;
+    margin: 0 auto; width: min(420px, 94vw); padding: 12px 16px;
+    background: #102236; color: #edf6ff; border: 1px solid #f3be62; border-radius: 12px;
+    box-shadow: 0 5px 20px #020b1766; text-align: center; font: 14px/1.4 system-ui;
+}
+#room-idle-warning strong {
+    display: block; color: #ffcc72; font-size: 16px; font-variant-numeric: tabular-nums;
+}
 #pause-menu {
     position: fixed; inset: 0; z-index: 3; overflow: auto; background: #020b1799;
     backdrop-filter: blur(6px);

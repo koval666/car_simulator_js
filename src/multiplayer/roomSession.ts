@@ -28,6 +28,7 @@ export type RoomSession = {
     setDriverProfile(profile: DriverProfile): void
     opponentProfile(slot: GroupSlot): DriverProfile | undefined
     stats(): GroupStats
+    monitorInactivity(monitor: { setAlone(alone: boolean): void, check(): boolean }): void
     tryCloseIfAlone(): Promise<void> | undefined
     close(): Promise<void>
 }

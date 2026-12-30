@@ -78,7 +78,7 @@ export async function openRoom(settings, signal, listing, observer) {
     let disposed = false
     const attempt = crypto.randomUUID()
     let receive, notify, entry, transferReply, releaseReply, closing
-    let driverProfile
+    let driverProfile, inactivity
     let firstEndpoint
     let established = !previous
     let warning = ''
@@ -169,8 +169,18 @@ export async function openRoom(settings, signal, listing, observer) {
         dispatch(peer, false)
     }
 
+    function isHostAlone() {
+        return !disposed && !retired && !closing && slot === room.host
+            && info.slots.length === 1 && info.slots[0] === slot
+    }
+
+    function stopInactivityMonitor() {
+        inactivity?.setAlone(false)
+        inactivity = undefined
+    }
+
     async function refresh() {
-        if (disposed || closing || retired || slot !== room.host || !room.canServe()) return
+        if (disposed || closing || retired || slot !== room.host || !room.canServe() || inactivity?.check()) return
         const generation = room.chain.length
         try {
             const expires = await catalog.publish(room, info.slots, 'refresh')
@@ -294,6 +304,7 @@ export async function openRoom(settings, signal, listing, observer) {
         }
         occupants = record.occupants
         info.slots = seats.filter(peer => occupants[peer])
+        inactivity?.setAlone(isHostAlone())
         if (record.coordinators.length === 3) routes.reserves = record.coordinators.slice(1)
         joinHintUntil = 0
         attach()
@@ -951,6 +962,7 @@ export async function openRoom(settings, signal, listing, observer) {
         council.adopt(record, retained && slot === successor)
         botLimit = record.botLimit
         describeCouncil()
+        inactivity?.setAlone(isHostAlone())
         recovering = !council.hasQuorum()
         if (retired) {
             trackDay.depart(successor)
@@ -1024,6 +1036,7 @@ export async function openRoom(settings, signal, listing, observer) {
         if (disposed) return
         window.removeEventListener('pagehide', closeOnPageHide)
         disposed = true
+        stopInactivityMonitor()
         clearInterval(reviewTimer)
         clearInterval(councilTimer)
         trackDay?.close()
@@ -1063,6 +1076,7 @@ export async function openRoom(settings, signal, listing, observer) {
 
     function close() {
         closing ??= leave().catch(() => status('Не удалось подтвердить выход из комнаты')).finally(dispose)
+        stopInactivityMonitor()
         return closing
     }
 
@@ -1113,8 +1127,12 @@ export async function openRoom(settings, signal, listing, observer) {
             attach()
         },
         attach, close, send, adjustBots,
+        monitorInactivity(monitor) {
+            inactivity = monitor
+            inactivity.setAlone(isHostAlone())
+        },
         tryCloseIfAlone() {
-            if (closing || slot !== room.host || info.slots.length !== 1 || links.size) return
+            if (!isHostAlone() || links.size) return
             return close()
         },
         clearCurrentPerformance() {

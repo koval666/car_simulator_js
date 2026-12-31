@@ -22,7 +22,12 @@ const levels = {
 const denseExterior = {fraction: .28, error: .0006, flags: ['Permissive', 'PreserveFolds']}
 const windowTrim = new Set(['black_glass', 'solid'])
 
-function simplification(level, material, indexCount) {
+function simplification(carId, level, material, indexCount) {
+    if (carId === 'sts_e60_m5' && material.name === 'body') {
+        if (level === 'exterior') return undefined
+        if (level === 'distant') return {...levels.distant, normalWeight: .3, flags: []}
+    }
+
     if (level === 'exterior' && indexCount > 30000 && !material.alphaMode) return denseExterior
     const glass = material.doubleSided && material.alphaMode === 'BLEND'
     if ((level === 'distant' || level === 'far') && (glass || windowTrim.has(material.name))) {
@@ -197,7 +202,7 @@ function exportLevel(car, skin, level, exterior) {
         const merged = merge(parts, material.normalTexture)
         merged.indices = removeDuplicateFaces(merged)
         if (!merged.indices.length) continue
-        const geometry = optimize(merged, simplification(level, material, merged.indices.length))
+        const geometry = optimize(merged, simplification(car.carId, level, material, merged.indices.length))
         glb.addMesh(node, index, geometry)
         triangles += geometry.indices.length / 3
         calls++

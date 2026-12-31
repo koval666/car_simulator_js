@@ -62,10 +62,10 @@ export function optimize(geometry, simplification) {
     const {positions, normals, tangents, uv} = geometry
     let {indices} = geometry
     if (simplification && indices.length > (simplification.minIndices ?? 300)) {
-        const {fraction, error, flags} = simplification
+        const {fraction, error, flags, normalWeight = .002} = simplification
         const target = Math.floor(indices.length * fraction / 3) * 3
         const [simplified] = MeshoptSimplifier.simplifyWithAttributes(
-            indices, positions, 3, normals, 4, [.002, .002, .002, 0], null,
+            indices, positions, 3, normals, 4, [normalWeight, normalWeight, normalWeight, 0], null,
             target, error, ['ErrorAbsolute', ...flags]
         )
         if (simplified.length) indices = simplified

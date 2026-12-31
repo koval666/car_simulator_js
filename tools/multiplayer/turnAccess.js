@@ -2,16 +2,34 @@ import { readTurnixCredentials, turnixTimestamp, turnixTtlSeconds } from '../tur
 
 export const turnAccessTimeoutMs = 2500
 const expiryMarginMs = 60000
+const provider = import.meta.env?.VITE_TURN_PROVIDER
+const coturnUrls = [
+    'turn:turn.ya-gonka.teadev.ru:3478?transport=udp',
+    'turn:turn.ya-gonka.teadev.ru:3478?transport=tcp',
+    'turns:turn.ya-gonka.teadev.ru:443?transport=tcp'
+]
 
 export function isTurnEnabled() {
-    if (import.meta.env?.VITE_TURN_PROVIDER !== 'turnix') return false
     const page = globalThis.location
     if (!page || new URLSearchParams(page.search).get('turn') === '0') return false
+    if (provider === 'coturn') return page.origin === 'https://ya-gonka.teadev.ru'
+    if (provider !== 'turnix') return false
     return page.protocol === 'https:'
         || page.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(page.hostname)
 }
 
-function readAccess(data, tlsOnly) {
+function readCoturnAccess(data, startedAt) {
+    const { urls, username, credential } = data?.iceServers?.[0] ?? {}
+    if (data?.provider !== 'coturn' || !Number.isInteger(data.ttl) || data.ttl <= 60 || data.ttl > 3600
+        || !Array.isArray(data.iceServers) || data.iceServers.length !== 1
+        || !Array.isArray(urls) || !urls.length || urls.some(url => !coturnUrls.includes(url))
+        || ![username, credential].every(value => typeof value === 'string' && /^\S+$/.test(value))) {
+        return { status: 'invalid' }
+    }
+    return { status: 'ok', iceServers: [{ urls, username, credential }], expiresAt: startedAt + data.ttl * 1000 }
+}
+
+function readTurnixAccess(data) {
     if (data?.unavailable === 'quota' || data?.unavailable === 'plan') return { status: data.unavailable }
 
     const expiresAt = turnixTimestamp(data?.expiresAt)
@@ -22,12 +40,17 @@ function readAccess(data, tlsOnly) {
     }
 
     const { iceServers } = readTurnixCredentials(data)
-    if (tlsOnly) {
-        const [server] = iceServers
+    return { status: 'ok', iceServers, expiresAt }
+}
+
+function readAccess(data, startedAt, tlsOnly) {
+    const access = provider === 'coturn' ? readCoturnAccess(data, startedAt) : readTurnixAccess(data)
+    if (tlsOnly && access.status === 'ok') {
+        const [server] = access.iceServers
         server.urls = server.urls.filter(url => url.startsWith('turns:'))
         if (!server.urls.length) return { status: 'invalid' }
     }
-    return { status: 'ok', iceServers, expiresAt }
+    return access
 }
 
 export async function loadTurnAccess(signal, tlsOnly = false) {
@@ -40,9 +63,12 @@ export async function loadTurnAccess(signal, tlsOnly = false) {
     const timer = setTimeout(cancel, turnAccessTimeoutMs)
     let status = 'network'
     try {
-        const url = new URL('turn.json', location.href)
+        const startedAt = Date.now()
+        const coturn = provider === 'coturn'
+        const url = coturn ? 'https://turn.ya-gonka.teadev.ru/turn-credentials' : new URL('turn.json', location.href)
         const response = await fetch(url, {
-            mode: 'same-origin', redirect: 'error', credentials: 'omit', cache: 'no-store',
+            method: coturn ? 'POST' : 'GET', mode: coturn ? 'cors' : 'same-origin',
+            redirect: 'error', credentials: 'omit', cache: 'no-store',
             referrerPolicy: 'no-referrer', signal: controller.signal
         })
         if (!response.ok) {
@@ -53,7 +79,7 @@ export async function loadTurnAccess(signal, tlsOnly = false) {
         controller.signal.throwIfAborted()
         status = 'invalid'
         const data = JSON.parse(raw)
-        return readAccess(data, tlsOnly)
+        return readAccess(data, startedAt, tlsOnly)
     } catch {
         if (signal.aborted) return { status: 'cancelled' }
         if (controller.signal.aborted) return { status: 'timeout' }

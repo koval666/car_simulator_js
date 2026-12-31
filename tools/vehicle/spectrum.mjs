@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs'
 
-const size = 8192
-const half = size / 2
+const waveSize = 8192
 const tau = 2 * Math.PI
-const window = Float64Array.from({ length: size }, (_, i) => .5 - .5 * Math.cos(tau * i / size))
 
 function spectrum(real, power) {
+    const size = real.length
+    const half = power.length
     const imag = new Float64Array(size)
     for (let i = 1, j = 0; i < size; i++) {
         let bit = half
@@ -52,14 +52,20 @@ function pcm16(file) {
         if (kind === 'data') data = wav.subarray(offset, offset + length)
         offset += length + (length & 1)
     }
-    if (data && channels && data.length >= size * channels * 2) return { data, rate, channels }
+    if (data && channels && data.length >= waveSize * channels * 2) return { data, rate, channels }
 }
 
 export function measureWave(file) {
     const source = pcm16(file)
-    if (!source) return
+    if (source) return measurePcm16(source.data, source.rate, source.channels, waveSize)?.levels
+}
 
-    const { rate, data, channels } = source
+export function measurePcm16(data, rate, channels, size) {
+    if (![1, 2].includes(channels) || rate < 8000 || rate > 192000 || data.length < size * channels * 2) return
+    if (!Number.isInteger(size) || size < 2 || (size & (size - 1))) throw new Error('Размер БПФ должен быть степенью двойки')
+
+    const half = size / 2
+    const window = Float64Array.from({ length: size }, (_, i) => .5 - .5 * Math.cos(tau * i / size))
     const frames = Math.floor(data.length / (2 * channels))
     const power = new Float64Array(half)
     const real = new Float64Array(size)
@@ -90,5 +96,6 @@ export function measureWave(file) {
         return rate * (i + delta) / size
     })
     const scale = 2 / (size ** 2 * .375 * windows * channels)
-    return { peaksHz, seconds: frames / rate, rmsDb: 10 * Math.log10(total * scale), midDb: 10 * Math.log10(mid * scale) }
+    const levels = { peaksHz, seconds: frames / rate, rmsDb: 10 * Math.log10(total * scale), midDb: 10 * Math.log10(mid * scale) }
+    return { levels, power }
 }

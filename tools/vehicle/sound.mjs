@@ -9,7 +9,7 @@ const clamp = (x, min, max) => Math.max(min, Math.min(max, x))
 const round = x => Math.round(x * 1000) / 1000
 const mean = values => values.reduce((sum, x) => sum + x, 0) / values.length
 
-function readMeasurements(file) {
+function readMeasurements(file, bankHash, cylinders) {
     const [header, ...lines] = readFileSync(file, 'utf8').trim().split(/\r?\n/)
     const fields = header.split(',')
     if (!lines.length) throw new Error('Нет измерений двигателя')
@@ -17,11 +17,22 @@ function readMeasurements(file) {
         const values = line.split(',')
         const read = name => values[fields.indexOf(name)]?.trim()
         const numeric = name => Number(read(name) || NaN)
+        if (fields.includes('bankSha256') && read('bankSha256') !== bankHash) {
+            throw new Error('Измерения не соответствуют банку в sfx, строка ' + (i + 2))
+        }
+        if (fields.includes('cylinders') && numeric('cylinders') !== cylinders) {
+            throw new Error('Число цилиндров не соответствует измерениям, строка ' + (i + 2))
+        }
         const group = read('group')
         const idle = group === 'idle'
         const [source, mode] = idle ? [read('name')?.split('_')[0].toLowerCase(), 'off'] : (group ?? '').split('-')
         const rpm = numeric('measured')
         const peaksHz = (read('peaksHz') ?? '').split(/\s+/).map(Number)
+        const halfOrderPct = read('halfOrderPct')?.split(/\s+/).map(Number)
+        if (halfOrderPct && (halfOrderPct.length !== 6 || !halfOrderPct.every(p => p >= 0 && p <= 100)
+            || halfOrderPct.reduce((sum, p) => sum + p, 0) > 100.001)) {
+            throw new Error('Проверьте доли мощности гармоник, строка ' + (i + 2))
+        }
         const rmsDb = numeric('rmsDb')
         const midDb = numeric('400-1000')
         if (values.length !== fields.length || !['engine', 'exhaust', 'cabin', 'exterior'].includes(source)
@@ -29,7 +40,7 @@ function readMeasurements(file) {
             || !peaksHz.every(hz => hz > 0 && hz <= 100000) || !Number.isFinite(rmsDb) || !Number.isFinite(midDb)) {
             throw new Error('Проверьте спектр двигателя, строка ' + (i + 2))
         }
-        return { source, mode, idle, rpm, peaksHz, rmsDb, midDb }
+        return { source, mode, idle, rpm, peaksHz, rmsDb, midDb, halfOrderPct }
     })
 }
 
@@ -93,9 +104,20 @@ function peakWeight(row, order) {
     return rank < 0 ? 0 : 1 / (1 + .4 * rank)
 }
 
-function harmonics(rows, cylinders) {
+function hasHalfOrders(rows, cylinders) {
+    if (cylinders < 6 || cylinders % 2 || !rows.every(row => row.halfOrderPct)) return false
+    const running = rows.filter(row => !row.idle)
+    const dominant = running.filter(({ halfOrderPct: p }) => p[0] + p[2] >= 10)
+    return dominant.length >= Math.max(2, running.length / 2)
+}
+
+function harmonics(rows, cylinders, halfOrders) {
     return Array.from({ length: 6 }, (_, i) => {
         if (!rows.length) return 1
+        if (halfOrders && i < 3) {
+            const power = mean(rows.map(row => row.halfOrderPct[2 * i + 1])) / 100
+            return round(.4 + .9 * Math.sqrt(power))
+        }
         const weights = rows.map(row => peakWeight(row, (i + 1) * cylinders / 2))
         return round(.78 + .62 * mean(weights))
     })
@@ -110,14 +132,25 @@ function engineOrders(row, cylinders, sideband) {
     return [round(firing / norm), round(neighbor / norm), round(second / norm)]
 }
 
-function curve(rows, mode, cylinders) {
+function curve(rows, mode, cylinders, halfOrders) {
     const samples = rows.filter(row => row.mode === mode).sort((a, b) => a.rpm - b.rpm)
     if (!samples.length) return []
+    for (let i = 1; i < samples.length; i++) {
+        if (samples[i].rpm === samples[i - 1].rpm) {
+            throw new Error('Неоднозначные измерения ' + samples[i].source + '-' + mode + ' при ' + samples[i].rpm + ' об/мин')
+        }
+    }
     const reference = mean(rows.map(row => row.rmsDb))
     return samples.map(row => {
         const level = clamp(10 ** ((row.rmsDb - reference) / 40), .63, 1.45)
         const brightness = clamp(10 ** ((row.midDb - row.rmsDb + 9) / 40), .55, 1.55)
         const neighbor = peakWeight(row, (cylinders + 2) / 2)
+        if (halfOrders) {
+            const amplitude = pct => pct < 1 ? 0 : Math.sqrt(pct / 100)
+            const half = amplitude(row.halfOrderPct[0])
+            const thirdHalf = amplitude(row.halfOrderPct[2])
+            return [row.rpm, round(level), round(brightness), round(.2 * neighbor), round(half), round(.6 * thirdHalf)]
+        }
         const point = [row.rpm, round(level), round(brightness), round(.6 + .85 * neighbor)]
         if (row.source !== 'exhaust') point.push(...engineOrders(row, cylinders, neighbor))
         return point
@@ -137,37 +170,52 @@ function calibration(sources, measurements, cylinders) {
             : readSamples(sources, name, source, rows, details)
     }
     if (measurements) {
-        rows.push(...readMeasurements(measurements))
+        rows.push(...readMeasurements(measurements, sources.hash, cylinders))
         details.push(basename(measurements) + ', строк ' + rows.length)
     }
+    const halfOrders = hasHalfOrders(rows, cylinders)
+    if (halfOrders) details.push('По долям мощности halfOrderPct добавлены 0,5 и 1,5 частоты вспышек')
     const select = source => rows.filter(row => row.source === source)
-    const exhaust = select('exhaust')
+    const exhaustRows = select('exhaust')
+    const exhaust = exhaustRows.some(row => row.mode === 'off' && !row.idle)
+        ? exhaustRows : exhaustRows.filter(row => !row.idle)
     const shared = select('engine')
     function view(name) {
         const own = select(name)
-        const selected = own.length ? own : shared
+        const selected = []
         if (!own.length) details.push(name + (shared.length ? ' по общим измерениям двигателя' : ' без отдельного спектра'))
         for (const mode of ['on', 'off']) {
-            if (!selected.some(row => row.mode === mode)) details.push(name + ' ' + mode + ' по общей модели')
+            const source = own.some(row => row.mode === mode && !row.idle) ? own : shared
+            const samples = source.filter(row => row.mode === mode && !row.idle)
+            if (!samples.length) {
+                details.push(name + ' ' + mode + ' по общей модели')
+                continue
+            }
+            if (own.length && source === shared) details.push(name + ' ' + mode + ' по общим измерениям двигателя')
+            selected.push(...samples)
+            if (mode === 'off') {
+                const idle = own.some(row => row.idle) ? own : source
+                selected.push(...idle.filter(row => row.idle))
+            }
         }
         return {
             ...settings[name],
-            drive: curve(selected, 'on', cylinders),
-            coast: curve(selected, 'off', cylinders)
+            drive: curve(selected, 'on', cylinders, halfOrders),
+            coast: curve(selected, 'off', cylinders, halfOrders)
         }
     }
     const tone = {
         cylinders,
-        driveHarmonics: harmonics(rows.filter(row => row.mode === 'on'), cylinders),
-        coastHarmonics: harmonics(rows.filter(row => row.mode === 'off' && !row.idle), cylinders),
-        idleHarmonics: harmonics(rows.filter(row => row.idle), cylinders),
+        driveHarmonics: harmonics(rows.filter(row => row.mode === 'on'), cylinders, halfOrders),
+        coastHarmonics: harmonics(rows.filter(row => row.mode === 'off' && !row.idle), cylinders, halfOrders),
+        idleHarmonics: harmonics(rows.filter(row => row.idle), cylinders, halfOrders),
         exterior: view('exterior'),
         cabin: view('cabin'),
-        exhaustDrive: curve(exhaust, 'on', cylinders),
-        exhaustCoast: curve(exhaust, 'off', cylinders)
+        exhaustDrive: curve(exhaust, 'on', cylinders, halfOrders),
+        exhaustCoast: curve(exhaust, 'off', cylinders, halfOrders)
     }
     if (!exhaust.length) details.push('Выпуск по общей модели с уровнем двигателя')
-    return { tone, details, count: rows.length }
+    return { tone, details, count: rows.length, halfOrders }
 }
 
 function noiseSettings(section) {
@@ -201,7 +249,7 @@ export function readSound(data, directory, engine, { sfx, measurements, cylinder
     const source = sfx ? resolve(sfx) : join(root, 'sfx')
     if (sfx && !existsSync(source)) throw new Error('Нет указанного каталога sfx')
     const sources = readSources(source)
-    const { tone, details, count } = calibration(sources, measurements, Number(cylinders ?? 4))
+    const { tone, details, count, halfOrders } = calibration(sources, measurements, Number(cylinders ?? 4))
     const { idleRpm, revLimit } = engine
     const boost = engine.turbos.reduce((sum, turbo) =>
         sum + Math.min(turbo.maxBoost * turbo.adjustment, turbo.wastegate || turbo.maxBoost), 0)
@@ -227,7 +275,9 @@ export function readSound(data, directory, engine, { sfx, measurements, cylinder
         'sound.position': knownPosition ? { kind: 'source', detail: 'sounds.ini ENGINE.POSITION' }
             : { kind: 'estimate', detail: 'Нет известного ENGINE.POSITION, двигатель спереди' },
         'sound.tone': { kind: count ? 'derived' : 'estimate', detail: details.join('. ') },
-        'sound.engineOrders': { kind: 'estimate', detail: 'Веса частоты вспышек, соседнего порядка и второй гармоники вспышек по квадратам весов рангов пиков. При отсутствии совпадений сохраняется соседний порядок' },
+        'sound.engineOrders': { kind: 'estimate', detail: halfOrders
+            ? 'Амплитуды 0,5 и 1,5 частоты вспышек по корню из доли мощности от 1 %, для 1,5 множитель 0,6. Соседний порядок до 0,2 по рангу пика. Первые три гармоники импульсов по средней мощности'
+            : 'Веса частоты вспышек, соседнего порядка и второй гармоники вспышек по квадратам весов рангов пиков. При отсутствии совпадений сохраняется соседний порядок' },
         'sound.fallback': { kind: 'estimate', detail: 'Общий синтез и фильтры салона. Отдельных записей впуска, трансмиссии, шин, ветра и ударов нет в профиле. Турбина не синтезируется отдельно' }
     }
     const body = ini?.optional('BODY_WORK')

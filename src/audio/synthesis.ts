@@ -113,6 +113,11 @@ export function createSynthesis(sound: SoundProfile) {
         view.drive.some(point => point.length === 7) || view.coast.some(point => point.length === 7))
         ? { firing: driveHarmonic(1), second: driveHarmonic(2) } : undefined
 
+    const halfOrders = [sound.exterior.drive, sound.exterior.coast, sound.cabin.drive, sound.cabin.coast,
+        sound.exhaustDrive, sound.exhaustCoast].some(points => points.some(point => point.length === 6))
+    const halfTaper = harmonicTaper(.5)
+    const thirdHalfTaper = harmonicTaper(1.5)
+
     function lookup(table: Float32Array, i: number, t: number) {
         return mix(table[i], table[i + 1], t)
     }
@@ -124,10 +129,14 @@ export function createSynthesis(sound: SoundProfile) {
         firing = 0
         neighbor = 1
         second = 0
+        half = 0
+        thirdHalf = 0
 
         read(points: ToneCurve, rpm: number) {
             if (!points.length) {
-                this.gain = this.brightness = this.sideband = 1
+                this.gain = this.brightness = 1
+                this.sideband = halfOrders ? 0 : 1
+                this.half = this.thirdHalf = 0
                 this.firing = this.second = 0
                 this.neighbor = 1
                 return
@@ -141,9 +150,13 @@ export function createSynthesis(sound: SoundProfile) {
             this.brightness = b ? mix(a[2], b[2], t) : a[2]
             this.sideband = b ? mix(a[3], b[3], t) : a[3]
             if (engineOrders) {
-                this.firing = mix(a[4] ?? 0, b?.[4] ?? 0, t)
-                this.neighbor = mix(a[5] ?? 1, b?.[5] ?? 1, t)
+                this.firing = mix(a.length === 7 ? a[4] : 0, b?.length === 7 ? b[4] : 0, t)
+                this.neighbor = mix(a.length === 7 ? a[5] : 1, b?.length === 7 ? b[5] : 1, t)
                 this.second = mix(a[6] ?? 0, b?.[6] ?? 0, t)
+            }
+            if (halfOrders) {
+                this.half = mix(a.length === 6 ? a[4] : 0, b?.length === 6 ? b[4] : 0, t)
+                this.thirdHalf = mix(a.length === 6 ? a[5] : 0, b?.length === 6 ? b[5] : 0, t)
             }
         }
     }
@@ -153,13 +166,17 @@ export function createSynthesis(sound: SoundProfile) {
         private readonly off = new Tone()
         gain = 1
         intake = 1
-        sideband = 1
+        half = 0
+        thirdHalf = 0
+        sideband = halfOrders ? 0 : 1
         firing = 0
         neighbor = 1
         second = 0
         exhaust = 1
         pipe = .39
-        exhaustSideband = 1
+        exhaustSideband = halfOrders ? 0 : 1
+        exhaustHalf = 0
+        exhaustThirdHalf = 0
 
         update(frame: Frame, inside: boolean) {
             const view = inside ? sound.cabin : sound.exterior
@@ -182,9 +199,15 @@ export function createSynthesis(sound: SoundProfile) {
                 this.neighbor = neighbor / norm
                 this.second = second / norm
             }
+            if (halfOrders) {
+                this.half = mix(this.half, mix(this.off.half, this.on.half, blend), .1)
+                this.thirdHalf = mix(this.thirdHalf, mix(this.off.thirdHalf, this.on.thirdHalf, blend), .1)
+            }
             if (!sound.exhaustDrive.length && !sound.exhaustCoast.length) {
                 this.exhaust = this.gain
                 this.exhaustSideband = this.sideband
+                this.exhaustHalf = this.half
+                this.exhaustThirdHalf = this.thirdHalf
                 return
             }
             this.on.read(sound.exhaustDrive, rpm)
@@ -192,6 +215,10 @@ export function createSynthesis(sound: SoundProfile) {
             this.exhaust = mix(this.exhaust, view.gain * mix(this.off.gain, this.on.gain, blend), .1)
             this.pipe = mix(this.pipe, .39 * mix(this.off.brightness, this.on.brightness, blend), .1)
             this.exhaustSideband = mix(this.exhaustSideband, mix(this.off.sideband, this.on.sideband, blend), .1)
+            if (halfOrders) {
+                this.exhaustHalf = mix(this.exhaustHalf, mix(this.off.half, this.on.half, blend), .1)
+                this.exhaustThirdHalf = mix(this.exhaustThirdHalf, mix(this.off.thirdHalf, this.on.thirdHalf, blend), .1)
+            }
         }
     }
 
@@ -266,18 +293,24 @@ export function createSynthesis(sound: SoundProfile) {
             const idlePulse = lookup(idle, i, t) * (1 + .36 * clamp(2 - rpm / (1.06 * idleRpm)))
             const engineTone = engineOrders ? this.tone.firing * lookup(engineOrders.firing, i, t)
                 + this.tone.neighbor * sideband + this.tone.second * lookup(engineOrders.second, i, t) : sideband
+            const half = halfOrders ? Math.sin(.5 * cylinders * tau * this.phase) * halfTaper : 0
+            const thirdHalf = halfOrders ? Math.sin(1.5 * cylinders * tau * this.phase) * thirdHalfTaper : 0
+            const measuredTone = this.tone.half * half + this.tone.thirdHalf * thirdHalf
+            const exhaustTone = this.tone.exhaustHalf * half + this.tone.exhaustThirdHalf * thirdHalf
             const pressure = mix(idlePulse, drivePulse, driveLevel)
             const pulse = mix(pressure, coastPulse, this.overrun) * (1 + imbalance)
             const combustion = rotation * this.firing * (.043 + .033 * this.load + .04 * driveLevel) * pulse
             const pumping = .02 * rotation * this.overrun * coastPulse
             const exhaust = combustion + pumping + .046 * rotation * driveLevel * this.firing * sideband * this.tone.exhaustSideband
+                + rotation * (.1 * driveLevel * this.firing + .05 * this.overrun) * exhaustTone * (1 + imbalance)
             this.rear = .48 * exhaust + .62 * this.muffler.sample(exhaust) + this.tone.pipe * this.pipe.sample(exhaust)
 
             const mechanical = rotation * (.009 + .043 * speed * speed)
             const braking = rotation * this.overrun * (.033 + .05 * speed)
             const valveNoise = rotation * (.008 + .067 * speed) * (1 + .54 * valves)
             const body = (.014 + .054 * driveLevel) * speed * cycleWave
-            const growl = (braking + (.069 + .083 * speed) * rotation * driveLevel) * engineTone * this.tone.sideband * (1 + imbalance)
+            const growlLevel = braking + (.069 + .083 * speed) * rotation * driveLevel
+            const growl = (growlLevel * engineTone * this.tone.sideband + growlLevel * measuredTone) * (1 + imbalance)
             this.front = body + growl + .38 * combustion + valveNoise * this.block.sample(noise)
                 + mechanical * (.52 * crank + .38 * valves)
 
@@ -288,7 +321,8 @@ export function createSynthesis(sound: SoundProfile) {
             const intake = (.065 * this.flow + .068 * opening) * (1 + .42 * this.traction)
             const breath = this.noise.sample() * (1 + .32 * valves)
             const suction = (.16 + .46 * this.firing) * drivePulse * (1 + imbalance)
-            const induction = intake * (suction + .6 * engineTone + 1.42 * breath)
+            const intakeTone = halfOrders ? engineTone * this.tone.sideband + measuredTone : engineTone
+            const induction = intake * (suction + .6 * intakeTone + 1.42 * breath)
             this.intake = this.manifold.sample(induction) + .75 * this.induction.sample(induction)
 
             this.balanceEngineLevels(rpm, speed, driveLevel, this.flow / flowScale)

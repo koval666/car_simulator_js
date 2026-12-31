@@ -1,6 +1,5 @@
 import { audioPacketSteps, type Path, type AudioMessage, type Diagnostics, type WorkletView, type WorkletOptions } from './protocol'
 import { Vector3, type Quaternion, type Camera } from 'three'
-import { gr86Usdm } from '../vehicle/catalog'
 import { coupe, sprungCenter, vehicleProfile } from '../vehicle/coupe'
 import type { SoundProfile } from '../vehicle/profile'
 import type { Instruments } from '../simulation/telemetry'
@@ -144,28 +143,8 @@ function acousticPaths(car: Sources, listener: Listener) {
     return paths
 }
 
-function createSynthesisProfile() {
-    const { id, sound } = vehicleProfile
-    if (id !== 'sts_e60_m5') return sound
-
-    const hasEngineCurves = [sound.cabin, sound.exterior].some(view => view.drive.length || view.coast.length)
-    if (hasEngineCurves || sound.exhaustDrive.length || sound.exhaustCoast.length) return sound
-
-    const gr86 = gr86Usdm.sound
-    return {
-        ...sound,
-        idleHarmonics: gr86.idleHarmonics,
-        driveHarmonics: gr86.driveHarmonics,
-        coastHarmonics: gr86.coastHarmonics,
-        cabin: gr86.cabin,
-        exterior: gr86.exterior,
-        exhaustDrive: gr86.exhaustDrive,
-        exhaustCoast: gr86.exhaustCoast
-    }
-}
-
 function createWorkletOptions(): WorkletOptions {
-    const profile = createSynthesisProfile()
+    const profile = vehicleProfile.sound
     const frames = Array.from({ length: audioPacketSteps }, (_, i) => ({
         rpm: profile.idleRpm + .1 * (i + 1), load: .1, throttle: .1, firing: true, gear: 0,
         shaft: .1, input: .1, torque: .1, clutch: .1, differential: .1, speed: .1, scrape: 0, scrapedWheel: -1,
@@ -183,7 +162,7 @@ function createWorkletOptions(): WorkletOptions {
 
 function createAudioWorker() {
     const worker = new AudioWorker()
-    worker.postMessage(createSynthesisProfile())
+    worker.postMessage(vehicleProfile.sound)
     return worker
 }
 
@@ -409,7 +388,7 @@ export class Sound {
         if (this.preparedWorker) this.diagnostics = undefined
         this.preparedWorker?.terminate()
         this.preparedWorker = undefined
-        this.cancel('reset', createSynthesisProfile())
+        this.cancel('reset', vehicleProfile.sound)
     }
 
     private cancel(kind: 'pause' | 'reset', profile?: SoundProfile) {

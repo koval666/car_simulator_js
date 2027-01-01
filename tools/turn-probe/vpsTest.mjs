@@ -20,22 +20,27 @@ function describe(stage) {
 }
 
 function summary(report) {
+    const profile = report.limit ? 'До 100 Мбит/с' : report.smoke ? 'Пробный' : 'До 36 Мбит/с'
     const rows = [
         '# Проверка канала VPS',
         '',
-        `Начало UTC ${report.startedAt}. ${report.smoke ? 'Пробный' : 'Полный'} запуск. ${report.status}.`,
+        `Начало UTC ${report.startedAt}. ${profile}. ${report.status}.`,
         '',
         'Пары чисел даны в порядке ПК → VPS / VPS → ПК. Цель указана на одно направление. Прочерк означает отсутствие данных.',
         `RTT до нагрузки, медиана ${number(report.baseline?.medianMs)} мс, p95 ${number(report.baseline?.p95Ms)} мс.`,
         '',
-        '| Этап | Мбит/с | Потери UDP, % | Джиттер UDP, мс | RTT медиана / p95, мс | Рост медианы, мс | Ответы ICMP |',
-        '| --- | --- | --- | --- | --- | --- | --- |'
+        '| Этап | Получено, Мбит/с | Отправлено, Мбит/с | Потери UDP, % | Джиттер UDP, мс | RTT медиана / p95, мс | Рост медианы, мс | Ответы ICMP |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- |'
     ]
     for (const stage of report.stages) {
+        if (stage.skipped) {
+            rows.push(`| ${describe(stage)} | Пропуск из-за потерь UDP ≥ 1% | — | — | — | — | — | — |`)
+            continue
+        }
         const rtt = stage.rtt
         const delta = Number.isFinite(rtt.medianMs) && Number.isFinite(report.baseline?.medianMs)
             ? rtt.medianMs - report.baseline.medianMs : null
-        rows.push(`| ${describe(stage)} | ${pair(stage, 'mbps')} | ${pair(stage, 'lossPercent')} | ${pair(stage, 'jitterMs')} | ${number(rtt.medianMs)} / ${number(rtt.p95Ms)} | ${number(delta)} | ${rtt.received}/${rtt.sent} |`)
+        rows.push(`| ${describe(stage)} | ${pair(stage, 'mbps')} | ${pair(stage, 'senderMbps')} | ${pair(stage, 'lossPercent')} | ${pair(stage, 'jitterMs')} | ${number(rtt.medianMs)} / ${number(rtt.p95Ms)} | ${number(delta)} | ${rtt.received}/${rtt.sent} |`)
     }
     if (report.current) rows.push('', `Последний незавершённый этап — ${describe(report.current)}.`)
     if (report.monitor?.rows.length) {
@@ -49,21 +54,36 @@ function summary(report) {
     return rows.join('\n')
 }
 
+function replaceReport(file) {
+    // В Windows при записи пропущенных этапов предыдущий отчёт иногда ещё занят.
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return renameSync(file + '.tmp', file)
+        } catch (error) {
+            if (attempt >= 6 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** attempt)
+        }
+    }
+}
+
 function save(base, report) {
     for (const [extension, contents] of [['json', JSON.stringify(report, null, 2)], ['md', summary(report)]]) {
         const file = base + '.' + extension
         writeFileSync(file + '.tmp', contents)
-        renameSync(file + '.tmp', file)
+        replaceReport(file)
     }
 }
 
-async function run(smoke) {
+async function run(mode) {
+    const smoke = mode === '--smoke'
+    const limit = mode === '--limit'
     const startedAt = new Date().toISOString()
     const base = join(reports, 'vps-' + startedAt.replace(/[:.]/g, '-'))
-    const report = { startedAt, smoke, status: 'В процессе', stages: [], warnings: [] }
+    const report = { startedAt, smoke, limit, status: 'В процессе', stages: [], warnings: [] }
     mkdirSync(reports, { recursive: true })
     save(base, report)
     console.log('Отчёт', base + '.md')
+    if (limit) console.log('До 100 Мбит/с на каждое направление одновременно. Расчётный объём около 913 МБ суммарно.')
     const controller = new AbortController()
     const cancel = () => controller.abort()
     process.on('SIGINT', cancel)
@@ -80,13 +100,19 @@ async function run(smoke) {
         signal.throwIfAborted()
         console.log('Проверяю доступ к VPS и отсутствие активных заездов через реле.')
         await measureChannel({
-            iperf, signal, smoke,
+            iperf, signal, smoke, limit,
             onStage(stage) {
                 report.current = { ...stage, startedMs: Date.now() }
                 console.log(`[${stage.index}/${stage.total}] ${describe(stage)}`)
                 save(base, report)
             },
             onResult(stage) {
+                if (stage.skipped) {
+                    report.stages.push(stage)
+                    save(base, report)
+                    console.log(`[${stage.index}/${stage.total}] Пропускаю ${describe(stage)} из-за потерь UDP ≥ 1%.`)
+                    return
+                }
                 const { startedMs } = report.current
                 const endedMs = Date.now()
                 const rtt = telemetry.rttSince(startedMs, endedMs)
@@ -97,7 +123,8 @@ async function run(smoke) {
             }
         })
         signal.throwIfAborted()
-        report.status = 'Замер завершён'
+        report.status = report.stages.some(stage => stage.skipped)
+            ? 'Замер завершён с пропусками из-за потерь UDP' : 'Замер завершён'
     } catch (error) {
         report.status = controller.signal.aborted ? 'Замер прерван' : 'Замер не завершён'
         if (!controller.signal.aborted) {
@@ -108,7 +135,9 @@ async function run(smoke) {
         if (telemetry) {
             console.log('Завершаю сбор показателей.')
             try {
-                const { samples, monitor, warnings } = await telemetry.finish()
+                const { samples, monitor, warnings } = await telemetry.finish({
+                    includeNextSample: limit && !process.exitCode
+                })
                 report.samples = samples
                 report.monitor = monitor
                 report.warnings.push(...warnings)
@@ -120,18 +149,18 @@ async function run(smoke) {
         process.off('SIGINT', cancel)
         report.finishedAt = new Date().toISOString()
         save(base, report)
-        console.log(report.status + '.', 'Сохранено этапов', report.stages.length)
+        console.log(report.status + '.', 'Выполнено этапов', report.stages.filter(stage => !stage.skipped).length)
         for (const warning of report.warnings) console.log(warning)
         console.log('Можно включить VPN и написать в чат. Отчёты уже на диске.')
     }
 }
 
 const [mode, ...extra] = process.argv.slice(2)
-if (!extra.length && ['--run', '--smoke'].includes(mode)) {
-    run(mode === '--smoke').catch(() => {
+if (!extra.length && ['--run', '--smoke', '--limit'].includes(mode)) {
+    run(mode).catch(() => {
         console.error('Не удалось сохранить отчёт. Проверьте права и свободное место. Можно включить VPN.')
         process.exitCode = 1
     })
 } else {
-    console.log('Для проверки без VPN откройте vps-test.cmd. Для короткой проверки используйте --smoke вместо --run при запуске vpsTest.mjs.')
+    console.log('Без VPN откройте vps-test.cmd (до 36 Мбит/с) или vps-100.cmd (до 100 Мбит/с). Короткая проверка — node vpsTest.mjs --smoke.')
 }

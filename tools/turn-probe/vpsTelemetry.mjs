@@ -99,7 +99,7 @@ rows = db.execute('SELECT timestamp, ${fields.join(', ')} FROM samples WHERE tim
 print(json.dumps([time.time_ns() // 1000000, rows]))
 `
 
-async function readMonitor(signal, startedMs, endedMs, warnings) {
+async function readMonitor(signal, startedMs, endedMs, warnings, includeNextSample) {
     const seconds = Math.ceil((Date.now() - startedMs) / 1000) + 15
     const request = run('ssh.exe', sshArgs(`python3 -IB - ${seconds}`), {
         windowsHide: true, timeout: 12000, signal
@@ -119,7 +119,8 @@ async function readMonitor(signal, startedMs, endedMs, warnings) {
     for (const [timestamp, ...values] of history) {
         if (!Number.isSafeInteger(timestamp) || values.length !== fields.length) throw new Error()
         const localMs = timestamp * 1000 - offset
-        if (localMs < startedMs || localMs > endedMs) continue
+        if (localMs < startedMs) continue
+        if (localMs > endedMs && (!includeNextSample || localMs - endedMs > 6500)) break
 
         const row = { elapsedMs: localMs - startedMs, utc: new Date(timestamp * 1000).toISOString() }
         fields.forEach((name, index) => {
@@ -130,8 +131,12 @@ async function readMonitor(signal, startedMs, endedMs, warnings) {
         }
         rows.push(row)
         previousMs = localMs
+        if (localMs > endedMs) break
     }
 
+    if (includeNextSample && previousMs <= endedMs) {
+        warnings.push('Нет отсчёта монитора VPS за первые 6,5 с после окончания нагрузки.')
+    }
     if (!rows.length) warnings.push('За время замера нет отсчётов монитора VPS.')
     else if (incomplete || endedMs - previousMs > 6500) warnings.push('Данные монитора VPS неполны или устарели.')
     return {
@@ -155,13 +160,14 @@ export async function startTelemetry({ signal }) {
     const baseline = rttSince(startedMs)
     if (!baseline.received) warnings.push('Нет ответов ICMP до нагрузки. Рост RTT определить нельзя.')
 
-    async function finish() {
+    async function finish({ includeNextSample = false } = {}) {
         const endedMs = Date.now()
         await stop?.()
         let monitor = null
         try {
             signal.throwIfAborted()
-            monitor = await readMonitor(signal, startedMs, endedMs, warnings)
+            if (includeNextSample) await wait(6000, undefined, { signal })
+            monitor = await readMonitor(signal, startedMs, endedMs, warnings, includeNextSample)
         } catch {
             warnings.push(signal.aborted ? 'Сбор истории VPS отменён.' : 'Не удалось прочитать историю монитора VPS.')
         }

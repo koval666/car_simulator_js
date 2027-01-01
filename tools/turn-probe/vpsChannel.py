@@ -52,9 +52,9 @@ def nft(*args, rules=None):
                           check=True, timeout=2).stdout
 
 
-def protect_ports(table, ports, peer, ssh_port, smoke):
-    quota = 5_000_000 if smoke else 300_000_000
-    lifetime = 75 if smoke else 225
+def protect_ports(table, ports, peer, ssh_port, mode):
+    quota = {'smoke': 5_000_000, 'full': 300_000_000, 'limit': 1_050_000_000}[mode]
+    lifetime = 75 if mode == 'smoke' else 225
     monitored = '{ ' + ', '.join(map(str, ports)) + ' }'
     nft('-f', '-', rules=f'''
 create table inet {table}
@@ -101,20 +101,21 @@ def prepare_server(directory):
     os.chmod(directory, 0o755)
 
 
-def start_server(directory, address, port, smoke):
+def start_server(directory, address, port, mode):
+    bitrate_limit = {'smoke': '2M/2', 'full': '39M/2', 'limit': '110M/2'}[mode]
     return subprocess.Popen(
         [directory + '/iperf3', '-s', '-1', '-4', '-B', address, '-p', str(port),
-         '--idle-timeout', '6', '--server-max-duration', '2' if smoke else '5',
-         '--server-bitrate-limit', '2M/2' if smoke else '39M/2'],
+         '--idle-timeout', '6', '--server-max-duration', '2' if mode == 'smoke' else '5',
+         '--server-bitrate-limit', bitrate_limit],
         user='nobody', group='nogroup', extra_groups=[], env={'LD_LIBRARY_PATH': directory},
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def serve(directory, address, ports, smoke, check):
+def serve(directory, address, ports, mode, check):
     servers = []
     try:
         for port in ports:
-            servers.append(start_server(directory, address, port, smoke))
+            servers.append(start_server(directory, address, port, mode))
         deadline = time.monotonic() + 2
         while not set(ports).issubset(socket_ports('tcp', '0A')):
             if time.monotonic() >= deadline or any(server.poll() is not None for server in servers):
@@ -122,7 +123,7 @@ def serve(directory, address, ports, smoke, check):
             time.sleep(0.025)
 
         print(json.dumps({'ports': ports}))
-        deadline = time.monotonic() + (12 if smoke else 15)
+        deadline = time.monotonic() + (12 if mode == 'smoke' else 15)
         while any(server.poll() is None for server in servers):
             if time.monotonic() >= deadline:
                 raise StopMeasurement('iperf')
@@ -140,7 +141,7 @@ def serve(directory, address, ports, smoke, check):
             server.wait(timeout=1)
 
 
-def measure(table, smoke):
+def measure(table, mode):
     peer, _, address, ssh_port = os.environ['SSH_CONNECTION'].split()
     peer = ipaddress.IPv4Address(peer)
     address = str(ipaddress.IPv4Address(address))
@@ -152,7 +153,7 @@ def measure(table, smoke):
     ports = free_ports()
     if ssh_port in ports:
         raise StopMeasurement('failed')
-    protect_ports(table, ports, peer, ssh_port, smoke)
+    protect_ports(table, ports, peer, ssh_port, mode)
     last_bytes = background_bytes(table)
     last_time = time.monotonic()
 
@@ -175,15 +176,15 @@ def measure(table, smoke):
             if request not in (b'1\n', b'2\n'):
                 raise StopMeasurement('failed')
             check(force=True)
-            serve(directory, address, ports[:int(request)], smoke, check)
+            serve(directory, address, ports[:int(request)], mode, check)
 
 
 if __name__ == '__main__':
     try:
         table, mode = sys.argv[1:3]
-        if not re.fullmatch(r'ya_channel_[0-9a-f]{20}', table) or mode not in ('full', 'smoke'):
+        if not re.fullmatch(r'ya_channel_[0-9a-f]{20}', table) or mode not in ('full', 'smoke', 'limit'):
             raise StopMeasurement('failed')
-        measure(table, mode == 'smoke')
+        measure(table, mode)
     except Exception as error:
         print(json.dumps({'error': str(error) if isinstance(error, StopMeasurement) else 'failed'}))
         sys.exit(1)

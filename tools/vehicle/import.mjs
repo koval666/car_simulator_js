@@ -342,6 +342,7 @@ function main() {
     mkdirSync(dirname(output), { recursive: true })
     writeFileSync(output, JSON.stringify(profile, null, 2) + '\n')
     console.log(profile.name, profile.revision, '→', output)
+    console.log('Тембр двигателя:', profile.provenance['sound.tone'].detail)
     console.log('AI, ускорение при 50 км/ч', acceleration.toFixed(2), 'м/с²,',
         'поворот радиусом 50 м', cornerSpeed.toFixed(1), 'км/ч')
 }

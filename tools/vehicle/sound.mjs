@@ -4,13 +4,14 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parseIni } from './data.mjs'
 import { measureWave } from './spectrum.mjs'
+import { analyzeSoundBank, measurementCsv } from './soundBank.mjs'
 
 const clamp = (x, min, max) => Math.max(min, Math.min(max, x))
 const round = x => Math.round(x * 1000) / 1000
 const mean = values => values.reduce((sum, x) => sum + x, 0) / values.length
 
-function readMeasurements(file, bankHash, cylinders) {
-    const [header, ...lines] = readFileSync(file, 'utf8').trim().split(/\r?\n/)
+function readMeasurements(csv, bankHash, cylinders) {
+    const [header, ...lines] = csv.trim().split(/\r?\n/)
     const fields = header.split(',')
     if (!lines.length) throw new Error('Нет измерений двигателя')
     return lines.map((line, i) => {
@@ -58,7 +59,6 @@ function readSources(directory) {
         .replace(/\/\/.*$/gm, '').replace(/^-+\s*$/gm, ''))
     const car = basename(dirname(directory)).toLowerCase()
     const bank = get(car + '.bank')
-    const hash = bank && createHash('sha256').update(readFileSync(bank)).digest('hex')
     const guids = get('GUIDs.txt')
     const events = []
     if (guids) {
@@ -67,7 +67,7 @@ function readSources(directory) {
             if (match?.[1].toLowerCase() === car) events.push(match[2])
         }
     }
-    return { get, ini, hash, events, names: [...files.keys()].sort() }
+    return { get, ini, directory, bank, guids, events, names: [...files.keys()].sort() }
 }
 
 function readSamples(sources, file, source, rows, details) {
@@ -157,21 +157,36 @@ function curve(rows, mode, cylinders, halfOrders) {
     })
 }
 
+function readMotorMeasurements({ directory, bank, guids }, file, cylinders) {
+    if (!file && bank && guids) {
+        const { rows, bankHash } = analyzeSoundBank(directory, cylinders)
+        return { hash: bankHash, name: 'measurements.csv', csv: measurementCsv(rows, bankHash, cylinders) }
+    }
+
+    const hash = bank && createHash('sha256').update(readFileSync(bank)).digest('hex')
+    if (!file) return { hash }
+    return { hash, name: basename(file), csv: readFileSync(file, 'utf8') }
+}
+
 function calibration(sources, measurements, cylinders) {
     if (!Number.isInteger(cylinders) || cylinders < 1 || cylinders > 16) throw new Error('Ожидается от 1 до 16 цилиндров')
     const details = []
-    if (sources.hash) details.push('SHA-256 банка ' + sources.hash)
+    const { hash, name: csvName, csv } = readMotorMeasurements(sources, measurements, cylinders)
+    if (hash) details.push('SHA-256 банка ' + hash)
     if (sources.events.length) details.push('Имена в GUIDs.txt без гарантии воспроизведения: ' + sources.events.join(', '))
     const rows = []
     const settings = {}
     for (const [source, name] of [['exterior', 'engine.ini'], ['cabin', 'engineINT.ini']]) {
-        settings[source] = measurements
+        settings[source] = csv !== undefined
             ? { gain: 1, driveGamma: 1, coastGamma: 1 }
             : readSamples(sources, name, source, rows, details)
     }
-    if (measurements) {
-        rows.push(...readMeasurements(measurements, sources.hash, cylinders))
-        details.push(basename(measurements) + ', строк ' + rows.length)
+    if (csv !== undefined) {
+        rows.push(...readMeasurements(csv, hash, cylinders))
+        details.push(csvName + ', строк ' + rows.length)
+    }
+    if (!rows.length) {
+        throw new Error('Нет измерений двигателя. Проверьте банк и GUIDs.txt или INI и WAV в sfx, укажите --sfx либо --measurements.')
     }
     const halfOrders = hasHalfOrders(rows, cylinders)
     if (halfOrders) details.push('По долям мощности halfOrderPct добавлены 0,5 и 1,5 частоты вспышек')
@@ -249,7 +264,7 @@ export function readSound(data, directory, engine, { sfx, measurements, cylinder
     const source = sfx ? resolve(sfx) : join(root, 'sfx')
     if (sfx && !existsSync(source)) throw new Error('Нет указанного каталога sfx')
     const sources = readSources(source)
-    const { tone, details, count, halfOrders } = calibration(sources, measurements, Number(cylinders ?? 4))
+    const { tone, details, halfOrders } = calibration(sources, measurements, Number(cylinders ?? 4))
     const { idleRpm, revLimit } = engine
     const boost = engine.turbos.reduce((sum, turbo) =>
         sum + Math.min(turbo.maxBoost * turbo.adjustment, turbo.wastegate || turbo.maxBoost), 0)
@@ -274,7 +289,7 @@ export function readSound(data, directory, engine, { sfx, measurements, cylinder
             : { kind: 'source', detail: 'Число цилиндров задано при импорте' },
         'sound.position': knownPosition ? { kind: 'source', detail: 'sounds.ini ENGINE.POSITION' }
             : { kind: 'estimate', detail: 'Нет известного ENGINE.POSITION, двигатель спереди' },
-        'sound.tone': { kind: count ? 'derived' : 'estimate', detail: details.join('. ') },
+        'sound.tone': { kind: 'derived', detail: details.join('. ') },
         'sound.engineOrders': { kind: 'estimate', detail: halfOrders
             ? 'Амплитуды 0,5 и 1,5 частоты вспышек по корню из доли мощности от 1 %, для 1,5 множитель 0,6. Соседний порядок до 0,2 по рангу пика. Первые три гармоники импульсов по средней мощности'
             : 'Веса частоты вспышек, соседнего порядка и второй гармоники вспышек по квадратам весов рангов пиков. При отсутствии совпадений сохраняется соседний порядок' },

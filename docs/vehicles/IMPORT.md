@@ -4,6 +4,8 @@
 
 Актуальная схема — 3. Повторите импорт прежних профилей, чтобы добавить обязательную секцию звука. Один JSON содержит параметры физики и звука одной редакции. В звуковую часть не копируются отсчёты записей.
 
+`vehicle:import` сразу рассчитывает тембр двигателя из звука машины в Assetto Corsa. Оставьте рядом с `data` папку `sfx` и проверьте число цилиндров. Для двигателя с числом цилиндров, отличным от четырёх, обязательно укажите `--cylinders N`. Перед добавлением в каталог проверьте [источник и кривые](#индивидуальный-звук) в полученном JSON.
+
 Для импорта требуется открытая папка `data` конкретной версии машины. [Импортёр](../../tools/vehicle/import.mjs) работает с INI и LUT. Упакованный `data.acd`, карточка и визуальная модель KN5 не заменяют эти файлы. Для GR86 Premium USDM 2.0.1 [получены исходные INI и LUT](GR86.md#physics-10-сравнение-с-модом-usdm-2023).
 
 Пример для открытой машины из SDK в PowerShell с Node.js 22.17.1:
@@ -43,10 +45,7 @@ npm.cmd run vehicle:import -- "$data" .\references\formula-open.json --geometry 
 $cars = 'C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content\cars'
 $id = 'smp_lada2108_t1600'
 $profile = "src/vehicle/profiles/$id.json"
-$out = "references/sound/$id"
-npm.cmd run vehicle:sound -- "$cars/$id/sfx" $out --cylinders 4
-if ($LASTEXITCODE -ne 0) { throw 'Анализ банка не завершён' }
-npm.cmd run vehicle:import -- "$cars/$id/data" $profile --geometry --name "LADA 2108 SMP Historic Cup" --measurements "$out/measurements.csv"
+npm.cmd run vehicle:import -- "$cars/$id/data" $profile --geometry --name "LADA 2108 SMP Historic Cup"
 node --experimental-strip-types tools/vehicle/model.mjs "$cars/$id" $profile "public/cars/$id" --skin 108
 ```
 
@@ -65,7 +64,7 @@ $env:VEHICLE_PROFILE = (Resolve-Path .\references\gr86-usdm.json).Path
 npm.cmd run dev -- --port 5175 --strictPort
 ```
 
-Без `--measurements` используется доступное описание звука без спектров из CSV. По умолчанию 30 л и Semislicks. Для Street добавьте `--compound 1`, для ECO — `--compound 0`. Внешняя сетка колеса GR86 применяется при совпадении ширины и номинального радиуса соответствующей оси. Ступица продолжает следовать таблице кинематики.
+Без `--measurements` импортёр заново анализирует звук из `sfx`. Для воспроизведения штатной GR86 сохраните указанный CSV. По умолчанию 30 л и Semislicks. Для Street добавьте `--compound 1`, для ECO — `--compound 0`. Внешняя сетка колеса GR86 применяется при совпадении ширины и номинального радиуса соответствующей оси. Ступица продолжает следовать таблице кинематики.
 
 ## Запуск
 
@@ -257,10 +256,7 @@ npm.cmd run vehicle:import -- "$data" .\references\gr86-usdm.json --geometry --f
 
 ```powershell
 $data = 'C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content\cars\ad_sodi_rt10\data'
-$out = 'references/sound/ad_sodi_rt10'
-node tools/vehicle/soundBank.mjs "$(Split-Path $data)/sfx" $out --cylinders 1
-if ($LASTEXITCODE -ne 0) { throw 'Анализ банка не завершён' }
-node tools/vehicle/import.mjs $data references/sodi-6823.json --final-drive 68/23 --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2 --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map --measurements "$out/measurements.csv"
+node tools/vehicle/import.mjs $data references/sodi-6823.json --final-drive 68/23 --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2 --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map
 ```
 
 С 2026.34.0 выбираем Slicks Soft по индексу 2 на обеих осях, включая температурную кривую и износ. Без `--compound 2` мод выбирает Slicks Medium по индексу 1, как в §99. После переноса профиля в сборку сверяйте его ревизию с `public/cars/ad_sodi_rt10/view.json`.
@@ -291,9 +287,17 @@ AUTO_CUTOFF_TIME ограничивает газ независимо от ок�
 
 ## Индивидуальный звук
 
+[Импортёр звука](../../tools/vehicle/sound.mjs) выбирает источник в следующем порядке.
+
+1. Явный `--measurements` сохраняет выбранную калибровку, в том числе прежние измерения GR86.
+2. Если есть одноимённый банк и GUIDs.txt, импортёр анализирует их на месте. Промежуточный measurements.csv формируется в памяти. Отдельно запускать `vehicle:sound` нужно только для отчёта.
+3. При отсутствии пары импортёр ищет engine.ini, engineINT.ini и моторные WAV, как у Formula K.
+
+При ошибке банка или отсутствии измерений импорт останавливается до записи профиля. Проверьте комплект мода, укажите другой каталог через `--sfx` либо передайте проверенный CSV. В `provenance["sound.tone"]` сверьте происхождение измерений и режимы общей модели. Проверьте точки `drive` и `coast` в `sound.cabin` и `sound.exterior`, а также доступность отдельных кривых выпуска. Измерения одного режима не гарантируют покрытия остальных.
+
 ### Измерения из банка FMOD
 
-Для [штатных профилей SMP и Sodi](../SOUND.md#тембр-smp-и-sodi) перед повторным импортом подготовьте CSV из каталога каждой машины. В анализаторе укажите 1 цилиндр для картов, 6 для Vesta Drift и 4 для остальных SMP. При импорте четырёхцилиндровых SMP оставьте штатное значение 4 по умолчанию, чтобы сохранить отметку об оценке в `sound.cylinders`. Включите `--measurements` даже при обновлении одной физики, иначе исчезнут кривые тембра.
+Для [штатных профилей SMP и Sodi](../SOUND.md#тембр-smp-и-sodi) укажите 1 цилиндр для картов, 6 для Vesta Drift и 4 для остальных SMP. При импорте четырёхцилиндровых SMP оставьте штатное значение 4 по умолчанию, чтобы сохранить отметку об оценке в `sound.cylinders`.
 
 Когда в `sfx` есть `<имя папки автомобиля>.bank` и `GUIDs.txt`, подготовьте измерения [анализатором](../../tools/vehicle/soundBank.mjs). Нужен Node.js 22.17.1 или новее. Ни FMOD Studio, ни Python для этой команды не нужны. В примере указан установленный мод BMW. Для другой машины замените каталог, число цилиндров четырёхтактного двигателя и параметры профиля. Выберите отдельный каталог результата для каждой редакции. Повторный запуск заменит отчёт и CSV.
 
@@ -354,10 +358,7 @@ node tools/vehicle/sound.mjs references/tbb_toyota_gr86_premium/sfx --measuremen
 
 ```powershell
 $car = "$ac/content/cars/ad_sodi_rt10_gx390"
-$out = 'references/sound/ad_sodi_rt10_gx390'
-node tools/vehicle/soundBank.mjs "$car/sfx" $out --cylinders 1
-if ($LASTEXITCODE -ne 0) { throw 'Анализ банка не завершён' }
-node --experimental-strip-types tools/vehicle/import.mjs "$car/data" references/gx390.json --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2 --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map --measurements "$out/measurements.csv"
+node --experimental-strip-types tools/vehicle/import.mjs "$car/data" references/gx390.json --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2 --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map
 node --experimental-strip-types tools/vehicle/model.mjs "$car" references/gx390.json references/models/ad_sodi_rt10_gx390 --skin "default (0)"
 ```
 

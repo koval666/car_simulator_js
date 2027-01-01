@@ -6,7 +6,8 @@ import { readBankSamples } from './fsb.mjs'
 import { readBank, readEngineEvents } from './fmod.mjs'
 import { measureBank } from './bankMeasurements.mjs'
 
-function measurementCsv(rows, bankHash, cylinders) {
+export function measurementCsv(rows, bankHash, cylinders) {
+    if (!rows.length) throw new Error('Нет измерений двигателя. Проверьте skipped в report.json команды vehicle:sound')
     const fields = ['index', 'name', 'group', 'measured', 'peaksHz', 'rmsDb', '400-1000']
     const lines = [[...fields, 'halfOrderPct', 'bankSha256', 'cylinders'].join(',')]
     for (const row of rows) {
@@ -51,7 +52,6 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
     const {car, bankHash, cylinders, catalog, events, rows} = report
     mkdirSync(output, {recursive: true})
     writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n')
-    if (!rows.length) throw new Error('Нет измерений двигателя. Проверьте skipped в report.json')
     writeFileSync(join(output, 'measurements.csv'), measurementCsv(rows, bankHash, cylinders))
     console.log(car, {samples: catalog.length, placements: events.length, measurements: rows.length})
 }

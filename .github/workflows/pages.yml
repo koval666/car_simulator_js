@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name != 'schedule' || (github.ref == 'refs/heads/main' && vars.TURNIX_ENABLED == 'true')
+    if: github.event_name != 'schedule' || (github.ref == 'refs/heads/main' && vars.TURN_ENABLED == 'true' && vars.TURNIX_ENABLED == 'true')
     runs-on: ubuntu-latest
     outputs:
       turnix: ${{ steps.turnix.outcome }}
@@ -32,11 +32,11 @@ jobs:
       - run: npm run build
         env:
           VITE_TURN_PROVIDER: >-
-            ${{ github.ref == 'refs/heads/main' &&
+            ${{ github.ref == 'refs/heads/main' && vars.TURN_ENABLED == 'true' &&
                 (vars.TURNIX_ENABLED == 'true' && 'turnix' || vars.COTURN_DISABLED != 'true' && 'coturn') || '' }}
       - name: Подготовить временный доступ Turnix
         id: turnix
-        if: github.ref == 'refs/heads/main' && vars.TURNIX_ENABLED == 'true'
+        if: github.ref == 'refs/heads/main' && vars.TURN_ENABLED == 'true' && vars.TURNIX_ENABLED == 'true'
         continue-on-error: true
         shell: bash
         env:
@@ -74,7 +74,7 @@ jobs:
   turnix:
     name: Проверка Turnix после публикации
     needs: [build, deploy]
-    if: github.ref == 'refs/heads/main' && vars.TURNIX_ENABLED == 'true'
+    if: github.ref == 'refs/heads/main' && vars.TURN_ENABLED == 'true' && vars.TURNIX_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:

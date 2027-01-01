@@ -43,7 +43,17 @@ function summary(report) {
             ? rtt.medianMs - report.baseline.medianMs : null
         rows.push(`| ${describe(stage)} | ${pair(stage, 'mbps')} | ${pair(stage, 'senderMbps')} | ${pair(stage, 'lossPercent')} | ${pair(stage, 'jitterMs')} | ${number(rtt.medianMs)} / ${number(rtt.p95Ms)} | ${number(delta)} | ${rtt.received}/${rtt.sent} |`)
     }
-    if (report.current) rows.push('', `Последний незавершённый этап — ${describe(report.current)}.`)
+    if (report.current) {
+        const stage = report.current
+        rows.push('', `Последний незавершённый этап — ${describe(stage)}.`)
+        for (const direction of ['rx', 'tx']) {
+            const flow = stage[direction]
+            if (!flow) continue
+            const udp = stage.protocol === 'udp'
+                ? `, потери ${number(flow.lossPercent)}%, джиттер ${number(flow.jitterMs)} мс` : ''
+            rows.push('', `${directions[direction]} — получено ${number(flow.mbps)} Мбит/с, отправлено ${number(flow.senderMbps)} Мбит/с${udp}.`)
+        }
+    }
     if (report.monitor?.rows.length) {
         const peak = key => {
             const values = report.monitor.rows.map(row => row[key]).filter(Number.isFinite)
@@ -107,6 +117,10 @@ async function run(mode) {
             onStage(stage) {
                 report.current = { ...stage, startedMs: Date.now() }
                 console.log(`[${stage.index}/${stage.total}] ${describe(stage)}`)
+                save(base, report)
+            },
+            onFlow(direction, flow) {
+                report.current[direction] = flow
                 save(base, report)
             },
             onResult(stage) {

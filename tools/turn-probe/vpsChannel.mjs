@@ -66,6 +66,26 @@ export function parseIperf(json, protocol, direction) {
     };
 }
 
+const flowNames = { rx: 'ПК → VPS', tx: 'VPS → ПК' };
+
+function clientFailure(error, message, signal) {
+    if (signal.aborted) return 'запуск прерван';
+    if (error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'превышен размер вывода';
+    if (error?.killed) return 'истекло время ожидания клиента';
+    if (error && !Number.isInteger(error.code)) return 'не удалось запустить клиент';
+
+    // В сообщениях iperf3 и execFile могут быть адреса и пути к файлам.
+    if (/server is busy/i.test(message)) return 'сервер занят';
+    if (/bitrate limit|exceeds.*limit/i.test(message)) return 'превышено ограничение сервера';
+    if (/connection refused/i.test(message)) return 'соединение отклонено';
+    if (/connection reset/i.test(message)) return 'соединение сброшено';
+    if (/timed out|timeout/i.test(message)) return 'истекло время ожидания обмена';
+    if (/unable to connect|no route to host|network is unreachable/i.test(message)) return 'нет соединения с сервером';
+    if (/control (socket|message)|exchange results|receive results/i.test(message)) return 'ошибка управляющего соединения';
+    if (/stream|socket|datagram/i.test(message)) return 'ошибка потока данных';
+    return 'причина не распознана';
+}
+
 function runClient(iperf, stage, direction, port, signal) {
     const { protocol, targetMbps, seconds } = stage;
     const args = [
@@ -77,12 +97,24 @@ function runClient(iperf, stage, direction, port, signal) {
 
     return new Promise((resolve, reject) => {
         const options = { windowsHide: true, signal, timeout: (seconds + 10) * 1000, maxBuffer: 262144 };
-        execFile(iperf, args, options, (error, stdout) => {
-            if (error) return reject(new Error('Не удалось выполнить iperf3. Проверьте доступность порта и маршрут без VPN.'));
+        execFile(iperf, args, options, (error, stdout, stderr) => {
+            const code = error ? error.code : 0;
+            const status = Number.isInteger(code) ? `, код ${code}` : '';
+            const fail = reason => reject(new Error(`Клиент iperf3, ${flowNames[direction]}${status} — ${reason}.`));
+            let json;
             try {
-                resolve(parseIperf(JSON.parse(stdout), protocol, direction));
+                json = JSON.parse(stdout);
             } catch {
-                reject(new Error('Не удалось прочитать статистику получателя iperf3.'));
+                if (!error) return fail('ответ не является JSON');
+            }
+            if (error || json?.error) {
+                const message = typeof json?.error === 'string' ? json.error : '';
+                return fail(clientFailure(error, message + ' ' + stderr, signal));
+            }
+            try {
+                resolve(parseIperf(json, protocol, direction));
+            } catch {
+                fail('нет корректной статистики получателя');
             }
         });
     });
@@ -104,10 +136,13 @@ const errors = {
     busy: 'На VPS есть активные выделения TURN или посторонний трафик. Повторите в период простоя.',
     public: 'Публичная выдача TURN открыта. Замер остановлен.',
     iperf: 'На VPS не удалось запустить или завершить одноразовый сервер iperf3.',
+    iperfStart: 'Не удалось запустить сервер iperf3.',
+    iperfExit: 'Сервер iperf3 завершился с ошибкой.',
+    iperfTimeout: 'Истекло время ожидания сервера iperf3.',
     failed: 'Не удалось проверить условия замера или защиту портов на VPS.'
 };
 
-async function readServer(lines) {
+async function readServer(lines, directions) {
     const { value, done } = await lines.next();
     if (done) throw new Error('Соединение с VPS закрыто. Проверьте SSH, ключ хоста и отсутствие другого замера.');
     let reply;
@@ -116,7 +151,13 @@ async function readServer(lines) {
     } catch {
         throw new Error(errors.failed);
     }
-    if (reply?.error) throw new Error(Object.hasOwn(errors, reply.error) ? errors[reply.error] : errors.failed);
+    if (reply?.error) {
+        if (typeof reply.error !== 'string' || !Object.hasOwn(errors, reply.error)) throw new Error(errors.failed);
+        const direction = Number.isInteger(reply.index) ? directions[reply.index] : null;
+        const prefix = direction ? `${flowNames[direction]} — ` : '';
+        const code = Number.isSafeInteger(reply.code) ? ` Код процесса ${reply.code}.` : '';
+        throw new Error(prefix + errors[reply.error] + code);
+    }
     return reply;
 }
 
@@ -124,25 +165,28 @@ function stageDirections(stage) {
     return stage.direction === 'both' ? ['rx', 'tx'] : [stage.direction];
 }
 
-async function measureStage(iperf, stage, ssh, lines, onStage, signal) {
+async function measureStage(iperf, stage, ssh, lines, onStage, onFlow, signal) {
     const directions = stageDirections(stage);
     ssh.stdin.write(directions.length + '\n');
-    const { ports } = await readServer(lines);
+    const { ports } = await readServer(lines, directions);
     if (!Array.isArray(ports) || ports.length !== directions.length || new Set(ports).size !== ports.length
         || ports.some(port => !Number.isInteger(port) || port < 20000 || port >= 30000)) {
         throw new Error(errors.failed);
     }
 
     onStage({ ...stage });
-    const clients = directions.map((direction, index) => runClient(iperf, stage, direction, ports[index], signal));
-    const [reply, ...results] = await Promise.all([readServer(lines), ...clients]);
-    if (reply?.done !== true) throw new Error(errors.failed);
     const result = { ...stage, rx: null, tx: null };
-    directions.forEach((direction, index) => { result[direction] = results[index]; });
+    const clients = directions.map(async (direction, index) => {
+        const flow = await runClient(iperf, stage, direction, ports[index], signal);
+        result[direction] = flow;
+        if (!signal.aborted) onFlow(direction, flow);
+    });
+    const [reply] = await Promise.all([readServer(lines, directions), ...clients]);
+    if (reply?.done !== true) throw new Error(errors.failed);
     return result;
 }
 
-export async function measureChannel({ iperf, smoke = false, limit = false, steady = false, onStage = () => {}, onResult = () => {}, signal }) {
+export async function measureChannel({ iperf, smoke = false, limit = false, steady = false, onStage = () => {}, onFlow = () => {}, onResult = () => {}, signal }) {
     const schedule = channelStages(smoke, limit, steady);
     const mode = steady ? 'steady' : smoke ? 'smoke' : limit ? 'limit' : 'full';
     const source = await readFile(new URL('./vpsChannel.py', import.meta.url));
@@ -169,7 +213,7 @@ export async function measureChannel({ iperf, smoke = false, limit = false, stea
             const skip = directions.some(direction => stopped.has(direction));
             const result = skip
                 ? { ...stage, rx: null, tx: null, skipped: true, reason: 'udp-loss' }
-                : await measureStage(iperf, stage, ssh, lines, onStage, clients.signal);
+                : await measureStage(iperf, stage, ssh, lines, onStage, onFlow, clients.signal);
             if ((limit || steady) && stage.protocol === 'udp' && !skip) {
                 for (const direction of directions) {
                     if (result[direction].lossPercent >= 1) stopped.add(direction);

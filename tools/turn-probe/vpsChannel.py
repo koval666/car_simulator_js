@@ -21,6 +21,13 @@ class StopMeasurement(Exception):
     pass
 
 
+class IperfFailure(StopMeasurement):
+    def __init__(self, reason, index, code=None):
+        super().__init__(reason)
+        self.index = index
+        self.code = code
+
+
 def ensure_idle(relay_allocations):
     client = http.client.HTTPConnection('127.0.0.1', 9080, timeout=1)
     try:
@@ -117,24 +124,39 @@ def start_server(directory, address, port, mode):
 def serve(directory, address, ports, mode, check):
     servers = []
     try:
-        for port in ports:
-            servers.append(start_server(directory, address, port, mode))
+        for index, port in enumerate(ports):
+            try:
+                servers.append(start_server(directory, address, port, mode))
+            except OSError:
+                raise IperfFailure('iperfStart', index)
         deadline = time.monotonic() + 2
-        while not set(ports).issubset(socket_ports('tcp', '0A')):
-            if time.monotonic() >= deadline or any(server.poll() is not None for server in servers):
-                raise StopMeasurement('iperf')
+        while True:
+            listening = set(socket_ports('tcp', '0A'))
+            for index, server in enumerate(servers):
+                if server.poll() is not None:
+                    raise IperfFailure('iperfStart', index, server.returncode)
+            if listening.issuperset(ports):
+                break
+            if time.monotonic() >= deadline:
+                raise IperfFailure('iperfStart', next(i for i, port in enumerate(ports) if port not in listening))
             time.sleep(0.025)
 
         print(json.dumps({'ports': ports}))
         deadline = time.monotonic() + STAGE_SECONDS[mode] + 10
-        while any(server.poll() is None for server in servers):
+        while True:
+            running = []
+            for index, server in enumerate(servers):
+                if server.poll() is None:
+                    running.append(index)
+                elif server.returncode != 0:
+                    raise IperfFailure('iperfExit', index, server.returncode)
+            if not running:
+                break
             if time.monotonic() >= deadline:
-                raise StopMeasurement('iperf')
+                raise IperfFailure('iperfTimeout', running[0])
             if select.select([sys.stdin], [], [], 0.2)[0]:
                 raise StopMeasurement('failed')
             check()
-        if any(server.returncode != 0 for server in servers):
-            raise StopMeasurement('iperf')
         check(force=True)
         print(json.dumps({'done': True}))
     finally:
@@ -190,6 +212,9 @@ if __name__ == '__main__':
         if not re.fullmatch(r'ya_channel_[0-9a-f]{20}', table) or mode not in STAGE_SECONDS:
             raise StopMeasurement('failed')
         measure(table, mode)
+    except IperfFailure as error:
+        print(json.dumps({'error': str(error), 'index': error.index, 'code': error.code}))
+        sys.exit(1)
     except Exception as error:
         print(json.dumps({'error': str(error) if isinstance(error, StopMeasurement) else 'failed'}))
         sys.exit(1)

@@ -7,7 +7,7 @@ const reasons = {
     busy: 'На VPS есть посторонняя нагрузка или параллельная выдача TURN.',
     public: 'Публичная выдача TURN открыта.',
     stale: 'Нет свежего состояния допуска TURN.',
-    blocked: 'Монитор VPS заблокировал допуск TURN. В observe также учитывается порог 32 Мбит/с в сумме.',
+    blocked: 'Монитор VPS заблокировал допуск TURN.',
     observe: 'Для замера пропускной способности нужен режим observe.',
     issuer: 'Не удалось получить закрытые реквизиты TURN.',
     monitor: 'Сборщик VPS сообщил об ошибке получения показаний.',
@@ -19,29 +19,27 @@ const sampleFields = [
     'rxMbps', 'txMbps', 'cpuPercent', 'ramPercent', 'allocations', 'rxDrops', 'txDrops', 'rxErrors', 'txErrors'
 ]
 
-function readSample(data, capacity, clock) {
+function readSample(data, clock) {
     const sample = { timestampMs: Date.now() }
     for (const name of sampleFields) {
         if (!Number.isFinite(data[name]) || data[name] < 0) throw new Error(reasons.monitor)
         sample[name] = data[name]
     }
-    if (capacity) {
-        if (!Number.isFinite(data.clockMs) || !(data.durationMs > 0) || !Number.isFinite(data.durationMs)
-            || typeof data.blocked !== 'boolean') throw new Error(reasons.monitor)
-        for (const name of ['coturnCpuPercent', 'stealPercent']) {
-            const value = data[name]
-            if (value !== null && (!Number.isFinite(value) || value < 0 || value > 100)) throw new Error(reasons.monitor)
-            sample[name] = value
-        }
-        sample.durationMs = data.durationMs
-        sample.blocked = data.blocked
-        if (clock) {
-            // The VPS read its monotonic clock between request and reply. Bound both
-            // endpoints in Chrome wall time without assuming synchronized machines.
-            const elapsedMs = data.clockMs - clock.remoteMs
-            sample.earliestStartMs = clock.beforeMs + elapsedMs - data.durationMs
-            sample.latestEndMs = clock.afterMs + elapsedMs
-        }
+    if (!Number.isFinite(data.clockMs) || !(data.durationMs > 0) || !Number.isFinite(data.durationMs)
+        || typeof data.blocked !== 'boolean') throw new Error(reasons.monitor)
+    for (const name of ['coturnCpuPercent', 'stealPercent']) {
+        const value = data[name]
+        if (value !== null && (!Number.isFinite(value) || value < 0 || value > 100)) throw new Error(reasons.monitor)
+        sample[name] = value
+    }
+    sample.durationMs = data.durationMs
+    sample.blocked = data.blocked
+    if (clock) {
+        // Монотонная метка VPS взята между запросом и ответом. Границы на часах ПК
+        // учитывают задержку выдачи даже при рассинхронизации часов двух машин.
+        const elapsedMs = data.clockMs - clock.remoteMs
+        sample.earliestStartMs = clock.beforeMs + elapsedMs - data.durationMs
+        sample.latestEndMs = clock.afterMs + elapsedMs
     }
     return sample
 }
@@ -129,15 +127,13 @@ export async function startPrivateTurn({ signal, onSample, onStop, capacity = fa
             }
             if (message.pairs && pending) {
                 const servers = readServers(message.pairs, pending.count)
-                if (capacity) {
-                    if (!Number.isFinite(message.clockMs)) return fail('Некорректная метка времени при выдаче TURN.')
-                    clock = { beforeMs: pending.beforeMs, remoteMs: message.clockMs, afterMs: Date.now() }
-                }
+                if (!Number.isFinite(message.clockMs)) return fail('Некорректная метка времени при выдаче TURN.')
+                clock = { beforeMs: pending.beforeMs, remoteMs: message.clockMs, afterMs: Date.now() }
                 pending.resolve(servers)
                 pending = undefined
                 return
             }
-            const sample = readSample(message.sample, capacity, clock)
+            const sample = readSample(message.sample, clock)
             clearTimeout(watchdog)
             const receivedAt = performance.now()
             watchdog = setTimeout(() => {

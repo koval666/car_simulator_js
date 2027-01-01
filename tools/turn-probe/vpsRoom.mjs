@@ -1,6 +1,6 @@
 import { bundleProbe, launchChrome, openProbe } from './vpsBrowser.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
-import { createRoomReport, sessionLimitBps } from './vpsRoomReport.mjs'
+import { createRoomReport, roomVpsIntervals, sessionLimitBps, summarizeVps } from './vpsRoomReport.mjs'
 import { assessRoute, readRouteCounters } from './vpsRoute.mjs'
 
 const stages = [[2, 'normal'], [4, 'normal'], [8, 'normal'], [16, 'normal'], [16, 'dense'], [16, 'handover']]
@@ -163,9 +163,11 @@ async function run(mode) {
                 }, local, cancel)
                 signal.throwIfAborted()
 
+                const intervals = roomVpsIntervals(current.samples, room)
+                if (!local) current.vps = summarizeVps(intervals)
                 if (chrome && index === 0) {
                     const delivered = room.sessions.every(session => session.sent > 0 && session.received > 0)
-                    const measured = current.samples.some(sample =>
+                    const measured = intervals.some(sample =>
                         sample.allocations === 2 && sample.rxMbps > 0 && sample.txMbps > 0)
                     if (!delivered || !measured) {
                         throw new MeasurementError('Не подтверждены двусторонний обмен первой пары и трафик VPS при двух выделениях TURN.')

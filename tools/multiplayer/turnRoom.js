@@ -181,11 +181,14 @@ export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgr
     }
 
     try {
-        const { links, elapsedMs, skipped } = await runDistribution({
+        const { links, startedAtMs, elapsedMs, skipped } = await runDistribution({
             count: size, durationMs, migrate, sample, mode: 'adaptive', fault: 'clean',
             recovery: true, display: true, selective: true, metrics: probe, transportProbe: probe
         })
-        return { size, scenario, elapsedMs, skipped, links, relay: iceServers.length > 0, ...probe.report(migrate) }
+        return {
+            size, scenario, startedAtMs, elapsedMs, skipped, links,
+            relay: iceServers.length > 0, ...probe.report(migrate)
+        }
     } catch (error) {
         // Исключения браузера могут содержать адрес сервера и параметры ICE.
         if (error instanceof TurnRoomError) throw error

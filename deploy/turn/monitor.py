@@ -15,6 +15,10 @@ from pathlib import Path
 STATE = Path('/run/turn-monitor/state.json')
 HISTORY = Path('/var/lib/turn-monitor/history.db')
 PERIOD = 5
+BLOCK_MBPS = 35
+BLOCK_CPU_PCT = 90
+RESUME_MBPS = 30
+RESUME_CPU_PCT = 80
 MAX_AGE = 15
 RETENTION = 7 * 86400
 TOTALS = ('rx_errors', 'tx_errors', 'rx_dropped', 'tx_dropped', 'requests', 'limited',
@@ -28,23 +32,29 @@ class AdmissionGate:
     def __init__(self):
         self.warning = False
         self.blocked = True
-        self.warm = self.hot = self.cool = 0
+        self.warm = self.cool = 0
 
-    def update(self, load):
-        if load is None:
+    def update(self, rx_mbps, tx_mbps, cpu_pct):
+        if (not all(type(value) in (int, float) and math.isfinite(value) and value >= 0
+                    for value in (rx_mbps, tx_mbps, cpu_pct)) or cpu_pct > 100):
             self.blocked = self.warning = True
-            self.warm = self.hot = self.cool = 0
+            self.warm = self.cool = 0
             return
 
-        self.warm = self.warm + 1 if load >= 70 else 0
-        self.hot = self.hot + 1 if load >= 80 else 0
-        self.cool = self.cool + 1 if load < 60 else 0
-        if self.warm >= 3:
+        peak_mbps = max(rx_mbps, tx_mbps)
+        if peak_mbps <= RESUME_MBPS and cpu_pct <= RESUME_CPU_PCT:
+            self.warm = 0
+            self.cool += PERIOD
+            if self.cool >= 30:
+                self.blocked = self.warning = False
+            return
+
+        self.cool = 0
+        self.warm += PERIOD
+        if peak_mbps >= BLOCK_MBPS or cpu_pct >= BLOCK_CPU_PCT:
+            self.blocked = self.warning = True
+        elif self.warm >= 15:
             self.warning = True
-        if self.hot >= 3:
-            self.blocked = True
-        if self.cool >= 6:
-            self.blocked = self.warning = False
 
 
 def system_counters(interface):
@@ -146,10 +156,11 @@ def differences(current, previous):
 
 
 def load_metrics(counters, elapsed, capacity):
-    if not 0 < elapsed < MAX_AGE or not 0 <= counters['idle'] <= counters['ticks']:
+    if (not PERIOD <= elapsed <= PERIOD + 1 or counters['ticks'] <= 0
+            or not 0 <= counters['idle'] <= counters['ticks']):
         raise ValueError()
-    cpu = 100 * (1 - counters['idle'] / counters['ticks'])
-    link = 100 * 8 * (counters['rx_bytes'] + counters['tx_bytes']) / (elapsed * capacity * 1e6)
+    cpu = 100 * (counters['ticks'] - counters['idle']) / counters['ticks']
+    link = 100 * 8 * max(counters['rx_bytes'], counters['tx_bytes']) / (elapsed * capacity * 1e6)
     return {'cpu_pct': cpu, 'link_pct': link}
 
 
@@ -198,6 +209,10 @@ class Collector:
             except (OSError, ValueError, TypeError, KeyError, IndexError, StopIteration, ZeroDivisionError,
                     http.client.HTTPException, subprocess.SubprocessError, csv.Error):
                 missing.append(name)
+            finally:
+                if name == 'system':
+                    # Отсчитываем полные пять секунд после чтения, даже при разбросе времени сбора.
+                    self.next_sample_at = time.monotonic() + PERIOD
         return row, missing
 
 
@@ -266,11 +281,12 @@ class Alerts:
         if row['warning']:
             active.add('предупреждение по нагрузке или потере данных')
         if row['blocked'] and row['warning']:
-            active.add('приём новых соединений ограничен в режиме enforce')
+            active.add('монитор рекомендует приостановить новые выдачи TURN')
         if row['burst']:
             active.add('всплеск запросов или повторные 429')
         for message in sorted(active - self.active):
-            print(f"<4>TURN: {message}, CPU={row.get('cpu_pct')}, канал={row.get('link_pct')}, "
+            print(f"<4>TURN: {message}, CPU={row.get('cpu_pct')}%, "
+                  f"RX={row.get('rx_mbps')} Мбит/с, TX={row.get('tx_mbps')} Мбит/с, "
                   f"запросы={requests}, 429={limited}, enforce={row.get('enforce')}")
         for message in sorted(self.active - active):
             print(f'<6>TURN: предупреждение снято ({message})')
@@ -285,15 +301,13 @@ def monitor():
     db.execute(f"CREATE TABLE IF NOT EXISTS samples (timestamp INTEGER, {','.join((*GAUGES, *TOTALS, *FLAGS))})")
     db.execute('CREATE INDEX IF NOT EXISTS samples_time ON samples(timestamp)')
     publish(int(time.time()), gate)
-    start = time.monotonic()
     collector.sample()
 
     while True:
-        time.sleep(max(0, start + PERIOD - time.monotonic()))
-        start = time.monotonic()
+        time.sleep(max(0, collector.next_sample_at - time.monotonic()))
         timestamp = int(time.time())
         row, missing = collector.sample()
-        gate.update(max(row['cpu_pct'], row['link_pct']) if 'cpu_pct' in row else None)
+        gate.update(row.get('rx_mbps'), row.get('tx_mbps'), row.get('cpu_pct'))
         row.update(blocked=gate.blocked, warning=gate.warning)
         alerts.update(row, missing)
         publish(timestamp, gate)

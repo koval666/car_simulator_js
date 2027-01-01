@@ -14,16 +14,41 @@ function number(value, places = 2) {
     return Number.isFinite(value) ? value.toFixed(places).replace('.', ',') : '—'
 }
 
-function networkRow(name, samples) {
-    const metric = field => {
-        const values = samples.map(sample => sample[field]).filter(Number.isFinite)
-        const peak = Math.max(...values)
-        const percent = field.endsWith('Mbps') ? ' (' + number(100 * peak / channelMbps, 1) + '%)' : ''
-        return values.length ? number(average(values)) + ' / ' + number(peak) + percent : '—'
+export function roomVpsIntervals(samples, room) {
+    const endMs = room.startedAtMs + room.elapsedMs
+    return samples.filter(sample => sample.durationMs >= 1000 && sample.durationMs < 1100
+        && sample.earliestStartMs >= room.startedAtMs && sample.latestEndMs <= endMs)
+}
+
+export function summarizeVps(samples) {
+    const summary = {
+        intervals: samples.length,
+        peakAllocations: samples.length ? Math.max(...samples.map(sample => sample.allocations)) : null
     }
-    const allocations = Math.max(...samples.map(sample => sample.allocations))
-    return [name, samples.length, metric('rxMbps'), metric('txMbps'), metric('cpuPercent'),
-        metric('ramPercent'), number(allocations, 0)].join(' | ')
+    for (const field of ['rxMbps', 'txMbps', 'cpuPercent', 'coturnCpuPercent', 'stealPercent', 'ramPercent']) {
+        const valid = samples.filter(sample => Number.isFinite(sample[field]))
+        const durationMs = valid.reduce((sum, sample) => sum + sample.durationMs, 0)
+        const total = valid.reduce((sum, sample) => sum + sample[field] * sample.durationMs, 0)
+        summary[field] = {
+            count: valid.length,
+            average: durationMs ? total / durationMs : null,
+            peak: valid.length ? Math.max(...valid.map(sample => sample[field])) : null
+        }
+    }
+    return summary
+}
+
+function networkRow(name, summary) {
+    const metric = field => {
+        const values = summary?.[field]
+        if (!values?.count) return '—'
+        const percent = field.endsWith('Mbps') ? ' (' + number(100 * values.peak / channelMbps, 1) + '%)' : ''
+        const count = values.count < summary.intervals ? ' (' + values.count + ' отсч.)' : ''
+        return number(values.average) + ' / ' + number(values.peak) + percent + count
+    }
+    return [name, summary?.intervals ?? 0, metric('rxMbps'), metric('txMbps'), metric('cpuPercent'),
+        metric('coturnCpuPercent'), metric('stealPercent'), metric('ramPercent'),
+        number(summary?.peakAllocations, 0)].join(' | ')
 }
 
 function peak(value) {
@@ -91,12 +116,16 @@ function markdown(report) {
         lines.push('',
             '## VPS',
             '',
-            'Среднее / пик за секундные интервалы, включая подготовку соединений. Доли пиков рассчитаны от 35 Мбит/с в каждую сторону. Учитываются все службы интерфейса.',
+            'Для каждого этапа взяты полные интервалы от 1,00 до 1,10 с (верхняя граница исключена) внутри игрового окна Chrome с учётом неопределённости часов при выдаче TURN. Фон измерен до первой выдачи.',
             '',
-            'Этап | Отсчёты | RX Мбит/с | TX Мбит/с | CPU % | RAM % | Пик выделений',
-            '---|---:|---:|---:|---:|---:|---:',
-            networkRow('Фон', report.baseline),
-            ...report.stages.map(stage => networkRow(stage.size + ' ' + stage.scenario, stage.samples)))
+            'Среднее взвешено по длительности интервалов. После косой черты указан пик. При неполных данных указано число доступных отсчётов. Прочерк означает отсутствие данных.',
+            '',
+            'RX и TX включают все службы интерфейса. Доли пиков рассчитаны от 35 Мбит/с в каждую сторону. CPU VPS включает steal. CPU coturn и steal указаны в процентах общего процессорного времени VPS.',
+            '',
+            'Этап | Интервалы | RX Мбит/с | TX Мбит/с | CPU VPS % | CPU coturn % | Steal % | RAM % | Пик выделений',
+            '---|---:|---:|---:|---:|---:|---:|---:|---:',
+            networkRow('Фон', summarizeVps(report.baseline)),
+            ...report.stages.map(stage => networkRow(stage.size + ' ' + stage.scenario, stage.vps)))
     }
     return lines.join('\n') + '\n'
 }

@@ -266,6 +266,7 @@ export async function runDistribution(settings) {
         if (transportProbe) await transportProbe.sample(feed.host)
         onProgress?.(1)
         const result = { ...links.report(), elapsedMs, skipped }
+        if (transportProbe) result.startedAtMs = performance.timeOrigin + start
         if (settings.measureTransport) result.receivedBytes = await links.receivedTransportBytes()
         return result
     } finally {

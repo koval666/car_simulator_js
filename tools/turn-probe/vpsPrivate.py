@@ -31,13 +31,16 @@ def request(port, method, path):
 
 
 def expected_load_block(monitor, issued_at, observe_cpu):
+    if 'BLOCK_MBPS' not in monitor:
+        return False
+
     # Монитор публикует состояние до фиксации соответствующей строки в SQLite.
     with sqlite3.connect(f"file:{monitor['HISTORY']}?mode=ro", uri=True, timeout=0.5) as db:
         db.row_factory = sqlite3.Row
         for _ in range(5):
             state = json.loads(monitor['STATE'].read_text())
             rows = db.execute("""
-                SELECT timestamp, blocked, missing, enforce, stale, cpu_pct, link_pct
+                SELECT timestamp, blocked, missing, enforce, stale, cpu_pct, rx_mbps, tx_mbps
                 FROM samples WHERE timestamp >= ? ORDER BY timestamp
             """, (issued_at,)).fetchall()
             if rows and rows[-1]['timestamp'] == state['timestamp']:
@@ -61,12 +64,14 @@ def expected_load_block(monitor, issued_at, observe_cpu):
         if gap > monitor['PERIOD'] + 1 or (previous is not None and gap <= 0):
             return False
         previous = row['timestamp']
-        cpu, link = row['cpu_pct'], row['link_pct']
-        if cpu is None or link is None or not 0 <= cpu <= 100 or not math.isfinite(link) or link < 0:
+        cpu, rx, tx = row['cpu_pct'], row['rx_mbps'], row['tx_mbps']
+        if cpu is None or not 0 <= cpu <= 100:
+            return False
+        if any(rate is None or not math.isfinite(rate) or rate < 0 for rate in (rx, tx)):
             return False
         if not observe_cpu and cpu >= 80:
             return False
-        gate.update(max(cpu, link))
+        gate.update(rx, tx, cpu)
         if row['blocked'] != gate.blocked:
             return False
     return gate.blocked
@@ -147,9 +152,8 @@ def serve(monitor, interface, capacity, coturn_stat, observe_cpu):
     if monitor['relay_allocations']():
         raise StopProbe('busy')
     previous = monitor['system_counters'](interface)
-    if capacity:
-        previous_steal = steal_ticks()
-        previous_coturn = coturn_ticks(coturn_stat)
+    previous_steal = steal_ticks()
+    previous_coturn = coturn_ticks(coturn_stat)
     start = time.monotonic()
     batches = 0
     while True:
@@ -174,9 +178,8 @@ def serve(monitor, interface, capacity, coturn_stat, observe_cpu):
             continue
 
         current = monitor['system_counters'](interface)
-        if capacity:
-            steal = steal_ticks()
-            coturn = coturn_ticks(coturn_stat)
+        steal = steal_ticks()
+        coturn = coturn_ticks(coturn_stat)
         now = time.monotonic()
         delta = monitor['differences'](current, previous)
         elapsed = now - start
@@ -185,6 +188,9 @@ def serve(monitor, interface, capacity, coturn_stat, observe_cpu):
         if counts != (issued, renewed):
             raise StopProbe('busy')
         sample = {
+            'clockMs': now * 1000, 'durationMs': elapsed * 1000, 'blocked': blocked,
+            'stealPercent': cpu_share(previous_steal, steal, delta['ticks']),
+            'coturnCpuPercent': cpu_share(previous_coturn, coturn, delta['ticks']),
             'rxMbps': 8 * delta['rx_bytes'] / elapsed / 1e6,
             'txMbps': 8 * delta['tx_bytes'] / elapsed / 1e6,
             'cpuPercent': 100 * (1 - delta['idle'] / delta['ticks']),
@@ -193,11 +199,7 @@ def serve(monitor, interface, capacity, coturn_stat, observe_cpu):
             'rxDrops': delta['rx_dropped'], 'txDrops': delta['tx_dropped'],
             'rxErrors': delta['rx_errors'], 'txErrors': delta['tx_errors'],
         }
-        if capacity:
-            sample.update(clockMs=now * 1000, durationMs=elapsed * 1000, blocked=blocked)
-            sample['stealPercent'] = cpu_share(previous_steal, steal, delta['ticks'])
-            sample['coturnCpuPercent'] = cpu_share(previous_coturn, coturn, delta['ticks'])
-            previous_steal, previous_coturn = steal, coturn
+        previous_steal, previous_coturn = steal, coturn
         send(sample=sample)
 
 
@@ -210,7 +212,7 @@ def main():
         # Ask the kernel which interface carries this SSH connection. No packets are sent.
         peer = os.environ['SSH_CONNECTION'].split()[0]
         route = subprocess.check_output(['/usr/sbin/ip', '-j', '-4', 'route', 'get', peer], timeout=2)
-        with open_coturn_stat() if capacity else nullcontext() as coturn_stat:
+        with open_coturn_stat() as coturn_stat:
             serve(monitor, json.loads(route)[0]['dev'], capacity, coturn_stat, observe_cpu)
     except StopProbe as error:
         send(error=str(error))

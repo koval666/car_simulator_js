@@ -48,10 +48,18 @@ function waitForOpen(channel) {
 
 export class RtcLink {
     rttMs = null
-    #left = createEndpoint()
-    #right = createEndpoint()
+    #left
+    #right
 
-    constructor(a, b, id, metrics, receive) {
+    constructor(a, b, id, metrics, receive, openEndpoint) {
+        this.#left = openEndpoint ? openEndpoint(a, b) : createEndpoint()
+        try {
+            this.#right = openEndpoint ? openEndpoint(b, a) : createEndpoint()
+        } catch (error) {
+            this.#left.pc.close()
+            throw error
+        }
+
         this.a = a
         this.b = b
         this.id = id

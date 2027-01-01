@@ -40,8 +40,10 @@ class DistributionLinks {
     #pauseStartMs
     #agreement
     #paused
+    #transportProbe
 
-    constructor({ count, fault, durationMs, target, profile, agreement, paused }, feed, metrics) {
+    constructor({ count, fault, durationMs, target, profile, agreement, paused, transportProbe }, feed, metrics) {
+        this.#transportProbe = transportProbe
         this.#paused = paused
         this.#agreement = agreement
         this.#profile = profile
@@ -65,18 +67,23 @@ class DistributionLinks {
                 const opening = new Array()
                 for (let b = a + 1; b < this.#routes.length; b++) {
                     signal?.throwIfAborted()
-                    const link = new RtcLink(a, b, a + '-' + b, this.#transport, this.#receive)
-                    this.#links.push(link)
-                    this.#routes[a][b] = this.#routes[b][a] = link
-                    opening.push(link.connect((from, to, description) => description))
+                    opening.push(this.#openLink(a, b))
                 }
                 await Promise.race([Promise.all(opening), cancelled])
             }
         } finally {
             signal?.removeEventListener('abort', abort)
         }
+        if (this.#transportProbe) await this.#transportProbe.start()
         this.#start = performance.now()
         return this.#start
+    }
+
+    async #openLink(a, b) {
+        const link = new RtcLink(a, b, a + '-' + b, this.#transport, this.#receive, this.#transportProbe?.openEndpoint)
+        this.#links.push(link)
+        this.#routes[a][b] = this.#routes[b][a] = link
+        await link.connect((from, to, description) => description)
     }
 
     bufferedAmount = (from, to) => this.#routes[from][to].bufferedAmount(from)
@@ -91,7 +98,7 @@ class DistributionLinks {
             return false
         }
         if (payload !== packet) this.#agreement.sent()
-        this.#metrics.sent(from, to, payload.byteLength, count, this.#transport.peakBufferedAmount, host)
+        this.#metrics.sent(from, to, payload.byteLength, count, this.#transport.peakBufferedAmount, host, packet[0])
         return true
     }
 
@@ -103,7 +110,7 @@ class DistributionLinks {
             const status = this.#agreement?.carriesStatus(from, to) ? payload[payload.length - 1] : null
             const packet = status === null ? payload : payload.subarray(0, -1)
             const host = packet[0] % 2
-            this.#metrics.received(from, to, data.byteLength, host)
+            this.#metrics.received(from, to, data.byteLength, host, packet[0])
 
             let releaseMs = to >= nodeCount ? packet[1] : 0
             const tick = Math.floor(packet[0] / 2)
@@ -199,8 +206,8 @@ class DistributionLinks {
 }
 
 export async function runDistribution(settings) {
-    const { count, fault, durationMs, sample, signal, onProgress, migrate = true, profile } = settings
-    const minimum = !migrate && !profile && settings.measureTransport ? 2 : 5
+    const { count, fault, durationMs, sample, signal, onProgress, migrate = true, profile, transportProbe } = settings
+    const minimum = !migrate && !profile && (settings.measureTransport || transportProbe) ? 2 : 5
     if (!Number.isInteger(count) || count < minimum || count > 16) {
         throw new RangeError(`Нужно от ${minimum} до 16 машин`)
     }
@@ -219,6 +226,10 @@ export async function runDistribution(settings) {
             const before = performance.now()
             const nowMs = before - start
             if (nowMs >= durationMs) break
+            if (transportProbe?.due(nowMs)) {
+                await transportProbe.sample(feed.host)
+                continue
+            }
 
             const tick = Math.floor(nowMs * 60 / 1000)
             if (tick < nextTick) {
@@ -251,6 +262,7 @@ export async function runDistribution(settings) {
             signal?.throwIfAborted()
             links.deliver(performance.now() - start)
         }
+        if (transportProbe) await transportProbe.sample(feed.host)
         onProgress?.(1)
         const result = { ...links.report(), elapsedMs, skipped }
         if (settings.measureTransport) result.receivedBytes = await links.receivedTransportBytes()

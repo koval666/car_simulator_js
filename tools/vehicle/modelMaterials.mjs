@@ -12,6 +12,19 @@ const glass = new Set(['glass', 'window', 'normalrearglass', 'detail_glass_clear
 const carbon = new Set(['RT_Carbon', 'RT_COCKPIT_carbon'])
 const lightAtlases = new Set(['lights_lod0.dds', 'e60_lights_lod0_red.dds'])
 
+const panelLabel = /(?:^|[^a-z])(?:car_?paint|body(?:work|paint)?|paint|skin(?:base)?|livery|carrozzeria|bonnet|hood|fender|bumper|door|roof|trunk)(?:[^a-z]|$)/i
+const trimLabel = /glass|window|cockpit|interior|tyre|tire|wheel|rim|badge|decal|sticker|chrome|carbon|trim|light|lamp|rubber|grille|handle/i
+
+export function isPaintedPanel(material, meshName) {
+    const name = materialName(material, meshName)
+    if (transparency(material).alphaMode || trimLabel.test(name) || trimLabel.test(material.shader)) return false
+    const diffuse = material.textures?.txDiffuse ?? ''
+    if (panelLabel.test(name) || panelLabel.test(diffuse) || /carpaint/i.test(material.shader)) return true
+    if (trimLabel.test(meshName) || trimLabel.test(diffuse)) return false
+    return /^(?:body|bodywork|carpaint|hood|bonnet|fender|bumper|door|roof|trunk)(?:_[lr][fr]?)?\d*$/i.test(meshName)
+        || /^ksPerPixelMultiMap_damage_dirt$/i.test(material.shader)
+}
+
 export function materialName(material, meshName) {
     if (brakeLights.has(meshName)) return 'brake_lights'
     if (runningLights.has(meshName)) return 'running_lights'

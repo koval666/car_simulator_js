@@ -9,7 +9,8 @@ import { readKn5 } from '../kn5.mjs'
 import { Glb, saveModels } from '../glb.mjs'
 import { openData } from './data.mjs'
 import { merge, optimize, removeDuplicateFaces } from './geometry.mjs'
-import { createMaterials, materialName } from './modelMaterials.mjs'
+import { createMaterials, isPaintedPanel, materialName } from './modelMaterials.mjs'
+import { optimizePanel } from './panelGeometry.mjs'
 
 const sides = ['LF', 'RF', 'LR', 'RR']
 const turn = new Matrix4().makeRotationY(Math.PI)
@@ -22,12 +23,7 @@ const levels = {
 const denseExterior = {fraction: .28, error: .0006, flags: ['Permissive', 'PreserveFolds']}
 const windowTrim = new Set(['black_glass', 'solid'])
 
-function simplification(carId, level, material, indexCount) {
-    if (carId === 'sts_e60_m5' && material.name === 'body') {
-        if (level === 'exterior') return undefined
-        if (level === 'distant') return {...levels.distant, normalWeight: .3, flags: []}
-    }
-
+function simplification(level, material, indexCount) {
     if (level === 'exterior' && indexCount > 30000 && !material.alphaMode) return denseExterior
     const glass = material.doubleSided && material.alphaMode === 'BLEND'
     if ((level === 'distant' || level === 'far') && (glass || windowTrim.has(material.name))) {
@@ -170,6 +166,20 @@ function prepareGroups(glb, car, level) {
     return groups
 }
 
+function panelMaterials(meshes, additional) {
+    const names = new Set()
+    const missing = new Set(additional)
+    for (const mesh of meshes) {
+        if (mesh.group !== 'BODY') continue
+        const name = materialName(mesh.material, mesh.name)
+        if (missing.has(name) || isPaintedPanel(mesh.material, mesh.name)) names.add(name)
+        missing.delete(name)
+    }
+    if (missing.size) throw new Error('Не найдены материалы кузова: ' + [...missing].join(', '))
+    if (!names.size) console.warn('Панели не распознаны. Проверьте материалы BODY и параметр --panel-material.')
+    return names
+}
+
 function exportLevel(car, skin, level, exterior) {
     const glb = new Glb()
     const groups = prepareGroups(glb, car, level)
@@ -202,7 +212,10 @@ function exportLevel(car, skin, level, exterior) {
         const merged = merge(parts, material.normalTexture)
         merged.indices = removeDuplicateFaces(merged)
         if (!merged.indices.length) continue
-        const geometry = optimize(merged, simplification(car.carId, level, material, merged.indices.length))
+        const panel = parts[0].mesh.group === 'BODY' && car.panels.has(material.name)
+        const geometry = panel
+            ? exportPanel(merged, level, material.name)
+            : optimize(merged, simplification(level, material, merged.indices.length))
         glb.addMesh(node, index, geometry)
         triangles += geometry.indices.length / 3
         calls++
@@ -215,9 +228,18 @@ function exportLevel(car, skin, level, exterior) {
     return {name: level + '.glb', data, materials}
 }
 
-const {positionals, values} = parseArgs({options: {skin: {type: 'string'}}, allowPositionals: true})
+function exportPanel(merged, level, name) {
+    const {geometry, attempts} = optimizePanel(merged, level)
+    console.log(level, name, JSON.stringify(attempts))
+    return geometry
+}
+
+const {positionals, values} = parseArgs({
+    options: {skin: {type: 'string'}, 'panel-material': {type: 'string', multiple: true}},
+    allowPositionals: true
+})
 if (positionals.length !== 3) {
-    throw new Error('node tools/vehicle/model.mjs <car-directory> <profile.json> <output-directory> [--skin name]')
+    throw new Error('node tools/vehicle/model.mjs <car-directory> <profile.json> <output-directory> [--skin name] [--panel-material name]')
 }
 const [source, profilePath, target] = positionals.map(path => resolve(path))
 if (values.skin && /[/\\:]|^\.{1,2}$/.test(values.skin)) throw new Error('Ожидается название ливреи')
@@ -227,6 +249,7 @@ const profile = JSON.parse(readFileSync(profilePath, 'utf8'))
 validateVehicleProfile(profile)
 await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready])
 const car = loadCar(source, profile)
+car.panels = panelMaterials(car.meshes, values['panel-material'])
 const exterior = exportLevel(car, skin, 'exterior')
 saveModels(target, [
     exterior, exportLevel(car, skin, 'interior'),

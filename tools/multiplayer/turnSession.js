@@ -26,31 +26,65 @@ function role(id, host) {
     return id < nodeCount ? 'backup' : 'player'
 }
 
-async function readTransport({ pc, events, snapshots }, relay) {
+const knownStates = new Set([
+    'new', 'connecting', 'connected', 'completed', 'checking', 'disconnected', 'failed', 'closed', 'open', 'closing',
+    'frozen', 'waiting', 'in-progress', 'succeeded', 'host', 'srflx', 'prflx', 'relay', 'udp', 'tcp', 'tls'
+])
+
+function safeState(value) {
+    if (value == null) return 'нет'
+    return knownStates.has(value) ? value : 'неизвестно'
+}
+
+async function readTransport({ pc, events, snapshots }, relay, id, peer) {
     const stats = await pc.getStats()
     const transport = [...stats.values()].find(item => item.type === 'transport' && item.selectedCandidatePairId)
     const pair = stats.get(transport?.selectedCandidatePairId)
     const local = stats.get(pair?.localCandidateId)
     const remote = stats.get(pair?.remoteCandidateId)
-    const expected = relay ? 'relay' : 'host'
-    if (pc.connectionState !== 'connected' || events.readyState !== 'open' || snapshots.readyState !== 'open'
-        || pair?.state !== 'succeeded' || local?.candidateType !== expected || remote?.candidateType !== expected
-        || (relay && local.relayProtocol !== 'udp')) {
-        throw new TurnRoomError('route')
+    const localType = local?.candidateType
+    const remoteType = remote?.candidateType
+    const relayProtocol = local?.relayProtocol ?? null
+
+    // Для TURN разрешён единственный URL с transport=udp. Проверяем локальный relay на обоих концах:
+    // удалённый адрес до доставки trickle-кандидата может быть обнаружен проверкой ICE как prflx.
+    const udp = relayProtocol === 'udp' || (relayProtocol === null && local?.protocol === 'udp')
+    const validCandidates = relay
+        ? localType === 'relay' && (remoteType === 'relay' || remoteType === 'prflx') && udp
+        : localType === 'host' && remoteType === 'host'
+    const connected = pc.connectionState === 'connected' && events.readyState === 'open' && snapshots.readyState === 'open'
+    const { bytesSent, bytesReceived } = transport ?? {}
+    const counters = Number.isSafeInteger(bytesSent) && bytesSent >= 0
+        && Number.isSafeInteger(bytesReceived) && bytesReceived >= 0
+    const iceReady = pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed'
+    // Chrome может продолжать проверять уже выбранную пару. Счётчики транспорта заменяют
+    // только отсутствующие поля пары, но не нулевое или некорректное значение.
+    const sent = pair?.bytesSent ?? bytesSent
+    const received = pair?.bytesReceived ?? bytesReceived
+    const exchanged = Number.isSafeInteger(sent) && sent > 0 && Number.isSafeInteger(received) && received > 0
+    const activePair = pair?.state === 'succeeded' || (relay && pair?.state === 'in-progress' && exchanged)
+    const route = connected && (!relay || iceReady) && activePair && validCandidates
+    if (!route || !counters) {
+        const error = new TurnRoomError(route ? 'stats' : 'route')
+        error.message += `. Сторона ${id} → ${peer}, связь ${safeState(pc.connectionState)}, `
+            + `ICE ${safeState(pc.iceConnectionState)}, каналы ${safeState(events.readyState)}/${safeState(snapshots.readyState)}, `
+            + `пара ${safeState(pair?.state)}, local ${safeState(localType)}, remote ${safeState(remoteType)}, `
+            + `protocol ${safeState(local?.protocol)}, relayProtocol ${safeState(relayProtocol)}, `
+            + `счётчики ${counters ? 'есть' : 'нет'}, двусторонний обмен ${exchanged ? 'есть' : 'нет'}`
+        throw error
     }
 
-    const { bytesSent, bytesReceived } = transport
-    if (!Number.isSafeInteger(bytesSent) || !Number.isSafeInteger(bytesReceived)) {
-        throw new TurnRoomError('stats')
+    return {
+        bytesSent, bytesReceived, rtt: pair.currentRoundTripTime, pairState: pair.state,
+        localType, remoteType, relayProtocol: relay ? relayProtocol : null
     }
-
-    return { bytesSent, bytesReceived, rtt: pair.currentRoundTripTime }
 }
 
 export class TurnSession {
     #relay
     #previous
     #first
+    #sawInProgress = false
     #rttSum = 0
     #rttSamples = 0
     #delay
@@ -73,9 +107,13 @@ export class TurnSession {
         this.endpoint = server ? createEndpoint([server], 'relay') : createEndpoint()
     }
 
-    async sample(timeMs) {
-        const current = await readTransport(this.endpoint, this.#relay)
+    readTransport() {
+        return readTransport(this.endpoint, this.#relay, this.id, this.peer)
+    }
+
+    recordSample(timeMs, current) {
         current.timeMs = timeMs
+        if (current.pairState === 'in-progress') this.#sawInProgress = true
         if (Number.isFinite(current.rtt)) {
             this.#rttSum += current.rtt * 1000
             this.#rttSamples++
@@ -121,6 +159,8 @@ export class TurnSession {
         const perSecond = 1000 / (this.#previous.timeMs - this.#first.timeMs)
         return {
             id: this.id, peer: this.peer, role: role(this.id, 0), finalRole: role(this.id, host),
+            localType: this.#first.localType, remoteType: this.#first.remoteType, relayProtocol: this.#first.relayProtocol,
+            pairState: this.#first.pairState, finalPairState: this.#previous.pairState, sawInProgress: this.#sawInProgress,
             avgSendBps: (this.#previous.bytesSent - this.#first.bytesSent) * perSecond,
             avgReceiveBps: (this.#previous.bytesReceived - this.#first.bytesReceived) * perSecond,
             peakSendBps: this.peakSendBps, peakReceiveBps: this.peakReceiveBps,

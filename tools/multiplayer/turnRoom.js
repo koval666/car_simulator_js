@@ -70,8 +70,23 @@ class RoomProbe {
     }
 
     async start() {
+        const deadline = performance.now() + 2000
+        while (true) {
+            try {
+                await this.#sampleSessions()
+                return
+            } catch (error) {
+                if (!(error instanceof TurnRoomError) || performance.now() >= deadline) throw error
+                await new Promise(resolve => setTimeout(resolve, 100))
+            }
+        }
+    }
+
+    async #sampleSessions() {
         const timeMs = performance.now()
-        await Promise.all(this.#sessions.map(session => session.sample(timeMs)))
+        const samples = await Promise.all(this.#sessions.map(session => session.readTransport()))
+        // Начинаем общее окно только после подтверждения обеих сторон всех пар.
+        return this.#sessions.map((session, index) => session.recordSample(timeMs, samples[index]))
     }
 
     due(nowMs) {
@@ -81,8 +96,7 @@ class RoomProbe {
     }
 
     async sample(host) {
-        const timeMs = performance.now()
-        const rates = await Promise.all(this.#sessions.map(session => session.sample(timeMs)))
+        const rates = await this.#sampleSessions()
         let hostSend = 0
         let totalSend = 0
         let peakSendBps = 0

@@ -446,7 +446,7 @@ export class LiveGroup {
         const own = measureGaps ? this.sampler.capture(this.car, this.time, 0) : undefined
         return {
             host: this.host, protected: this.protectionSteps !== undefined,
-            opponents: this.peers.map(peer => peer.display(this.time, this.canContact(peer), own)),
+            opponents: this.peers.map(peer => peer.display(this.time, this.canContact(peer), own, this.car.barriers)),
         }
     }
 }

@@ -190,7 +190,7 @@ export class LivePair {
         const ageMs = this.latest ? Math.max(0, this.roomMs - this.latest.time) : null
         const opacity = Math.min(1, Math.max(0, (2000 - (ageMs ?? 0)) / 1000))
         const ghost = !this.active
-        const pose = this.view.visible(this.active)
+        const pose = this.view.visible(this.active, this.history.at(-1), this.car.barriers)
         let remote: OpponentPose | null = null
         let gap: number | null = null
         if (pose && opacity > 0) {

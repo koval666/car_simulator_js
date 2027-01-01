@@ -227,7 +227,7 @@ export class BoxContacts extends BarrierContacts {
 }
 
 export class WallContacts extends BarrierContacts {
-    constructor(private readonly walls: Walls) {
+    constructor(readonly walls: Walls) {
         super()
     }
 
@@ -272,7 +272,9 @@ export class WallContacts extends BarrierContacts {
         if (bodyGap >= gap - 1e-10) {
             this.checkCorner(x, z, wall.atStart, tx, tz)
             this.checkCorner(wall.endX - center.x, wall.endZ - center.z, wall.atEnd, -tx, -tz)
-            if (bodyGap > gap + 1e-10) return
+            // На коротком звене сплошной стены оба стыка могут быть внутри кузова.
+            // После глубокого сдвига контакт тогда даёт только проекция вершины на звено.
+            if (bodyGap > gap + 1e-10 && (bodyGap > 0 || !wall.atStart.length || !wall.atEnd.length)) return
         }
 
         for (const side of signs) {

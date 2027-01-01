@@ -1,9 +1,11 @@
 import { Euler, Vector3 } from 'three'
+import type { BarrierContacts } from '../physics/collision'
 import type { Dynamics } from '../physics/dynamics'
 import { selectedVehicle } from '../vehicle/catalog'
 import { verticalGap } from './grSpatial'
 import { grPose } from './grContact'
 import { advancePosition, expiryMs, smoothPoseChange, trackVisiblePose, type DriveSample } from './grPrediction'
+import { visiblePoseAtWalls } from './visibleWalls'
 
 const zero = { x: 0, z: 0, yaw: 0 }
 
@@ -67,14 +69,14 @@ export class OpponentView {
         this.contactCorrection = trackVisiblePose(own, raw, change, verticalGap(own, raw))
     }
 
-    visible(active: boolean) {
+    visible(active: boolean, sample?: DriveSample, barriers?: BarrierContacts) {
         const raw = this.raw
         if (!raw) return
         const correction = active && this.contactCorrection || this.correction
-        if (correction === zero) return raw
-        return {
+        const pose = correction === zero ? raw : {
             ...raw, x: raw.x + correction.x, z: raw.z + correction.z,
             yaw: raw.yaw + correction.yaw,
         }
+        return visiblePoseAtWalls(sample, pose, barriers)
     }
 }

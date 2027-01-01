@@ -1,3 +1,4 @@
+import type { BarrierContacts } from '../physics/collision'
 import { OpponentView } from './drivePose'
 import { addDelta, freshMs, motion, sample, shifted } from './grDriveContact'
 import { advance, nextClockOffsetMs, predictPose, type DriveSample } from './grPrediction'
@@ -133,7 +134,7 @@ export class GroupPeer {
         }
     }
 
-    display(time: number, active: boolean, own?: DriveSample) {
+    display(time: number, active: boolean, own?: DriveSample, barriers?: BarrierContacts) {
         const ghost = !active
         const source = this.latest ?? this.retained
         const ageMs = source ? Math.max(0, time - source.time) : null
@@ -141,7 +142,7 @@ export class GroupPeer {
         const hideAfter = Math.max(800, 2 * interval + 200)
         const remaining = Math.min(hideAfter - (ageMs ?? 0), (this.retained?.until ?? Infinity) - time)
         const opacity = Math.min(1, Math.max(0, remaining / (this.connected ? 100 : botFadeMs)))
-        const pose = this.view.visible(active)
+        const pose = this.view.visible(active, this.history.at(-1), barriers)
         let remote: OpponentPose | null = null
         let gap: number | null = null
         if (pose && source && opacity > 0) {

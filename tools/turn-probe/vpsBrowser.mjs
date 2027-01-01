@@ -33,7 +33,7 @@ export async function launchChrome(installedOnly) {
     })
 }
 
-export async function openProbe(browser, code, onProgress) {
+export async function openProbe(browser, code, onProgress, onReady) {
     const page = await browser.newPage({ serviceWorkers: 'block' })
     await page.route('**/*', route => {
         const url = route.request().url()
@@ -48,6 +48,7 @@ export async function openProbe(browser, code, onProgress) {
     })
     await page.routeWebSocket('**/*', socket => socket.close())
     await page.exposeFunction('reportProgress', onProgress)
+    if (onReady) await page.exposeFunction('waitForRooms', onReady)
     await page.goto(origin, { timeout: 10_000 })
     return page
 }

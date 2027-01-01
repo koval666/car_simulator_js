@@ -228,7 +228,7 @@ export async function runDistribution(settings) {
             const nowMs = before - start
             if (nowMs >= durationMs) break
             if (transportProbe?.due(nowMs)) {
-                await transportProbe.sample(feed.host)
+                await transportProbe.sample(feed.host, start, nowMs, skipped)
                 continue
             }
 
@@ -263,7 +263,7 @@ export async function runDistribution(settings) {
             signal?.throwIfAborted()
             links.deliver(performance.now() - start)
         }
-        if (transportProbe) await transportProbe.sample(feed.host)
+        if (transportProbe) await transportProbe.sample(feed.host, start, elapsedMs, skipped)
         onProgress?.(1)
         const result = { ...links.report(), elapsedMs, skipped }
         if (transportProbe) result.startedAtMs = performance.timeOrigin + start

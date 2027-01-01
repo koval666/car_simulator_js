@@ -1,54 +1,91 @@
 import { bundleProbe, launchChrome, openProbe } from './vpsBrowser.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
-import { createRoomReport, roomVpsIntervals, sessionLimitBps, summarizeVps } from './vpsRoomReport.mjs'
+import { createRoomReport, roomVpsIntervals, sessionLimitBps, summarizeTwoRooms, summarizeVps } from './vpsRoomReport.mjs'
 import { assessRoute, readRouteCounters } from './vpsRoute.mjs'
 
 const stages = [[2, 'normal'], [4, 'normal'], [8, 'normal'], [16, 'normal'], [16, 'dense'], [16, 'handover']]
 
+const twoRoomStages = [[2, 'normal'], [16, 'normal'], [16, 'dense']]
+
 class MeasurementError extends Error {}
 
 const invalidPeaks = 'Нет корректных данных о пиках отправки и приёма WebRTC.'
+const sessionLimitReached = 'Пик сеанса достиг 250 000 Б/с.'
+
+function roomPairCount(size) {
+    return size === 2 ? 1 : size * 3 - 6
+}
 
 function hasValidPeaks(sample) {
     return Number.isFinite(sample?.peakSendBps) && sample.peakSendBps >= 0
         && Number.isFinite(sample.peakReceiveBps) && sample.peakReceiveBps >= 0
 }
 
-function monitorSession(stage, progress, local, cancel) {
+function monitorSession(stage, index, progress, local, cancel) {
     if (!hasValidPeaks(progress)) return cancel(invalidPeaks)
 
     const { peakSendBps, peakReceiveBps } = progress
-    stage.progress = { peakSendBps, peakReceiveBps }
+    if (stage.roomProgress) stage.roomProgress[index] = progress
+    else stage.progress = { peakSendBps, peakReceiveBps }
     if (!local && Math.max(peakSendBps, peakReceiveBps) >= sessionLimitBps) {
-        cancel('Пик сеанса достиг 250 000 Б/с.')
+        cancel(sessionLimitReached)
     }
 }
 
-async function measureRoom(page, stage, backend, signal) {
-    const { size, scenario, seconds } = stage
-    const pairs = size === 2 ? 1 : size * 3 - 6
+function createRoomStart() {
+    const ready = new Set()
+    const start = Promise.withResolvers()
+    return {
+        wait(index) {
+            ready.add(index)
+            if (ready.size === 2) start.resolve(true)
+            return start.promise
+        },
+        cancel() {
+            start.resolve(false)
+        }
+    }
+}
+
+async function issueRoomServers(backend, size, signal) {
+    const pairs = roomPairCount(size)
     signal.throwIfAborted()
     const iceServers = backend ? await backend.issue(pairs) : []
     signal.throwIfAborted()
     if (backend && iceServers.length !== pairs) throw new MeasurementError('Не хватает ключей TURN.')
 
+    return iceServers
+}
+
+async function measureRoom(page, stage, iceServers, signal) {
+    const { size, scenario, seconds } = stage
+    const pairs = roomPairCount(size)
     const { room, failure } = await page.evaluate(async options => {
         const { runTurnRoom, TurnRoomError } = await import('/probe.js')
         try {
-            const room = await runTurnRoom({ ...options, onProgress: window.reportProgress })
+            // Передаём снимок 84 сеансов одной строкой, чтобы Playwright не кодировал каждое поле отдельно.
+            const onProgress = options.concurrent
+                ? progress => window.reportProgress(JSON.stringify(progress))
+                : window.reportProgress
+            const room = await runTurnRoom({
+                ...options, onProgress, onReady: options.concurrent ? window.waitForRooms : undefined
+            })
             return { room }
         } catch (error) {
             return { failure: error instanceof TurnRoomError ? error.message : 'Сбой сценария WebRTC' }
         }
-    }, { size, scenario, seconds, iceServers })
+    }, { size, scenario, seconds, iceServers, concurrent: Boolean(stage.rooms) })
     signal.throwIfAborted()
     if (failure) throw new MeasurementError(failure + '.')
-    if (room.relay !== Boolean(backend) || room.links !== pairs || !Array.isArray(room.sessions)
+    if (room.relay !== Boolean(iceServers.length) || room.links !== pairs || !Array.isArray(room.sessions)
         || room.sessions.length !== pairs * 2) {
         throw new MeasurementError('Не подтверждены все маршруты WebRTC.')
     }
     for (const session of room.sessions) {
         if (!hasValidPeaks(session)) throw new MeasurementError(invalidPeaks)
+        if (room.relay && Math.max(session.peakSendBps, session.peakReceiveBps) >= sessionLimitBps) {
+            throw new MeasurementError(sessionLimitReached)
+        }
     }
     if (!room.sessions.some(session => session.received > 0)) {
         throw new MeasurementError('В комнате не доставлен ни один игровой пакет.')
@@ -59,13 +96,26 @@ async function measureRoom(page, stage, backend, signal) {
     return room
 }
 
-async function run(mode) {
+async function measureTwoRooms(pages, stage, backend, signal) {
+    // Сборщик обрабатывает только один запрос за раз. Выдаём обе партии до открытия связей.
+    const servers = [
+        await issueRoomServers(backend, stage.size, signal),
+        await issueRoomServers(backend, stage.size, signal)
+    ]
+    await Promise.all(pages.map(async (page, index) => {
+        stage.rooms[index] = await measureRoom(page, stage, servers[index], signal)
+    }))
+    const error = summarizeTwoRooms(stage, !backend)
+    if (error) throw new MeasurementError(error)
+}
+
+async function run(mode, twoRooms) {
     const local = mode === '--local'
     const chrome = mode === '--chrome'
     const pairOnly = mode === '--pair'
     const verify = pairOnly || mode === '--verified'
-    const schedule = pairOnly ? stages.slice(0, 1) : stages
-    const { report, save } = createRoomReport(local, pairOnly, chrome)
+    const schedule = twoRooms ? twoRoomStages : pairOnly ? stages.slice(0, 1) : stages
+    const { report, save } = createRoomReport(local, pairOnly, chrome, twoRooms)
     if (verify) report.route = null
     const controller = new AbortController()
     const { signal } = controller
@@ -78,6 +128,8 @@ async function run(mode) {
     let browser
     let backend
     let current
+    let roomStart
+    let pendingCheckpoint
     function checkpoint() {
         try {
             save()
@@ -91,7 +143,9 @@ async function run(mode) {
             console.log('Локальный WebRTC без VPS, SSH и TURN. VPN можно оставить включённым.')
         } else if (chrome) {
             console.log(report.routeNote)
-            console.log('Установленный Chrome. После проверки обмена первой пары ещё 5 этапов. Около 3 мин и 200–300 МБ за серию.')
+            console.log(twoRooms
+                ? 'Установленный Chrome. Первая пара, затем два заезда по 2 × 16 игроков. Около 2 мин и 180–220 МБ за серию.'
+                : 'Установленный Chrome. После проверки обмена первой пары ещё 5 этапов. Около 3 мин и 200–300 МБ за серию.')
         } else if (verify) {
             console.log('Проверка маршрута Chrome при активном AmneziaVPN. Одна пара через TURN, 20 с передачи.')
             if (!pairOnly) console.log('Только при подтверждении обхода VPN последуют ещё 5 этапов, ориентировочно 200–300 МБ за серию.')
@@ -105,17 +159,28 @@ async function run(mode) {
         const code = await bundleProbe('turnRoom.js')
         signal.throwIfAborted()
         report.status = 'Запуск Chrome'
-        browser = await launchChrome(chrome)
+        browser = await launchChrome(chrome || twoRooms)
         signal.throwIfAborted()
         report.chrome = browser.version()
         report.status = 'Подготовка локальной страницы WebRTC'
-        const page = await openProbe(browser, code, progress => {
-            if (!current || signal.aborted) return false
-            monitorSession(current, progress, local, cancel)
-            if (local) checkpoint()
-            return !signal.aborted
-        })
-        signal.throwIfAborted()
+        const pages = []
+        for (let index = 0; index < (twoRooms ? 2 : 1); index++) {
+            const page = await openProbe(browser, code, data => {
+                if (!current || signal.aborted) return false
+                const progress = current.rooms ? JSON.parse(data) : data
+                monitorSession(current, index, progress, local, cancel)
+                if (local && !signal.aborted) {
+                    // Объединяем близкие отсчёты обеих комнат, не задерживая ответ игровому циклу записью на диск.
+                    pendingCheckpoint ??= setTimeout(() => {
+                        pendingCheckpoint = undefined
+                        checkpoint()
+                    }, 50)
+                }
+                return !signal.aborted
+            }, twoRooms ? () => roomStart?.wait(index) ?? false : undefined)
+            pages.push(page)
+            signal.throwIfAborted()
+        }
 
         if (!local) {
             report.status = 'Проверка закрытой выдачи и мониторинга VPS'
@@ -146,18 +211,35 @@ async function run(mode) {
                 if (!before) throw new MeasurementError('Нужны активный AmneziaVPN, один физический адаптер и доступ к их счётчикам.')
             }
             current = { size, scenario, seconds: 20, startedMs: Date.now(), samples: [] }
+            const concurrent = twoRooms && index > 0
+            if (concurrent) {
+                current.rooms = []
+                current.roomProgress = []
+                roomStart = createRoomStart()
+            }
             report.stages.push(current)
-            report.status = '[' + report.stages.length + '/' + schedule.length + '] ' + size + ' · ' + scenario
+            const players = concurrent ? '2 × ' + size : size
+            report.status = '[' + report.stages.length + '/' + schedule.length + '] ' + players + ' · ' + scenario
             console.log(report.status)
             save()
 
             const deadline = setTimeout(() => cancel('Истекла минута на этап.'), 60_000)
-            const abort = () => { void page.close().catch(() => {}) }
+            const abort = () => {
+                roomStart?.cancel()
+                for (const page of pages) void page.close().catch(() => {})
+            }
             signal.addEventListener('abort', abort)
             try {
-                const room = await measureRoom(page, current, backend, signal)
+                if (concurrent) {
+                    await measureTwoRooms(pages, current, backend, signal)
+                    signal.throwIfAborted()
+                    continue
+                }
+
+                const servers = await issueRoomServers(backend, size, signal)
+                const room = await measureRoom(pages[0], current, servers, signal)
                 current.room = room
-                monitorSession(current, {
+                monitorSession(current, 0, {
                     peakSendBps: Math.max(...room.sessions.map(session => session.peakSendBps)),
                     peakReceiveBps: Math.max(...room.sessions.map(session => session.peakReceiveBps))
                 }, local, cancel)
@@ -165,12 +247,15 @@ async function run(mode) {
 
                 const intervals = roomVpsIntervals(current.samples, room)
                 if (!local) current.vps = summarizeVps(intervals)
+                if ((chrome || twoRooms) && index === 0
+                    && !room.sessions.every(session => session.sent > 0 && session.received > 0)) {
+                    throw new MeasurementError('Не подтверждён двусторонний обмен первой пары.')
+                }
                 if (chrome && index === 0) {
-                    const delivered = room.sessions.every(session => session.sent > 0 && session.received > 0)
                     const measured = intervals.some(sample =>
                         sample.allocations === 2 && sample.rxMbps > 0 && sample.txMbps > 0)
-                    if (!delivered || !measured) {
-                        throw new MeasurementError('Не подтверждены двусторонний обмен первой пары и трафик VPS при двух выделениях TURN.')
+                    if (!measured) {
+                        throw new MeasurementError('Не подтверждён двусторонний трафик VPS при двух выделениях TURN.')
                     }
                     console.log('Первая пара передала игровые пакеты в обе стороны. На VPS есть входящий и исходящий трафик.')
                 }
@@ -184,8 +269,12 @@ async function run(mode) {
                     console.log('Счётчики первой пары подтверждают передачу Chrome вне AmneziaVPN.')
                 }
             } finally {
+                roomStart?.cancel()
+                roomStart = undefined
                 signal.removeEventListener('abort', abort)
                 clearTimeout(deadline)
+                clearTimeout(pendingCheckpoint)
+                pendingCheckpoint = undefined
                 current.endedMs = Date.now()
                 save()
             }
@@ -216,11 +305,12 @@ async function run(mode) {
 }
 
 const [mode, ...extra] = process.argv.slice(2)
-if (extra.length || !['--local', '--run', '--chrome', '--pair', '--verified'].includes(mode)) {
-    console.error('node tools/turn-probe/vpsRoom.mjs --local | --run | --chrome | --pair | --verified')
+const twoRooms = extra.length === 1 && extra[0] === '--two-rooms' && ['--local', '--chrome'].includes(mode)
+if ((!twoRooms && extra.length) || !['--local', '--run', '--chrome', '--pair', '--verified'].includes(mode)) {
+    console.error('node tools/turn-probe/vpsRoom.mjs --local [--two-rooms] | --chrome [--two-rooms] | --run | --pair | --verified')
     process.exitCode = 1
 } else {
-    run(mode).catch(() => {
+    run(mode, twoRooms).catch(() => {
         console.error('Не удалось записать отчёт или завершить стенд.')
         process.exitCode = 1
     })

@@ -33,6 +33,7 @@ class RoomProbe {
     #sessions = []
     #connections = new AbortController()
     #onProgress
+    #onReady
     #windowMs
     #windows
     #next = 1
@@ -42,10 +43,11 @@ class RoomProbe {
     #switchedMs = null
     #rejections = {}
 
-    constructor(size, iceServers, durationMs, migrate, onProgress) {
+    constructor(size, iceServers, durationMs, migrate, onProgress, onReady) {
         this.#servers = assignServers(size, iceServers)
         this.#routes = Array.from({ length: size }, () => [])
         this.#onProgress = onProgress
+        this.#onReady = onReady
         // Разделяем окна на границе смены хоста, без короткого остатка в конце.
         const phases = migrate ? 2 : 1
         this.#windows = phases * Math.max(1, Math.round(durationMs / phases / 1000))
@@ -73,18 +75,27 @@ class RoomProbe {
         const deadline = performance.now() + 2000
         while (true) {
             try {
-                await this.#sampleSessions()
-                return
+                if (!this.#onReady) return await this.#sampleSessions()
+                await this.#readSessions()
+                break
             } catch (error) {
                 if (!(error instanceof TurnRoomError) || performance.now() >= deadline) throw error
                 await new Promise(resolve => setTimeout(resolve, 100))
             }
         }
+
+        // Время ожидания второй комнаты не должно попасть в первую секунду замера.
+        if (!await this.#onReady()) throw new TurnRoomError('connection')
+        await this.#sampleSessions()
+    }
+
+    #readSessions() {
+        return Promise.all(this.#sessions.map(session => session.readTransport()))
     }
 
     async #sampleSessions() {
         const timeMs = performance.now()
-        const samples = await Promise.all(this.#sessions.map(session => session.readTransport()))
+        const samples = await this.#readSessions()
         // Начинаем общее окно только после подтверждения обеих сторон всех пар.
         return this.#sessions.map((session, index) => session.recordSample(timeMs, samples[index]))
     }
@@ -95,7 +106,7 @@ class RoomProbe {
         return true
     }
 
-    async sample(host) {
+    async sample(host, start, elapsedMs, skipped) {
         const rates = await this.#sampleSessions()
         let hostSend = 0
         let totalSend = 0
@@ -109,7 +120,13 @@ class RoomProbe {
         }
         this.#peakHostSendBps = Math.max(this.#peakHostSendBps, hostSend)
         this.#peakTotalSendBps = Math.max(this.#peakTotalSendBps, totalSend)
-        if (await this.#onProgress?.({ peakSendBps, peakReceiveBps }) === false) {
+        const progress = { peakSendBps, peakReceiveBps }
+        if (this.#onReady) {
+            Object.assign(progress, this.snapshot(), {
+                startedAtMs: performance.timeOrigin + start, elapsedMs, skipped, links: this.#sessions.length / 2
+            })
+        }
+        if (await this.#onProgress?.(progress) === false) {
             throw new TurnRoomError('limit')
         }
     }
@@ -155,6 +172,10 @@ class RoomProbe {
             if (expected && !session.accepted) throw new TurnRoomError('delivery')
         }
 
+        return this.snapshot()
+    }
+
+    snapshot() {
         return {
             host: this.#host, switchedMs: this.#switchedMs, rejections: this.#rejections,
             peakHostSendBps: this.#peakHostSendBps, peakTotalSendBps: this.#peakTotalSendBps,
@@ -163,7 +184,7 @@ class RoomProbe {
     }
 }
 
-export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgress }) {
+export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgress, onReady }) {
     const supported = scenario === 'normal' ? [2, 4, 8, 16].includes(size)
         : size === 16 && (scenario === 'dense' || scenario === 'handover')
     if (!supported || !Number.isFinite(seconds) || seconds <= 0 || !Array.isArray(iceServers)) {
@@ -172,7 +193,9 @@ export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgr
 
     const migrate = scenario === 'handover'
     const durationMs = seconds * 1000
-    const probe = new RoomProbe(size, iceServers, durationMs, migrate, onProgress)
+    const relay = iceServers.length > 0
+    const progress = onReady ? sample => onProgress({ size, scenario, relay, ...sample }) : onProgress
+    const probe = new RoomProbe(size, iceServers, durationMs, migrate, progress, onReady)
     const sampleCar = scenario === 'dense' ? sampleDenseGroup : sampleApproach
     const cars = Array.from({ length: size }, () => ({}))
     function sample(id, step) {
@@ -187,7 +210,7 @@ export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgr
         })
         return {
             size, scenario, startedAtMs, elapsedMs, skipped, links,
-            relay: iceServers.length > 0, ...probe.report(migrate)
+            relay, ...probe.report(migrate)
         }
     } catch (error) {
         // Исключения браузера могут содержать адрес сервера и параметры ICE.

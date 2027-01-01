@@ -38,6 +38,80 @@ export function summarizeVps(samples) {
     return summary
 }
 
+const minimumOverlapMs = 19_500
+const minimumIntervals = 15
+const nodeCount = 3
+const roomLinks = 42
+const roomDirections = 2 * roomLinks
+const requiredAllocations = 2 * roomDirections
+
+function roomResults(stage) {
+    return [0, 1].map(index => stage.rooms[index] ?? stage.roomProgress?.[index])
+}
+
+function hasRoomTraffic(room, stage, local) {
+    const relay = !local
+    if (room?.size !== 16 || room.size !== stage.size || room.scenario !== stage.scenario
+        || room.relay !== relay || room.links !== roomLinks || room.sessions?.length !== roomDirections) return false
+
+    const directions = new Set()
+    for (const session of room.sessions) {
+        const { id, peer } = session
+        if (![id, peer].every(player => Number.isInteger(player) && player >= 0 && player < room.size)
+            || id === peer || Math.min(id, peer) >= nodeCount) return false
+        if (session.localType !== (local ? 'host' : 'relay')
+            || !Number.isFinite(session.avgSendBps) || session.avgSendBps <= 0
+            || !Number.isFinite(session.avgReceiveBps) || session.avgReceiveBps <= 0) return false
+        if ((id < nodeCount || peer === room.host) && !(session.accepted > 0)) return false
+        directions.add(id * room.size + peer)
+    }
+    return directions.size === room.sessions.length
+}
+
+function commonWindow(rooms) {
+    if (!rooms.every(room => Number.isFinite(room?.startedAtMs) && Number.isFinite(room.elapsedMs))) {
+        return null
+    }
+    const startedAtMs = Math.max(...rooms.map(room => room.startedAtMs))
+    const endMs = Math.min(...rooms.map(room => room.startedAtMs + room.elapsedMs))
+    return { startedAtMs, elapsedMs: Math.max(0, endMs - startedAtMs) }
+}
+
+function twoRoomMetrics(stage, local) {
+    const overlap = commonWindow(roomResults(stage))
+    if (local || !overlap) return { overlap }
+
+    const intervals = roomVpsIntervals(stage.samples, overlap)
+    const vps = summarizeVps(intervals)
+    vps.minAllocations = intervals.length ? Math.min(...intervals.map(sample => sample.allocations)) : null
+    vps.activeIntervals = intervals.filter(sample => sample.allocations >= requiredAllocations
+        && sample.rxMbps > 0 && sample.txMbps > 0
+        && Number.isFinite(sample.cpuPercent) && Number.isFinite(sample.coturnCpuPercent)
+        && Number.isFinite(sample.stealPercent)).length
+    return { overlap, vps }
+}
+
+export function summarizeTwoRooms(stage, local) {
+    for (const index of [0, 1]) {
+        if (!hasRoomTraffic(stage.rooms[index], stage, local)) {
+            return `В комнате №${index + 1} не подтверждён обмен по всем 42 связям.`
+        }
+    }
+    const metrics = twoRoomMetrics(stage, local)
+    if (!(metrics.overlap?.elapsedMs >= minimumOverlapMs)) {
+        return 'Общее игровое окно двух комнат короче 19,5 с.'
+    }
+    if (!local && (metrics.vps.activeIntervals < minimumIntervals
+        || metrics.vps.activeIntervals !== metrics.vps.intervals)) {
+        return 'Нужно от 15 полных интервалов двух комнат с показателями CPU, coturn, steal, ' +
+            'двусторонним трафиком и хотя бы 168 выделениями в каждом.'
+    }
+
+    Object.assign(stage, metrics)
+    delete stage.roomProgress
+    delete stage.partial
+}
+
 function networkRow(name, summary) {
     const metric = field => {
         const values = summary?.[field]
@@ -46,22 +120,24 @@ function networkRow(name, summary) {
         const count = values.count < summary.intervals ? ' (' + values.count + ' отсч.)' : ''
         return number(values.average) + ' / ' + number(values.peak) + percent + count
     }
+    const allocations = Number.isFinite(summary?.minAllocations)
+        ? summary.minAllocations + '–' + summary.peakAllocations : number(summary?.peakAllocations, 0)
     return [name, summary?.intervals ?? 0, metric('rxMbps'), metric('txMbps'), metric('cpuPercent'),
         metric('coturnCpuPercent'), metric('stealPercent'), metric('ramPercent'),
-        number(summary?.peakAllocations, 0)].join(' | ')
+        allocations].join(' | ')
 }
 
 function peak(value) {
     return Number.isFinite(value) ? number(value, 0) + ' (' + number(100 * value / sessionLimitBps, 1) + '%)' : '—'
 }
 
-function roomRow(stage) {
-    const { room, progress, size, scenario } = stage
+function roomRow(stage, name = stageName(stage)) {
+    const { room, progress } = stage
     const sessions = room?.sessions ?? []
     const mean = field => average(sessions.map(session => session[field]).filter(Number.isFinite))
     const sum = field => sessions.reduce((total, session) => total + session[field], 0)
     return [
-        size + ' ' + scenario,
+        name,
         room?.links ?? '—',
         number(room?.peakTotalSendBps * 8 / 1e6),
         number(room?.peakHostSendBps * 8 / 1e6),
@@ -69,16 +145,61 @@ function roomRow(stage) {
         peak(progress?.peakReceiveBps),
         number(mean('rttMs')),
         number(mean('jitterMs')),
-        room ? sum('lost') + ' / ' + sum('sent') : '—',
-        room ? sum('queueDrops') : '—',
+        sessions.length ? sum('lost') + ' / ' + sum('sent') : '—',
+        sessions.length ? sum('queueDrops') : '—',
         room?.skipped ?? '—',
         number(room?.switchedMs, 0)
     ].join(' | ')
 }
 
+function stageName(stage) {
+    if (!stage.rooms) return stage.size + ' ' + stage.scenario
+    return '2 × ' + stage.size + ' ' + stage.scenario + (stage.overlap ? '' : ' (частично)')
+}
+
+function roomRows(stage) {
+    if (!stage.rooms) return [roomRow(stage)]
+    return roomResults(stage).map((room, index) => {
+        const sessions = room?.sessions ?? []
+        const progress = sessions.length ? {
+            peakSendBps: Math.max(...sessions.map(session => session.peakSendBps)),
+            peakReceiveBps: Math.max(...sessions.map(session => session.peakReceiveBps))
+        } : room
+        return roomRow({ room, progress }, stageName(stage) + ' №' + (index + 1))
+    })
+}
+
+function twoRoomDetails(report) {
+    const lines = [
+        '', '## Одновременная работа двух комнат', '',
+        'Для завершения этапа нужны 42 связи в каждой комнате и не менее 19,5 с совместной игры. ' +
+        'Показатели WebRTC относятся к собственному окну каждой комнаты. Пики комнат не суммируются.',
+        '', 'Этап | Общее окно, с | Комната | Игра, с | Средняя отправка, Мбит/с | Средний приём, Мбит/с | Доставлено пакетов',
+        '---|---:|---:|---:|---:|---:|---:'
+    ]
+    for (const stage of report.stages) {
+        if (!stage.rooms) continue
+        const overlap = stage.overlap ?? stage.partial?.overlap
+        for (const [index, room] of roomResults(stage).entries()) {
+            const sum = field => room?.sessions?.reduce((total, session) => total + session[field], 0)
+            lines.push([stageName(stage), number(overlap?.elapsedMs / 1000, 3), index + 1,
+                number(room?.elapsedMs / 1000, 3), number(sum('avgSendBps') * 8 / 1e6),
+                number(sum('avgReceiveBps') * 8 / 1e6), number(sum('received'), 0)].join(' | '))
+        }
+    }
+    lines.push('', 'В частичных этапах показаны последние доступные данные. Пакеты в пути могут ещё не учитываться как доставленные.')
+    if (!report.local) {
+        lines.push('', 'Для двух комнат учтены только интервалы VPS внутри пересечения игровых окон. ' +
+            'Нужны минимум 15 интервалов, в каждом — данные CPU, coturn и steal, ненулевые RX и TX и от 168 выделений. ' +
+            'Диапазон выделений включает возможный остаток от предыдущего этапа.')
+    }
+    return lines
+}
+
 function markdown(report) {
     const lines = [
-        '# Комната WebRTC · ' + (report.local ? 'локально, без TURN' : 'закрытый TURN, UDP'),
+        (report.twoRooms ? '# Две комнаты WebRTC · ' : '# Комната WebRTC · ') +
+            (report.local ? 'локально, без TURN' : 'закрытый TURN, UDP'),
         '',
         report.startedAt + ' · Chrome ' + (report.chrome ?? '—'),
         '',
@@ -86,13 +207,14 @@ function markdown(report) {
         '',
         'Участники | Пары | Пик всех, Мбит/с | Пик хоста, Мбит/с | ↑ сеанс, Б/с | ↓ сеанс, Б/с | RTT, мс | Джиттер, мс | Не дошло / отправлено | Отказы очереди | Пропуски тактов | Смена хоста, мс',
         '---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:',
-        ...report.stages.map(roomRow),
+        ...report.stages.flatMap(roomRows),
         '',
         'Пики транспорта WebRTC в окнах около секунды. Для комнаты и хоста взята одновременная отправка по всем их связям, для сеанса — наибольший поток в каждом направлении относительно 250 000 Б/с. Накладные расходы TURN и IP не входят.',
         '',
         'RTT и джиттер усреднены по связям с данными. Недоставка игровых пакетов включает задержки и не измеряет потери UDP напрямую. Прочерк означает отсутствие данных.'
     ]
     if (report.routeNote) lines.push('', report.routeNote)
+    if (report.twoRooms) lines.push(...twoRoomDetails(report))
     if (report.route === null) {
         lines.push('', 'Маршрут Chrome через счётчики не подтверждён. Для продолжения нужны данные обоих адаптеров и первой пары.')
     } else if (report.route) {
@@ -122,10 +244,11 @@ function markdown(report) {
             '',
             'RX и TX включают все службы интерфейса. Доли пиков рассчитаны от 35 Мбит/с в каждую сторону. CPU VPS включает steal. CPU coturn и steal указаны в процентах общего процессорного времени VPS.',
             '',
-            'Этап | Интервалы | RX Мбит/с | TX Мбит/с | CPU VPS % | CPU coturn % | Steal % | RAM % | Пик выделений',
+            'Этап | Интервалы | RX Мбит/с | TX Мбит/с | CPU VPS % | CPU coturn % | Steal % | RAM % | ' +
+                (report.twoRooms ? 'Выделения, пик или мин–макс' : 'Пик выделений'),
             '---|---:|---:|---:|---:|---:|---:|---:|---:',
             networkRow('Фон', summarizeVps(report.baseline)),
-            ...report.stages.map(stage => networkRow(stage.size + ' ' + stage.scenario, stage.vps)))
+            ...report.stages.map(stage => networkRow(stageName(stage), stage.vps ?? stage.partial?.vps)))
     }
     return lines.join('\n') + '\n'
 }
@@ -145,15 +268,19 @@ export function replaceFile(path, content) {
     }
 }
 
-export function createRoomReport(local, pairOnly = false, chrome = false) {
+export function createRoomReport(local, pairOnly = false, chrome = false, twoRooms = false) {
     const startedAt = new Date().toISOString()
-    const prefix = local ? 'local-room-' : pairOnly ? 'vps-pair-' : 'vps-room-'
+    const prefix = twoRooms ? (local ? 'local-two-rooms-' : 'vps-two-rooms-')
+        : local ? 'local-room-' : pairOnly ? 'vps-pair-' : 'vps-room-'
     const path = join(directory, prefix + startedAt.replace(/[:.]/g, '-'))
     const report = { startedAt, local, status: 'Подготовка', baseline: [], stages: [] }
+    if (twoRooms) report.twoRooms = true
     if (chrome) report.routeNote = 'Режим --chrome. Маршрут через VPN не проверяется.'
     mkdirSync(directory, { recursive: true })
 
     function save() {
+        const stage = report.stages.at(-1)
+        if (stage?.rooms && !stage.overlap) stage.partial = twoRoomMetrics(stage, local)
         replaceFile(path + '.json', JSON.stringify(report, null, 2) + '\n')
         replaceFile(path + '.md', markdown(report))
     }

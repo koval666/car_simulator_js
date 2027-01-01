@@ -62,7 +62,7 @@ async function readTransport({ pc, events, snapshots }, relay, id, peer) {
     const sent = pair?.bytesSent ?? bytesSent
     const received = pair?.bytesReceived ?? bytesReceived
     const exchanged = Number.isSafeInteger(sent) && sent > 0 && Number.isSafeInteger(received) && received > 0
-    const activePair = pair?.state === 'succeeded' || (relay && pair?.state === 'in-progress' && exchanged)
+    const activePair = pair?.state === 'succeeded' || (pair?.state === 'in-progress' && iceReady && exchanged)
     const route = connected && (!relay || iceReady) && activePair && validCandidates
     if (!route || !counters) {
         const error = new TurnRoomError(route ? 'stats' : 'route')

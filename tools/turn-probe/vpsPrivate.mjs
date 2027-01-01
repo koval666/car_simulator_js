@@ -79,6 +79,7 @@ export async function startPrivateTurn({ signal, onSample, onStop, capacity = fa
     let pending
     let stopping = false
     let idle = true
+    const issuedUsernames = new Set()
 
     function stop() {
         if (!stopping) {
@@ -127,6 +128,10 @@ export async function startPrivateTurn({ signal, onSample, onStop, capacity = fa
             }
             if (message.pairs && pending) {
                 const servers = readServers(message.pairs, pending.count)
+                for (const { username } of servers) {
+                    if (issuedUsernames.has(username)) return fail(reasons.issuer)
+                    issuedUsernames.add(username)
+                }
                 if (!Number.isFinite(message.clockMs)) return fail('Некорректная метка времени при выдаче TURN.')
                 clock = { beforeMs: pending.beforeMs, remoteMs: message.clockMs, afterMs: Date.now() }
                 pending.resolve(servers)

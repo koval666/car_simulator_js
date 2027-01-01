@@ -1,7 +1,7 @@
-import { airDrag } from '../physics/aerodynamics'
 import { botDrivers } from '../profile'
 import { crossing, type CompletedLap } from '../timing/lapTimer'
 import type { BotLine } from './botLine'
+import { botSpeedLimit } from './botPace'
 import type { DriveSample } from './grPrediction'
 import { Slipstream } from './slipstream'
 import type { Response } from './types'
@@ -19,7 +19,7 @@ export function validBotState(state: BotState) {
     const { distance, speed, offset, drift, angle, spin, ghost, stalled, resets, lap, gate, elapsed } = state
     return [distance, speed, offset, drift, angle, spin, elapsed].every(Number.isFinite) &&
         [ghost, stalled, resets, lap, gate].every(Number.isSafeInteger) &&
-        Math.abs(distance) <= 10000 && speed >= 0 && speed <= 70 && Math.abs(offset) <= 10 &&
+        Math.abs(distance) <= 10000 && speed >= 0 && speed <= botSpeedLimit && Math.abs(offset) <= 10 &&
         Math.abs(drift) <= 30 && Math.abs(angle) <= Math.PI && Math.abs(spin) <= 10 &&
         ghost >= 0 && ghost <= 120 && stalled >= 0 && stalled <= 180 && resets >= 0 &&
         lap >= 0 && gate >= -1 && gate <= 2 && (gate === -1 || lap > 0) && elapsed >= 0
@@ -38,7 +38,7 @@ type Position = { x: number, z: number, outside: boolean, sample: DriveSample }
 export class BotDrive {
     readonly slipstream = new Slipstream()
     private readonly state: BotState
-    private readonly pace: number
+    private readonly speedFactor: number
     private readonly spawn: { distance: number, position: Position }
     private position: Position
 
@@ -46,10 +46,10 @@ export class BotDrive {
         index: number,
         saved?: BotState) {
 
-        this.pace = botDrivers[index].pace
+        this.speedFactor = botDrivers[index].pace
         const distance = line.length - 165 - index * 115
         this.state = {
-            distance, speed: line.sample(distance).speed * this.pace,
+            distance, speed: line.sample(distance).speed * this.speedFactor,
             offset: 0, drift: 0, angle: 0, spin: 0,
             ghost: 120, stalled: 0, resets: 0, lap: 0, gate: -1, elapsed: 0
         }
@@ -88,20 +88,20 @@ export class BotDrive {
         const cos = Math.cos(yaw)
         s.distance -= sin * change.x + cos * change.z
         s.offset += cos * change.x - sin * change.z
-        s.speed = Math.max(0, Math.min(70, s.speed - sin * change.vx - cos * change.vz))
+        s.speed = Math.max(0, Math.min(botSpeedLimit, s.speed - sin * change.vx - cos * change.vz))
         s.drift = clamp(s.drift + cos * change.vx - sin * change.vz, 30)
         s.spin = clamp(s.spin + change.spin, 10)
     }
 
     step(): CompletedLap | undefined {
         const s = this.state
-        const target = this.line.sample(s.distance).speed * this.pace
+        const node = this.line.sample(s.distance)
+        const target = node.speed * this.speedFactor
         const loss = Math.min(10, Math.abs(s.angle) * 5 + Math.abs(s.drift) * .65)
         this.slipstream.step(dt)
-        const { vehicle } = this.line
-        const savedDrag = this.slipstream.reduction * airDrag(s.speed, vehicle.dragArea)
-        const available = 4.6 - .065 * s.speed + savedDrag / vehicle.body.mass
-        const acceleration = Math.max(-8, Math.min(available, (target - s.speed) / dt)) - loss
+        const limits = this.line.pace.limitsAt(s.speed, node.curvature, this.slipstream.reduction)
+        const requested = (target - s.speed) / dt
+        const acceleration = Math.max(-limits.braking, Math.min(limits.acceleration, requested)) - loss
         s.speed = Math.max(0, s.speed + acceleration * dt)
         s.distance = (s.distance + s.speed * dt + this.line.length) % this.line.length
         s.drift -= clamp(4 * s.offset + 3.5 * s.drift, 8) * dt
@@ -153,7 +153,7 @@ export class BotDrive {
         s.stalled = s.offset = s.angle = s.spin = s.drift = 0
         for (let i = 0; i < 5; i++) {
             s.distance = (s.distance + 10 + this.line.length) % this.line.length
-            s.speed = Math.min(15, this.line.sample(s.distance).speed * this.pace)
+            s.speed = Math.min(15, this.line.sample(s.distance).speed * this.speedFactor)
             const next = this.project()
             if (next && !next.outside) return next
         }

@@ -1,6 +1,6 @@
 {
   "name": "car-simulator",
-  "version": "2027.2.3",
+  "version": "2027.3.0",
   "private": true,
   "type": "module",
   "engines": { "node": ">=22.17" },

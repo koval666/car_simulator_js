@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { rotateBodyVector, validateVehicleProfile, vehicleFormat } from '../../src/vehicle/profile.ts'
+import { BotPace } from '../../src/multiplayer/botPace.ts'
 import { openData } from './data.mjs'
 import { readChassis } from './chassis.mjs'
 import { readDimensions } from './dimensions.mjs'
@@ -335,9 +336,14 @@ function main() {
         throttleMap: values['throttle-map'], bodyStyle: values['body-style'],
         staticAero: values['static-aero'], axleTyreCurves: values['axle-tyre-curves']
     })
+    const pace = new BotPace(profile)
+    const { acceleration } = pace.limitsAt(50 / 3.6, 0)
+    const cornerSpeed = pace.cornerSpeed(1 / 50) * 3.6
     mkdirSync(dirname(output), { recursive: true })
     writeFileSync(output, JSON.stringify(profile, null, 2) + '\n')
     console.log(profile.name, profile.revision, '→', output)
+    console.log('AI, ускорение при 50 км/ч', acceleration.toFixed(2), 'м/с²,',
+        'поворот радиусом 50 м', cornerSpeed.toFixed(1), 'км/ч')
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {

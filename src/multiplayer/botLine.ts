@@ -5,6 +5,7 @@ import type { VehicleProfile } from '../vehicle/profile'
 import { allowsVehicle } from '../world/tracks/access'
 import type { Course } from '../world/tracks/course'
 import type { TrackSurface } from '../world/tracks/trackSurface'
+import { BotPace } from './botPace'
 
 const botVehicles = vehicles.filter(vehicle => !isKart(vehicle.id))
 
@@ -33,14 +34,14 @@ export async function loadBotLine(slug: string) {
 }
 
 type Node = {
-    x: number, z: number, y: number, distance: number, speed: number, yaw: number
+    x: number, z: number, y: number, distance: number, speed: number, yaw: number, curvature: number
 }
 
 function gap(a: Node, b: Node) {
     return Math.hypot(b.x - a.x, b.z - a.z)
 }
 
-function preparePath(data: Float32Array, corridor: number[]) {
+function preparePath(data: Float32Array, corridor: number[], pace: BotPace) {
     if (corridor.length !== data.length) throw new Error('Траектория AI не соответствует трассе')
     const count = data.length / 4
     const corrections = Array.from({ length: count }, (_, i) => {
@@ -61,33 +62,49 @@ function preparePath(data: Float32Array, corridor: number[]) {
             x += delta.x * weight
             z += delta.z * weight
         }
-        return { x, z, y: data[4 * i + 1], distance: 0, speed: data[4 * i + 3], yaw: 0 }
+        return { x, z, y: data[4 * i + 1], distance: 0, speed: 0, yaw: 0, curvature: 0 }
     })
     let length = 0
     for (const [i, node] of nodes.entries()) {
         const a = nodes[(i + count - 3) % count]
         const b = nodes[(i + 3) % count]
-        const bend = (node.x - a.x) * (b.z - node.z) - (node.z - a.z) * (b.x - node.x)
-        const curvature = 2 * Math.abs(bend) / (gap(a, node) * gap(node, b) * gap(a, b))
         const segment = gap(node, nodes[(i + 1) % count])
-        if (!(segment > .01 && segment < 10 && node.speed > 0 && Number.isFinite(curvature))) {
+        if (!(segment > .01 && segment < 10 && data[4 * i + 3] > 0 && gap(a, b) > .01)) {
             throw new Error('Разрыв траектории AI')
         }
         node.distance = length
         length += segment
         node.yaw = Math.atan2(a.x - b.x, a.z - b.z)
-        node.speed = Math.min(54, 4 + .78 * node.speed, Math.sqrt(8.7 / Math.max(.001, curvature)))
+    }
+    for (const [i, node] of nodes.entries()) {
+        const next = nodes[(i + 1) % count]
+        const angle = next.yaw - node.yaw
+        node.curvature = Math.atan2(Math.sin(angle), Math.cos(angle)) / gap(node, next)
+    }
+    for (const [i, node] of nodes.entries()) {
+        const previous = nodes[(i + count - 1) % count]
+        node.speed = pace.cornerSpeed(Math.max(Math.abs(previous.curvature), Math.abs(node.curvature)))
     }
     for (let i = 2 * count - 1; i >= 0; i--) {
         const node = nodes[i % count]
         const next = nodes[(i + 1) % count]
-        node.speed = Math.min(node.speed, Math.sqrt(next.speed ** 2 + 2 * 7 * gap(node, next)))
+        if (node.speed <= next.speed) continue
+        const braking = .9 * pace.limitsAt(next.speed, node.curvature).braking
+        node.speed = Math.min(node.speed, Math.sqrt(next.speed ** 2 + 2 * braking * gap(node, next)))
+    }
+    for (let i = 0; i < 2 * count; i++) {
+        const node = nodes[i % count]
+        const next = nodes[(i + 1) % count]
+        if (next.speed <= node.speed) continue
+        const acceleration = Math.max(0, pace.limitsAt(node.speed, node.curvature).acceleration)
+        next.speed = Math.min(next.speed, Math.sqrt(node.speed ** 2 + 2 * acceleration * gap(node, next)))
     }
     return { length, nodes }
 }
 
 export class BotLine {
     readonly length: number
+    readonly pace: BotPace
     readonly geometry: ReturnType<typeof bodyGeometry>
     private readonly nodes: Node[]
     private readonly limits?: TrackLimits
@@ -99,7 +116,8 @@ export class BotLine {
 
         if (isKart(vehicle.id)) throw new Error('В заезде с AI нельзя использовать карт')
         this.geometry = bodyGeometry(vehicle)
-        const path = preparePath(data, course.corridor)
+        this.pace = new BotPace(vehicle)
+        const path = preparePath(data, course.corridor, this.pace)
         this.length = path.length
         this.nodes = path.nodes
         if (!course.validSurfaces) this.limits = new TrackLimits(course)
@@ -117,15 +135,14 @@ export class BotLine {
         }
         const a = nodes[first]
         const b = nodes[last] ?? nodes[0]
-        const fraction = (s - a.distance) / ((b.distance || length) - a.distance)
-        const angle = b.yaw - a.yaw
-        const turn = Math.atan2(Math.sin(angle), Math.cos(angle))
+        const offset = s - a.distance
+        const fraction = offset / ((b.distance || length) - a.distance)
         return {
             x: a.x + (b.x - a.x) * fraction,
             z: a.z + (b.z - a.z) * fraction,
             y: a.y + (b.y - a.y) * fraction,
-            yaw: a.yaw + turn * fraction,
-            curvature: turn / ((b.distance || length) - a.distance),
+            yaw: a.yaw + a.curvature * offset,
+            curvature: a.curvature,
             speed: a.speed + (b.speed - a.speed) * fraction
         }
     }

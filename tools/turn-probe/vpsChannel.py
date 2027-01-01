@@ -14,6 +14,9 @@ import time
 from pathlib import Path
 
 
+STAGE_SECONDS = {'smoke': 2, 'full': 5, 'limit': 5, 'steady': 30}
+
+
 class StopMeasurement(Exception):
     pass
 
@@ -53,7 +56,7 @@ def nft(*args, rules=None):
 
 
 def protect_ports(table, ports, peer, ssh_port, mode):
-    quota = {'smoke': 5_000_000, 'full': 300_000_000, 'limit': 1_050_000_000}[mode]
+    quota = {'smoke': 5_000_000, 'full': 300_000_000, 'limit': 1_050_000_000, 'steady': 1_150_000_000}[mode]
     lifetime = 75 if mode == 'smoke' else 225
     monitored = '{ ' + ', '.join(map(str, ports)) + ' }'
     nft('-f', '-', rules=f'''
@@ -102,10 +105,10 @@ def prepare_server(directory):
 
 
 def start_server(directory, address, port, mode):
-    bitrate_limit = {'smoke': '2M/2', 'full': '39M/2', 'limit': '110M/2'}[mode]
+    bitrate_limit = {'smoke': '2M/2', 'full': '39M/2', 'limit': '110M/2', 'steady': '44M/2'}[mode]
     return subprocess.Popen(
         [directory + '/iperf3', '-s', '-1', '-4', '-B', address, '-p', str(port),
-         '--idle-timeout', '6', '--server-max-duration', '2' if mode == 'smoke' else '5',
+         '--idle-timeout', '6', '--server-max-duration', str(STAGE_SECONDS[mode]),
          '--server-bitrate-limit', bitrate_limit],
         user='nobody', group='nogroup', extra_groups=[], env={'LD_LIBRARY_PATH': directory},
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -123,7 +126,7 @@ def serve(directory, address, ports, mode, check):
             time.sleep(0.025)
 
         print(json.dumps({'ports': ports}))
-        deadline = time.monotonic() + (12 if mode == 'smoke' else 15)
+        deadline = time.monotonic() + STAGE_SECONDS[mode] + 10
         while any(server.poll() is None for server in servers):
             if time.monotonic() >= deadline:
                 raise StopMeasurement('iperf')
@@ -172,8 +175,10 @@ def measure(table, mode):
     with tempfile.TemporaryDirectory() as directory:
         prepare_server(directory)
         time.sleep(2)
-        for request in sys.stdin.buffer:
+        for index, request in enumerate(sys.stdin.buffer):
             if request not in (b'1\n', b'2\n'):
+                raise StopMeasurement('failed')
+            if mode == 'steady' and (index >= 4 or request != b'2\n'):
                 raise StopMeasurement('failed')
             check(force=True)
             serve(directory, address, ports[:int(request)], mode, check)
@@ -182,7 +187,7 @@ def measure(table, mode):
 if __name__ == '__main__':
     try:
         table, mode = sys.argv[1:3]
-        if not re.fullmatch(r'ya_channel_[0-9a-f]{20}', table) or mode not in ('full', 'smoke', 'limit'):
+        if not re.fullmatch(r'ya_channel_[0-9a-f]{20}', table) or mode not in STAGE_SECONDS:
             raise StopMeasurement('failed')
         measure(table, mode)
     except Exception as error:

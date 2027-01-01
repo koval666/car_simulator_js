@@ -16,8 +16,8 @@ export function sshArgs(command) {
     ];
 }
 
-export function channelStages(smoke = false, limit = false) {
-    if (smoke && limit) throw new Error('Нельзя совместить пробный замер с проверкой до 100 Мбит/с.');
+export function channelStages(smoke = false, limit = false, steady = false) {
+    if ([smoke, limit, steady].filter(Boolean).length > 1) throw new Error('Нельзя совмещать профили замера.');
     const stages = [];
     function addRate(protocol, targetMbps, bothMbps) {
         const seconds = smoke ? 2 : 5;
@@ -27,7 +27,11 @@ export function channelStages(smoke = false, limit = false) {
         stages.push({ protocol, direction: 'both', targetMbps: bothMbps, seconds });
     }
 
-    if (limit) {
+    if (steady) {
+        for (const targetMbps of [25, 30, 35, 40]) {
+            stages.push({ protocol: 'udp', direction: 'both', targetMbps, seconds: 30 });
+        }
+    } else if (limit) {
         addRate('tcp', 100, 100);
         for (const rate of [40, 50, 75, 100]) addRate('udp', rate, rate);
     } else if (smoke) {
@@ -84,15 +88,15 @@ function runClient(iperf, stage, direction, port, signal) {
     });
 }
 
-function serverCommand(smoke, limit, length) {
+function serverCommand(mode, length) {
     const table = 'ya_channel_' + randomBytes(10).toString('hex');
     return [
         'systemd-run --quiet --wait --pipe --collect --unit=ya-turn-channel',
         '--setenv=SSH_CONNECTION -p PrivateTmp=yes -p NoNewPrivileges=yes -p LimitCORE=0',
-        `-p RuntimeMaxSec=${smoke ? 80 : 230} -p TimeoutStopSec=3`,
+        `-p RuntimeMaxSec=${mode === 'smoke' ? 80 : 230} -p TimeoutStopSec=3`,
         `-p 'ExecStopPost=/usr/sbin/nft destroy table inet ${table}'`,
         "/usr/bin/python3 -IBu -c 'import sys; exec(sys.stdin.buffer.read(int(sys.argv[3])))'",
-        table, smoke ? 'smoke' : limit ? 'limit' : 'full', length
+        table, mode, length
     ].join(' ');
 }
 
@@ -138,11 +142,12 @@ async function measureStage(iperf, stage, ssh, lines, onStage, signal) {
     return result;
 }
 
-export async function measureChannel({ iperf, smoke = false, limit = false, onStage = () => {}, onResult = () => {}, signal }) {
-    const schedule = channelStages(smoke, limit);
+export async function measureChannel({ iperf, smoke = false, limit = false, steady = false, onStage = () => {}, onResult = () => {}, signal }) {
+    const schedule = channelStages(smoke, limit, steady);
+    const mode = steady ? 'steady' : smoke ? 'smoke' : limit ? 'limit' : 'full';
     const source = await readFile(new URL('./vpsChannel.py', import.meta.url));
     const clients = new AbortController();
-    const ssh = spawn('ssh.exe', sshArgs(serverCommand(smoke, limit, source.length)), {
+    const ssh = spawn('ssh.exe', sshArgs(serverCommand(mode, source.length)), {
         windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], timeout: smoke ? 90000 : 240000
     });
     const closed = new Promise(resolve => ssh.once('close', resolve));
@@ -165,7 +170,7 @@ export async function measureChannel({ iperf, smoke = false, limit = false, onSt
             const result = skip
                 ? { ...stage, rx: null, tx: null, skipped: true, reason: 'udp-loss' }
                 : await measureStage(iperf, stage, ssh, lines, onStage, clients.signal);
-            if (limit && stage.protocol === 'udp' && !skip) {
+            if ((limit || steady) && stage.protocol === 'udp' && !skip) {
                 for (const direction of directions) {
                     if (result[direction].lossPercent >= 1) stopped.add(direction);
                 }

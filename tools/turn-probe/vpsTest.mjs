@@ -20,7 +20,8 @@ function describe(stage) {
 }
 
 function summary(report) {
-    const profile = report.limit ? 'До 100 Мбит/с' : report.smoke ? 'Пробный' : 'До 36 Мбит/с'
+    const profile = report.steady ? 'Встречный UDP 25–40 Мбит/с, по 30 с на ступень'
+        : report.limit ? 'До 100 Мбит/с' : report.smoke ? 'Пробный' : 'До 36 Мбит/с'
     const rows = [
         '# Проверка канала VPS',
         '',
@@ -77,12 +78,14 @@ function save(base, report) {
 async function run(mode) {
     const smoke = mode === '--smoke'
     const limit = mode === '--limit'
+    const steady = mode === '--steady'
     const startedAt = new Date().toISOString()
     const base = join(reports, 'vps-' + startedAt.replace(/[:.]/g, '-'))
-    const report = { startedAt, smoke, limit, status: 'В процессе', stages: [], warnings: [] }
+    const report = { startedAt, smoke, limit, steady, status: 'В процессе', stages: [], warnings: [] }
     mkdirSync(reports, { recursive: true })
     save(base, report)
     console.log('Отчёт', base + '.md')
+    if (steady) console.log('Встречный UDP 25, 30, 35 и 40 Мбит/с на сторону по 30 с. До 975 МБ полезных данных суммарно.')
     if (limit) console.log('До 100 Мбит/с на каждое направление одновременно. Расчётный объём около 913 МБ суммарно.')
     const controller = new AbortController()
     const cancel = () => controller.abort()
@@ -100,7 +103,7 @@ async function run(mode) {
         signal.throwIfAborted()
         console.log('Проверяю доступ к VPS и отсутствие активных заездов через реле.')
         await measureChannel({
-            iperf, signal, smoke, limit,
+            iperf, signal, smoke, limit, steady,
             onStage(stage) {
                 report.current = { ...stage, startedMs: Date.now() }
                 console.log(`[${stage.index}/${stage.total}] ${describe(stage)}`)
@@ -136,7 +139,7 @@ async function run(mode) {
             console.log('Завершаю сбор показателей.')
             try {
                 const { samples, monitor, warnings } = await telemetry.finish({
-                    includeNextSample: limit && !process.exitCode
+                    includeNextSample: (limit || steady) && !process.exitCode
                 })
                 report.samples = samples
                 report.monitor = monitor
@@ -156,11 +159,11 @@ async function run(mode) {
 }
 
 const [mode, ...extra] = process.argv.slice(2)
-if (!extra.length && ['--run', '--smoke', '--limit'].includes(mode)) {
+if (!extra.length && ['--run', '--smoke', '--limit', '--steady'].includes(mode)) {
     run(mode).catch(() => {
         console.error('Не удалось сохранить отчёт. Проверьте права и свободное место. Можно включить VPN.')
         process.exitCode = 1
     })
 } else {
-    console.log('Без VPN откройте vps-test.cmd (до 36 Мбит/с) или vps-100.cmd (до 100 Мбит/с). Короткая проверка — node vpsTest.mjs --smoke.')
+    console.log('Без VPN откройте vps-test.cmd (до 36 Мбит/с), vps-100.cmd (до 100 Мбит/с) или vps-steady.cmd (встречный UDP 25–40 Мбит/с). Короткая проверка — node vpsTest.mjs --smoke.')
 }

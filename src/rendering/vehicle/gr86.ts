@@ -298,32 +298,67 @@ export function setBrakeLights(lights: Set<T.MeshStandardMaterial>, braking: boo
     for (const light of lights) light.emissiveIntensity = braking ? 3 : .03
 }
 
-// Коэффициенты восстанавливают яркость выбранной краски из тёмных цветов исходных ливрей.
-const liveryMasks = new Map([
+type LiveryMask = { red: boolean, gain: number, logos?: T.Vector4[] }
+
+// У обоих бортов своя развёртка. Разбиваем область надписи, чтобы не захватить соседние полосы.
+function logoArea(left: number, top: number, right: number, bottom: number) {
+    return new T.Vector4(left, top, right, bottom).divideScalar(2048)
+}
+
+const liveryMasks = new Map<string, LiveryMask>([
     ['Stickers', { red: false, gain: 1 }],
-    ['BODYL', { red: false, gain: 19 }],
-    ['carpaint', { red: false, gain: 19 }],
+    ['BODYL', { red: false, gain: 19, logos: [
+        logoArea(737, 537, 1096, 619),
+        logoArea(1012, 615, 1096, 626),
+        logoArea(718, 1582, 766, 1650),
+        logoArea(727, 1574, 766, 1583),
+        logoArea(754, 1548, 820, 1659),
+        logoArea(809, 1546, 1005, 1643),
+        logoArea(958, 1528, 1193, 1596)
+    ] }],
+    ['carpaint', { red: false, gain: 19, logos: [
+        logoArea(636, 438, 908, 532),
+        logoArea(900, 438, 1113, 551),
+        logoArea(612, 1555, 663, 1630),
+        logoArea(648, 1527, 885, 1636),
+        logoArea(878, 1504, 1082, 1583)
+    ] }],
     ['skin', { red: true, gain: 8 }],
     ['carpaint_skin', { red: true, gain: 5 }]
 ])
 
-function createLiveryPaint(material: T.MeshStandardMaterial, mask: { red: boolean, gain: number }) {
+function createLiveryPaint(material: T.MeshStandardMaterial, mask: LiveryMask) {
     const paint = new T.Color(-1, -1, -1)
     const kart = material.name === 'Stickers'
+    material.customProgramCacheKey = () => 'livery-' + (mask.logos?.length ?? 0)
     material.onBeforeCompile = shader => {
         shader.uniforms.liveryPaint = { value: paint }
         shader.uniforms.redLivery = { value: mask.red }
         shader.uniforms.liveryGain = { value: mask.gain }
+        if (mask.logos) {
+            shader.defines = { ...shader.defines, LOGO_COUNT: mask.logos.length }
+            shader.uniforms.logoAreas = { value: mask.logos }
+        }
         // Полосы и надписи запечены в одну текстуру без отдельной маски.
         shader.fragmentShader = `
             uniform vec3 liveryPaint;
             uniform bool redLivery;
             uniform float liveryGain;
+            #ifdef LOGO_COUNT
+                uniform vec4 logoAreas[LOGO_COUNT];
+            #endif
         ` + shader.fragmentShader.replace('#include <map_fragment>', `
             #include <map_fragment>
             if (liveryPaint.r >= 0.0) {
                 vec3 sticker = redLivery ? diffuseColor.bgr : diffuseColor.rgb;
                 float mask = smoothstep(0.01, 0.08, (sticker.b - max(sticker.r, sticker.g)) * liveryGain);
+                #if defined(LOGO_COUNT) && defined(USE_MAP)
+                    vec2 uv = fract(vMapUv);
+                    for (int i = 0; i < LOGO_COUNT; i++) {
+                        vec4 area = logoAreas[i];
+                        if (all(greaterThanEqual(uv, area.xy)) && all(lessThanEqual(uv, area.zw))) mask = 0.0;
+                    }
+                #endif
                 float base = min(sticker.r, sticker.g);
                 vec3 painted = vec3(base) + liveryPaint * min(1.0, (sticker.b - base) * liveryGain);
                 diffuseColor.rgb = mix(diffuseColor.rgb, painted, mask);

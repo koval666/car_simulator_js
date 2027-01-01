@@ -1,5 +1,5 @@
 const queueLimit = 16 * 1024
-const connectionTimeoutMs = 20000
+export const connectionTimeoutMs = 20000
 
 export function createEndpoint(iceServers = [], iceTransportPolicy = 'all') {
     const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy })
@@ -37,7 +37,7 @@ export async function describe(pc, signal) {
     return pc.localDescription.toJSON()
 }
 
-function waitForOpen(channel) {
+export function waitForOpen(channel) {
     if (channel.readyState === 'open') return
     return new Promise((resolve, reject) => {
         channel.onopen = resolve

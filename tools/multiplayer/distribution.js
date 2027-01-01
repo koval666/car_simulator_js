@@ -83,7 +83,8 @@ class DistributionLinks {
         const link = new RtcLink(a, b, a + '-' + b, this.#transport, this.#receive, this.#transportProbe?.openEndpoint)
         this.#links.push(link)
         this.#routes[a][b] = this.#routes[b][a] = link
-        await link.connect((from, to, description) => description)
+        if (this.#transportProbe?.connectPair) await this.#transportProbe.connectPair(link)
+        else await link.connect((from, to, description) => description)
     }
 
     bufferedAmount = (from, to) => this.#routes[from][to].bufferedAmount(from)

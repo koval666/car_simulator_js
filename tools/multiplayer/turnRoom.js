@@ -1,6 +1,7 @@
 import { stepsPerSecond } from '../../src/simulation/clock'
 import { nodeCount, runDistribution } from './distribution.js'
 import { sampleApproach, sampleDenseGroup } from './load.js'
+import { connectTurnPair } from './turnPair.js'
 import { TurnRoomError, TurnSession } from './turnSession.js'
 
 export { TurnRoomError }
@@ -30,6 +31,7 @@ class RoomProbe {
     #servers
     #routes
     #sessions = []
+    #connections = new AbortController()
     #onProgress
     #windowMs
     #windows
@@ -55,6 +57,16 @@ class RoomProbe {
         this.#sessions.push(session)
         this.#routes[id][peer] = session
         return session.endpoint
+    }
+
+    async connectPair(link) {
+        const { a, b } = link
+        await connectTurnPair(this.#routes[a][b], this.#routes[b][a], this.#connections.signal)
+        link.sendEvent(a, { type: 'ping' })
+    }
+
+    stopConnecting() {
+        this.#connections.abort()
     }
 
     async start() {
@@ -164,5 +176,7 @@ export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgr
         // Исключения браузера могут содержать адрес сервера и параметры ICE.
         if (error instanceof TurnRoomError) throw error
         throw new TurnRoomError('connection')
+    } finally {
+        probe.stopConnecting()
     }
 }

@@ -67,6 +67,7 @@ function markdown(report) {
         '',
         'RTT и джиттер усреднены по связям с данными. Недоставка игровых пакетов включает задержки и не измеряет потери UDP напрямую. Прочерк означает отсутствие данных.'
     ]
+    if (report.routeNote) lines.push('', report.routeNote)
     if (report.route === null) {
         lines.push('', 'Маршрут Chrome через счётчики не подтверждён. Для продолжения нужны данные обоих адаптеров и первой пары.')
     } else if (report.route) {
@@ -100,7 +101,7 @@ function markdown(report) {
     return lines.join('\n') + '\n'
 }
 
-function replaceFile(path, content) {
+export function replaceFile(path, content) {
     const temp = path + '.tmp'
     writeFileSync(temp, content)
     // В Windows предыдущая версия отчёта может быть ещё занята при чтении.
@@ -115,11 +116,12 @@ function replaceFile(path, content) {
     }
 }
 
-export function createRoomReport(local, pairOnly = false) {
+export function createRoomReport(local, pairOnly = false, chrome = false) {
     const startedAt = new Date().toISOString()
     const prefix = local ? 'local-room-' : pairOnly ? 'vps-pair-' : 'vps-room-'
     const path = join(directory, prefix + startedAt.replace(/[:.]/g, '-'))
     const report = { startedAt, local, status: 'Подготовка', baseline: [], stages: [] }
+    if (chrome) report.routeNote = 'Режим --chrome. Маршрут через VPN не проверяется.'
     mkdirSync(directory, { recursive: true })
 
     function save() {

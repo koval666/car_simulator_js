@@ -8,6 +8,7 @@ const reasons = {
     public: 'Публичная выдача TURN открыта.',
     stale: 'Нет свежего состояния допуска TURN.',
     blocked: 'Монитор VPS заблокировал допуск TURN. В observe также учитывается порог 32 Мбит/с в сумме.',
+    observe: 'Для замера 40 Мбит/с нужен режим observe.',
     issuer: 'Не удалось получить закрытые реквизиты TURN.',
     monitor: 'Не удалось получить корректные показания VPS.',
     ssh: 'Прервано подключение к VPS. Проверьте SSH и ключ хоста.',
@@ -18,17 +19,31 @@ const sampleFields = [
     'rxMbps', 'txMbps', 'cpuPercent', 'ramPercent', 'allocations', 'rxDrops', 'txDrops', 'rxErrors', 'txErrors'
 ]
 
-function readSample(data) {
+function readSample(data, capacity, clock) {
     const sample = { timestampMs: Date.now() }
     for (const name of sampleFields) {
         if (!Number.isFinite(data[name]) || data[name] < 0) throw new Error(reasons.monitor)
         sample[name] = data[name]
     }
+    if (capacity) {
+        if (!Number.isFinite(data.clockMs) || !(data.durationMs > 0) || !Number.isFinite(data.durationMs)
+            || typeof data.blocked !== 'boolean') throw new Error(reasons.monitor)
+        sample.durationMs = data.durationMs
+        sample.blocked = data.blocked
+        if (clock) {
+            // The VPS read its monotonic clock between request and reply. Bound both
+            // endpoints in Chrome wall time without assuming synchronized machines.
+            const elapsedMs = data.clockMs - clock.remoteMs
+            sample.earliestStartMs = clock.beforeMs + elapsedMs - data.durationMs
+            sample.latestEndMs = clock.afterMs + elapsedMs
+        }
+    }
     return sample
 }
 
-export function privateTurnStopReason(sample, idle = false) {
-    if (Math.max(sample.rxMbps, sample.txMbps) >= 35) return 'Вход или выход VPS достиг 35 Мбит/с.'
+export function privateTurnStopReason(sample, idle = false, capacity = false) {
+    const limit = capacity ? 48 : 35
+    if (Math.max(sample.rxMbps, sample.txMbps) >= limit) return `Вход или выход VPS достиг ${limit} Мбит/с.`
     if (sample.cpuPercent >= 80) return 'Загрузка CPU на VPS достигла 80%.'
     if (sample.ramPercent >= 90) return 'Занятая память VPS достигла 90%.'
     if (idle && (sample.allocations || sample.rxMbps + sample.txMbps > 0.1)) return reasons.busy
@@ -46,14 +61,15 @@ function readServers(pairs, count) {
     })
 }
 
-export async function startPrivateTurn({ signal, onSample, onStop }) {
+export async function startPrivateTurn({ signal, onSample, onStop, capacity = false }) {
     const source = await readFile(new URL('./vpsPrivate.py', import.meta.url))
     signal.throwIfAborted()
-    const command = `ulimit -c 0 && exec /usr/bin/python3 -IBu -c 'import sys; exec(sys.stdin.buffer.read(${source.length}))'`
+    const command = `ulimit -c 0 && exec /usr/bin/python3 -IBu -c 'import sys; exec(sys.stdin.buffer.read(${source.length}))'${capacity ? ' --chrome40' : ''}`
     const ssh = spawn('ssh.exe', sshArgs(command), { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
     const closed = new Promise(resolve => ssh.once('close', resolve))
     const ready = Promise.withResolvers()
     let watchdog = setTimeout(() => fail(reasons.ssh), 15000)
+    let clock
     let pending
     let stopping = false
     let idle = true
@@ -79,11 +95,12 @@ export async function startPrivateTurn({ signal, onSample, onStop }) {
     }
 
     function issue(count) {
-        if (stopping || pending || ![1, 6, 18, 42].includes(count)) {
+        const allowed = capacity ? idle && count === 24 : [1, 6, 18, 42].includes(count)
+        if (stopping || pending || !allowed) {
             return Promise.reject(new Error(reasons.issuer))
         }
         idle = false
-        pending = { count, ...Promise.withResolvers() }
+        pending = { count, beforeMs: Date.now(), ...Promise.withResolvers() }
         ssh.stdin.write(count + '\n')
         return pending.promise
     }
@@ -100,14 +117,18 @@ export async function startPrivateTurn({ signal, onSample, onStop }) {
             }
             if (message.pairs && pending) {
                 const servers = readServers(message.pairs, pending.count)
+                if (capacity) {
+                    if (!Number.isFinite(message.clockMs)) return fail(reasons.monitor)
+                    clock = { beforeMs: pending.beforeMs, remoteMs: message.clockMs, afterMs: Date.now() }
+                }
                 pending.resolve(servers)
                 pending = undefined
                 return
             }
-            const sample = readSample(message.sample)
+            const sample = readSample(message.sample, capacity, clock)
             clearTimeout(watchdog)
             watchdog = setTimeout(() => fail(reasons.monitor), 5000)
-            const reason = privateTurnStopReason(sample, idle)
+            const reason = privateTurnStopReason(sample, idle, capacity)
             onSample(sample)
             if (reason) return fail(reason)
             ready.resolve()

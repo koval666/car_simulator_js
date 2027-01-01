@@ -1,62 +1,11 @@
-import { resolve } from 'node:path'
+import { bundleProbe, launchChrome, openProbe } from './vpsBrowser.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createRoomReport, sessionLimitBps } from './vpsRoomReport.mjs'
 import { assessRoute, readRouteCounters } from './vpsRoute.mjs'
 
 const stages = [[2, 'normal'], [4, 'normal'], [8, 'normal'], [16, 'normal'], [16, 'dense'], [16, 'handover']]
-const origin = 'http://127.0.0.1'
 
 class MeasurementError extends Error {}
-
-async function bundleRoom() {
-    const { build } = await import('vite')
-    const root = resolve(import.meta.dirname, '../..')
-    const [bundle] = await build({
-        root,
-        configFile: false,
-        envDir: false,
-        publicDir: false,
-        logLevel: 'silent',
-        build: {
-            write: false,
-            minify: false,
-            lib: { entry: resolve(root, 'tools/multiplayer/turnRoom.js'), formats: ['es'] }
-        }
-    })
-    return bundle.output.find(chunk => chunk.isEntry).code
-}
-
-async function launchChrome() {
-    // Отладочный журнал протокола Playwright может содержать аргументы evaluate.
-    delete process.env.DEBUG
-    delete process.env.PWDEBUG
-    const { chromium } = await import('playwright-core')
-    const executablePath = process.env.CHROME_PATH
-    return chromium.launch({
-        ...(executablePath ? { executablePath } : { channel: 'chrome' }),
-        headless: true, timeout: 20_000,
-        handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false
-    })
-}
-
-async function openRoom(browser, code, onProgress) {
-    const page = await browser.newPage({ serviceWorkers: 'block' })
-    await page.route('**/*', route => {
-        const url = route.request().url()
-        if (url === origin + '/') {
-            return route.fulfill({
-                contentType: 'text/html',
-                body: '<!doctype html><meta charset="utf-8"><title>WebRTC</title>'
-            })
-        }
-        if (url === origin + '/room.js') return route.fulfill({ contentType: 'text/javascript', body: code })
-        return route.abort()
-    })
-    await page.routeWebSocket('**/*', socket => socket.close())
-    await page.exposeFunction('reportRoomProgress', onProgress)
-    await page.goto(origin, { timeout: 10_000 })
-    return page
-}
 
 const invalidPeaks = 'Нет корректных данных о пиках отправки и приёма WebRTC.'
 
@@ -84,9 +33,9 @@ async function measureRoom(page, stage, backend, signal) {
     if (backend && iceServers.length !== pairs) throw new MeasurementError('Не хватает ключей TURN.')
 
     const { room, failure } = await page.evaluate(async options => {
-        const { runTurnRoom, TurnRoomError } = await import('/room.js')
+        const { runTurnRoom, TurnRoomError } = await import('/probe.js')
         try {
-            const room = await runTurnRoom({ ...options, onProgress: window.reportRoomProgress })
+            const room = await runTurnRoom({ ...options, onProgress: window.reportProgress })
             return { room }
         } catch (error) {
             return { failure: error instanceof TurnRoomError ? error.message : 'Сбой сценария WebRTC' }
@@ -112,10 +61,11 @@ async function measureRoom(page, stage, backend, signal) {
 
 async function run(mode) {
     const local = mode === '--local'
+    const chrome = mode === '--chrome'
     const pairOnly = mode === '--pair'
     const verify = pairOnly || mode === '--verified'
     const schedule = pairOnly ? stages.slice(0, 1) : stages
-    const { report, save } = createRoomReport(local, pairOnly)
+    const { report, save } = createRoomReport(local, pairOnly, chrome)
     if (verify) report.route = null
     const controller = new AbortController()
     const { signal } = controller
@@ -139,6 +89,9 @@ async function run(mode) {
     try {
         if (local) {
             console.log('Локальный WebRTC без VPS, SSH и TURN. VPN можно оставить включённым.')
+        } else if (chrome) {
+            console.log(report.routeNote)
+            console.log('Установленный Chrome. После проверки обмена первой пары ещё 5 этапов. Около 3 мин и 200–300 МБ за серию.')
         } else if (verify) {
             console.log('Проверка маршрута Chrome при активном AmneziaVPN. Одна пара через TURN, 20 с передачи.')
             if (!pairOnly) console.log('Только при подтверждении обхода VPN последуют ещё 5 этапов, ориентировочно 200–300 МБ за серию.')
@@ -149,14 +102,14 @@ async function run(mode) {
         }
 
         report.status = 'Подготовка модуля комнаты через Vite'
-        const code = await bundleRoom()
+        const code = await bundleProbe('turnRoom.js')
         signal.throwIfAborted()
         report.status = 'Запуск Chrome'
-        browser = await launchChrome()
+        browser = await launchChrome(chrome)
         signal.throwIfAborted()
         report.chrome = browser.version()
         report.status = 'Подготовка локальной страницы WebRTC'
-        const page = await openRoom(browser, code, progress => {
+        const page = await openProbe(browser, code, progress => {
             if (!current || signal.aborted) return false
             monitorSession(current, progress, local, cancel)
             if (local) checkpoint()
@@ -210,6 +163,16 @@ async function run(mode) {
                 }, local, cancel)
                 signal.throwIfAborted()
 
+                if (chrome && index === 0) {
+                    const delivered = room.sessions.every(session => session.sent > 0 && session.received > 0)
+                    const measured = current.samples.some(sample =>
+                        sample.allocations === 2 && sample.rxMbps > 0 && sample.txMbps > 0)
+                    if (!delivered || !measured) {
+                        throw new MeasurementError('Не подтверждены двусторонний обмен первой пары и трафик VPS при двух выделениях TURN.')
+                    }
+                    console.log('Первая пара передала игровые пакеты в обе стороны. На VPS есть входящий и исходящий трафик.')
+                }
+
                 if (checkRoute) {
                     await wait(1000, undefined, { signal })
                     const after = await readRouteCounters(signal)
@@ -232,8 +195,8 @@ async function run(mode) {
         report.status = (signal.aborted ? signal.reason : reason) + ' ' + report.status
         process.exitCode = 1
     } finally {
-        const cleanup = await Promise.allSettled([browser?.close(), backend?.stop()])
-        const failed = cleanup.some(result => result.status === 'rejected')
+        const [chromeClose, ssh] = await Promise.allSettled([browser?.close(), backend?.stop()])
+        const failed = chromeClose.status === 'rejected' || ssh.status === 'rejected' || (backend && ssh.value !== 0)
         if (failed) {
             report.status += ' Не подтверждено завершение временных процессов.'
             process.exitCode = 1
@@ -251,8 +214,8 @@ async function run(mode) {
 }
 
 const [mode, ...extra] = process.argv.slice(2)
-if (extra.length || !['--local', '--run', '--pair', '--verified'].includes(mode)) {
-    console.error('node tools/turn-probe/vpsRoom.mjs --local | --run | --pair | --verified')
+if (extra.length || !['--local', '--run', '--chrome', '--pair', '--verified'].includes(mode)) {
+    console.error('node tools/turn-probe/vpsRoom.mjs --local | --run | --chrome | --pair | --verified')
     process.exitCode = 1
 } else {
     run(mode).catch(() => {

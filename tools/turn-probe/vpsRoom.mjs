@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createRoomReport, sessionLimitBps } from './vpsRoomReport.mjs'
+import { assessRoute, readRouteCounters } from './vpsRoute.mjs'
 
 const stages = [[2, 'normal'], [4, 'normal'], [8, 'normal'], [16, 'normal'], [16, 'dense'], [16, 'handover']]
 const origin = 'http://127.0.0.1'
@@ -57,7 +58,17 @@ async function openRoom(browser, code, onProgress) {
     return page
 }
 
-function monitorSession(stage, { peakSendBps, peakReceiveBps }, local, cancel) {
+const invalidPeaks = 'Нет корректных данных о пиках отправки и приёма WebRTC.'
+
+function hasValidPeaks(sample) {
+    return Number.isFinite(sample?.peakSendBps) && sample.peakSendBps >= 0
+        && Number.isFinite(sample.peakReceiveBps) && sample.peakReceiveBps >= 0
+}
+
+function monitorSession(stage, progress, local, cancel) {
+    if (!hasValidPeaks(progress)) return cancel(invalidPeaks)
+
+    const { peakSendBps, peakReceiveBps } = progress
     stage.progress = { peakSendBps, peakReceiveBps }
     if (!local && Math.max(peakSendBps, peakReceiveBps) >= sessionLimitBps) {
         cancel('Пик сеанса достиг 250 000 Б/с.')
@@ -83,8 +94,12 @@ async function measureRoom(page, stage, backend, signal) {
     }, { size, scenario, seconds, iceServers })
     signal.throwIfAborted()
     if (failure) throw new MeasurementError(failure + '.')
-    if (room.relay !== Boolean(backend) || room.links !== pairs || room.sessions.length !== pairs * 2) {
+    if (room.relay !== Boolean(backend) || room.links !== pairs || !Array.isArray(room.sessions)
+        || room.sessions.length !== pairs * 2) {
         throw new MeasurementError('Не подтверждены все маршруты WebRTC.')
+    }
+    for (const session of room.sessions) {
+        if (!hasValidPeaks(session)) throw new MeasurementError(invalidPeaks)
     }
     if (!room.sessions.some(session => session.received > 0)) {
         throw new MeasurementError('В комнате не доставлен ни один игровой пакет.')
@@ -95,8 +110,13 @@ async function measureRoom(page, stage, backend, signal) {
     return room
 }
 
-async function run(local) {
-    const { report, save } = createRoomReport(local)
+async function run(mode) {
+    const local = mode === '--local'
+    const pairOnly = mode === '--pair'
+    const verify = pairOnly || mode === '--verified'
+    const schedule = pairOnly ? stages.slice(0, 1) : stages
+    const { report, save } = createRoomReport(local, pairOnly)
+    if (verify) report.route = null
     const controller = new AbortController()
     const { signal } = controller
     const cancel = reason => controller.abort(reason)
@@ -119,6 +139,9 @@ async function run(local) {
     try {
         if (local) {
             console.log('Локальный WebRTC без VPS, SSH и TURN. VPN можно оставить включённым.')
+        } else if (verify) {
+            console.log('Проверка маршрута Chrome при активном AmneziaVPN. Одна пара через TURN, 20 с передачи.')
+            if (!pairOnly) console.log('Только при подтверждении обхода VPN последуют ещё 5 этапов, ориентировочно 200–300 МБ за серию.')
         } else {
             console.log('Запускать лично после отключения VPN. Если VPN включён, нажмите Ctrl+C сейчас.')
             console.log('Старт через 5 с. Около 3 мин и 200–300 МБ суммарно в обе стороны.')
@@ -157,11 +180,21 @@ async function run(local) {
             })
         }
 
-        for (const [size, scenario] of stages) {
+        for (const [index, [size, scenario]] of schedule.entries()) {
             signal.throwIfAborted()
+            if (verify && index > 0 && report.route?.direct !== true) {
+                throw new MeasurementError('Для продолжения нужна успешная проверка маршрута в этом запуске.')
+            }
+            const checkRoute = verify && index === 0
+            let before
+            if (checkRoute) {
+                report.status = 'Проверка интерфейсов перед первой парой.'
+                before = await readRouteCounters(signal)
+                if (!before) throw new MeasurementError('Нужны активный AmneziaVPN, один физический адаптер и доступ к их счётчикам.')
+            }
             current = { size, scenario, seconds: 20, startedMs: Date.now(), samples: [] }
             report.stages.push(current)
-            report.status = '[' + report.stages.length + '/' + stages.length + '] ' + size + ' · ' + scenario
+            report.status = '[' + report.stages.length + '/' + schedule.length + '] ' + size + ' · ' + scenario
             console.log(report.status)
             save()
 
@@ -176,6 +209,15 @@ async function run(local) {
                     peakReceiveBps: Math.max(...room.sessions.map(session => session.peakReceiveBps))
                 }, local, cancel)
                 signal.throwIfAborted()
+
+                if (checkRoute) {
+                    await wait(1000, undefined, { signal })
+                    const after = await readRouteCounters(signal)
+                    signal.throwIfAborted()
+                    report.route = assessRoute(before, after, room)
+                    if (!report.route?.direct) throw new MeasurementError('Обход AmneziaVPN не подтверждён. Остановка после первой пары.')
+                    console.log('Счётчики первой пары подтверждают передачу Chrome вне AmneziaVPN.')
+                }
             } finally {
                 signal.removeEventListener('abort', abort)
                 clearTimeout(deadline)
@@ -183,7 +225,7 @@ async function run(local) {
                 save()
             }
         }
-        report.status = 'Выполнены все этапы.'
+        report.status = pairOnly ? 'Проверена одна пара. Счётчики подтверждают обход AmneziaVPN.' : 'Выполнены все этапы.'
     } catch (error) {
         const fallback = current ? 'Прервано выполнение этапа в браузере.' : 'Не удалось подготовить стенд.'
         const reason = error instanceof MeasurementError ? error.message : fallback
@@ -203,17 +245,17 @@ async function run(local) {
         try {
             save()
         } finally {
-            if (!local && !failed) console.log('Можно включить VPN и сообщить в чат о завершении.')
+            if (mode === '--run' && !failed) console.log('Можно включить VPN и сообщить в чат о завершении.')
         }
     }
 }
 
 const [mode, ...extra] = process.argv.slice(2)
-if (extra.length || !['--local', '--run'].includes(mode)) {
-    console.error('node tools/turn-probe/vpsRoom.mjs --local | --run')
+if (extra.length || !['--local', '--run', '--pair', '--verified'].includes(mode)) {
+    console.error('node tools/turn-probe/vpsRoom.mjs --local | --run | --pair | --verified')
     process.exitCode = 1
 } else {
-    run(mode === '--local').catch(() => {
+    run(mode).catch(() => {
         console.error('Не удалось записать отчёт или завершить стенд.')
         process.exitCode = 1
     })

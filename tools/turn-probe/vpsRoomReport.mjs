@@ -67,6 +67,25 @@ function markdown(report) {
         '',
         'RTT и джиттер усреднены по связям с данными. Недоставка игровых пакетов включает задержки и не измеряет потери UDP напрямую. Прочерк означает отсутствие данных.'
     ]
+    if (report.route === null) {
+        lines.push('', 'Маршрут Chrome через счётчики не подтверждён. Для продолжения нужны данные обоих адаптеров и первой пары.')
+    } else if (report.route) {
+        const { direct, vpn, physical, webrtc } = report.route
+        lines.push('',
+            '## Маршрут Chrome при первой паре',
+            '',
+            direct ? 'Счётчики согласуются с обходом AmneziaVPN.' : 'Обход AmneziaVPN не подтверждён.',
+            '',
+            'Источник | Отправлено, Б | Принято, Б',
+            '---|---:|---:',
+            `WebRTC, оценка | ${webrtc.sent} | ${webrtc.received}`,
+            `Физический адаптер | ${physical.sent} | ${physical.received}`,
+            `AmneziaVPN | ${vpn.sent} | ${vpn.received}`,
+            '',
+            'Оценка WebRTC равна сумме средних скоростей двух сторон, умноженной на длительность игрового окна. ' +
+            'В каждом направлении нужно более 200 000 Б WebRTC, менее 20% этого объёма на VPN и не менее 90% на физическом адаптере. ' +
+            'Счётчики интерфейсов включают фоновый трафик.')
+    }
     if (!report.local) {
         lines.push('',
             '## VPS',
@@ -96,9 +115,9 @@ function replaceFile(path, content) {
     }
 }
 
-export function createRoomReport(local) {
+export function createRoomReport(local, pairOnly = false) {
     const startedAt = new Date().toISOString()
-    const prefix = local ? 'local-room-' : 'vps-room-'
+    const prefix = local ? 'local-room-' : pairOnly ? 'vps-pair-' : 'vps-room-'
     const path = join(directory, prefix + startedAt.replace(/[:.]/g, '-'))
     const report = { startedAt, local, status: 'Подготовка', baseline: [], stages: [] }
     mkdirSync(directory, { recursive: true })

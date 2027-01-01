@@ -298,24 +298,40 @@ export function setBrakeLights(lights: Set<T.MeshStandardMaterial>, braking: boo
     for (const light of lights) light.emissiveIntensity = braking ? 3 : .03
 }
 
-function createKartStickerPaint(material: T.MeshStandardMaterial) {
+// Коэффициенты восстанавливают яркость выбранной краски из тёмных цветов исходных ливрей.
+const liveryMasks = new Map([
+    ['Stickers', { red: false, gain: 1 }],
+    ['BODYL', { red: false, gain: 19 }],
+    ['carpaint', { red: false, gain: 19 }],
+    ['skin', { red: true, gain: 8 }],
+    ['carpaint_skin', { red: true, gain: 5 }]
+])
+
+function createLiveryPaint(material: T.MeshStandardMaterial, mask: { red: boolean, gain: number }) {
     const paint = new T.Color(-1, -1, -1)
+    const kart = material.name === 'Stickers'
     material.onBeforeCompile = shader => {
-        shader.uniforms.kartPaint = { value: paint }
-        // Синие полосы и белые надписи запечены в одну текстуру без отдельной маски.
-        shader.fragmentShader = 'uniform vec3 kartPaint;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+        shader.uniforms.liveryPaint = { value: paint }
+        shader.uniforms.redLivery = { value: mask.red }
+        shader.uniforms.liveryGain = { value: mask.gain }
+        // Полосы и надписи запечены в одну текстуру без отдельной маски.
+        shader.fragmentShader = `
+            uniform vec3 liveryPaint;
+            uniform bool redLivery;
+            uniform float liveryGain;
+        ` + shader.fragmentShader.replace('#include <map_fragment>', `
             #include <map_fragment>
-            if (kartPaint.r >= 0.0) {
-                vec3 sticker = diffuseColor.rgb;
-                float blue = smoothstep(0.01, 0.08, sticker.b - max(sticker.r, sticker.g));
+            if (liveryPaint.r >= 0.0) {
+                vec3 sticker = redLivery ? diffuseColor.bgr : diffuseColor.rgb;
+                float mask = smoothstep(0.01, 0.08, (sticker.b - max(sticker.r, sticker.g)) * liveryGain);
                 float base = min(sticker.r, sticker.g);
-                vec3 painted = vec3(base) + kartPaint * (sticker.b - base);
-                diffuseColor.rgb = mix(sticker, painted, blue);
+                vec3 painted = vec3(base) + liveryPaint * min(1.0, (sticker.b - base) * liveryGain);
+                diffuseColor.rgb = mix(diffuseColor.rgb, painted, mask);
             }
         `)
     }
     return (color?: number) => {
-        if (color === undefined || color === paints.neptune.hex) paint.setRGB(-1, -1, -1)
+        if (color === undefined || (kart && color === paints.neptune.hex)) paint.setRGB(-1, -1, -1)
         else paint.setHex(color)
     }
 }
@@ -324,9 +340,10 @@ export function createBodyPaint(body: T.Object3D) {
     const painters = new Map<T.MeshStandardMaterial, (color?: number) => void>()
     forEachMaterial(body, material => {
         if (!(material instanceof T.MeshStandardMaterial) || painters.has(material)) return
-        if (material.name === 'panels') painters.set(material, createPanelPaint(material))
-        else if (material.name === 'Stickers') painters.set(material, createKartStickerPaint(material))
-        else if (['ext_body', 'ext_door_handle_divet', 'body', 'RT_Skin'].includes(material.name)) {
+        const mask = liveryMasks.get(material.name)
+        if (mask) painters.set(material, createLiveryPaint(material, mask))
+        else if (material.name === 'panels') painters.set(material, createPanelPaint(material))
+        else if (['ext_body', 'ext_door_handle_divet', 'body', 'RT_Skin', 'carbody'].includes(material.name)) {
             const original = material.color.clone()
             painters.set(material, color => material.color.set(color ?? original))
         }

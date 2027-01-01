@@ -25,7 +25,7 @@ export function createDriveDisplay(session: Session, state: ScreenState) {
     const mainMenu = document.querySelector<HTMLDialogElement>('#start-screen')!
     function refreshVehicle() {
         const vehicleName = vehicleTitle(vehicleProfile)
-        mainMenu.querySelector('h1')!.textContent = vehicleName.split(' · ')[0]
+        mainMenu.querySelector('h1')!.textContent = vehicleName.split(' · ')[0].replace(/ SMP Historic Cup$/, '')
         element('site').closest('header')!.querySelector('h1')!.textContent = vehicleName
     }
     refreshVehicle()

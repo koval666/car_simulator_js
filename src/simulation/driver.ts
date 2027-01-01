@@ -149,7 +149,8 @@ function hasLaunchTorque(car: Dynamics) {
 }
 
 function needsAutomaticDownshift(rpm: number, lowerRpm: number) {
-    return rpm < transmission.downshiftRpm && lowerRpm < transmission.upshiftRpm
+    const lowerGearCeiling = transmission.upshiftRpm * .95
+    return rpm < transmission.downshiftRpm && lowerRpm < lowerGearCeiling
 }
 
 const firstKickdownRpm = 4800

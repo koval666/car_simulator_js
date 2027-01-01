@@ -20,7 +20,7 @@ function readBrakeThermal(section) {
 }
 
 function readBrakes(data) {
-    const ini = data.ini('brakes.ini')
+    const ini = data.ini('brakes.ini', { includeSections: ['DATA', 'TEMPS_FRONT', 'TEMPS_REAR'] })
     const brakes = ini.section('DATA')
     const electronics = data.optional('electronics.ini')
     const legacyAbs = electronics?.optional('ABS')
@@ -97,7 +97,7 @@ function describeFiles(files, car, tyres) {
 }
 
 function provenance(files, { index, litres, axleHeights, toeOut, sourceCamber, recordedCamber, body, front, rear }, coastMode) {
-    const type = axle => 'strutCar' in axle.linkage ? 'STRUT' : 'DWB'
+    const type = axle => !axle.linkage ? 'AXLE' : 'strutCar' in axle.linkage ? 'STRUT' : 'DWB'
     const frontType = type(front), rearType = type(rear)
     const suspension = frontType === rearType ? frontType : frontType + ' спереди и ' + rearType + ' сзади'
     const millimeters = value => (1000 * value).toFixed(2)
@@ -147,7 +147,9 @@ function provenance(files, { index, litres, axleHeights, toeOut, sourceCamber, r
         'body.massCenterHeight,body.mountHeight': estimate(height + '. Высоты взвешены по CG_LOCATION для центра масс сухого кузова. Крепление на 80 мм выше. Общий ЦМ учитывает топливо и высоты ступиц по пятну контакта с развалом'),
         'steering.centerAngle,steering.caster': derived('STEER_LOCK / |STEER_RATIO|, наклон оси WBTYRE_BOTTOM → ' + steeringAxis),
         'steering.torqueShare': estimate('Полный момент без усилителя'),
-        'front,rear': source('suspensions.ini FRONT, REAR, ARB и HEAVE при наличии. Точки ' + suspension + ' от ступицы, X внутрь, Y вверх, Z вперёд. Из X каждой точки вычитается RIM_OFFSET, при отсутствии принято 0'),
+        'front,rear': source('suspensions.ini FRONT, REAR, ARB и HEAVE при наличии. Точки '
+            + (rear.linkage ? suspension : frontType + ' спереди')
+            + ' от ступицы, X внутрь, Y вверх, Z вперёд. Из X каждой точки вычитается RIM_OFFSET, при отсутствии принято 0'),
         'front.linkage.staticCamber,rear.linkage.staticCamber': recordedCamber
             ? derived(camber + '. Для штатного положения взяты CAMBER из alignment.csv с расширенной физикой CSP, initial = prepared = defaultValue, '
                 + 'шкала 0,1° за единицу, спереди и сзади ' + recordedCamber.front + '° / ' + recordedCamber.rear + '°, перевод в рад')
@@ -202,10 +204,12 @@ export function importVehicle(dataDirectory, options = {}) {
     const carId = basename(basename(directory).toLowerCase() === 'data' ? dirname(directory) : directory)
     const alignment = options.alignment === undefined ? undefined : { directory: options.alignment, car: carId }
     const data = openData(directory)
-    const car = data.ini('car.ini')
+    const car = data.ini('car.ini', {
+        includeSections: ['HEADER', 'INFO', 'BASIC', 'CONTROLS', 'FUEL', 'FUELTANK', 'RIDE']
+    })
     const tyres = data.ini('tyres.ini')
     const dimensions = geometry ? readDimensions(data, directory) : undefined
-    const chassis = readChassis(data, car, tyres, compound, fuel, bodyStyle, dimensions?.measureBody, alignment)
+    const chassis = readChassis(data, car, tyres, compound, fuel, bodyStyle, dimensions?.measureBody, alignment, options.axleTyreCurves)
     const engineData = data.ini('engine.ini')
     const engine = readEngine(engineData)
     if (options.throttleMap) {
@@ -226,11 +230,11 @@ export function importVehicle(dataDirectory, options = {}) {
         }
     }
     const stopping = readBrakes(data)
-    const wings = readWings(data.ini('aero.ini'), chassis.centerShift, chassis.body.pose.pitch)
+    const wings = readWings(data.ini('aero.ini'), chassis.centerShift, chassis.body.pose.pitch, options.staticAero)
     const profile = {
         ...vehicleFormat,
         id: id ?? carId,
-        name: car.section('INFO').text('SCREEN_NAME'),
+        name: options.name?.trim() || car.section('INFO').text('SCREEN_NAME'),
         sourceSetup: { compoundIndex: chassis.index, fuelLitres: chassis.litres },
         provenance: {
             ...provenance(describeFiles(data.files, car, tyres), chassis, engineData.section('HEADER').text('COAST_CURVE')),
@@ -258,6 +262,14 @@ export function importVehicle(dataDirectory, options = {}) {
         engine, transmission: drive.transmission, brakes: stopping.brakes,
         wings, dragArea: 0,
         setup: { ...drive.setup, ...stopping.setup, pressure: chassis.front.tire.coldPressure }
+    }
+    if (options.name?.trim()) {
+        profile.provenance['name,steering.lock'].detail = 'Название задано при импорте, car.ini CONTROLS.STEER_LOCK от центра'
+    }
+    if (options.staticAero) {
+        profile.provenance['wings.controllers'] = {
+            kind: 'estimate', detail: 'Взяты исходные ANGLE без DYNAMIC_CONTROLLER по --static-aero'
+        }
     }
     if (dimensions) {
         profile.provenance['body.length,body.width,body.height,body.frontOverhang'] = {
@@ -294,9 +306,11 @@ export function importVehicle(dataDirectory, options = {}) {
 function main() {
     const { positionals, values } = parseArgs({
         options: {
-            id: { type: 'string' }, version: { type: 'string' }, compound: { type: 'string' }, fuel: { type: 'string' },
+            id: { type: 'string' }, name: { type: 'string' }, version: { type: 'string' },
+            compound: { type: 'string' }, fuel: { type: 'string' },
             sfx: { type: 'string' }, measurements: { type: 'string' }, cylinders: { type: 'string' },
-            'throttle-map': { type: 'boolean' },
+            'throttle-map': { type: 'boolean' }, 'static-aero': { type: 'boolean' },
+            'axle-tyre-curves': { type: 'boolean' },
             'powertrain-measurement': { type: 'string', multiple: true },
             'final-drive': { type: 'string', multiple: true }, 'reverse-like-first': { type: 'boolean' },
             'body-style': { type: 'string' }, geometry: { type: 'boolean' }, alignment: { type: 'string', multiple: true }
@@ -305,7 +319,7 @@ function main() {
     })
     const [input, output] = positionals
     if (positionals.length !== 2 || extname(output).toLowerCase() !== '.json') {
-        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--throttle-map] [--powertrain-measurement JSON] [--final-drive TEETH/TEETH] [--reverse-like-first] [--sfx PATH] [--measurements CSV] [--cylinders N] [--body-style open-wheel] [--geometry] [--alignment SESSION]')
+        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--name NAME] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--throttle-map] [--static-aero] [--axle-tyre-curves] [--powertrain-measurement JSON] [--final-drive TEETH/TEETH] [--reverse-like-first] [--sfx PATH] [--measurements CSV] [--cylinders N] [--body-style open-wheel] [--geometry] [--alignment SESSION]')
     }
     if (values.compound !== undefined && !/^\d+$/.test(values.compound)) throw new Error('Ожидается индекс состава шин')
     const compound = values.compound === undefined ? undefined : Number(values.compound)
@@ -318,7 +332,8 @@ function main() {
     const powertrainMeasurement = values['powertrain-measurement']?.[0]
     const profile = importVehicle(input, {
         ...values, compound, fuel, alignment, powertrainMeasurement, finalDrive, reverseLikeFirst: values['reverse-like-first'],
-        throttleMap: values['throttle-map'], bodyStyle: values['body-style']
+        throttleMap: values['throttle-map'], bodyStyle: values['body-style'],
+        staticAero: values['static-aero'], axleTyreCurves: values['axle-tyre-curves']
     })
     mkdirSync(dirname(output), { recursive: true })
     writeFileSync(output, JSON.stringify(profile, null, 2) + '\n')

@@ -16,11 +16,11 @@ function axle(transforms, end) {
     return { track, z }
 }
 
-function bounds(buffer) {
+function bounds(buffer, exterior = false) {
     const low = [Infinity, Infinity, Infinity]
     const high = [-Infinity, -Infinity, -Infinity]
-    readKn5(buffer, ({ vertices, indices, active }) => {
-        if (!active) return
+    readKn5(buffer, ({ vertices, indices, active, visible, renderable, lodIn }) => {
+        if (!active || (exterior && (!visible || !renderable || lodIn > 0))) return
         for (const index of indices) {
             for (let axis = 0; axis < 3; axis++) {
                 const value = vertices[index * 3 + axis]
@@ -30,7 +30,7 @@ function bounds(buffer) {
         }
     })
     if (!low.every((v, i) => Number.isFinite(high[i] - v) && high[i] > v)) {
-        throw new Error('Некорректные границы collider.kn5')
+        throw new Error('Некорректные границы модели KN5')
     }
     return { low, high }
 }
@@ -39,16 +39,20 @@ export function readDimensions(data, directory) {
     const file = data.ini('lods.ini').section('LOD_0').text('FILE')
     if (!/^[^/\\:]+\.kn5$/i.test(file)) throw new Error('Ожидается имя файла KN5 в LOD_0')
     const root = dirname(directory)
-    const { transforms } = readKn5(readFileSync(join(root, file)), () => {})
+    const model = readFileSync(join(root, file))
+    const { transforms } = readKn5(model, () => {})
     const front = axle(transforms, 'F'), rear = axle(transforms, 'R')
-    const { low, high } = bounds(readFileSync(join(root, 'collider.kn5')))
+    // У SMP F4 и Vesta Drift коллайдер охватывает только часть кузова.
+    const exterior = ['smp_f4_gen2.kn5', 'smp_lada_vesta_drift.kn5'].includes(file.toLowerCase())
+    const source = exterior ? 'LOD_0' : 'collider.kn5'
+    const { low, high } = exterior ? bounds(model, true) : bounds(readFileSync(join(root, source)))
     if (!(high[2] > front.z && front.z > rear.z && rear.z > low[2])) {
         throw new Error('Проверьте направление оси Z и положение осей LOD_0 относительно collider.kn5')
     }
     return {
         detail: file + ' WHEEL, база ' + (front.z - rear.z).toFixed(5) + ' м, колеи '
             + front.track.toFixed(5) + '/' + rear.track.toFixed(5)
-            + ' м. Свесы и габариты по collider.kn5 с учётом осей и шин INI',
+            + ' м. Свесы и габариты по ' + source + ' с учётом осей и шин INI',
         measureBody(body, frontAxle, rearAxle) {
             const frontOverhang = Math.max(high[2] - front.z, frontAxle.tire.radius)
             const rearOverhang = Math.max(rear.z - low[2], rearAxle.tire.radius)

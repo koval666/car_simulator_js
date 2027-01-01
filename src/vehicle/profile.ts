@@ -103,6 +103,7 @@ export type AxleProfile = {
     springForceDelta?: Curve
     heave?: SuspensionForces
     tire: TireProfile
+    liveAxle?: boolean
     linkage?: Linkage
     kinematics?: Kinematics
 }
@@ -344,6 +345,8 @@ function validateAxle(axle: AxleProfile) {
     numbers(axle, ['antiRollRate'], 0)
     numbers(axle, ['leverageGain', 'camberGain'])
     const { tire, linkage, kinematics, spring, springForceDelta, heave } = axle
+    requireValue(axle.liveAxle === undefined || (typeof axle.liveAxle === 'boolean'
+        && (!axle.liveAxle || (!linkage && axle.camberGain === 0))), 'кинематику неразрезного моста')
     requireValue(!!linkage === !!kinematics, 'геометрию и таблицу кинематики')
     if (kinematics) {
         const { travelSteps, steeringSteps, samples } = kinematics

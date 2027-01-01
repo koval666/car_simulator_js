@@ -13,8 +13,8 @@ function readWing(section, centerShift, pitch) {
         area: chord * span,
         position: position.map((value, i) => value - centerShift[i]),
         angle: section.number('ANGLE'),
-        drag: section.curve('LUT_AOA_CD').map(([angle, value]) => [angle, value * dragGain]),
-        lift: section.curve('LUT_AOA_CL').map(([angle, value]) => [angle, value * liftGain]),
+        drag: section.curve('LUT_AOA_CD', { allowConstant: true }).map(([angle, value]) => [angle, value * dragGain]),
+        lift: section.curve('LUT_AOA_CL', { allowConstant: true }).map(([angle, value]) => [angle, value * liftGain]),
         heightDrag: section.text('LUT_GH_CD', '') ? section.curve('LUT_GH_CD') : undefined,
         heightLift: section.text('LUT_GH_CL', '') ? section.curve('LUT_GH_CL') : undefined,
         yawLiftGain: section.number('YAW_CL_GAIN', 0),
@@ -36,9 +36,10 @@ function readController(section) {
     }
 }
 
-export function readWings(ini, centerShift, pitch) {
+export function readWings(ini, centerShift, pitch, staticAero) {
     const wings = ini.numbered('WING').map(section => readWing(section, centerShift, pitch))
     if (!wings.length) throw new Error('В aero.ini нет секций WING')
+    if (staticAero) return wings
     for (const section of ini.numbered('DYNAMIC_CONTROLLER')) {
         const wing = wings[section.number('WING')]
         if (!wing) throw new Error('Неверный индекс крыла в ' + section.source)

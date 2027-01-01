@@ -24,6 +24,7 @@ const denseExterior = {fraction: .28, error: .0006, flags: ['Permissive', 'Prese
 const windowTrim = new Set(['black_glass', 'solid'])
 
 function simplification(level, material, indexCount) {
+    if (['ribwindow2', 'ksGlass', 'glassF', 'int_glass', 'glass'].includes(material.name)) return
     if (level === 'exterior' && indexCount > 30000 && !material.alphaMode) return denseExterior
     const glass = material.doubleSided && material.alphaMode === 'BLEND'
     if ((level === 'distant' || level === 'far') && (glass || windowTrim.has(material.name))) {
@@ -34,6 +35,7 @@ function simplification(level, material, indexCount) {
 }
 
 function selectMesh(mesh) {
+    if (mesh.material.name === 'damage_glass') return false
     if (!mesh.enabled || !mesh.visible || !mesh.renderable || mesh.lodIn > 0) return false
     return mesh.parents.every(p => (p.enabled || p.name === 'COCKPIT_LR')
         && !p.name.startsWith('RIM_BLUR_') && p.name !== 'CINTURE_ON')
@@ -119,7 +121,7 @@ function loadCar(source, profile) {
         offset.z += (hub.z + center.z) / 4
     }
     const toCar = new Matrix4().makeTranslation(offset).multiply(turn)
-    const graphics = data.ini('car.ini').section('GRAPHICS')
+    const graphics = data.ini('car.ini', {includeSections: ['GRAPHICS']}).section('GRAPHICS')
     const eye = new Vector3(...graphics.point('DRIVEREYES')).applyMatrix4(toCar)
     const pitch = graphics.number('ON_BOARD_PITCH_ANGLE', 0) * Math.PI / 180
     const target = new Vector3(0, Math.sin(pitch), -Math.cos(pitch)).add(eye)

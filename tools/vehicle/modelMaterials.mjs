@@ -11,6 +11,8 @@ const screens = new Set(['computer', 'digitalshit', 'gauge_emissive', 'gauge_nee
 const glass = new Set(['glass', 'window', 'normalrearglass', 'detail_glass_clear', 'redtailglass'])
 const carbon = new Set(['RT_Carbon', 'RT_COCKPIT_carbon'])
 const lightAtlases = new Set(['lights_lod0.dds', 'e60_lights_lod0_red.dds'])
+const liveries = new Set(['BODYL', 'skin', 'carpaint', 'carpaint_skin'])
+const painted = new Set(['body', 'RT_Skin', 'carbody', ...liveries])
 
 const panelLabel = /(?:^|[^a-z])(?:car_?paint|body(?:work|paint)?|paint|skin(?:base)?|livery|carrozzeria|bonnet|hood|fender|bumper|door|roof|trunk)(?:[^a-z]|$)/i
 const trimLabel = /glass|window|cockpit|interior|tyre|tire|wheel|rim|badge|decal|sticker|chrome|carbon|trim|light|lamp|rubber|grille|handle/i
@@ -57,6 +59,18 @@ function decode(name, bytes, limit) {
     if (bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return reduce(PNG.sync.read(bytes), limit)
     if (bytes.readUInt16BE(0) === 0xffd8) return reduce(jpeg.decode(bytes), limit)
 
+    if (bytes.length >= 128 && bytes.toString('ascii', 0, 4) === 'DDS '
+        && bytes.readUInt32LE(80) === 0x20001 && bytes.readUInt32LE(88) === 16
+        && bytes.readUInt32LE(92) === 255 && bytes.readUInt32LE(104) === 0xff00) {
+        const width = bytes.readUInt32LE(16), height = bytes.readUInt32LE(12)
+        if (!width || !height || 128 + width * height * 2 > bytes.length) throw new Error('Неполная DDS A8L8 ' + name)
+        const data = Buffer.alloc(width * height * 4)
+        for (let i = 0; i < data.length; i += 4) {
+            data[i] = data[i + 1] = data[i + 2] = bytes[128 + i / 2]
+            data[i + 3] = bytes[129 + i / 2]
+        }
+        return reduce({width, height, data}, limit)
+    }
     const dds = parseDDSHeader(bytes)
     if (!dds) throw new Error(`Не удалось прочитать текстуру KN5 «${name}»`)
     const layer = dds.layers.find(({shape}) => Math.max(shape.width, shape.height) <= limit) ?? dds.layers[0]
@@ -71,7 +85,7 @@ function tiled(texture, repeat) {
 
 function finish({name, properties}) {
     if (glass.has(name)) return [0.1, 0.09]
-    if (name === 'body' || name === 'RT_Skin') return [0.2, 0.24]
+    if (painted.has(name)) return [0.2, 0.24]
     if (/^(mirrors?|chrome|newchrome|rearchrome)$/i.test(name)) return [0.88, 0.14]
     if (/tyre|tire|pneus|rubber|carpet|mousse|fabric/i.test(name)) return [0, 0.86]
     if (/metal|rim|alloy|brakedisk|exhaust|rotor/i.test(name)) return [0.56, 0.38]
@@ -94,7 +108,7 @@ function emission(name, texture) {
     return {}
 }
 
-export function createMaterials({textures, skin, addTexture, interior}) {
+export function createMaterials({textures, skin, addTexture, interior, carId}) {
     const originals = new Map()
     for (const [name, bytes] of textures) originals.set(name.toLowerCase(), bytes)
     const overrides = new Map()
@@ -160,16 +174,19 @@ export function createMaterials({textures, skin, addTexture, interior}) {
         const name = materialName(material, meshName)
         const {txDiffuse, txDetail} = material.textures
         const detail = material.properties.useDetail?.[0] && txDetail
-        const paint = name === 'body' || name === 'RT_Skin'
+        const paint = painted.has(name)
         const preview = !interior && ((detail && !paint) || /cockpit|steer|interior|gauge|computer/i.test(txDiffuse))
         const [metallicFactor, roughnessFactor] = finish(material)
         const layer = transparency(material)
+        if (name === 'glass' && ['smp_lada2101', 'smp_lada_vesta_touring', 'smp_lada_vesta_drift'].includes(carId)) {
+            delete layer.doubleSided
+        }
         const pbr = {metallicFactor, roughnessFactor}
         if (carbon.has(name)) {
             pbr.baseColorTexture = tiled(texture(txDetail, 256), material.properties.detailUVMultiplier[0])
         } else if (txDiffuse) {
-            pbr.baseColorTexture = diffuse(txDiffuse, preview, !!layer.alphaMode)
-            if (detail && name !== 'RT_Skin' && name !== 'RT_COCKPIT_protezione') {
+            pbr.baseColorTexture = liveries.has(name) ? texture(txDiffuse, 2048) : diffuse(txDiffuse, preview, !!layer.alphaMode)
+            if (detail && !liveries.has(name) && name !== 'RT_Skin' && name !== 'RT_COCKPIT_protezione') {
                 pbr.baseColorFactor = [...color(txDetail), 1]
             }
         }

@@ -177,8 +177,13 @@ export function prepareKinematics(linkage: Linkage,
     const { geometry, sign } = prepareGeometry(linkage)
     const rackLimit = -sign * Math.abs(linkage.rackTravelPerDegree) * centerAngle
     const pose = createHubPose()
-    for (let steps = 16; steps <= 64; steps *= 2) {
-        const steeringSteps = rackLimit ? steps : 0
+    const maxSteps = 512
+    let steps = 16
+    let steeringSteps = rackLimit ? steps : 0
+    const exceedsTolerance = (position: number, angle: number) => position > .00005 || angle > .025 * Math.PI / 180
+    while (steps <= maxSteps && steeringSteps <= maxSteps) {
+        let refineTravel = false
+        let refineSteering = false
         const table: Kinematics = {
             travelSteps: steps, steeringSteps, samples: [],
             maxResidual: 0, maxPositionError: 0, maxAngleError: 0
@@ -204,12 +209,21 @@ export function prepareKinematics(linkage: Linkage,
                     }
                     sampleHub(pose, table, bump, droop, travel, command, false)
                     if (steeringSteps && pose.steeringGain <= 0) throw new Error('Рулевая тяга подвески проходит мёртвую точку')
-                    table.maxPositionError = Math.max(table.maxPositionError, Math.hypot(pose.offsetX - x, pose.offsetZ - z))
-                    table.maxAngleError = Math.max(table.maxAngleError, Math.abs(pose.steer - steer), Math.abs(pose.camber - camber))
+                    const positionError = Math.hypot(pose.offsetX - x, pose.offsetZ - z)
+                    const angleError = Math.max(Math.abs(pose.steer - steer), Math.abs(pose.camber - camber))
+                    table.maxPositionError = Math.max(table.maxPositionError, positionError)
+                    table.maxAngleError = Math.max(table.maxAngleError, angleError)
+                    if (exceedsTolerance(positionError, angleError)) {
+                        if (j % 2 === 0) refineTravel = true
+                        if (i % 2 === 0) refineSteering = true
+                    }
                 }
             }
         }
-        if (table.maxPositionError <= .00005 && table.maxAngleError <= .025 * Math.PI / 180) return table
+        if (!exceedsTolerance(table.maxPositionError, table.maxAngleError)) return table
+        const refineBoth = steps < 64 || (!refineTravel && !refineSteering)
+        if (refineTravel || refineBoth) steps *= 2
+        if (refineSteering || refineBoth) steeringSteps *= 2
     }
-    throw new Error('Погрешность интерполяции подвески выше 0,05 мм или 0,025° на сетке 64 × 64')
+    throw new Error('Погрешность интерполяции подвески выше 0,05 мм или 0,025° при пределе сетки ' + maxSteps)
 }

@@ -11,7 +11,7 @@ function numeric(value, source) {
     return number
 }
 
-function parseCurve(rows, separator, source) {
+function parseCurve(rows, separator, source, allowConstant) {
     const curve = []
     for (const [i, row] of rows.entries()) {
         if (!row) continue
@@ -19,16 +19,18 @@ function parseCurve(rows, separator, source) {
         const pair = row.split(separator)
         if (pair.length !== 2) throw new Error('Ожидается пара чисел в ' + location)
         const [x, y] = pair.map(value => numeric(value, location))
+        if (x === curve.at(-1)?.[0] && y === curve.at(-1)[1]) continue
         if (curve.length && x <= curve.at(-1)[0]) throw new Error('Нарушен порядок аргументов в ' + location)
         curve.push([x, y])
     }
+    if (allowConstant && curve.length === 1) curve.push([curve[0][0] + 1, curve[0][1]])
     if (curve.length < 2) throw new Error('Нужно не менее двух точек в ' + source)
     return curve
 }
 
-function readLut(file, read, source) {
+function readLut(file, read, source, allowConstant) {
     if (!/\.lut$/i.test(file)) throw new Error('Ожидается имя LUT в ' + source)
-    return parseCurve(lines(read(file)), '|', file)
+    return parseCurve(lines(read(file)), '|', file, allowConstant)
 }
 
 class Section {
@@ -69,13 +71,13 @@ class Section {
         return values.map(value => numeric(value, source))
     }
 
-    curve(key) {
+    curve(key, { allowConstant } = {}) {
         const value = this.text(key)
         const source = this.source + '.' + key
         if (value.startsWith('(') && value.endsWith(')')) {
-            return parseCurve(value.slice(1, -1).split('|'), '=', source)
+            return parseCurve(value.slice(1, -1).split('|'), '=', source, allowConstant)
         }
-        return readLut(value, this.read, source)
+        return readLut(value, this.read, source, allowConstant)
     }
 }
 
@@ -150,7 +152,7 @@ export function openData(directory) {
             return ratio
         },
         lut: name => readLut(name, read, name),
-        ini: name => parseIni(name, read),
+        ini: (name, options) => parseIni(name, read, options),
         optional: (name, options) => names.has(name) ? parseIni(name, read, options) : undefined,
         files
     }

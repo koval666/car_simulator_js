@@ -6,7 +6,7 @@ import { readStockCamber } from './alignment.mjs'
 
 const radians = Math.PI / 180
 
-function readTire(tyres, name) {
+function readTire(tyres, name, curves) {
     const tire = tyres.section(name)
     const thermal = tyres.section('THERMAL_' + name)
     const width = tire.number('WIDTH')
@@ -43,8 +43,8 @@ function readTire(tyres, name) {
             rollingSpeed: tire.number('ROLLING_RESISTANCE_1') / 1000,
             rollingSlip: tire.number('ROLLING_RESISTANCE_SLIP') / 1000,
             ...(tire.fields.has('FLEX_GAIN') && { rollingFlexGain: tire.number('FLEX_GAIN') }),
-            wear: tire.curve('WEAR_CURVE').map(([distance, percent]) => [distance, percent / 100]),
-            temperature: thermal.curve('PERFORMANCE_CURVE')
+            wear: (curves?.wear ?? tire.curve('WEAR_CURVE')).map(([distance, percent]) => [distance, percent / 100]),
+            temperature: curves?.temperature ?? thermal.curve('PERFORMANCE_CURVE')
         }
     }
 }
@@ -137,18 +137,28 @@ function readAxle(suspensions, name, tire, rackTravelPerDegree, toeOut, camber, 
     const section = suspensions.section(name)
     const heave = suspensions.optional('HEAVE_' + name)
     const spring = readForces(section, name.toLowerCase() + '.spring', provenance)
+    const liveAxle = name === 'REAR' && section.text('TYPE') === 'AXLE'
+    if (liveAxle) {
+        if (toeOut || camber) throw new Error('Для AXLE ожидаются нулевые схождение и развал')
+        provenance['rear.linkage,rear.wheelMass,rear.antiRollRate'] = {
+            kind: 'estimate',
+            detail: 'AXLE с вертикальным ходом ступиц и общим наклоном по разности ходов. Без смещения от тяг и реакции от крутящего момента. '
+                + 'HUB_MASS отнесена ко всему мосту и поделена пополам. При отсутствии ARB.REAR принято 0'
+        }
+    }
     return {
         track: section.number('TRACK'),
-        wheelMass: section.number('HUB_MASS'),
+        wheelMass: section.number('HUB_MASS') / (liveAxle ? 2 : 1),
+        ...(liveAxle && { liveAxle }),
         bump: spring.stopBump + .02,
         droop: spring.stopDroop + .02,
-        antiRollRate: suspensions.section('ARB').number(name),
+        antiRollRate: suspensions.section('ARB').number(name, liveAxle ? 0 : undefined),
         leverageGain: 0,
         camberGain: 0,
         spring,
         heave: heave && readForces(heave, name.toLowerCase() + '.heave', provenance),
         tire,
-        linkage: readLinkage(section, rackTravelPerDegree, toeOut, camber)
+        linkage: liveAxle ? undefined : readLinkage(section, rackTravelPerDegree, toeOut, camber)
     }
 }
 
@@ -227,7 +237,7 @@ function buildSpringForceDelta(axle, restTravel, springForce) {
     }
 }
 
-function loadAxle(suspensions, name, axle, axleMass) {
+function loadAxle(suspensions, name, axle, axleMass, centerAngle, provenance) {
     const section = suspensions.section(name)
     const { tire, spring, heave, wheelMass } = axle
     const load = axleMass * 9.81 / 2
@@ -235,7 +245,6 @@ function loadAxle(suspensions, name, axle, axleMass) {
     const deflection = load / tireRate
     const loadedRadius = tire.radius - deflection
     tire.halfPatchLength = Math.sqrt(deflection * (2 * tire.radius - deflection)) * .8
-    const { hubHeight } = staticHubGeometry(axle, load, tireRate)
 
     const heaveRate = heave?.rate ?? 0
     const rate = spring.rate + heaveRate
@@ -244,12 +253,12 @@ function loadAxle(suspensions, name, axle, axleMass) {
     const rod = section.number('ROD_LENGTH', 0)
     const heaveRod = heave ? suspensions.section('HEAVE_' + name).number('ROD_LENGTH', 0) : 0
     const sprungLoad = load - wheelMass * 9.81
-    let travel
-    if ('strutCar' in axle.linkage && spring.rate > 0) {
+    let travel, springForceDelta
+    if (axle.linkage && 'strutCar' in axle.linkage && spring.rate > 0) {
         try {
             const springForce = prepareStrutForce(axle, rod)
             travel = estimateStrutTravel(axle, sprungLoad, springForce, heaveRod)
-            axle.springForceDelta = buildSpringForceDelta(axle, travel, springForce)
+            springForceDelta = buildSpringForceDelta(axle, travel, springForce)
         } catch (error) {
             throw new Error(name + ' STRUT. ' + error.message, { cause: error })
         }
@@ -257,6 +266,21 @@ function loadAxle(suspensions, name, axle, axleMass) {
         travel = (sprungLoad - spring.rate * rod - heaveRate * heaveRod) / rate
     }
 
+    if (spring.stopBump < 0) {
+        if (spring.stopBump < travel || travel < -spring.stopDroop || springForceDelta || heave) {
+            throw new Error('Проверьте исходные упоры подвески ' + name)
+        }
+        spring.stopBump -= travel
+        spring.stopDroop += travel
+        axle.bump = spring.stopBump + .02
+        axle.droop = spring.stopDroop + .02
+        provenance[name.toLowerCase() + '.spring.stopBump,stopDroop'] = {
+            kind: 'estimate', detail: 'Отрицательный BUMPSTOP_UP. Ходы до обоих упоров пересчитаны от статического положения ступицы ' + travel + ' м'
+        }
+    }
+    if (axle.linkage) axle.kinematics = prepareKinematics(axle.linkage, axle.bump, axle.droop, centerAngle)
+    if (springForceDelta) axle.springForceDelta = springForceDelta
+    const { hubHeight } = staticHubGeometry(axle, load, tireRate)
     const height = loadedRadius - section.number('BASEY') - travel
     return { loadedRadius, travel, height, hubHeight }
 }
@@ -302,7 +326,7 @@ function bodyInertia([w, h, l], dryMass, fuelMass, [x, y, z], pitch) {
     }
 }
 
-function loadBody(car, suspensions, front, rear, fuel, colliders) {
+function loadBody(car, suspensions, front, rear, fuel, colliders, centerAngle, provenance) {
     const tank = car.optional('FUEL')
     const litres = fuel ?? tank?.number('FUEL') ?? 0
     if (!Number.isFinite(litres) || litres < 0 || litres > (tank?.number('MAX_FUEL') ?? 0)) {
@@ -323,8 +347,8 @@ function loadBody(car, suspensions, front, rear, fuel, colliders) {
     const sprungMass = drySprungMass + fuelMass
     const frontWeightShare = (sprungMass * drySprungFrontShare + 2 * front.wheelMass + fuelMass * z / wheelbase) / mass
     const axleHeights = {
-        front: loadAxle(suspensions, 'FRONT', front, mass * frontWeightShare),
-        rear: loadAxle(suspensions, 'REAR', rear, mass * (1 - frontWeightShare))
+        front: loadAxle(suspensions, 'FRONT', front, mass * frontWeightShare, centerAngle, provenance),
+        rear: loadAxle(suspensions, 'REAR', rear, mass * (1 - frontWeightShare), centerAngle, provenance)
     }
     const { pose, tank: tankOffset, modelZ } = prepareBodyPose(
         wheelbase, drySprungFrontShare, axleHeights, [-x, y, -z], fuelMass / sprungMass)
@@ -383,14 +407,20 @@ function openWheelShell(body, front) {
     return points
 }
 
-export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measureBody, alignment) {
-    const suspensions = data.ini('suspensions.ini')
+export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measureBody, alignment, axleTyreCurves) {
+    const suspensions = data.ini('suspensions.ini', {
+        includeSections: ['HEADER', 'BASIC', 'ARB', 'FRONT', 'REAR', 'HEAVE_FRONT', 'HEAVE_REAR', 'AXLE']
+    })
     const index = compound ?? tyres.optional('COMPOUND_DEFAULT')?.number('INDEX') ?? 0
     if (!Number.isSafeInteger(index) || index < 0) throw new Error('Некорректный индекс состава шин')
     const suffix = index ? '_' + index : ''
     const controls = car.section('CONTROLS')
-    const frontTire = readTire(tyres, 'FRONT' + suffix)
-    const rearTire = readTire(tyres, 'REAR' + suffix)
+    const curves = axle => axleTyreCurves ? {
+        wear: data.lut('tyre_wearcurve_' + axle + '.lut'),
+        temperature: data.lut('tyre_perfcurve_' + axle + '.lut')
+    } : undefined
+    const frontTire = readTire(tyres, 'FRONT' + suffix, curves('front'))
+    const rearTire = readTire(tyres, 'REAR' + suffix, curves('rear'))
     const includeSections = ['TOE_OUT_LF', 'TOE_OUT_RF', 'TOE_OUT_LR', 'TOE_OUT_RR']
     if (alignment) includeSections.push('CAMBER_LF', 'CAMBER_RF', 'CAMBER_LR', 'CAMBER_RR')
     const setup = data.optional('setup.ini', { includeSections, separator: /^\/{2,}$/ })
@@ -405,6 +435,12 @@ export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measure
     const recordedCamber = alignment && readStockCamber(alignment, setup, toeOut)
     const camber = recordedCamber ?? sourceCamber
     const provenance = {}
+    if (axleTyreCurves) {
+        provenance['tire.compound.wear,tire.compound.temperature'] = {
+            kind: 'estimate',
+            detail: 'По --axle-tyre-curves взяты tyre_wearcurve и tyre_perfcurve для front и rear вместо ссылок tyres.ini'
+        }
+    }
     const front = readAxle(suspensions, 'FRONT', frontTire, controls.number('LINEAR_STEER_ROD_RATIO'),
         toeOut.front.value, camber.front, provenance)
     const rear = readAxle(suspensions, 'REAR', rearTire, 0, toeOut.rear.value, camber.rear, provenance)
@@ -419,12 +455,10 @@ export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measure
         caster: Math.atan2(lowerJoint[2] - top[2], top[1] - lowerJoint[1]),
         torqueShare: 1
     }
-    for (const axle of [front, rear]) {
-        axle.kinematics = prepareKinematics(axle.linkage, axle.bump, axle.droop, steering.centerAngle)
-    }
 
     const colliders = data.optional('colliders.ini')
-    const { body, litres, centerShift, axleHeights } = loadBody(car, suspensions, front, rear, fuel, colliders)
+    const { body, litres, centerShift, axleHeights } = loadBody(
+        car, suspensions, front, rear, fuel, colliders, steering.centerAngle, provenance)
     if (measureBody) Object.assign(body, measureBody(body, front, rear))
     if (bodyStyle === 'open-wheel') {
         if (!colliders && body.ridePoints) {

@@ -230,6 +230,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
 
     return {
         define: {
+            __DEFAULT_VEHICLE_ID__: JSON.stringify('smp_lada2108_t1600'),
             __CATALOG_HASH__: JSON.stringify(catalogHash),
             __VEHICLE_PROFILE__: JSON.stringify(vehicle),
             __VEHICLE_HASH__: JSON.stringify(vehicleHash),

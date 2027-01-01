@@ -55,7 +55,14 @@ function measureAxle(left: Wheel, right: Wheel, tune: typeof front | typeof rear
         right.stopForce += stopForce
     }
 
-    const force = tune.antiRollRate * (left.travel - right.travel)
+    const travelDifference = left.travel - right.travel
+    if (tune.liveAxle) {
+        const tilt = Math.atan2(travelDifference, tune.track)
+        left.camber = tilt
+        right.camber = tilt
+    }
+
+    const force = tune.antiRollRate * travelDifference
     left.antiRoll = force
     right.antiRoll = -force
 }

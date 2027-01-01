@@ -1,15 +1,13 @@
 import { airDrag } from '../physics/aerodynamics'
 import { botDrivers } from '../profile'
 import { crossing, type CompletedLap } from '../timing/lapTimer'
-import { bodyGeometry } from '../vehicle/bodyGeometry'
-import { botVehicle, type BotLine } from './botLine'
+import type { BotLine } from './botLine'
 import type { DriveSample } from './grPrediction'
 import { Slipstream } from './slipstream'
 import type { Response } from './types'
 import { rollingWheelMotion } from './wheelMotion'
 
 const dt = 1 / 60
-const { boxOffset } = bodyGeometry(botVehicle)
 
 export type BotState = {
     distance: number, speed: number, offset: number, drift: number, angle: number, spin: number
@@ -100,8 +98,9 @@ export class BotDrive {
         const target = this.line.sample(s.distance).speed * this.pace
         const loss = Math.min(10, Math.abs(s.angle) * 5 + Math.abs(s.drift) * .65)
         this.slipstream.step(dt)
-        const savedDrag = this.slipstream.reduction * airDrag(s.speed, botVehicle.dragArea)
-        const available = 4.6 - .065 * s.speed + savedDrag / botVehicle.body.mass
+        const { vehicle } = this.line
+        const savedDrag = this.slipstream.reduction * airDrag(s.speed, vehicle.dragArea)
+        const available = 4.6 - .065 * s.speed + savedDrag / vehicle.body.mass
         const acceleration = Math.max(-8, Math.min(available, (target - s.speed) / dt)) - loss
         s.speed = Math.max(0, s.speed + acceleration * dt)
         s.distance = (s.distance + s.speed * dt + this.line.length) % this.line.length
@@ -173,6 +172,7 @@ export class BotDrive {
         const yaw = wrap(node.yaw + s.angle)
         const road = this.line.support(x, z, yaw, node.y)
         if (!road) return
+        const { vehicle, geometry: { boxOffset } } = this.line
         const centerX = x + boxOffset * Math.sin(yaw)
         const centerZ = z + boxOffset * Math.cos(yaw)
         if (this.line.touchesWall(centerX, centerZ, yaw, road.y)) return
@@ -181,12 +181,12 @@ export class BotDrive {
         return {
             x, z, outside: road.outside,
             sample: {
-                vehicle: botVehicle, ms: 0, x: centerX, z: centerZ, yaw,
+                vehicle, ms: 0, x: centerX, z: centerZ, yaw,
                 vx: -sin * speed + cos * s.drift,
                 vz: -cos * speed - sin * s.drift,
                 speed: Math.hypot(speed, s.drift),
                 yawRate: s.speed * node.curvature + s.spin,
-                steering: Math.atan(node.curvature * botVehicle.body.wheelbase),
+                steering: Math.atan(node.curvature * vehicle.body.wheelbase),
                 elevation: { y: road.y, pitch: road.pitch, roll: road.roll, vy: 0 },
                 brake: 0, torqueNm: 0
             }

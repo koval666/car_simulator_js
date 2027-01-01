@@ -1,7 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { botProfiles } from '../../src/profile'
-import { botVehicle } from '../../src/multiplayer/botLine'
 import { TrackDayTable } from '../../src/multiplayer/trackDay'
 import { nowMs } from '../../src/simulation/clock'
 import { supportsLapTiming } from '../../src/world/tracks/course'
@@ -256,10 +255,10 @@ export function createTrackDay(room, slot, channels, profile, interrupt) {
 
     function setBots(seats) {
         room.drive.botRoster.forEach((driver, index) => {
-            const id = driverId(room.id, 'bot-' + driver, botVehicle.id)
+            const id = driverId(room.id, 'bot-' + driver, vehicleId)
             const peer = seats[index]
             if (peer === undefined) table.remove(id)
-            else table.register(peer, id, 1, botProfiles[driver], botVehicle.id)
+            else table.register(peer, id, 1, botProfiles[driver], vehicleId)
         })
     }
 

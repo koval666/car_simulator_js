@@ -1,5 +1,5 @@
-import { canStartRooms, networkTrack, roomCapacity } from '../multiplayer/availability'
-import { botTracks, botVehicle, loadBotLine } from '../multiplayer/botLine'
+import { canStartRooms, catalogTrack, networkTrack, roomCapacity } from '../multiplayer/availability'
+import { botTracks, botVehiclesForTrack, loadBotLine } from '../multiplayer/botLine'
 import { maxRoomSize } from '../multiplayer/groupTypes'
 import { botDrivers } from '../profile'
 import { readObject, trySaveJson } from '../storage/preferences'
@@ -28,8 +28,21 @@ function rotationSeed(interval: number) {
     return (seed ^ seed >>> 16) >>> 0
 }
 
-function rotationIndex(interval: number, count: number) {
-    return rotationSeed(interval) % count
+function rotatingChoice<T>(interval: number,
+    choices: readonly T[],
+    seed = rotationSeed): T | undefined {
+
+    const count = choices.length
+    if (!count) return
+    if (count <= 2) return choices[interval % count]
+
+    if (interval % 2 === 0) return choices[seed(interval) % count]
+
+    // Соседние чётные интервалы известны без истории на клиенте.
+    const before = seed(interval - 1) % count
+    const after = seed(interval + 1) % count
+    const remaining = choices.filter((_, index) => index !== before && index !== after)
+    return remaining[seed(interval) % remaining.length]
 }
 
 function featuredBots(interval: number) {
@@ -50,21 +63,15 @@ function featuredBots(interval: number) {
 }
 
 function featuredRoom(now: number): RoomSettings | undefined {
-    const tracks = botTracks.filter(slug => networkTrack(slug))
-    if (!tracks.length) return
     const interval = Math.floor(now / rotationMs)
-    const count = tracks.length
-    let index = count <= 2 ? interval % count : rotationIndex(interval, count)
-    if (count > 2 && interval % 2) {
-        // Корректируем только нечётные интервалы, чтобы исключить повторы с обеих сторон без истории на клиенте.
-        const before = rotationIndex(interval - 1, count)
-        const after = rotationIndex(interval + 1, count)
-        while (index === before || index === after) index = (index + 1) % count
-    }
-    const track = tracks[index]
+    const track = rotatingChoice(interval, botTracks.filter(catalogTrack))
+    if (!track) return
+    const vehicle = rotatingChoice(interval, botVehiclesForTrack(track), step => rotationSeed(rotationSeed(step) >>> 8))
+    if (!vehicle) return
+
     return {
-        name: roomName(track, 100 + rotationIndex(interval, 900)), track, limit: roomCapacity(track),
-        vehicleId: botVehicle.id, botRoster: featuredBots(interval)
+        name: roomName(track, 100 + rotationSeed(interval) % 900), track, limit: roomCapacity(track),
+        vehicleId: vehicle.id, botRoster: featuredBots(interval)
     }
 }
 
@@ -330,7 +337,8 @@ export function setupRoomMenu(client: SimulationClient,
                 entries = rooms
                 confirmed = true
                 showRooms()
-                if (rooms.length || featuredRoom(Date.now())?.track !== settings.track) {
+                const current = featuredRoom(Date.now())
+                if (rooms.length || current?.track !== settings.track || current.vehicleId !== settings.vehicleId) {
                     throw new Error('Список комнат изменился. Выберите заезд.')
                 }
             }

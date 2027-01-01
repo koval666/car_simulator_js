@@ -4,7 +4,7 @@ import { BoxContacts, WallContacts } from '../physics/collision'
 import { bounds, parkingSurface, storeBox } from '../world/parking/parking'
 import { Dynamics, type Command } from '../physics/dynamics'
 import { LivePair } from '../multiplayer/livePair'
-import { BotLine, botVehicle } from '../multiplayer/botLine'
+import { BotLine } from '../multiplayer/botLine'
 import { selectedVehicle } from '../vehicle/catalog'
 import { normalizeElectronics, type Electronics } from '../vehicle/setup'
 import { allowsVehicle, restrictedTrackSlug } from '../world/tracks/access'
@@ -42,11 +42,8 @@ function multiplayerStart(track: TrackStart | undefined,
     const restricted = restrictedTrackSlug(track.id)
     if (restricted) {
         if (!allowsVehicle(restricted, selectedVehicle.id)) throw new Error('Этот автомобиль недоступен на трассе')
-        if ('pit' in multiplayer) {
-            if (multiplayer.limit > track.pitStarts.length) throw new Error('В питах недостаточно мест')
-            if (multiplayer.botLine && !allowsVehicle(restricted, botVehicle.id)) {
-                throw new Error('Автомобиль бота недоступен на трассе')
-            }
+        if ('pit' in multiplayer && multiplayer.limit > track.pitStarts.length) {
+            throw new Error('В питах недостаточно мест')
         }
     }
     if (restricted || 'pit' in multiplayer) {
@@ -256,7 +253,7 @@ export class Simulation {
         if (multiplayer && network) {
             if ('slot' in multiplayer) {
                 const line = 'botLine' in multiplayer && multiplayer.botLine && circuit
-                    ? new BotLine(multiplayer.botLine, circuit.course, circuit.surface) : undefined
+                    ? new BotLine(multiplayer.botLine, circuit.course, circuit.surface, selectedVehicle) : undefined
                 this.group = new LiveGroup(multiplayer.slot, this.car, network.generation, network.send,
                     multiplayer.limit, line)
             } else {

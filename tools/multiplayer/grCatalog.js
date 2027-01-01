@@ -1,5 +1,5 @@
 import { validBotRoster } from './grRoomBots.js'
-import { botTracks, botVehicle } from '../../src/multiplayer/botLine'
+import { allowsBotVehicle, botTracks } from '../../src/multiplayer/botLine'
 import { selectedVehicle, vehicles } from '../../src/vehicle/catalog'
 import { allowsVehicle } from '../../src/world/tracks/access'
 import { catalogTrack, networkPhysics, roomCapacity } from '../../src/multiplayer/availability'
@@ -20,8 +20,8 @@ const unavailable = {
 }
 
 function validRoomVehicle(track, vehicleId, botRoster) {
+    if (botRoster) return allowsBotVehicle(track, vehicleId)
     return vehicles.some(vehicle => vehicle.id === vehicleId) && allowsVehicle(track, vehicleId)
-        && (!botRoster || vehicleId === botVehicle.id)
 }
 
 export function driveSettings({ name, limit, track, vehicleId, botRoster }) {

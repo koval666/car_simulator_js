@@ -1,18 +1,25 @@
 import { TrackLimits } from '../timing/lapTimer'
 import { bodyGeometry } from '../vehicle/bodyGeometry'
-import { vehicles } from '../vehicle/catalog'
+import { isKart, vehicles } from '../vehicle/catalog'
+import type { VehicleProfile } from '../vehicle/profile'
 import { allowsVehicle } from '../world/tracks/access'
 import type { Course } from '../world/tracks/course'
 import type { TrackSurface } from '../world/tracks/trackSurface'
 
-export const botVehicle = vehicles[0]
-const { body, front, rear } = botVehicle
-const { hubs, sprungCenter } = bodyGeometry(botVehicle)
+const botVehicles = vehicles.filter(vehicle => !isKart(vehicle.id))
+
+export function botVehiclesForTrack(slug: string) {
+    return botVehicles.filter(vehicle => allowsVehicle(slug, vehicle.id))
+}
+
+export function allowsBotVehicle(slug: string, vehicleId: string) {
+    return botVehiclesForTrack(slug).some(vehicle => vehicle.id === vehicleId)
+}
 
 export const botTracks = [
     'tsukuba', 'tsukuba-short', 'kazan', 'moscow', 'moscow-race', 'moscow-sprint',
     'togliatti', 'togliatti-chicane', 'sochi', 'sochi-short'
-].filter(slug => allowsVehicle(slug, botVehicle.id))
+].filter(slug => botVehiclesForTrack(slug).length > 0)
 
 export async function loadBotLine(slug: string) {
     if (!botTracks.includes(slug)) throw new Error('Для этой трассы нет траектории AI')
@@ -81,13 +88,17 @@ function preparePath(data: Float32Array, corridor: number[]) {
 
 export class BotLine {
     readonly length: number
+    readonly geometry: ReturnType<typeof bodyGeometry>
     private readonly nodes: Node[]
     private readonly limits?: TrackLimits
 
     constructor(data: Float32Array,
         readonly course: Course,
-        private readonly surface: TrackSurface) {
+        private readonly surface: TrackSurface,
+        readonly vehicle: VehicleProfile) {
 
+        if (isKart(vehicle.id)) throw new Error('В заезде с AI нельзя использовать карт')
+        this.geometry = bodyGeometry(vehicle)
         const path = preparePath(data, course.corridor)
         this.length = path.length
         this.nodes = path.nodes
@@ -122,11 +133,14 @@ export class BotLine {
     support(x: number, z: number, yaw: number, reference: number) {
         const sin = Math.sin(yaw)
         const cos = Math.cos(yaw)
+        const { body, front, rear } = this.vehicle
+        const { hubs, sprungCenter } = this.geometry
         const heights = []
         let outside = 0
-        for (const [right, , rear] of hubs) {
-            const px = x + cos * right + sin * (rear - sprungCenter[2])
-            const pz = z - sin * right + cos * (rear - sprungCenter[2])
+        for (const [right, , hubZ] of hubs) {
+            const back = hubZ - sprungCenter[2]
+            const px = x + cos * right + sin * back
+            const pz = z - sin * right + cos * back
             const height = this.surface.heightAt(px, pz, reference)
             if (!Number.isFinite(height) || Math.abs(height - reference) > 1) return
             heights.push(height)
@@ -134,10 +148,11 @@ export class BotLine {
                 : !this.course.validSurfaces!.includes(this.surface.materialAt(px, pz) ?? '')) outside++
         }
         const [fl, fr, rl, rr] = heights
+        const slope = (fl + fr - rl - rr) / (2 * body.wheelbase)
         return {
             outside: outside >= 3,
-            y: (fl + fr + rl + rr) / 4 + sprungCenter[1],
-            pitch: Math.atan((fl + fr - rl - rr) / (2 * body.wheelbase)),
+            y: (fl + fr + rl + rr) / 4 - slope * sprungCenter[2] + sprungCenter[1],
+            pitch: Math.atan(slope),
             roll: Math.atan((fr + rr - fl - rl) / (front.track + rear.track))
         }
     }
@@ -148,6 +163,8 @@ export class BotLine {
 
         const sin = Math.sin(yaw)
         const cos = Math.cos(yaw)
+        const { body } = this.vehicle
+        const { sprungCenter } = this.geometry
         const halfLength = body.length / 2
         const halfWidth = body.width / 2
         const bottom = y - sprungCenter[1]

@@ -8,7 +8,7 @@ const reasons = {
     public: 'Публичная выдача TURN открыта.',
     stale: 'Нет свежего состояния допуска TURN.',
     blocked: 'Монитор VPS заблокировал допуск TURN.',
-    observe: 'Для замера пропускной способности нужен режим observe.',
+    observe: 'Для закрытого нагрузочного замера нужен режим observe.',
     issuer: 'Не удалось получить закрытые реквизиты TURN.',
     monitor: 'Сборщик VPS сообщил об ошибке получения показаний.',
     ssh: 'Прервано подключение к VPS. Проверьте SSH и ключ хоста.',
@@ -47,7 +47,7 @@ function readSample(data, clock) {
 export function privateTurnStopReason(sample, idle = false, capacity = false, observeCpu = false) {
     const limit = capacity ? 48 : 35
     if (Math.max(sample.rxMbps, sample.txMbps) >= limit) return `Вход или выход VPS достиг ${limit} Мбит/с.`
-    const observeLoadCpu = capacity && observeCpu && !idle
+    const observeLoadCpu = observeCpu && !idle
     if (!observeLoadCpu && sample.cpuPercent >= 80) return 'Загрузка CPU на VPS достигла 80%.'
     if (sample.ramPercent >= 90) return 'Занятая память VPS достигла 90%.'
     if (idle && (sample.allocations || sample.rxMbps + sample.txMbps > 0.1)) return reasons.busy
@@ -65,11 +65,12 @@ function readServers(pairs, count) {
     })
 }
 
-export async function startPrivateTurn({ signal, onSample, onStop, capacity = false, observeCpu = false }) {
-    if (observeCpu && !capacity) throw new Error(reasons.observe)
+export async function startPrivateTurn({ signal, onSample, onStop, onIssue,
+    capacity = false, loadTest = capacity, observeCpu = false }) {
+    if (!loadTest && (capacity || observeCpu)) throw new Error(reasons.observe)
     const source = await readFile(new URL('./vpsPrivate.py', import.meta.url))
     signal.throwIfAborted()
-    const flags = capacity ? (observeCpu ? ' --chrome40 --observe-cpu' : ' --chrome40') : ''
+    const flags = capacity ? ' --chrome40' : loadTest ? ' --room-load' : ''
     const command = `ulimit -c 0 && exec /usr/bin/python3 -IBu -c 'import sys; exec(sys.stdin.buffer.read(${source.length}))'${flags}`
     const ssh = spawn('ssh.exe', sshArgs(command), { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
     const closed = new Promise(resolve => ssh.once('close', resolve))
@@ -133,7 +134,10 @@ export async function startPrivateTurn({ signal, onSample, onStop, capacity = fa
                     issuedUsernames.add(username)
                 }
                 if (!Number.isFinite(message.clockMs)) return fail('Некорректная метка времени при выдаче TURN.')
+                const { blockedBefore, blockedAfter } = message
+                if (typeof blockedBefore !== 'boolean' || typeof blockedAfter !== 'boolean') return fail(reasons.monitor)
                 clock = { beforeMs: pending.beforeMs, remoteMs: message.clockMs, afterMs: Date.now() }
+                onIssue?.({ count: pending.count, blockedBefore, blockedAfter })
                 pending.resolve(servers)
                 pending = undefined
                 return

@@ -112,6 +112,7 @@ async function measureTwoRooms(pages, stage, backend, signal) {
 async function run(mode, twoRooms) {
     const local = mode === '--local'
     const chrome = mode === '--chrome'
+    const loadTest = chrome || mode === '--run'
     const pairOnly = mode === '--pair'
     const verify = pairOnly || mode === '--verified'
     const schedule = twoRooms ? twoRoomStages : pairOnly ? stages.slice(0, 1) : stages
@@ -143,6 +144,7 @@ async function run(mode, twoRooms) {
             console.log('Локальный WebRTC без VPS, SSH и TURN. VPN можно оставить включённым.')
         } else if (chrome) {
             console.log(report.routeNote)
+            console.log('После выдачи CPU только измеряется. Сигнал blocked в observe не прерывает закрытый замер.')
             console.log(twoRooms
                 ? 'Установленный Chrome. Первая пара, затем два заезда по 2 × 16 игроков. Около 2 мин и 180–220 МБ за серию.'
                 : 'Установленный Chrome. После проверки обмена первой пары ещё 5 этапов. Около 3 мин и 200–300 МБ за серию.')
@@ -188,8 +190,14 @@ async function run(mode, twoRooms) {
             const { startPrivateTurn } = await import('./vpsPrivate.mjs')
             signal.throwIfAborted()
             backend = await startPrivateTurn({
-                signal,
+                signal, loadTest, observeCpu: chrome,
                 onStop: cancel,
+                onIssue(admission) {
+                    if (loadTest) {
+                        current.admission ??= []
+                        current.admission.push(admission)
+                    }
+                },
                 onSample(sample) {
                     const samples = current ? current.samples : report.baseline
                     samples.push(sample)
@@ -246,7 +254,7 @@ async function run(mode, twoRooms) {
                 signal.throwIfAborted()
 
                 const intervals = roomVpsIntervals(current.samples, room)
-                if (!local) current.vps = summarizeVps(intervals)
+                if (!local) current.vps = summarizeVps(intervals, chrome)
                 if ((chrome || twoRooms) && index === 0
                     && !room.sessions.every(session => session.sent > 0 && session.received > 0)) {
                     throw new MeasurementError('Не подтверждён двусторонний обмен первой пары.')

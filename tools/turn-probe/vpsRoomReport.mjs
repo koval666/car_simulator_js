@@ -20,7 +20,7 @@ export function roomVpsIntervals(samples, room) {
         && sample.earliestStartMs >= room.startedAtMs && sample.latestEndMs <= endMs)
 }
 
-export function summarizeVps(samples) {
+export function summarizeVps(samples, observeCpu = false) {
     const summary = {
         intervals: samples.length,
         peakAllocations: samples.length ? Math.max(...samples.map(sample => sample.allocations)) : null
@@ -33,6 +33,11 @@ export function summarizeVps(samples) {
             count: valid.length,
             average: durationMs ? total / durationMs : null,
             peak: valid.length ? Math.max(...valid.map(sample => sample[field])) : null
+        }
+        if (observeCpu && field === 'cpuPercent') {
+            for (const threshold of [80, 90, 95]) {
+                summary[field]['atLeast' + threshold] = valid.filter(sample => sample.cpuPercent >= threshold).length
+            }
         }
     }
     return summary
@@ -82,7 +87,7 @@ function twoRoomMetrics(stage, local) {
     if (local || !overlap) return { overlap }
 
     const intervals = roomVpsIntervals(stage.samples, overlap)
-    const vps = summarizeVps(intervals)
+    const vps = summarizeVps(intervals, true)
     vps.minAllocations = intervals.length ? Math.min(...intervals.map(sample => sample.allocations)) : null
     vps.activeIntervals = intervals.filter(sample => sample.allocations >= requiredAllocations
         && sample.rxMbps > 0 && sample.txMbps > 0
@@ -196,6 +201,22 @@ function twoRoomDetails(report) {
     return lines
 }
 
+function cpuObservations(stages) {
+    const lines = [
+        '', '## Наблюдение за CPU VPS', '',
+        'До выдачи TURN действует порог 80%. Во время игры высокая загрузка CPU не останавливает замер. ' +
+        'Учитываются только полные игровые интервалы. Отсчёт входит во все достигнутые пороги.',
+        '', 'Этап | Отсчёты CPU | ≥ 80% | ≥ 90% | ≥ 95%',
+        '---|---:|---:|---:|---:'
+    ]
+    for (const stage of stages) {
+        const cpu = (stage.vps ?? stage.partial?.vps)?.cpuPercent
+        const counts = cpu?.count ? [cpu.atLeast80, cpu.atLeast90, cpu.atLeast95] : ['—', '—', '—']
+        lines.push([stageName(stage), cpu?.count ?? 0, ...counts].join(' | '))
+    }
+    return lines
+}
+
 function markdown(report) {
     const lines = [
         (report.twoRooms ? '# Две комнаты WebRTC · ' : '# Комната WebRTC · ') +
@@ -249,6 +270,7 @@ function markdown(report) {
             '---|---:|---:|---:|---:|---:|---:|---:|---:',
             networkRow('Фон', summarizeVps(report.baseline)),
             ...report.stages.map(stage => networkRow(stageName(stage), stage.vps ?? stage.partial?.vps)))
+        if (report.observeCpu) lines.push(...cpuObservations(report.stages))
     }
     return lines.join('\n') + '\n'
 }
@@ -275,7 +297,10 @@ export function createRoomReport(local, pairOnly = false, chrome = false, twoRoo
     const path = join(directory, prefix + startedAt.replace(/[:.]/g, '-'))
     const report = { startedAt, local, status: 'Подготовка', baseline: [], stages: [] }
     if (twoRooms) report.twoRooms = true
-    if (chrome) report.routeNote = 'Режим --chrome. Маршрут через VPN не проверяется.'
+    if (chrome && !local) {
+        report.observeCpu = true
+        report.routeNote = 'Режим --chrome. Маршрут через VPN не проверяется.'
+    }
     mkdirSync(directory, { recursive: true })
 
     function save() {

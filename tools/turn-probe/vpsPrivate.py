@@ -30,66 +30,64 @@ def request(port, method, path):
         client.close()
 
 
-def expected_load_block(monitor, issued_at, observe_cpu):
-    if 'BLOCK_MBPS' not in monitor:
-        return False
-
+def read_load_state(monitor, previous_timestamp):
     # Монитор публикует состояние до фиксации соответствующей строки в SQLite.
     with sqlite3.connect(f"file:{monitor['HISTORY']}?mode=ro", uri=True, timeout=0.5) as db:
         db.row_factory = sqlite3.Row
         for _ in range(5):
             state = json.loads(monitor['STATE'].read_text())
-            rows = db.execute("""
+            row = db.execute("""
                 SELECT timestamp, blocked, missing, enforce, stale, cpu_pct, rx_mbps, tx_mbps
-                FROM samples WHERE timestamp >= ? ORDER BY timestamp
-            """, (issued_at,)).fetchall()
-            if rows and rows[-1]['timestamp'] == state['timestamp']:
+                FROM samples ORDER BY timestamp DESC LIMIT 1
+            """).fetchone()
+            if row and row['timestamp'] == state['timestamp']:
                 break
             time.sleep(0.05)
         else:
-            return False
+            raise StopProbe('monitor')
 
-    if state['blocked'] is not True or not 0 <= time.time() - state['timestamp'] <= monitor['MAX_AGE']:
-        return False
-
-    # До выдачи допуск был открыт. Требуем, чтобы историю после неё можно было
-    # воспроизвести по штатным правилам без пропусков и смены режима допуска.
-    gate = monitor['AdmissionGate']()
-    gate.blocked = False
-    previous = None
-    for row in rows:
-        if any(row[name] != 0 for name in ('missing', 'enforce', 'stale')):
-            return False
-        gap = row['timestamp'] - (issued_at if previous is None else previous)
-        if gap > monitor['PERIOD'] + 1 or (previous is not None and gap <= 0):
-            return False
-        previous = row['timestamp']
-        cpu, rx, tx = row['cpu_pct'], row['rx_mbps'], row['tx_mbps']
-        if cpu is None or not 0 <= cpu <= 100:
-            return False
-        if any(rate is None or not math.isfinite(rate) or rate < 0 for rate in (rx, tx)):
-            return False
-        if not observe_cpu and cpu >= 80:
-            return False
-        gate.update(rx, tx, cpu)
-        if row['blocked'] != gate.blocked:
-            return False
-    return gate.blocked
-
-
-def check_access(capacity_monitor=None, issued_at=None, observe_cpu=False):
-    metrics = request(9080, 'GET', '/metrics')
-    if metrics['public'] is not False:
-        raise StopProbe('public')
-    if metrics['stale'] is not False:
+    timestamp = state['timestamp']
+    if not 0 <= time.time() - timestamp <= monitor['MAX_AGE']:
         raise StopProbe('stale')
-    if capacity_monitor and metrics['enforce'] is not False:
-        raise StopProbe('observe')
-    if metrics['blocked'] is not False and not (
-            capacity_monitor and issued_at and metrics['blocked'] is True
-            and expected_load_block(capacity_monitor, issued_at, observe_cpu)):
-        raise StopProbe('blocked')
-    return (metrics['issued'], metrics['renewed']), metrics['blocked']
+    if previous_timestamp is not None and not 0 <= timestamp - previous_timestamp <= monitor['PERIOD'] + 1:
+        raise StopProbe('monitor')
+    if type(state['blocked']) is not bool or row['blocked'] != state['blocked']:
+        raise StopProbe('monitor')
+    if any(row[name] != 0 for name in ('missing', 'enforce', 'stale')):
+        raise StopProbe('monitor')
+    if any(row[name] is None or not math.isfinite(row[name]) or row[name] < 0
+           for name in ('cpu_pct', 'rx_mbps', 'tx_mbps')) or row['cpu_pct'] > 100:
+        raise StopProbe('monitor')
+    return timestamp, state['blocked']
+
+
+class PrivateAccess:
+    def __init__(self, load_monitor):
+        self.load_monitor = load_monitor
+        self.timestamp = None
+
+    def check(self):
+        # Состояние может смениться между чтением /metrics и файла монитора.
+        for _ in range(2):
+            metrics = request(9080, 'GET', '/metrics')
+            if metrics['public'] is not False:
+                raise StopProbe('public')
+            if metrics['stale'] is not False:
+                raise StopProbe('stale')
+            blocked = metrics['blocked']
+            if self.load_monitor is not None:
+                if metrics['enforce'] is not False:
+                    raise StopProbe('observe')
+                self.timestamp, observed = read_load_state(self.load_monitor, self.timestamp)
+                if blocked is not observed:
+                    continue
+            elif blocked is not False:
+                raise StopProbe('blocked')
+            counts = metrics.get('issued'), metrics.get('renewed')
+            if any(type(value) is not int or value < 0 for value in counts):
+                raise StopProbe('monitor')
+            return counts, blocked
+        raise StopProbe('monitor')
 
 
 def issue_pair():
@@ -145,10 +143,9 @@ def cpu_share(previous, current, total_ticks):
     return 100 * elapsed / total_ticks if 0 <= elapsed <= total_ticks else None
 
 
-def serve(monitor, interface, capacity, coturn_stat, observe_cpu):
-    capacity_monitor = monitor if capacity else None
-    (issued, renewed), _ = check_access(capacity_monitor)
-    issued_at = None
+def serve(monitor, interface, capacity, coturn_stat, load_test):
+    access = PrivateAccess(monitor if load_test else None)
+    (issued, renewed), _ = access.check()
     if monitor['relay_allocations']():
         raise StopProbe('busy')
     previous = monitor['system_counters'](interface)
@@ -165,15 +162,17 @@ def serve(monitor, interface, capacity, coturn_stat, observe_cpu):
             sizes = (24,) if capacity else (1, 6, 18, 42)
             if count not in sizes or batches >= (1 if capacity else 6):
                 raise StopProbe('issuer')
-            if check_access(capacity_monitor)[0] != (issued, renewed) or (not batches and monitor['relay_allocations']()):
+            counts, blocked_before = access.check()
+            if counts != (issued, renewed) or (not batches and monitor['relay_allocations']()):
                 raise StopProbe('busy')
-            issued_at = int(time.time())
             pairs = [issue_pair() for _ in range(count)]
             issued += count
             batches += 1
-            if check_access(capacity_monitor)[0] != (issued, renewed):
+            counts, blocked_after = access.check()
+            if counts != (issued, renewed):
                 raise StopProbe('busy')
-            send(pairs=pairs, clockMs=time.monotonic() * 1000)
+            send(pairs=pairs, clockMs=time.monotonic() * 1000,
+                 blockedBefore=blocked_before, blockedAfter=blocked_after)
             del pairs
             continue
 
@@ -184,7 +183,7 @@ def serve(monitor, interface, capacity, coturn_stat, observe_cpu):
         delta = monitor['differences'](current, previous)
         elapsed = now - start
         previous, start = current, now
-        counts, blocked = check_access(capacity_monitor, issued_at, observe_cpu)
+        counts, blocked = access.check()
         if counts != (issued, renewed):
             raise StopProbe('busy')
         sample = {
@@ -204,8 +203,8 @@ def serve(monitor, interface, capacity, coturn_stat, observe_cpu):
 
 
 def main():
-    observe_cpu = sys.argv[1:] == ['--chrome40', '--observe-cpu']
-    capacity = observe_cpu or sys.argv[1:] == ['--chrome40']
+    capacity = sys.argv[1:] == ['--chrome40']
+    load_test = capacity or sys.argv[1:] == ['--room-load']
     signal.alarm(90 if capacity else 900)
     try:
         monitor = runpy.run_path('/usr/local/lib/ya-turn/monitor.py')
@@ -213,7 +212,7 @@ def main():
         peer = os.environ['SSH_CONNECTION'].split()[0]
         route = subprocess.check_output(['/usr/sbin/ip', '-j', '-4', 'route', 'get', peer], timeout=2)
         with open_coturn_stat() as coturn_stat:
-            serve(monitor, json.loads(route)[0]['dev'], capacity, coturn_stat, observe_cpu)
+            serve(monitor, json.loads(route)[0]['dev'], capacity, coturn_stat, load_test)
     except StopProbe as error:
         send(error=str(error))
     except Exception:

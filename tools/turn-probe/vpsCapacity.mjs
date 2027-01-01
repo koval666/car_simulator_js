@@ -152,6 +152,9 @@ async function run(local, targetMbps, observeCpu) {
             const { startPrivateTurn } = await import('./vpsPrivate.mjs')
             backend = await startPrivateTurn({
                 capacity: true, observeCpu, signal, onStop: cancel,
+                onIssue(admission) {
+                    report.admission = admission
+                },
                 onSample(sample) {
                     report.samples.push(sample)
                     checkpoint()

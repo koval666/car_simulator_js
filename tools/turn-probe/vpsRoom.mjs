@@ -26,7 +26,7 @@ function monitorSession(stage, index, progress, local, cancel) {
 
     const { peakSendBps, peakReceiveBps } = progress
     if (stage.roomProgress) stage.roomProgress[index] = progress
-    else stage.progress = { peakSendBps, peakReceiveBps }
+    else stage.progress = { peakSendBps, peakReceiveBps, handover: progress.handover ?? stage.progress?.handover }
     if (!local && Math.max(peakSendBps, peakReceiveBps) >= sessionLimitBps) {
         cancel(sessionLimitReached)
     }
@@ -58,7 +58,7 @@ async function issueRoomServers(backend, size, signal) {
 }
 
 async function measureRoom(page, stage, iceServers, signal) {
-    const { size, scenario, seconds } = stage
+    const { size, scenario, seconds, reserveRates, reserveHz } = stage
     const pairs = roomPairCount(size)
     const { room, failure } = await page.evaluate(async options => {
         const { runTurnRoom, TurnRoomError } = await import('/probe.js')
@@ -74,7 +74,7 @@ async function measureRoom(page, stage, iceServers, signal) {
         } catch (error) {
             return { failure: error instanceof TurnRoomError ? error.message : 'Сбой сценария WebRTC' }
         }
-    }, { size, scenario, seconds, iceServers, concurrent: Boolean(stage.rooms) })
+    }, { size, scenario, seconds, reserveRates, reserveHz, iceServers, concurrent: Boolean(stage.rooms) })
     signal.throwIfAborted()
     if (failure) throw new MeasurementError(failure + '.')
     if (room.relay !== Boolean(iceServers.length) || room.links !== pairs || !Array.isArray(room.sessions)
@@ -109,14 +109,14 @@ async function measureTwoRooms(pages, stage, backend, signal) {
     if (error) throw new MeasurementError(error)
 }
 
-async function run(mode, twoRooms) {
+async function run(mode, twoRooms, reserveHz) {
     const local = mode === '--local'
     const chrome = mode === '--chrome'
     const loadTest = chrome || mode === '--run'
     const pairOnly = mode === '--pair'
     const verify = pairOnly || mode === '--verified'
     const schedule = twoRooms ? twoRoomStages : pairOnly ? stages.slice(0, 1) : stages
-    const { report, save } = createRoomReport(local, pairOnly, chrome, twoRooms)
+    const { report, save } = createRoomReport(local, pairOnly, chrome, twoRooms, reserveHz)
     if (verify) report.route = null
     const controller = new AbortController()
     const { signal } = controller
@@ -218,7 +218,10 @@ async function run(mode, twoRooms) {
                 before = await readRouteCounters(signal)
                 if (!before) throw new MeasurementError('Нужны активный AmneziaVPN, один физический адаптер и доступ к их счётчикам.')
             }
-            current = { size, scenario, seconds: 20, startedMs: Date.now(), samples: [] }
+            current = {
+                size, scenario, seconds: 20, reserveRates: report.reserveRates, reserveHz,
+                startedMs: Date.now(), samples: []
+            }
             const concurrent = twoRooms && index > 0
             if (concurrent) {
                 current.rooms = []
@@ -255,6 +258,10 @@ async function run(mode, twoRooms) {
 
                 const intervals = roomVpsIntervals(current.samples, room)
                 if (!local) current.vps = summarizeVps(intervals, chrome)
+                if (scenario === 'handover' && (!room.handover?.firstStateMs.every(Number.isFinite)
+                    || !room.handover.firstForwardMs.every(Number.isFinite))) {
+                    throw new MeasurementError('Не все обычные игроки приняли новые снимки после смены хоста.')
+                }
                 if ((chrome || twoRooms) && index === 0
                     && !room.sessions.every(session => session.sent > 0 && session.received > 0)) {
                     throw new MeasurementError('Не подтверждён двусторонний обмен первой пары.')
@@ -313,12 +320,17 @@ async function run(mode, twoRooms) {
 }
 
 const [mode, ...extra] = process.argv.slice(2)
-const twoRooms = extra.length === 1 && extra[0] === '--two-rooms' && ['--local', '--chrome'].includes(mode)
-if ((!twoRooms && extra.length) || !['--local', '--run', '--chrome', '--pair', '--verified'].includes(mode)) {
-    console.error('node tools/turn-probe/vpsRoom.mjs --local [--two-rooms] | --chrome [--two-rooms] | --run | --pair | --verified')
+const twoRooms = extra[0] === '--two-rooms'
+const adaptive = extra[Number(twoRooms)]?.match(/^--adaptive-reserves(?:=(15|10|5|2))?$/)
+const validOptions = ['--local', '--chrome'].includes(mode)
+    ? extra.length === Number(twoRooms) + Number(Boolean(adaptive))
+    : ['--run', '--pair', '--verified'].includes(mode) && !extra.length
+if (!validOptions) {
+    console.error('node tools/turn-probe/vpsRoom.mjs (--local | --chrome) [--two-rooms] [--adaptive-reserves[=15|10|5|2]] | --run | --pair | --verified')
     process.exitCode = 1
 } else {
-    run(mode, twoRooms).catch(() => {
+    const reserveHz = adaptive ? Number(adaptive[1] ?? 15) : 60
+    run(mode, twoRooms, reserveHz).catch(() => {
         console.error('Не удалось записать отчёт или завершить стенд.')
         process.exitCode = 1
     })

@@ -217,6 +217,55 @@ function cpuObservations(stages) {
     return lines
 }
 
+function reserveDetails(report) {
+    const lines = [
+        '', '## Прямые отправки резервным хостам', '',
+        report.reserveRates === 'adaptive'
+            ? 'Эксперимент на стенде. Вблизи и без свежей позиции резерва — 60 Гц, на средней дистанции — 30 Гц, вдали — ' + report.reserveHz + ' Гц.'
+            : 'Штатный режим стенда. Отправка резервам на каждом такте, 60 Гц.',
+        '', 'Этап | Все отправки/с | Из них резервам/с | Принято резервами | Интервалы | Дольше 250 мс | Макс. интервал, мс | Устаревания | Макс. возраст, мс | Возвраты к 60 Гц',
+        '---|---:|---:|---:|---:|---:|---:|---:|---:|---:'
+    ]
+    for (const stage of report.stages) {
+        const rooms = stage.rooms ? roomResults(stage) : [stage.room]
+        for (const [index, room] of rooms.entries()) {
+            const stats = room?.reserveStats
+            if (!stats || !room.elapsedMs || stage.size === 2) continue
+            const sent = room.sessions.reduce((total, session) => total + session.sent, 0)
+            lines.push([
+                stageName(stage) + (stage.rooms ? ' №' + (index + 1) : ''),
+                number(1000 * sent / room.elapsedMs), number(1000 * stats.sent / room.elapsedMs),
+                stats.accepted, stats.intervals, stats.over250Ms, number(stats.maxIntervalMs),
+                stats.staleGaps, number(stats.maxAgeMs), stats.fallbacks
+            ].join(' | '))
+        }
+    }
+    lines.push('',
+        'Учтены игровые сообщения за время этапа. Столбцы по резервам исключают оба направления текущего хоста. ' +
+        'Интервалы измерены между принятыми снимками одного направления без перехода через смену хоста. ' +
+        'Устаревание означает, что к приёму следующего снимка от создания предыдущего прошло больше 250 мс. ' +
+        'Возвраты к 60 Гц считаются при устаревании позиции резерва у отправителя.')
+    return lines
+}
+
+function handoverDetails(stage) {
+    const recovery = stage.room?.handover ?? stage.progress?.handover
+    if (!recovery) return ['', 'Восстановление после смены хоста пока не измерено.']
+    function delay(values) {
+        const count = values.filter(Number.isFinite).length
+        return count === values.length ? number(Math.max(...values)) + ' мс'
+            : 'неполное восстановление, получили ' + count + ' из ' + values.length
+    }
+    return [
+        '', '## Восстановление после смены хоста', '',
+        'Первое новое состояние у всех обычных игроков — ' + delay(recovery.firstStateMs) + '. ' +
+        'Первое новое состояние другого игрока, пересланное новым хостом, — ' + delay(recovery.firstForwardMs) + '.',
+        '', 'Отсчёт начинается при программном переключении. Для каждого получателя учитывается первый принятый снимок, ' +
+        'созданный с такта переключения. Указана максимальная задержка среди обычных игроков. ' +
+        'Выборы хоста и восстановление полного состава машин не измеряются.'
+    ]
+}
+
 function markdown(report) {
     const lines = [
         (report.twoRooms ? '# Две комнаты WebRTC · ' : '# Комната WebRTC · ') +
@@ -235,6 +284,9 @@ function markdown(report) {
         'RTT и джиттер усреднены по связям с данными. Недоставка игровых пакетов включает задержки и не измеряет потери UDP напрямую. Прочерк означает отсутствие данных.'
     ]
     if (report.routeNote) lines.push('', report.routeNote)
+    if (report.stages.some(stage => stage.size > 2)) lines.push(...reserveDetails(report))
+    const handover = report.stages.find(stage => stage.scenario === 'handover')
+    if (handover) lines.push(...handoverDetails(handover))
     if (report.twoRooms) lines.push(...twoRoomDetails(report))
     if (report.route === null) {
         lines.push('', 'Маршрут Chrome через счётчики не подтверждён. Для продолжения нужны данные обоих адаптеров и первой пары.')
@@ -290,12 +342,13 @@ export function replaceFile(path, content) {
     }
 }
 
-export function createRoomReport(local, pairOnly = false, chrome = false, twoRooms = false) {
+export function createRoomReport(local, pairOnly = false, chrome = false, twoRooms = false, reserveHz = 60) {
     const startedAt = new Date().toISOString()
     const prefix = twoRooms ? (local ? 'local-two-rooms-' : 'vps-two-rooms-')
         : local ? 'local-room-' : pairOnly ? 'vps-pair-' : 'vps-room-'
     const path = join(directory, prefix + startedAt.replace(/[:.]/g, '-'))
-    const report = { startedAt, local, status: 'Подготовка', baseline: [], stages: [] }
+    const reserveRates = reserveHz === 60 ? 'full' : 'adaptive'
+    const report = { startedAt, local, reserveRates, reserveHz, status: 'Подготовка', baseline: [], stages: [] }
     if (twoRooms) report.twoRooms = true
     if (chrome && !local) {
         report.observeCpu = true

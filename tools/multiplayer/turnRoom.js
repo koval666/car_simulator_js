@@ -1,5 +1,5 @@
 import { stepsPerSecond } from '../../src/simulation/clock'
-import { nodeCount, runDistribution } from './distribution.js'
+import { maxAgeMs, nodeCount, runDistribution } from './distribution.js'
 import { sampleApproach, sampleDenseGroup } from './load.js'
 import { connectTurnPair } from './turnPair.js'
 import { TurnRoomError, TurnSession } from './turnSession.js'
@@ -41,6 +41,13 @@ class RoomProbe {
     #peakTotalSendBps = 0
     #host = 0
     #switchedMs = null
+    #switchStep
+    #handover
+    #lastReserve = new Map()
+    #reserveStats = {
+        sent: 0, accepted: 0, intervals: 0, over250Ms: 0, maxIntervalMs: null,
+        staleGaps: 0, maxAgeMs: null, fallbacks: 0
+    }
     #rejections = {}
 
     constructor(size, iceServers, durationMs, migrate, onProgress, onReady) {
@@ -121,6 +128,7 @@ class RoomProbe {
         this.#peakHostSendBps = Math.max(this.#peakHostSendBps, hostSend)
         this.#peakTotalSendBps = Math.max(this.#peakTotalSendBps, totalSend)
         const progress = { peakSendBps, peakReceiveBps }
+        if (this.#handover) progress.handover = this.#handover
         if (this.#onReady) {
             Object.assign(progress, this.snapshot(), {
                 startedAtMs: performance.timeOrigin + start, elapsedMs, skipped, links: this.#sessions.length / 2
@@ -132,6 +140,7 @@ class RoomProbe {
     }
 
     sent(from, to, bytes, count, buffered, host, sequence) {
+        if (to < nodeCount && to !== host && from !== host) this.#reserveStats.sent++
         this.#routes[from][to].sent(sequence, count)
     }
 
@@ -149,17 +158,53 @@ class RoomProbe {
         this.#rejections[reason] = (this.#rejections[reason] ?? 0) + 1
     }
 
-    accepted(to, owner, sourceMs, periodMs, host) {
-        const sender = to < nodeCount ? owner : host
-        this.#routes[to][sender].accepted++
+    reserveFallback() {
+        this.#reserveStats.fallbacks++
     }
 
-    tick() {}
+    #recordReserve(to, owner, sourceMs, nowMs) {
+        const key = owner * nodeCount + to
+        const previous = this.#lastReserve.get(key)
+        const stats = this.#reserveStats
+        stats.accepted++
+        if (previous) {
+            const interval = nowMs - previous.receivedMs
+            const age = nowMs - previous.sourceMs
+            stats.intervals++
+            if (interval > maxAgeMs) stats.over250Ms++
+            if (age > maxAgeMs) stats.staleGaps++
+            stats.maxIntervalMs = Math.max(stats.maxIntervalMs ?? 0, interval)
+            stats.maxAgeMs = Math.max(stats.maxAgeMs ?? 0, age)
+        }
+        this.#lastReserve.set(key, { receivedMs: nowMs, sourceMs })
+    }
+
+    accepted(to, owner, sourceMs, periodMs, host, nowMs, latest) {
+        const sender = to < nodeCount ? owner : host
+        this.#routes[to][sender].accepted++
+        if (to < nodeCount) {
+            if (to !== host && owner !== host) this.#recordReserve(to, owner, sourceMs, nowMs)
+            return
+        }
+
+        if (!this.#handover || latest[3] < this.#switchStep) return
+        const index = to - nodeCount
+        const delay = nowMs - this.#switchedMs
+        this.#handover.firstStateMs[index] ??= delay
+        if (owner !== host) this.#handover.firstForwardMs[index] ??= delay
+    }
+
+    tick(nowMs, step) {
+        if (this.#handover) this.#switchStep ??= step
+    }
     work() {}
 
     switched(nowMs, host) {
         this.#switchedMs = nowMs
         this.#host = host
+        this.#lastReserve.clear()
+        const guests = this.#routes.length - nodeCount
+        this.#handover = { firstStateMs: Array(guests).fill(null), firstForwardMs: Array(guests).fill(null) }
     }
 
     report(migrate) {
@@ -178,16 +223,21 @@ class RoomProbe {
     snapshot() {
         return {
             host: this.#host, switchedMs: this.#switchedMs, rejections: this.#rejections,
+            reserveStats: this.#reserveStats, handover: this.#handover,
             peakHostSendBps: this.#peakHostSendBps, peakTotalSendBps: this.#peakTotalSendBps,
             sessions: this.#sessions.map(session => session.report(this.#routes[session.peer][session.id], this.#host))
         }
     }
 }
 
-export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgress, onReady }) {
+export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgress, onReady,
+    reserveRates = 'full', reserveHz = reserveRates === 'adaptive' ? 15 : 60 }) {
+
     const supported = scenario === 'normal' ? [2, 4, 8, 16].includes(size)
         : size === 16 && (scenario === 'dense' || scenario === 'handover')
-    if (!supported || !Number.isFinite(seconds) || seconds <= 0 || !Array.isArray(iceServers)) {
+    const validRates = reserveRates === 'full' && reserveHz === 60
+        || reserveRates === 'adaptive' && [15, 10, 5, 2].includes(reserveHz)
+    if (!supported || !validRates || !Number.isFinite(seconds) || seconds <= 0 || !Array.isArray(iceServers)) {
         throw new TurnRoomError('settings')
     }
 
@@ -206,10 +256,10 @@ export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgr
     try {
         const { links, startedAtMs, elapsedMs, skipped } = await runDistribution({
             count: size, durationMs, migrate, sample, mode: 'adaptive', fault: 'clean',
-            recovery: true, display: true, selective: true, metrics: probe, transportProbe: probe
+            reserveRates, reserveHz, recovery: true, display: true, selective: true, metrics: probe, transportProbe: probe
         })
         return {
-            size, scenario, startedAtMs, elapsedMs, skipped, links,
+            size, scenario, startedAtMs, elapsedMs, skipped, links, reserveRates, reserveHz,
             relay, ...probe.report(migrate)
         }
     } catch (error) {

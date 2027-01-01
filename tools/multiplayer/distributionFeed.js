@@ -214,6 +214,9 @@ export class DistributionFeed {
     #states
     #recipients
     #adaptive
+    #reserveRoutes
+    #reservePeriod
+    #reserveStartMs = 0
     #recovery
     #receipts
     #withReceipt = new Float64Array(2 + words)
@@ -225,13 +228,19 @@ export class DistributionFeed {
     #displayLimit
     #selective
 
-    constructor({ count, mode, fault, recovery = false, display = false, selective = false }, metrics) {
+    constructor({ count, mode, fault, recovery = false, display = false, selective = false, reserveRates, reserveHz },
+        metrics) {
+
         this.#displayLimit = display ? displayAgeMs : maxAgeMs
         this.#selective = selective
         this.#recovery = recovery
         this.#metrics = metrics
         this.#adaptive = mode === 'adaptive'
         this.#owners = Array.from({ length: count }, () => new Float64Array(1 + words))
+        if (reserveRates === 'adaptive') {
+            this.#reserveRoutes = this.#owners.map(() => Array(nodeCount))
+            this.#reservePeriod = 60 / reserveHz
+        }
         this.#states = Array.from({ length: count }, (_, id) =>
             Array.from({ length: count }, (_, owner) =>
                 id === owner ? this.#owners[id].subarray(1) : new Float64Array(words)))
@@ -246,6 +255,8 @@ export class DistributionFeed {
 
     switchHost(nowMs, fault) {
         this.host = 1
+        this.#reserveStartMs = nowMs
+        this.#reserveRoutes?.forEach(routes => routes.fill(undefined))
         this.#recipients = this.#createRecipients(fault)
         this.#receipts = this.#recovery ? this.#owners.map(() => new Receipts()) : []
         this.#nextUpdate = 0
@@ -286,6 +297,26 @@ export class DistributionFeed {
         }
     }
 
+    #sendToReserve(from, to, tick, nowMs, send) {
+        const sender = this.#states[from][from]
+        const reserve = this.#states[from][to]
+        const routes = this.#reserveRoutes[from]
+        let route = routes[to]
+        if (!route || route.sender !== sender[1] || route.reserve !== reserve[1]) {
+            route = routes[to] = { sender: sender[1], reserve: reserve[1], band: 0, sentTick: -1 }
+        }
+
+        const known = fresh(reserve, nowMs) && reserve[3] * stepMs >= this.#reserveStartMs
+        if (!known && route.band) this.#metrics.reserveFallback()
+        const distance = known ? distanceSquared(sender, reserve) : 0
+        route.band = Math.min(2, nextBand(route.band, distance))
+        const period = route.band === 2 ? this.#reservePeriod : periods[route.band]
+        // Шаг 7 взаимно прост со всеми периодами, чтобы разнести отправки разных машин по тактам.
+        const phase = (route.sentTick + 7 * from + to) % period
+        if (route.sentTick >= 0 && tick < route.sentTick + period - phase) return
+        if (send(from, to, this.#owners[from], 1)) route.sentTick = tick
+    }
+
     publish(tick, nowMs, send, bufferedAmount) {
         for (let from = 0; from < this.#owners.length; from++) {
             const packet = this.#owners[from]
@@ -293,7 +324,9 @@ export class DistributionFeed {
             for (let to = 0; to < Math.min(nodeCount, this.#owners.length); to++) {
                 if (from === to) continue
 
-                if (to === this.host && mask) {
+                if (this.#reserveRoutes && from !== this.host && to !== this.host) {
+                    this.#sendToReserve(from, to, tick, nowMs, send)
+                } else if (to === this.host && mask) {
                     this.#withReceipt.set(packet)
                     this.#withReceipt[receiptIndex] = mask
                     if (send(from, to, this.#withReceipt, 1)) {

@@ -1,6 +1,8 @@
 import { bundleProbe, launchChrome, openProbe } from './vpsBrowser.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
-import { createRoomReport, roomVpsIntervals, sessionLimitBps, summarizeTwoRooms, summarizeVps } from './vpsRoomReport.mjs'
+import {
+    createRoomReport, hasRoomTraffic, roomPairCount, roomVpsIntervals, sessionLimitBps, summarizeTwoRooms, summarizeVps
+} from './vpsRoomReport.mjs'
 import { assessRoute, readRouteCounters } from './vpsRoute.mjs'
 
 const stages = [[2, 'normal'], [4, 'normal'], [8, 'normal'], [16, 'normal'], [16, 'dense'], [16, 'handover']]
@@ -11,10 +13,6 @@ class MeasurementError extends Error {}
 
 const invalidPeaks = 'Нет корректных данных о пиках отправки и приёма WebRTC.'
 const sessionLimitReached = 'Пик сеанса достиг 250 000 Б/с.'
-
-function roomPairCount(size) {
-    return size === 2 ? 1 : size * 3 - 6
-}
 
 function hasValidPeaks(sample) {
     return Number.isFinite(sample?.peakSendBps) && sample.peakSendBps >= 0
@@ -92,6 +90,9 @@ async function measureRoom(page, stage, iceServers, signal) {
     }
     if (scenario === 'handover' && (room.host !== 1 || !Number.isFinite(room.switchedMs))) {
         throw new MeasurementError('Не подтверждена смена хоста.')
+    }
+    if (reserveRates === 'host-only' && !stage.rooms && !hasRoomTraffic(room, stage, !room.relay)) {
+        throw new MeasurementError('Не подтверждены игровые маршруты через хоста или готовность резервных связей.')
     }
     return room
 }
@@ -262,6 +263,11 @@ async function run(mode, twoRooms, reserveHz) {
                     || !room.handover.firstForwardMs.every(Number.isFinite))) {
                     throw new MeasurementError('Не все обычные игроки приняли новые снимки после смены хоста.')
                 }
+                if (scenario === 'handover' && reserveHz === 0
+                    && (!room.handover.firstBackupStateMs?.every(Number.isFinite)
+                        || !room.handover.firstBackupForwardMs?.every(Number.isFinite))) {
+                    throw new MeasurementError('Не все резервы приняли новые снимки после смены хоста.')
+                }
                 if ((chrome || twoRooms) && index === 0
                     && !room.sessions.every(session => session.sent > 0 && session.received > 0)) {
                     throw new MeasurementError('Не подтверждён двусторонний обмен первой пары.')
@@ -320,16 +326,18 @@ async function run(mode, twoRooms, reserveHz) {
 }
 
 const [mode, ...extra] = process.argv.slice(2)
-const twoRooms = extra[0] === '--two-rooms'
-const adaptive = extra[Number(twoRooms)]?.match(/^--adaptive-reserves(?:=(15|10|5|2))?$/)
+const twoRooms = extra.includes('--two-rooms')
+const options = extra.filter(value => value !== '--two-rooms')
+const adaptive = options[0]?.match(/^--adaptive-reserves(?:=(15|10|5|2))?$/)
+const hostOnly = options[0] === '--host-only'
 const validOptions = ['--local', '--chrome'].includes(mode)
-    ? extra.length === Number(twoRooms) + Number(Boolean(adaptive))
+    ? extra.length === Number(twoRooms) + Number(hostOnly || Boolean(adaptive))
     : ['--run', '--pair', '--verified'].includes(mode) && !extra.length
 if (!validOptions) {
-    console.error('node tools/turn-probe/vpsRoom.mjs (--local | --chrome) [--two-rooms] [--adaptive-reserves[=15|10|5|2]] | --run | --pair | --verified')
+    console.error('node tools/turn-probe/vpsRoom.mjs (--local | --chrome) [--two-rooms] [--host-only | --adaptive-reserves[=15|10|5|2]] | --run | --pair | --verified')
     process.exitCode = 1
 } else {
-    const reserveHz = adaptive ? Number(adaptive[1] ?? 15) : 60
+    const reserveHz = hostOnly ? 0 : adaptive ? Number(adaptive[1] ?? 15) : 60
     run(mode, twoRooms, reserveHz).catch(() => {
         console.error('Не удалось записать отчёт или завершить стенд.')
         process.exitCode = 1

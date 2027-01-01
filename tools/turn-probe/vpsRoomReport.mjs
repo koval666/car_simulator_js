@@ -46,7 +46,7 @@ export function summarizeVps(samples, observeCpu = false) {
 const minimumOverlapMs = 19_500
 const minimumIntervals = 15
 const nodeCount = 3
-const roomLinks = 42
+const roomLinks = roomPairCount(16)
 const roomDirections = 2 * roomLinks
 const requiredAllocations = 2 * roomDirections
 
@@ -54,20 +54,36 @@ function roomResults(stage) {
     return [0, 1].map(index => stage.rooms[index] ?? stage.roomProgress?.[index])
 }
 
-function hasRoomTraffic(room, stage, local) {
-    const relay = !local
-    if (room?.size !== 16 || room.size !== stage.size || room.scenario !== stage.scenario
-        || room.relay !== relay || room.links !== roomLinks || room.sessions?.length !== roomDirections) return false
+export function roomPairCount(size) {
+    return size === 2 ? 1 : size * nodeCount - 6
+}
+
+export function hasRoomTraffic(room, stage, local) {
+    const hostOnly = stage.reserveRates === 'host-only'
+    const pairs = roomPairCount(stage.size)
+    if (!room || room.size !== stage.size || room.scenario !== stage.scenario
+        || room.relay !== !local || room.links !== pairs || room.sessions?.length !== pairs * 2) return false
+    if (hostOnly && (room.reserveRates !== 'host-only' || room.reserveHz !== 0
+        || room.host !== (stage.scenario === 'handover' ? 1 : 0)
+        || room.reserveStats?.sent !== 0 || room.reserveStats.accepted !== 0)) return false
 
     const directions = new Set()
     for (const session of room.sessions) {
-        const { id, peer } = session
+        const { id, peer, avgSendBps, avgReceiveBps } = session
         if (![id, peer].every(player => Number.isInteger(player) && player >= 0 && player < room.size)
             || id === peer || Math.min(id, peer) >= nodeCount) return false
         if (session.localType !== (local ? 'host' : 'relay')
-            || !Number.isFinite(session.avgSendBps) || session.avgSendBps <= 0
-            || !Number.isFinite(session.avgReceiveBps) || session.avgReceiveBps <= 0) return false
-        if ((id < nodeCount || peer === room.host) && !(session.accepted > 0)) return false
+            || !Number.isFinite(avgSendBps) || avgSendBps < 0
+            || !Number.isFinite(avgReceiveBps) || avgReceiveBps < 0) return false
+
+        const active = id === 0 || peer === 0 || id === room.host || peer === room.host
+        if ((!hostOnly || active) && !(avgSendBps > 0 && avgReceiveBps > 0)) return false
+        if (hostOnly) {
+            if (!(session.transportChecks >= 2)) return false
+            if (active) {
+                if (!(session.sent > 0 && session.received > 0 && session.accepted > 0)) return false
+            } else if (session.sent !== 0 || session.received !== 0 || session.accepted !== 0) return false
+        } else if ((id < nodeCount || peer === room.host) && !(session.accepted > 0)) return false
         directions.add(id * room.size + peer)
     }
     return directions.size === room.sessions.length
@@ -98,8 +114,8 @@ function twoRoomMetrics(stage, local) {
 
 export function summarizeTwoRooms(stage, local) {
     for (const index of [0, 1]) {
-        if (!hasRoomTraffic(stage.rooms[index], stage, local)) {
-            return `В комнате №${index + 1} не подтверждён обмен по всем 42 связям.`
+        if (stage.size !== 16 || !hasRoomTraffic(stage.rooms[index], stage, local)) {
+            return `В комнате №${index + 1} не подтверждены готовность всех 42 связей и обмен по игровым маршрутам.`
         }
     }
     const metrics = twoRoomMetrics(stage, local)
@@ -217,6 +233,47 @@ function cpuObservations(stages) {
     return lines
 }
 
+function hostOnlyDetails(report) {
+    const lines = [
+        '', '## Отправка только действующему хосту · 60/0/0 Гц', '',
+        'Все участники, кроме хоста, отправляют ему снимки на каждом такте. ' +
+        'Обычные игроки и оба резерва получают от него рассылку с одинаковыми правилами приоритета. ' +
+        'На резервных связях поддерживаются ICE и открытые каналы WebRTC без прямых копий состояний.',
+        '', 'Этап | Связи с игрой / в резерве | Проверок на сторону, мин. | Сообщений/с | Прямых копий резервам',
+        '---|---:|---:|---:|---:'
+    ]
+    const delays = [
+        '', '### Задержка пересылки через хоста', '',
+        'Этап | Адресаты | Снимки | Среднее, мс | p50, мс | p95, мс | p99, мс | Макс., мс',
+        '---|---|---:|---:|---:|---:|---:|---:'
+    ]
+    for (const stage of report.stages) {
+        const rooms = stage.rooms ? roomResults(stage) : [stage.room]
+        for (const [index, room] of rooms.entries()) {
+            if (!room?.sessions?.length || !room.elapsedMs) continue
+            const name = stageName(stage) + (stage.rooms ? ' №' + (index + 1) : '')
+            const active = room.sessions.filter(session => session.sent > 0 || session.received > 0).length / 2
+            const checks = Math.min(...room.sessions.map(session => session.transportChecks))
+            const sent = room.sessions.reduce((sum, session) => sum + session.sent, 0)
+            lines.push([name, active + ' / ' + (room.links - active), checks,
+                number(1000 * sent / room.elapsedMs), room.reserveStats.sent].join(' | '))
+            for (const [group, label] of [['players', 'Игроки'], ['backups', 'Резервы']]) {
+                const stats = room.forwardDelay?.[group]
+                if (!stats?.count) continue
+                delays.push([name, label, stats.count, number(stats.meanMs), number(stats.p50Ms),
+                    number(stats.p95Ms), number(stats.p99Ms), number(stats.maxMs)].join(' | '))
+            }
+        }
+    }
+    lines.push('', 'Связь с игровым обменом хотя бы в одной фазе учтена один раз. ' +
+        'При смене хоста меняется состав активных связей. На каждом замере для всех сторон проверены ICE, ' +
+        'каналы и ненулевые накопленные счётчики обмена. Для резерва допустим нулевой прирост за окно.',
+        ...delays, '', 'Для принятых снимков других участников измерено время от начала исходного такта ' +
+        'до приёма адресатом через хоста по часам одной страницы Chrome. Включено ожидание рассылки. ' +
+        'Собственные снимки хоста исключены. Задержка вывода на экран не учитывается.')
+    return lines
+}
+
 function reserveDetails(report) {
     const lines = [
         '', '## Прямые отправки резервным хостам', '',
@@ -260,8 +317,12 @@ function handoverDetails(stage) {
         '', '## Восстановление после смены хоста', '',
         'Первое новое состояние у всех обычных игроков — ' + delay(recovery.firstStateMs) + '. ' +
         'Первое новое состояние другого игрока, пересланное новым хостом, — ' + delay(recovery.firstForwardMs) + '.',
+        ...(recovery.backupIds ? [
+            '', 'Первое новое состояние у всех резервов — ' + delay(recovery.firstBackupStateMs) + '. ' +
+            'Первое пересланное состояние у всех резервов — ' + delay(recovery.firstBackupForwardMs) + '.'
+        ] : []),
         '', 'Отсчёт начинается при программном переключении. Для каждого получателя учитывается первый принятый снимок, ' +
-        'созданный с такта переключения. Указана максимальная задержка среди обычных игроков. ' +
+        'созданный с такта переключения. Для каждой группы указана максимальная задержка. ' +
         'Выборы хоста и восстановление полного состава машин не измеряются.'
     ]
 }
@@ -284,7 +345,8 @@ function markdown(report) {
         'RTT и джиттер усреднены по связям с данными. Недоставка игровых пакетов включает задержки и не измеряет потери UDP напрямую. Прочерк означает отсутствие данных.'
     ]
     if (report.routeNote) lines.push('', report.routeNote)
-    if (report.stages.some(stage => stage.size > 2)) lines.push(...reserveDetails(report))
+    if (report.reserveRates === 'host-only') lines.push(...hostOnlyDetails(report))
+    else if (report.stages.some(stage => stage.size > 2)) lines.push(...reserveDetails(report))
     const handover = report.stages.find(stage => stage.scenario === 'handover')
     if (handover) lines.push(...handoverDetails(handover))
     if (report.twoRooms) lines.push(...twoRoomDetails(report))
@@ -347,7 +409,7 @@ export function createRoomReport(local, pairOnly = false, chrome = false, twoRoo
     const prefix = twoRooms ? (local ? 'local-two-rooms-' : 'vps-two-rooms-')
         : local ? 'local-room-' : pairOnly ? 'vps-pair-' : 'vps-room-'
     const path = join(directory, prefix + startedAt.replace(/[:.]/g, '-'))
-    const reserveRates = reserveHz === 60 ? 'full' : 'adaptive'
+    const reserveRates = reserveHz === 0 ? 'host-only' : reserveHz === 60 ? 'full' : 'adaptive'
     const report = { startedAt, local, reserveRates, reserveHz, status: 'Подготовка', baseline: [], stages: [] }
     if (twoRooms) report.twoRooms = true
     if (chrome && !local) {

@@ -113,12 +113,13 @@ class DistributionLinks {
             const host = packet[0] % 2
             this.#metrics.received(from, to, data.byteLength, host, packet[0])
 
-            let releaseMs = to >= nodeCount ? packet[1] : 0
+            const batch = this.#feed.isBatch(to, host)
+            let releaseMs = batch ? packet[1] : 0
             const tick = Math.floor(packet[0] / 2)
             const fault = this.#fault === 'loss' ? faultSample(from, to, tick, this.#profile?.stableIntervals) : 100
             const targeted = this.#target && (this.#fault !== 'clean' || this.#profile?.partial)
             if (fault < 5 || (targeted && this.#applyFault(from, to, packet, tick))) {
-                const count = to >= nodeCount ? (packet.length - 4) / 8 : 1
+                const count = batch ? (packet.length - 4) / 8 : 1
                 this.#metrics.dropped(from, to, 'loss', count, host)
                 this.#feed.declineBatch(to, packet, 'loss')
                 return

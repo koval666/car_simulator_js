@@ -214,6 +214,7 @@ export class DistributionFeed {
     #states
     #recipients
     #adaptive
+    #hostOnly
     #reserveRoutes
     #reservePeriod
     #reserveStartMs = 0
@@ -236,6 +237,7 @@ export class DistributionFeed {
         this.#recovery = recovery
         this.#metrics = metrics
         this.#adaptive = mode === 'adaptive'
+        this.#hostOnly = reserveRates === 'host-only'
         this.#owners = Array.from({ length: count }, () => new Float64Array(1 + words))
         if (reserveRates === 'adaptive') {
             this.#reserveRoutes = this.#owners.map(() => Array(nodeCount))
@@ -248,13 +250,23 @@ export class DistributionFeed {
         this.#receipts = this.#recovery ? this.#owners.map(() => new Receipts()) : []
     }
 
+    isBatch(to, host) {
+        return this.#hostOnly ? to !== host : to >= nodeCount
+    }
+
     #createRecipients(fault) {
-        return this.#owners.map((_, id) => id < nodeCount
-            ? null : new Recipient(id, this.#owners.length, fault === 'congested', this.#recovery))
+        return this.#owners.map((_, id) => this.isBatch(id, this.host)
+            ? new Recipient(id, this.#owners.length, fault === 'congested', this.#recovery) : null)
     }
 
     switchHost(nowMs, fault) {
         this.host = 1
+        if (this.#hostOnly) {
+            // В кэше бывшего резерва остались снимки от прежнего хоста. Не пересылаем их повторно.
+            for (const [owner, state] of this.#states[this.host].entries()) {
+                if (owner !== this.host) state.fill(0)
+            }
+        }
         this.#reserveStartMs = nowMs
         this.#reserveRoutes?.forEach(routes => routes.fill(undefined))
         this.#recipients = this.#createRecipients(fault)
@@ -285,13 +297,14 @@ export class DistributionFeed {
     }
 
     #updateRates(states, nowMs, regular) {
-        for (let id = nodeCount; id < states.length; id++) {
+        for (let id = 1; id < states.length; id++) {
             for (let other = 0; other < id; other++) {
+                if (!this.#recipients[id] && !this.#recipients[other]) continue
                 if (!regular && !this.#changed.has(id) && !this.#changed.has(other)) continue
                 const a = states[id]
                 const b = states[other]
                 const distance = fresh(a, nowMs) && fresh(b, nowMs) ? distanceSquared(a, b) : 0
-                this.#recipients[id].adjust(other, distance)
+                this.#recipients[id]?.adjust(other, distance)
                 this.#recipients[other]?.adjust(id, distance)
             }
         }
@@ -322,7 +335,7 @@ export class DistributionFeed {
             const packet = this.#owners[from]
             const mask = this.#receipts[from]?.takeMask(tick)
             for (let to = 0; to < Math.min(nodeCount, this.#owners.length); to++) {
-                if (from === to) continue
+                if (from === to || (this.#hostOnly && to !== this.host)) continue
 
                 if (this.#reserveRoutes && from !== this.host && to !== this.host) {
                     this.#sendToReserve(from, to, tick, nowMs, send)
@@ -346,14 +359,15 @@ export class DistributionFeed {
             if (regular) this.#nextUpdate = tick + 6
             this.#changed.clear()
         }
-        for (let id = nodeCount; id < states.length; id++) {
+        for (let id = 0; id < states.length; id++) {
+            if (!this.#recipients[id]) continue
             const queued = bufferedAmount(this.host, id)
             this.#recipients[id].forward(states, tick, nowMs, this.host, send, this.#metrics, queued)
         }
     }
 
     declineBatch(to, packet, reason, nowMs) {
-        if (to < nodeCount || !this.#metrics.declined) return
+        if (!this.#metrics.declined || !this.isBatch(to, packet[0] % 2)) return
 
         for (let i = batchHeader; i < packet.length; i += words) {
             this.#metrics.declined(to, packet[i], reason, nowMs, packet[i + 3] * stepMs)
@@ -361,7 +375,7 @@ export class DistributionFeed {
     }
 
     receive(from, to, packet, nowMs) {
-        const batch = to >= nodeCount
+        const batch = this.isBatch(to, packet[0] % 2)
         if (packet[0] % 2 !== this.host || (batch && from !== this.host)) {
             this.#metrics.rejected(to, 'generation', this.host)
             this.declineBatch(to, packet, 'generation', nowMs)

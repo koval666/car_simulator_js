@@ -27,6 +27,17 @@ function assignServers(size, iceServers) {
     return servers
 }
 
+function delaySummary(delays) {
+    if (!delays.length) return { count: 0 }
+
+    delays.sort((a, b) => a - b)
+    const percentile = fraction => delays[Math.ceil(delays.length * fraction) - 1]
+    return {
+        count: delays.length, meanMs: delays.reduce((sum, value) => sum + value, 0) / delays.length,
+        p50Ms: percentile(0.5), p95Ms: percentile(0.95), p99Ms: percentile(0.99), maxMs: delays.at(-1)
+    }
+}
+
 class RoomProbe {
     #servers
     #routes
@@ -40,6 +51,12 @@ class RoomProbe {
     #peakHostSendBps = 0
     #peakTotalSendBps = 0
     #host = 0
+    #hostOnly
+    #createdMs = new Map()
+    #playerDelays = []
+    #backupDelays = []
+    #phaseSources = new Set()
+    #phaseRecipients = new Set()
     #switchedMs = null
     #switchStep
     #handover
@@ -50,7 +67,8 @@ class RoomProbe {
     }
     #rejections = {}
 
-    constructor(size, iceServers, durationMs, migrate, onProgress, onReady) {
+    constructor(size, iceServers, durationMs, migrate, onProgress, onReady, hostOnly) {
+        this.#hostOnly = hostOnly
         this.#servers = assignServers(size, iceServers)
         this.#routes = Array.from({ length: size }, () => [])
         this.#onProgress = onProgress
@@ -97,7 +115,7 @@ class RoomProbe {
     }
 
     #readSessions() {
-        return Promise.all(this.#sessions.map(session => session.readTransport()))
+        return Promise.all(this.#sessions.map(session => session.readTransport(this.#hostOnly)))
     }
 
     async #sampleSessions() {
@@ -140,6 +158,7 @@ class RoomProbe {
     }
 
     sent(from, to, bytes, count, buffered, host, sequence) {
+        if (this.#hostOnly && from !== host && to !== host) throw new TurnRoomError('standby')
         if (to < nodeCount && to !== host && from !== host) this.#reserveStats.sent++
         this.#routes[from][to].sent(sequence, count)
     }
@@ -180,36 +199,77 @@ class RoomProbe {
     }
 
     accepted(to, owner, sourceMs, periodMs, host, nowMs, latest) {
-        const sender = to < nodeCount ? owner : host
+        const direct = this.#hostOnly ? to === host : to < nodeCount
+        const sender = direct ? owner : host
         this.#routes[to][sender].accepted++
-        if (to < nodeCount) {
-            if (to !== host && owner !== host) this.#recordReserve(to, owner, sourceMs, nowMs)
+        if (direct) {
+            if (this.#hostOnly) this.#phaseSources.add(owner)
+            else if (to !== host && owner !== host) this.#recordReserve(to, owner, sourceMs, nowMs)
             return
         }
 
+        const backup = to < nodeCount
+        if (this.#hostOnly) {
+            if (owner !== host) {
+                const delays = backup ? this.#backupDelays : this.#playerDelays
+                delays.push(nowMs - this.#createdMs.get(latest[3]))
+                this.#phaseRecipients.add(to)
+            } else if (this.#routes.length === 2) {
+                this.#phaseRecipients.add(to)
+            }
+        }
+
         if (!this.#handover || latest[3] < this.#switchStep) return
-        const index = to - nodeCount
+        const index = backup ? this.#handover.backupIds.indexOf(to) : to - nodeCount
+        const states = backup ? this.#handover.firstBackupStateMs : this.#handover.firstStateMs
+        const forwards = backup ? this.#handover.firstBackupForwardMs : this.#handover.firstForwardMs
         const delay = nowMs - this.#switchedMs
-        this.#handover.firstStateMs[index] ??= delay
-        if (owner !== host) this.#handover.firstForwardMs[index] ??= delay
+        states[index] ??= delay
+        if (owner !== host) forwards[index] ??= delay
     }
 
     tick(nowMs, step) {
+        if (this.#hostOnly) this.#createdMs.set(step, nowMs)
         if (this.#handover) this.#switchStep ??= step
     }
     work() {}
 
+    #checkPhase() {
+        const others = this.#routes.length - 1
+        if (this.#phaseSources.size !== others || this.#phaseRecipients.size !== others) {
+            throw new TurnRoomError('delivery')
+        }
+    }
+
     switched(nowMs, host) {
+        if (this.#hostOnly) {
+            this.#checkPhase()
+            this.#phaseSources.clear()
+            this.#phaseRecipients.clear()
+        }
         this.#switchedMs = nowMs
         this.#host = host
         this.#lastReserve.clear()
         const guests = this.#routes.length - nodeCount
         this.#handover = { firstStateMs: Array(guests).fill(null), firstForwardMs: Array(guests).fill(null) }
+        if (this.#hostOnly) {
+            this.#handover.backupIds = this.#routes.map((_, id) => id).filter(id => id < nodeCount && id !== host)
+            this.#handover.firstBackupStateMs = Array(nodeCount - 1).fill(null)
+            this.#handover.firstBackupForwardMs = Array(nodeCount - 1).fill(null)
+        }
     }
 
     report(migrate) {
         if (migrate && (this.#host !== 1 || this.#switchedMs === null)) {
             throw new TurnRoomError('handover')
+        }
+
+        if (this.#hostOnly) {
+            this.#checkPhase()
+            return {
+                ...this.snapshot(),
+                forwardDelay: { players: delaySummary(this.#playerDelays), backups: delaySummary(this.#backupDelays) }
+            }
         }
 
         for (const session of this.#sessions) {
@@ -231,11 +291,13 @@ class RoomProbe {
 }
 
 export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgress, onReady,
-    reserveRates = 'full', reserveHz = reserveRates === 'adaptive' ? 15 : 60 }) {
+    reserveRates = 'full', reserveHz = reserveRates === 'host-only' ? 0 : reserveRates === 'adaptive' ? 15 : 60 }) {
 
     const supported = scenario === 'normal' ? [2, 4, 8, 16].includes(size)
         : size === 16 && (scenario === 'dense' || scenario === 'handover')
-    const validRates = reserveRates === 'full' && reserveHz === 60
+    const hostOnly = reserveRates === 'host-only'
+    const validRates = hostOnly && reserveHz === 0
+        || reserveRates === 'full' && reserveHz === 60
         || reserveRates === 'adaptive' && [15, 10, 5, 2].includes(reserveHz)
     if (!supported || !validRates || !Number.isFinite(seconds) || seconds <= 0 || !Array.isArray(iceServers)) {
         throw new TurnRoomError('settings')
@@ -245,7 +307,7 @@ export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgr
     const durationMs = seconds * 1000
     const relay = iceServers.length > 0
     const progress = onReady ? sample => onProgress({ size, scenario, relay, ...sample }) : onProgress
-    const probe = new RoomProbe(size, iceServers, durationMs, migrate, progress, onReady)
+    const probe = new RoomProbe(size, iceServers, durationMs, migrate, progress, onReady, hostOnly)
     const sampleCar = scenario === 'dense' ? sampleDenseGroup : sampleApproach
     const cars = Array.from({ length: size }, () => ({}))
     function sample(id, step) {

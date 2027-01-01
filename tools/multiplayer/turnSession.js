@@ -11,6 +11,7 @@ const errors = {
     limit: 'Измерение остановлено по порогу трафика',
     handover: 'Не состоялась смена хоста',
     delivery: 'Нет принятых состояний на игровом маршруте',
+    standby: 'На резервную связь отправлен игровой пакет',
     settings: 'Некорректные параметры комнаты',
     connection: 'Не удалось открыть или измерить соединения WebRTC'
 }
@@ -36,7 +37,7 @@ function safeState(value) {
     return knownStates.has(value) ? value : 'неизвестно'
 }
 
-async function readTransport({ pc, events, snapshots }, relay, id, peer) {
+async function readTransport({ pc, events, snapshots }, relay, id, peer, requireExchange) {
     const stats = await pc.getStats()
     const transport = [...stats.values()].find(item => item.type === 'transport' && item.selectedCandidatePairId)
     const pair = stats.get(transport?.selectedCandidatePairId)
@@ -64,6 +65,7 @@ async function readTransport({ pc, events, snapshots }, relay, id, peer) {
     const exchanged = Number.isSafeInteger(sent) && sent > 0 && Number.isSafeInteger(received) && received > 0
     const activePair = pair?.state === 'succeeded' || (pair?.state === 'in-progress' && iceReady && exchanged)
     const route = connected && (!relay || iceReady) && activePair && validCandidates
+        && (!requireExchange || (iceReady && exchanged))
     if (!route || !counters) {
         const error = new TurnRoomError(route ? 'stats' : 'route')
         error.message += `. Сторона ${id} → ${peer}, связь ${safeState(pc.connectionState)}, `
@@ -85,6 +87,7 @@ export class TurnSession {
     #previous
     #first
     #sawInProgress = false
+    #transportChecks = 0
     #rttSum = 0
     #rttSamples = 0
     #delay
@@ -107,11 +110,12 @@ export class TurnSession {
         this.endpoint = server ? createEndpoint([server], 'relay') : createEndpoint()
     }
 
-    readTransport() {
-        return readTransport(this.endpoint, this.#relay, this.id, this.peer)
+    readTransport(requireExchange) {
+        return readTransport(this.endpoint, this.#relay, this.id, this.peer, requireExchange)
     }
 
     recordSample(timeMs, current) {
+        this.#transportChecks++
         current.timeMs = timeMs
         if (current.pairState === 'in-progress') this.#sawInProgress = true
         if (Number.isFinite(current.rtt)) {
@@ -160,6 +164,7 @@ export class TurnSession {
         return {
             id: this.id, peer: this.peer, role: role(this.id, 0), finalRole: role(this.id, host),
             localType: this.#first.localType, remoteType: this.#first.remoteType, relayProtocol: this.#first.relayProtocol,
+            transportChecks: this.#transportChecks,
             pairState: this.#first.pairState, finalPairState: this.#previous.pairState, sawInProgress: this.#sawInProgress,
             avgSendBps: (this.#previous.bytesSent - this.#first.bytesSent) * perSecond,
             avgReceiveBps: (this.#previous.bytesReceived - this.#first.bytesReceived) * perSecond,

@@ -2,7 +2,6 @@ import type { VehicleProfile } from './profile'
 import usdm from './profiles/usdm.json'
 import lada2108 from './profiles/smp_lada2108_t1600.json'
 import lada2101 from './profiles/smp_lada2101.json'
-import drift from './profiles/smp_lada_vesta_drift.json'
 import touring from './profiles/smp_lada_vesta_touring.json'
 import formula4 from './profiles/smp_f4_gen2.json'
 import bmw from './profiles/bmw.json'
@@ -26,7 +25,7 @@ export function isKart(vehicleId: string) {
 }
 
 export const vehicles = [
-    gr86Usdm, lada2108, lada2101, touring, drift, formula4, bmw, ...karts
+    gr86Usdm, lada2108, lada2101, touring, formula4, bmw, ...karts
 ] as unknown as readonly VehicleProfile[]
 const local = typeof __VEHICLE_PROFILE__ === 'undefined' ? null : __VEHICLE_PROFILE__
 const query = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : undefined

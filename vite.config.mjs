@@ -94,9 +94,13 @@ function localVehicle(path, development) {
 function localCarModel(profile) {
     if (!profile || !/^[a-z0-9_-]+$/i.test(profile.id)) return null
     const directory = 'references/models/' + profile.id + '/'
-    if (!existsSync(directory + 'view.json')) return null
     try {
-        return { directory, ...modelCamera(profile, directory) }
+        if (existsSync(directory + 'view.json')) return { directory, ...modelCamera(profile, directory) }
+        if (vehicles.some(vehicle => vehicle.id === profile.id)) return null
+
+        const car = 'cars/' + profile.id + '/'
+        if (!existsSync('public/' + car + 'view.json')) return null
+        return { directory: car, ...modelCamera(profile, 'public/' + car) }
     } catch (error) {
         console.warn(error)
         return null

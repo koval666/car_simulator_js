@@ -10,7 +10,7 @@ const reasons = {
     blocked: 'Монитор VPS заблокировал допуск TURN. В observe также учитывается порог 32 Мбит/с в сумме.',
     observe: 'Для замера пропускной способности нужен режим observe.',
     issuer: 'Не удалось получить закрытые реквизиты TURN.',
-    monitor: 'Не удалось получить корректные показания VPS.',
+    monitor: 'Сборщик VPS сообщил об ошибке получения показаний.',
     ssh: 'Прервано подключение к VPS. Проверьте SSH и ключ хоста.',
     stopped: 'Закрытый замер TURN остановлен.'
 }
@@ -76,7 +76,7 @@ export async function startPrivateTurn({ signal, onSample, onStop, capacity = fa
     const ssh = spawn('ssh.exe', sshArgs(command), { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
     const closed = new Promise(resolve => ssh.once('close', resolve))
     const ready = Promise.withResolvers()
-    let watchdog = setTimeout(() => fail(reasons.ssh), 15000)
+    let watchdog = setTimeout(() => fail('За 15 с не получены первые показания VPS.'), 15000)
     let clock
     let pending
     let stopping = false
@@ -116,17 +116,21 @@ export async function startPrivateTurn({ signal, onSample, onStop, capacity = fa
     const lines = createInterface({ input: ssh.stdout })
     lines.on('line', line => {
         if (stopping) return
-        // Never pass an SSH reply or a parser exception to the report.
+        let message
         try {
-            const message = JSON.parse(line)
+            message = JSON.parse(line)
+        } catch {
+            return fail('Не удалось разобрать JSON от сборщика VPS.')
+        }
+        try {
             if (message.error) {
                 const known = typeof message.error === 'string' && Object.hasOwn(reasons, message.error)
-                return fail(known ? reasons[message.error] : reasons.monitor)
+                return fail(known ? reasons[message.error] : 'Сборщик VPS вернул неизвестный код ошибки.')
             }
             if (message.pairs && pending) {
                 const servers = readServers(message.pairs, pending.count)
                 if (capacity) {
-                    if (!Number.isFinite(message.clockMs)) return fail(reasons.monitor)
+                    if (!Number.isFinite(message.clockMs)) return fail('Некорректная метка времени при выдаче TURN.')
                     clock = { beforeMs: pending.beforeMs, remoteMs: message.clockMs, afterMs: Date.now() }
                 }
                 pending.resolve(servers)
@@ -135,19 +139,25 @@ export async function startPrivateTurn({ signal, onSample, onStop, capacity = fa
             }
             const sample = readSample(message.sample, capacity, clock)
             clearTimeout(watchdog)
-            watchdog = setTimeout(() => fail(reasons.monitor), 5000)
+            const receivedAt = performance.now()
+            watchdog = setTimeout(() => {
+                const ageMs = Math.round(performance.now() - receivedAt)
+                fail(`Истекло время ожидания показаний VPS. Последний отсчёт получен ${ageMs} мс назад.`)
+            }, 5000)
             const reason = privateTurnStopReason(sample, idle, capacity, observeCpu && Boolean(clock))
             onSample(sample)
             if (reason) return fail(reason)
             ready.resolve()
         } catch {
-            fail(pending ? reasons.issuer : reasons.monitor)
+            fail(pending ? reasons.issuer : 'Не удалось обработать показания VPS.')
         }
     })
     lines.on('error', () => fail(reasons.ssh))
     ssh.on('error', () => fail(reasons.ssh))
     ssh.stdin.on('error', () => fail(reasons.ssh))
-    ssh.once('close', () => fail(reasons.ssh))
+    ssh.once('close', code => {
+        fail(Number.isInteger(code) ? `SSH завершился с кодом ${code}.` : 'SSH завершился без кода выхода.')
+    })
     signal.addEventListener('abort', stop, { once: true })
     ssh.stdin.write(source)
     try {

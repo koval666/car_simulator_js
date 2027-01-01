@@ -42,6 +42,21 @@ class Noise {
     }
 }
 
+const pressureRate = 1 - Math.exp(-tau * 9 / sampleRate)
+const pressureScale = Math.sqrt(12 / pressureRate)
+
+class PressureFluctuation {
+    private slow = 0
+    private smooth = 0
+
+    sample(noise: number) {
+        this.slow = mix(this.slow, noise, pressureRate)
+        this.smooth = mix(this.smooth, this.slow, pressureRate)
+        const x = this.smooth * pressureScale
+        return x / (1 + .1 * x * x)
+    }
+}
+
 class Resonator {
     private low = 0
     private band = 0
@@ -78,14 +93,17 @@ export function createSynthesis(sound: SoundProfile) {
         return clamp((.48 - ratio) / .08)
     }
 
-    function cycle(slope: number, edge: number, harmonics: readonly number[]) {
+    function cycle(slope: number,
+        edge: number,
+        harmonics: readonly number[],
+        weights?: readonly number[]) {
         const table = new Float32Array(tableSize + 1)
         for (let i = 0; i < tableSize; i++) {
             const angle = tau * i / tableSize
             let pulse = 0
             for (let order = 1; order <= 24; order++) {
                 const taper = harmonicTaper(order)
-                const weight = harmonics[order - 1] ?? 1
+                const weight = (harmonics[order - 1] ?? 1) * (weights?.[order - 1] ?? 1)
                 pulse += weight * taper * Math.sin(order * angle + edge * Math.log(order)) / (1 + (order / slope) ** 2)
             }
             table[i] = pulse
@@ -94,10 +112,17 @@ export function createSynthesis(sound: SoundProfile) {
         return table
     }
 
-    const idle = cycle(1.8, -.45, sound.idleHarmonics)
     const driveEdge = .22
-    const drive = cycle(3.2, driveEdge, sound.driveHarmonics)
-    const coast = cycle(1.5, .8, sound.coastHarmonics)
+
+    function pulses(weights?: readonly number[]) {
+        return {
+            idle: cycle(1.8, -.45, sound.idleHarmonics, weights),
+            drive: cycle(3.2, driveEdge, sound.driveHarmonics, weights),
+            coast: cycle(1.5, .8, sound.coastHarmonics, weights)
+        }
+    }
+
+    const { idle, drive, coast } = pulses()
     const variationGain = 5 * Math.sqrt(sampleRate / 44100)
 
     function driveHarmonic(order: number) {
@@ -113,10 +138,23 @@ export function createSynthesis(sound: SoundProfile) {
         view.drive.some(point => point.length === 7) || view.coast.some(point => point.length === 7))
         ? { firing: driveHarmonic(1), second: driveHarmonic(2) } : undefined
 
-    const halfOrders = [sound.exterior.drive, sound.exterior.coast, sound.cabin.drive, sound.cabin.coast,
-        sound.exhaustDrive, sound.exhaustCoast].some(points => points.some(point => point.length === 6))
+    function hasHalfOrders(points: ToneCurve) {
+        return points.some(point => point.length === 6)
+    }
+
+    const exhaustHalfOrders = hasHalfOrders(sound.exhaustDrive) || hasHalfOrders(sound.exhaustCoast)
+    const halfOrders = exhaustHalfOrders || [sound.exterior.drive, sound.exterior.coast,
+        sound.cabin.drive, sound.cabin.coast].some(hasHalfOrders)
     const halfTaper = harmonicTaper(.5)
     const thirdHalfTaper = harmonicTaper(1.5)
+
+    function outletPulses() {
+        const weights = [.56, .97, .92]
+        for (let order = 4; order <= 24; order++) weights.push(1 / Math.sqrt(1 + (order / 11) ** 2))
+        return pulses(weights)
+    }
+
+    const outlet = exhaustHalfOrders ? outletPulses() : undefined
 
     function lookup(table: Float32Array, i: number, t: number) {
         return mix(table[i], table[i + 1], t)
@@ -222,8 +260,61 @@ export function createSynthesis(sound: SoundProfile) {
         }
     }
 
+    class OutletPressure {
+        private readonly noise = new Noise()
+        private readonly pulseDelay = new PressureFluctuation()
+        private readonly bankDelay = new PressureFluctuation()
+        private outside = 0
+        private exteriorMix = 0
+        private previousPhase = 1
+        private lastStrength = 0
+        private strength = 0
+        private lastOffset = 0
+        private offset = 0
+        blend = 0
+        pulseGain = 1
+        bankGain = 1
+        bankShift = 0
+        phase = 0
+
+        constructor(readonly tables: ReturnType<typeof pulses>) {}
+
+        startStep(step: number, inside: boolean) {
+            this.outside = inside ? 0 : 1
+            this.noise.seed(step, 6)
+        }
+
+        sample(phase: number, speed: number) {
+            this.exteriorMix = mix(this.exteriorMix, this.outside, attack)
+            if (this.exteriorMix < 1e-6) this.exteriorMix = 0
+            const high = clamp((speed - .4) / .25)
+            this.blend = this.exteriorMix * high * high * (3 - 2 * high)
+
+            if (phase < this.previousPhase) {
+                this.lastStrength = this.strength
+                this.lastOffset = this.offset
+                this.strength = this.noise.sample()
+                this.offset = this.noise.sample()
+            }
+            this.previousPhase = phase
+            const t = phase * phase * (3 - 2 * phase)
+            const strength = mix(this.lastStrength, this.strength, t)
+            const offset = mix(this.lastOffset, this.offset, t)
+            const delay = this.pulseDelay.sample(this.noise.sample())
+            const shift = this.bankDelay.sample(this.noise.sample())
+
+            this.pulseGain = 1 + this.blend * (.55 * strength - .28 * clamp((.9 - speed) / .25))
+            this.bankGain = 1 + this.blend * (.43 * offset + .15 * delay)
+            this.bankShift = this.blend * (.45 * shift + .34 * strength)
+            const shifted = phase + this.blend * (.39 * delay / tau + .048 * offset)
+            this.phase = shifted - Math.floor(shifted)
+            return this.blend > 0 ? this : undefined
+        }
+    }
+
     class PowerSound {
         private readonly tone = new EngineMix()
+        private readonly outletPressure = outlet ? new OutletPressure(outlet) : undefined
         private readonly noise = new Noise()
         private readonly manifold = new Resonator(480, 2.1)
         private readonly induction = new Resonator(830, 1.6)
@@ -254,6 +345,7 @@ export function createSynthesis(sound: SoundProfile) {
         startStep(frame: Frame, step: number, inside: boolean) {
             this.tone.update(frame, inside)
             this.noise.seed(step, 4)
+            this.outletPressure?.startStep(step, inside)
             this.gearbox.tune(frame.gear < 0 ? 620 + Math.abs(frame.input) * 2 : 430 + Math.abs(frame.input))
             this.finalDrive.tune((frame.torque < 0 ? 285 : 170) + Math.abs(frame.shaft) * 1.35)
         }
@@ -285,18 +377,36 @@ export function createSynthesis(sound: SoundProfile) {
             const noise = this.noise.sample()
             this.variation = mix(this.variation, noise, fastRelease)
             const imbalance = .17 * crank + .21 * cycleWave + variationGain * this.variation
-            const pos = phase * tableSize
+
+            const waves = this.outletPressure?.sample(phase, speed)
+            const pos = (waves?.phase ?? phase) * tableSize
             const i = Math.floor(pos)
             const t = pos - i
-            const coastPulse = lookup(coast, i, t)
-            const drivePulse = lookup(drive, i, t)
-            const idlePulse = lookup(idle, i, t) * (1 + .36 * clamp(2 - rpm / (1.06 * idleRpm)))
+            let coastPulse = lookup(coast, i, t)
+            let drivePulse = lookup(drive, i, t)
+            let idlePulse = lookup(idle, i, t) * (1 + .36 * clamp(2 - rpm / (1.06 * idleRpm)))
+            if (waves) {
+                const { tables, pulseGain, blend } = waves
+                coastPulse = pulseGain * mix(coastPulse, lookup(tables.coast, i, t), blend)
+                drivePulse = pulseGain * mix(drivePulse, lookup(tables.drive, i, t), blend)
+                idlePulse = pulseGain * mix(idlePulse, lookup(tables.idle, i, t), blend)
+            }
+
             const engineTone = engineOrders ? this.tone.firing * lookup(engineOrders.firing, i, t)
                 + this.tone.neighbor * sideband + this.tone.second * lookup(engineOrders.second, i, t) : sideband
-            const half = halfOrders ? Math.sin(.5 * cylinders * tau * this.phase) * halfTaper : 0
-            const thirdHalf = halfOrders ? Math.sin(1.5 * cylinders * tau * this.phase) * thirdHalfTaper : 0
+            const bankShift = waves?.bankShift ?? 0
+            const bankGain = waves?.bankGain ?? 1
+            const half = halfOrders ? Math.sin(.5 * cylinders * tau * this.phase + bankShift) * halfTaper * bankGain : 0
+            const thirdHalf = halfOrders ? Math.sin(1.5 * cylinders * tau * this.phase + 2 * bankShift) * thirdHalfTaper : 0
             const measuredTone = this.tone.half * half + this.tone.thirdHalf * thirdHalf
-            const exhaustTone = this.tone.exhaustHalf * half + this.tone.exhaustThirdHalf * thirdHalf
+            let exhaustTone = this.tone.exhaustHalf * half + this.tone.exhaustThirdHalf * thirdHalf
+            if (waves) {
+                const third = Math.sin(3 * tau * this.phase)
+                const body = .335 * crank + .16 * third + .31 * thirdHalf
+                const unevenness = .22 * crank + .22 * cycleWave + .27 * third - .11
+                exhaustTone += waves.blend * this.tone.exhaustHalf * (body + half * unevenness)
+            }
+
             const pressure = mix(idlePulse, drivePulse, driveLevel)
             const pulse = mix(pressure, coastPulse, this.overrun) * (1 + imbalance)
             const combustion = rotation * this.firing * (.043 + .033 * this.load + .04 * driveLevel) * pulse

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Ya Gonka TURN monitor heartbeat
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+Unit=turn-monitor.alert.service
+
+[Install]
+WantedBy=timers.target

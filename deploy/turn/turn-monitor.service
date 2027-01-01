@@ -1,0 +1,31 @@
+[Unit]
+Description=Ya Gonka TURN capacity monitor
+After=network-online.target haproxy.service coturn.service turn-credentials.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+EnvironmentFile=-/etc/default/turn-monitor
+RuntimeDirectory=turn-monitor
+RuntimeDirectoryMode=0755
+StateDirectory=turn-monitor
+StateDirectoryMode=0700
+ExecStartPre=/usr/sbin/nft -f /usr/local/lib/ya-turn/turn-monitor.nft
+ExecStart=/usr/bin/python3 -IBu /usr/local/lib/ya-turn/monitor.py
+WatchdogSec=20s
+Restart=always
+RestartSec=3s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/etc/ya-turn -/etc/turnserver.conf -/etc/haproxy/turn.pem -/etc/letsencrypt
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=CAP_NET_ADMIN
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

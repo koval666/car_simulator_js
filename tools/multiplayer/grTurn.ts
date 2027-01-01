@@ -14,6 +14,7 @@ export type TurnRoute = {
     swap: boolean
     iceServers?: RTCIceServer[]
     expiresAt?: number
+    renewalToken?: string
     renewable: boolean
     tlsOnly: boolean
 }
@@ -179,6 +180,7 @@ export function createTurnFallback(options: TurnOptions) {
             }
             route.iceServers = result.iceServers
             route.expiresAt = result.expiresAt
+            route.renewalToken = result.renewalToken
         }
 
         attempt.route = route

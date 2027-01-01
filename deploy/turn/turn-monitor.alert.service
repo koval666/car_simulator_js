@@ -1,0 +1,14 @@
+[Unit]
+Description=Ya Gonka TURN monitor heartbeat check
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/ya-turn/monitor.py --check
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+CapabilityBoundingSet=
+LimitCORE=0

@@ -1,0 +1,15 @@
+destroy table inet ya_turn_metrics
+table inet ya_turn_metrics {
+    counter rx { }
+    counter tx { }
+    chain input {
+        type filter hook input priority filter; policy accept;
+        iifname != "lo" udp dport { 3478, 49152-50175 } counter name rx
+        iifname != "lo" tcp dport 3478 counter name rx
+    }
+    chain output {
+        type filter hook output priority filter; policy accept;
+        oifname != "lo" udp sport { 3478, 49152-50175 } counter name tx
+        oifname != "lo" tcp sport 3478 counter name tx
+    }
+}

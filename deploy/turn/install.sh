@@ -2,6 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+case "${1:-}" in
+    --update|--rollback) exec bash update.sh "$@" ;;
+    "") ;;
+    *) exit 2 ;;
+esac
+
 domain=turn.ya-gonka.teadev.ru
 ip=$(getent ahostsv4 "$domain" | awk 'NR == 1 {print $1}')
 ip -4 -o addr show scope global | grep -Fq " $ip/"
@@ -42,6 +48,9 @@ chmod 755 /etc/letsencrypt/renewal-hooks/deploy/ya-turn
 RENEWED_LINEAGE="/etc/letsencrypt/live/$domain" /etc/letsencrypt/renewal-hooks/deploy/ya-turn
 
 install -d -m 700 /etc/ya-turn
+if [ ! -e /etc/ya-turn/admission.env ]; then
+    (umask 077; printf 'TURN_PUBLIC=0\nTURN_ADMISSION=observe\n' > /etc/ya-turn/admission.env)
+fi
 if [ ! -e /etc/ya-turn/secret ]; then
     (umask 077; openssl rand -hex 32 > /etc/ya-turn/secret)
 fi
@@ -85,5 +94,6 @@ systemctl enable coturn turn-credentials haproxy certbot.timer
 systemctl restart coturn turn-credentials haproxy
 systemctl start certbot.timer
 systemctl is-active coturn turn-credentials haproxy certbot.timer
+bash monitor-install.sh
 "$server" --version
 dpkg-query -W coturn certbot haproxy nftables python3

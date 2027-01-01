@@ -4,22 +4,35 @@ import { TurnRoomError, TurnSession } from './turnSession.js'
 export { TurnRoomError }
 
 const pairs = 24
-const targetMbps = 40
 const warmupSeconds = 5
 const seconds = 30
 const drainMs = 2000
 const queueBytes = 16_000
 const transportLimit = 450_000_000
 const batchMs = 10
-// 44 × 1111 + 1116 = 50 000 Б. В SCTP остаётся место для заголовков и подтверждения.
-const packetsPerBatch = 45
-const batchBytes = targetMbps * 125 * batchMs
-const packetBytes = Math.floor(batchBytes / packetsPerBatch)
-const lastPacketBytes = packetBytes + batchBytes % packetsPerBatch
-const warmupPackets = warmupSeconds * 1000 / batchMs * packetsPerBatch
-const maxPacketsPerBatch = Math.floor(52_000 / lastPacketBytes)
-const batches = (warmupSeconds + seconds) * 1000 / batchMs
+const groupBytes = 50_000
+const packetsPerGroup = 45
+const packetBytes = Math.floor(groupBytes / packetsPerGroup)
+const lastPacketBytes = packetBytes + groupBytes % packetsPerGroup
 const delay = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, Math.ceil(ms))))
+
+function capacityProfile(targetMbps) {
+    if (![30, 35, 40].includes(targetMbps)) throw new TurnRoomError('settings')
+
+    const packetsPerBatch = targetMbps * 125 * batchMs * packetsPerGroup / groupBytes
+    function phase(duration) {
+        const bytes = targetMbps * 125_000 * duration
+        const packets = Math.ceil(bytes * packetsPerGroup / groupBytes)
+        // При 35 Мбит/с прогрев заканчивается посередине группы.
+        const tailBytes = (bytes % groupBytes || groupBytes) - (packets - 1) % packetsPerGroup * packetBytes
+        return { bytes, packets, tailBytes }
+    }
+
+    return {
+        targetMbps, batchMs, packetsPerBatch, packetsPerGroup, packetBytes, lastPacketBytes,
+        warmup: phase(warmupSeconds), measurement: phase(seconds)
+    }
+}
 
 function validateServers(iceServers) {
     if (!Array.isArray(iceServers)) throw new TurnRoomError('settings')
@@ -80,14 +93,16 @@ function summarizeRtt(samples) {
     return { p50: percentile(0.5), p95: percentile(0.95), max: percentile(1) }
 }
 
-function createTraffic(sessions, start) {
+function createTraffic(sessions, start, profile) {
+    const { warmup, measurement, packetsPerBatch } = profile
+    const maxPacketsPerBatch = Math.min(Math.ceil(packetsPerBatch) + 1, Math.floor(52_000 / lastPacketBytes))
     const channels = sessions.map(session => session.endpoint.snapshots)
     const finish = start + seconds * 1000
     const windows = Array.from({ length: seconds }, (_, index) => ({
         second: index + 1, sentBytes: 0, receivedBytes: 0, sentPackets: 0, receivedPackets: 0
     }))
     const active = new Set()
-    const pending = new Uint16Array(batches * packetsPerBatch)
+    const pending = new Uint16Array(warmup.packets + measurement.packets)
     let maxBufferedBytes = 0
     let deliveredPackets = 0
     let latePackets = 0
@@ -100,7 +115,7 @@ function createTraffic(sessions, start) {
             if (sequence % channels.length !== peer || pending[sequence] !== data.byteLength) return
 
             // Когорту отправок отслеживаем отдельно. Добег влияет только на потери.
-            if (sequence >= warmupPackets) {
+            if (sequence >= warmup.packets) {
                 deliveredPackets++
                 if (now >= finish) latePackets++
             }
@@ -118,7 +133,8 @@ function createTraffic(sessions, start) {
         const regular = new DataView(new ArrayBuffer(packetBytes))
         const last = new DataView(new ArrayBuffer(lastPacketBytes))
 
-        async function sendPhase(origin, end, firstSequence) {
+        async function sendPhase(origin, end, firstSequence, phase) {
+            const tail = new DataView(new ArrayBuffer(phase.tailBytes))
             let next = origin
             let scheduled = 0
             while (next < end) {
@@ -130,12 +146,13 @@ function createTraffic(sessions, start) {
                 // При отставании добираем по одному пакету в пределах 52 000 Б за 10 мс.
                 const elapsedBatches = Math.floor((now - origin) / batchMs) + 1
                 next = origin + elapsedBatches * batchMs
-                const due = elapsedBatches * packetsPerBatch
+                const due = Math.min(phase.packets, Math.ceil(elapsedBatches * packetsPerBatch))
                 const limit = Math.min(due, scheduled + maxPacketsPerBatch)
                 while (scheduled < limit) {
                     const sequence = firstSequence + scheduled++
                     const channel = channels[sequence % channels.length]
-                    const packet = sequence % packetsPerBatch === packetsPerBatch - 1 ? last : regular
+                    const packet = scheduled === phase.packets ? tail
+                        : scheduled % packetsPerGroup === 0 ? last : regular
                     if (channel.bufferedAmount + packet.byteLength > queueBytes) continue
                     const time = performance.now()
                     if (time >= end) return
@@ -154,8 +171,8 @@ function createTraffic(sessions, start) {
         }
 
         const warmupMs = warmupSeconds * 1000
-        await sendPhase(start - warmupMs, start, 0)
-        await sendPhase(start, finish, warmupPackets)
+        await sendPhase(start - warmupMs, start, 0, warmup)
+        await sendPhase(start, finish, warmup.packets, measurement)
     }
 
     function report(count, drained = false) {
@@ -173,7 +190,7 @@ function createTraffic(sessions, start) {
             minReceivedMbps: Math.min(...completed.map(window => window.receivedMbps)),
             activeEndpoints: active.size, maxBufferedBytes,
             ...(drained ? {
-                skippedPackets: seconds * 1000 / batchMs * packetsPerBatch - sentPackets,
+                skippedPackets: measurement.packets - sentPackets,
                 latePackets, lostPackets: sentPackets - deliveredPackets
             } : {})
         }
@@ -182,14 +199,14 @@ function createTraffic(sessions, start) {
     return { send, report }
 }
 
-export async function runCapacity({ iceServers, onProgress }) {
+export async function runCapacity({ iceServers, onProgress, targetMbps = 40 }) {
+    const profile = capacityProfile(targetMbps)
     validateServers(iceServers)
     const sessions = []
     const controller = new AbortController()
     const { signal } = controller
     const settings = {
-        pairs, relay: Boolean(iceServers.length), targetMbps, warmupSeconds, seconds,
-        batchMs, packetsPerBatch, packetBytes, lastPacketBytes
+        pairs, relay: Boolean(iceServers.length), warmupSeconds, seconds, ...profile
     }
     async function progress(phase, data = {}) {
         if (await onProgress?.({ phase, ...settings, ...data }) === false) throw new TurnRoomError('limit')
@@ -202,7 +219,7 @@ export async function runCapacity({ iceServers, onProgress }) {
         const origin = performance.now()
         const start = origin + warmupSeconds * 1000
         const startedAtMs = Date.now() + warmupSeconds * 1000
-        const traffic = createTraffic(sessions, start)
+        const traffic = createTraffic(sessions, start, profile)
         const samples = []
 
         async function monitor() {

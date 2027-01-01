@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { bundleProbe, launchChrome, openProbe } from './vpsBrowser.mjs'
 import { replaceFile } from './vpsRoomReport.mjs'
 
@@ -7,28 +8,41 @@ const root = resolve(import.meta.dirname, '../..')
 const directory = resolve(root, 'reports/multiplayer')
 
 function summarize(report) {
-    const { samples, chrome, local } = report
+    const { samples, chrome, local, targetMbps } = report
+    const minimumMbps = targetMbps * 99 / 100
     const end = chrome?.finishedAtMs ?? chrome?.startedAtMs + (chrome?.windows?.length ?? 0) * 1000
     const full = samples.filter(s => s.durationMs >= 1000 && s.durationMs < 1100
         && s.earliestStartMs >= chrome?.startedAtMs && s.latestEndMs <= end)
-    const both = full.filter(s => s.rxMbps >= 40 && s.txMbps >= 40)
+    const both = full.filter(s => s.rxMbps >= targetMbps && s.txMbps >= targetMbps)
     const duration = full.reduce((sum, s) => sum + s.durationMs, 0)
     const average = field => full.reduce((sum, s) => sum + s[field] * s.durationMs, 0) / duration
-    const peak = field => samples.length ? Math.max(...samples.map(s => s[field])) : null
+    function peak(field) {
+        const values = samples.map(sample => sample[field]).filter(Number.isFinite)
+        return values.length ? Math.max(...values) : null
+    }
+
+    function cpuThreshold(percent) {
+        const reached = samples.filter(sample => sample.cpuPercent >= percent)
+        const firstAt = reached.length ? new Date(reached[0].timestampMs).toISOString() : null
+        return { count: reached.length, firstAt }
+    }
+
     const lossPercent = chrome?.sentPackets && chrome.lostPackets != null
         ? 100 * chrome.lostPackets / chrome.sentPackets : null
     const delivered = chrome?.verifiedEndpoints === 48 && chrome.activeEndpoints === 48
-        && chrome.windows?.length === 30 && chrome.sentMbps >= 39.6 && chrome.receivedMbps >= 39.6
+        && chrome.windows?.length === 30 && chrome.sentMbps >= minimumMbps && chrome.receivedMbps >= minimumMbps
         && lossPercent != null && lossPercent < 1
     return {
-        lossPercent, delivered,
-        fullSeconds: full.length, bothAt40: both.length,
+        lossPercent, delivered, minimumMbps,
+        fullSeconds: full.length, bothAtTarget: both.length,
         bothPercent: full.length ? 100 * both.length / full.length : null,
         rxMbps: full.length ? average('rxMbps') : null,
         txMbps: full.length ? average('txMbps') : null,
         minRxMbps: full.length ? Math.min(...full.map(s => s.rxMbps)) : null,
         minTxMbps: full.length ? Math.min(...full.map(s => s.txMbps)) : null,
         peakCpuPercent: peak('cpuPercent'), peakRamPercent: peak('ramPercent'),
+        peakCoturnCpuPercent: peak('coturnCpuPercent'), peakStealPercent: peak('stealPercent'),
+        cpuAt80: cpuThreshold(80), cpuAt95: cpuThreshold(95),
         peakRxMbps: peak('rxMbps'), peakTxMbps: peak('txMbps'),
         blockedSamples: samples.filter(s => s.blocked).length,
         interfaceLosses: samples.reduce((n, s) => n + s.rxDrops + s.txDrops + s.rxErrors + s.txErrors, 0),
@@ -42,9 +56,9 @@ function format(value) {
 }
 
 function markdown(report) {
-    const { local, status, chrome, summary: s } = report
+    const { local, status, chrome, summary: s, targetMbps, observeCpu } = report
     const lines = [
-        '# Chrome · 40 Мбит/с на входе и выходе',
+        `# Chrome · ${targetMbps} Мбит/с на входе и выходе`,
         '',
         local ? 'Локальный WebRTC без VPS и TURN.' : 'Закрытый coturn по UDP. Маршрут через VPN не проверялся.',
         '',
@@ -63,15 +77,21 @@ function markdown(report) {
         `RTT WebRTC, мс p50 / p95 / макс. ${format(chrome?.rttMs?.p50)} / ${format(chrome?.rttMs?.p95)} / ${format(chrome?.rttMs?.max)}. Для каналов данных нет метрики джиттера RTP.`
     ]
     if (!local) {
+        const percent = value => Number.isFinite(value) ? format(value) + '%' : 'неизвестно'
+        const threshold = ({ count, firstAt }) => count ? `${count}, впервые ${firstAt}` : '0'
         lines.push('', '## Интерфейс VPS', '',
             'Учитываются все службы интерфейса. Полные секундные интервалы (1,00–1,10 с) целиком внутри окна Chrome с учётом неопределённости часов при выдаче TURN.',
             '',
-            `RX и TX одновременно ≥40 Мбит/с в ${s.bothAt40} из ${s.fullSeconds} интервалов (${format(s.bothPercent)}%).`,
+            `RX и TX одновременно ≥${targetMbps} Мбит/с в ${s.bothAtTarget} из ${s.fullSeconds} интервалов (${format(s.bothPercent)}%).`,
             `RX / TX в среднем ${format(s.rxMbps)} / ${format(s.txMbps)} Мбит/с, минимум ${format(s.minRxMbps)} / ${format(s.minTxMbps)} Мбит/с.`,
             `Пики за весь запуск RX / TX ${format(s.peakRxMbps)} / ${format(s.peakTxMbps)} Мбит/с, CPU ${format(s.peakCpuPercent)}%, RAM ${format(s.peakRamPercent)}%.`,
+            `Пиковая загрузка CPU процессом coturn ${percent(s.peakCoturnCpuPercent)}, пик steal ${percent(s.peakStealPercent)}.`,
+            observeCpu ? 'CPU до выдачи ограничен порогом 80%. Под нагрузкой превышение CPU только регистрируется.'
+                : 'При загрузке CPU от 80% замер останавливается.',
+            `Отсчётов CPU VPS ≥80% — ${threshold(s.cpuAt80)}. Отсчётов ≥95% — ${threshold(s.cpuAt95)}. Время получения на ПК в UTC.`,
             `Ошибок и отбросов интерфейса ${s.interfaceLosses}. Отсчётов с блокировкой по полосе в observe ${s.blockedSamples}.`,
             '',
-            'Критерий устойчивости требует минимум 28 полных интервалов, во всех RX и TX от 40 Мбит/с и 48 выделений. В Chrome все 48 сторон активны, средняя отправка и доставка от 39,6 Мбит/с, потери ниже 1%.')
+            `Критерий устойчивости требует минимум 28 полных интервалов, во всех RX и TX от ${targetMbps} Мбит/с и 48 выделений. В Chrome все 48 сторон активны, средняя отправка и доставка от ${format(s.minimumMbps)} Мбит/с, потери ниже 1%.`)
     }
     return lines.join('\n') + '\n'
 }
@@ -82,15 +102,16 @@ function save(path, report) {
     replaceFile(path + '.md', markdown(report))
 }
 
-async function run(local) {
+async function run(local, targetMbps, observeCpu) {
     const startedAt = new Date().toISOString()
-    const report = { local, startedAt, samples: [], status: 'Подготовка Chrome', completed: false }
+    const report = { local, targetMbps, observeCpu, startedAt, samples: [], status: 'Подготовка Chrome', completed: false }
     const prefix = local ? 'local-capacity-' : 'vps-capacity-'
     const path = resolve(directory, prefix + startedAt.replace(/[:.]/g, '-'))
     mkdirSync(directory, { recursive: true })
     save(path, report)
     console.log('Отчёт', path + '.md')
-    console.log(local ? 'Локальный WebRTC без VPS.' : 'Закрытый TURN. Маршрут VPN не проверяется. До 90 с, около 400 МБ.')
+    console.log(local ? 'Локальный WebRTC без VPS.'
+        : `Закрытый TURN. Маршрут VPN не проверяется. До 90 с, около ${targetMbps * 10} МБ.`)
 
     const controller = new AbortController()
     const { signal } = controller
@@ -130,7 +151,7 @@ async function run(local) {
             report.status = 'Проверка закрытого TURN и фона VPS'
             const { startPrivateTurn } = await import('./vpsPrivate.mjs')
             backend = await startPrivateTurn({
-                capacity: true, signal, onStop: cancel,
+                capacity: true, observeCpu, signal, onStop: cancel,
                 onSample(sample) {
                     report.samples.push(sample)
                     checkpoint()
@@ -144,20 +165,23 @@ async function run(local) {
             cancel('Нужны 24 отдельных комплекта реквизитов TURN.')
             signal.throwIfAborted()
         }
-        const { result, failure } = await page.evaluate(async iceServers => {
+        const { result, failure } = await page.evaluate(async ({ iceServers, targetMbps }) => {
             const { runCapacity, TurnRoomError } = await import('/probe.js')
             try {
-                return { result: await runCapacity({ iceServers, onProgress: window.reportProgress }) }
+                return { result: await runCapacity({ iceServers, targetMbps, onProgress: window.reportProgress }) }
             } catch (error) {
                 return { failure: error instanceof TurnRoomError ? error.message : 'Сбой сценария WebRTC' }
             }
-        }, iceServers)
+        }, { iceServers, targetMbps })
         signal.throwIfAborted()
-        if (failure || result.relay !== !local || result.pairs !== 24 || result.seconds !== 30) {
+        if (failure || result.relay !== !local || result.pairs !== 24 || result.seconds !== 30
+            || result.targetMbps !== targetMbps) {
             cancel(failure || 'Не подтверждены параметры маршрута.')
             signal.throwIfAborted()
         }
         report.chrome = result
+        // После pc.close() Chrome нужно время на отправку TURN Refresh с нулевым сроком.
+        if (backend) await delay(1000, undefined, { signal })
         report.completed = true
     } catch {
         report.status = signal.aborted ? signal.reason : 'Сбой на этапе «' + report.status + '».'
@@ -175,7 +199,8 @@ async function run(local) {
             const { delivered, sustained } = summarize(report)
             report.status = local
                 ? (delivered ? 'Локальная доставка подтверждена.' : 'Критерий локальной доставки не выполнен.')
-                : (sustained ? 'Устойчивые 40 Мбит/с в обе стороны подтверждены.' : 'Устойчивые 40 Мбит/с не подтверждены.')
+                : (sustained ? `Устойчивые ${targetMbps} Мбит/с в обе стороны подтверждены.`
+                    : `Устойчивые ${targetMbps} Мбит/с не подтверждены.`)
         }
         save(path, report)
         console.log(report.status)
@@ -185,12 +210,16 @@ async function run(local) {
     }
 }
 
-const [mode, ...extra] = process.argv.slice(2)
-if (extra.length || !['--local', '--chrome40'].includes(mode)) {
-    console.error('node tools/turn-probe/vpsCapacity.mjs --local | --chrome40')
+const [mode, option, ...extra] = process.argv.slice(2)
+const local = ['--local', '--local30', '--local35'].includes(mode)
+const remote = ['--chrome30', '--chrome35', '--chrome40'].includes(mode)
+const observeCpu = remote && option === '--observe-cpu'
+if (extra.length || !(local || remote) || (option !== undefined && !observeCpu)) {
+    console.error('node tools/turn-probe/vpsCapacity.mjs --local | --local30 | --local35 | (--chrome30 | --chrome35 | --chrome40) [--observe-cpu]')
     process.exitCode = 1
 } else {
-    run(mode === '--local').catch(() => {
+    const targetMbps = mode === '--local' ? 40 : Number(mode.slice(-2))
+    run(local, targetMbps, observeCpu).catch(() => {
         console.error('Не удалось записать отчёт или завершить стенд.')
         process.exitCode = 1
     })

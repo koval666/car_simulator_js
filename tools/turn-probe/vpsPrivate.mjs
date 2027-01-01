@@ -8,7 +8,7 @@ const reasons = {
     public: 'Публичная выдача TURN открыта.',
     stale: 'Нет свежего состояния допуска TURN.',
     blocked: 'Монитор VPS заблокировал допуск TURN. В observe также учитывается порог 32 Мбит/с в сумме.',
-    observe: 'Для замера 40 Мбит/с нужен режим observe.',
+    observe: 'Для замера пропускной способности нужен режим observe.',
     issuer: 'Не удалось получить закрытые реквизиты TURN.',
     monitor: 'Не удалось получить корректные показания VPS.',
     ssh: 'Прервано подключение к VPS. Проверьте SSH и ключ хоста.',
@@ -28,6 +28,11 @@ function readSample(data, capacity, clock) {
     if (capacity) {
         if (!Number.isFinite(data.clockMs) || !(data.durationMs > 0) || !Number.isFinite(data.durationMs)
             || typeof data.blocked !== 'boolean') throw new Error(reasons.monitor)
+        for (const name of ['coturnCpuPercent', 'stealPercent']) {
+            const value = data[name]
+            if (value !== null && (!Number.isFinite(value) || value < 0 || value > 100)) throw new Error(reasons.monitor)
+            sample[name] = value
+        }
         sample.durationMs = data.durationMs
         sample.blocked = data.blocked
         if (clock) {
@@ -41,10 +46,11 @@ function readSample(data, capacity, clock) {
     return sample
 }
 
-export function privateTurnStopReason(sample, idle = false, capacity = false) {
+export function privateTurnStopReason(sample, idle = false, capacity = false, observeCpu = false) {
     const limit = capacity ? 48 : 35
     if (Math.max(sample.rxMbps, sample.txMbps) >= limit) return `Вход или выход VPS достиг ${limit} Мбит/с.`
-    if (sample.cpuPercent >= 80) return 'Загрузка CPU на VPS достигла 80%.'
+    const observeLoadCpu = capacity && observeCpu && !idle
+    if (!observeLoadCpu && sample.cpuPercent >= 80) return 'Загрузка CPU на VPS достигла 80%.'
     if (sample.ramPercent >= 90) return 'Занятая память VPS достигла 90%.'
     if (idle && (sample.allocations || sample.rxMbps + sample.txMbps > 0.1)) return reasons.busy
     return null
@@ -61,10 +67,12 @@ function readServers(pairs, count) {
     })
 }
 
-export async function startPrivateTurn({ signal, onSample, onStop, capacity = false }) {
+export async function startPrivateTurn({ signal, onSample, onStop, capacity = false, observeCpu = false }) {
+    if (observeCpu && !capacity) throw new Error(reasons.observe)
     const source = await readFile(new URL('./vpsPrivate.py', import.meta.url))
     signal.throwIfAborted()
-    const command = `ulimit -c 0 && exec /usr/bin/python3 -IBu -c 'import sys; exec(sys.stdin.buffer.read(${source.length}))'${capacity ? ' --chrome40' : ''}`
+    const flags = capacity ? (observeCpu ? ' --chrome40 --observe-cpu' : ' --chrome40') : ''
+    const command = `ulimit -c 0 && exec /usr/bin/python3 -IBu -c 'import sys; exec(sys.stdin.buffer.read(${source.length}))'${flags}`
     const ssh = spawn('ssh.exe', sshArgs(command), { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
     const closed = new Promise(resolve => ssh.once('close', resolve))
     const ready = Promise.withResolvers()
@@ -128,7 +136,7 @@ export async function startPrivateTurn({ signal, onSample, onStop, capacity = fa
             const sample = readSample(message.sample, capacity, clock)
             clearTimeout(watchdog)
             watchdog = setTimeout(() => fail(reasons.monitor), 5000)
-            const reason = privateTurnStopReason(sample, idle, capacity)
+            const reason = privateTurnStopReason(sample, idle, capacity, observeCpu && Boolean(clock))
             onSample(sample)
             if (reason) return fail(reason)
             ready.resolve()

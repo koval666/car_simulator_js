@@ -1,0 +1,137 @@
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { measureChannel } from './vpsChannel.mjs'
+import { startTelemetry } from './vpsTelemetry.mjs'
+
+const reports = fileURLToPath(new URL('../../reports/multiplayer/', import.meta.url))
+const directions = { rx: 'ПК → VPS', tx: 'VPS → ПК', both: 'в обе стороны' }
+
+function number(value) {
+    return Number.isFinite(value) ? String(Math.round(value * 100) / 100) : '—'
+}
+
+function pair(stage, key) {
+    return [stage.rx, stage.tx].map(flow => number(flow?.[key])).join(' / ')
+}
+
+function describe(stage) {
+    return `${stage.protocol.toUpperCase()} ${directions[stage.direction]}, ${stage.targetMbps} Мбит/с`
+}
+
+function summary(report) {
+    const rows = [
+        '# Проверка канала VPS',
+        '',
+        `Начало UTC ${report.startedAt}. ${report.smoke ? 'Пробный' : 'Полный'} запуск. ${report.status}.`,
+        '',
+        'Пары чисел даны в порядке ПК → VPS / VPS → ПК. Цель указана на одно направление. Прочерк означает отсутствие данных.',
+        `RTT до нагрузки, медиана ${number(report.baseline?.medianMs)} мс, p95 ${number(report.baseline?.p95Ms)} мс.`,
+        '',
+        '| Этап | Мбит/с | Потери UDP, % | Джиттер UDP, мс | RTT медиана / p95, мс | Рост медианы, мс | Ответы ICMP |',
+        '| --- | --- | --- | --- | --- | --- | --- |'
+    ]
+    for (const stage of report.stages) {
+        const rtt = stage.rtt
+        const delta = Number.isFinite(rtt.medianMs) && Number.isFinite(report.baseline?.medianMs)
+            ? rtt.medianMs - report.baseline.medianMs : null
+        rows.push(`| ${describe(stage)} | ${pair(stage, 'mbps')} | ${pair(stage, 'lossPercent')} | ${pair(stage, 'jitterMs')} | ${number(rtt.medianMs)} / ${number(rtt.p95Ms)} | ${number(delta)} | ${rtt.received}/${rtt.sent} |`)
+    }
+    if (report.current) rows.push('', `Последний незавершённый этап — ${describe(report.current)}.`)
+    if (report.monitor?.rows.length) {
+        const peak = key => {
+            const values = report.monitor.rows.map(row => row[key]).filter(Number.isFinite)
+            return number(Math.max(...values))
+        }
+        rows.push('', `Монитор VPS, отсчётов ${report.monitor.rows.length}. Пик CPU ${peak('cpu_pct')}%, вход ${peak('rx_mbps')} Мбит/с, выход ${peak('tx_mbps')} Мбит/с. Интервал 5 с.`)
+    }
+    rows.push('', ...report.warnings, '', 'Скорость относится ко всему пути от этого ПК до VPS. Замер не определяет гарантированную полосу VPS и не измеряет расход TURN.', '')
+    return rows.join('\n')
+}
+
+function save(base, report) {
+    for (const [extension, contents] of [['json', JSON.stringify(report, null, 2)], ['md', summary(report)]]) {
+        const file = base + '.' + extension
+        writeFileSync(file + '.tmp', contents)
+        renameSync(file + '.tmp', file)
+    }
+}
+
+async function run(smoke) {
+    const startedAt = new Date().toISOString()
+    const base = join(reports, 'vps-' + startedAt.replace(/[:.]/g, '-'))
+    const report = { startedAt, smoke, status: 'В процессе', stages: [], warnings: [] }
+    mkdirSync(reports, { recursive: true })
+    save(base, report)
+    console.log('Отчёт', base + '.md')
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    process.on('SIGINT', cancel)
+    const timeout = setTimeout(cancel, smoke ? 150000 : 330000)
+    let telemetry
+    try {
+        const iperf = join(process.env.LOCALAPPDATA, 'yaGonka', 'iperf3', 'iperf3.exe')
+        if (!existsSync(iperf)) throw new Error('Не найден iperf3.exe в папке yaGonka.')
+        console.log('Измеряю задержку без нагрузки. Для остановки нажмите Ctrl+C один раз.')
+        const signal = controller.signal
+        telemetry = await startTelemetry({ signal })
+        report.baseline = telemetry.baseline
+        report.telemetryStartedMs = telemetry.startedMs
+        signal.throwIfAborted()
+        console.log('Проверяю доступ к VPS и отсутствие активных заездов через реле.')
+        await measureChannel({
+            iperf, signal, smoke,
+            onStage(stage) {
+                report.current = { ...stage, startedMs: Date.now() }
+                console.log(`[${stage.index}/${stage.total}] ${describe(stage)}`)
+                save(base, report)
+            },
+            onResult(stage) {
+                const { startedMs } = report.current
+                const endedMs = Date.now()
+                const rtt = telemetry.rttSince(startedMs, endedMs)
+                report.stages.push({ ...stage, startedMs, endedMs, rtt })
+                delete report.current
+                save(base, report)
+                console.log(`  Приём / отправка VPS ${pair(stage, 'mbps')} Мбит/с, RTT ${number(rtt.medianMs)} мс`)
+            }
+        })
+        signal.throwIfAborted()
+        report.status = 'Замер завершён'
+    } catch (error) {
+        report.status = controller.signal.aborted ? 'Замер прерван' : 'Замер не завершён'
+        if (!controller.signal.aborted) {
+            report.warnings.push(error.code ? 'Не удалось открыть файл или запустить локальную программу.' : error.message)
+        }
+        process.exitCode = 1
+    } finally {
+        if (telemetry) {
+            console.log('Завершаю сбор показателей.')
+            try {
+                const { samples, monitor, warnings } = await telemetry.finish()
+                report.samples = samples
+                report.monitor = monitor
+                report.warnings.push(...warnings)
+            } catch {
+                report.warnings.push('Не удалось получить итоговые показатели мониторинга.')
+            }
+        }
+        clearTimeout(timeout)
+        process.off('SIGINT', cancel)
+        report.finishedAt = new Date().toISOString()
+        save(base, report)
+        console.log(report.status + '.', 'Сохранено этапов', report.stages.length)
+        for (const warning of report.warnings) console.log(warning)
+        console.log('Можно включить VPN и написать в чат. Отчёты уже на диске.')
+    }
+}
+
+const [mode, ...extra] = process.argv.slice(2)
+if (!extra.length && ['--run', '--smoke'].includes(mode)) {
+    run(mode === '--smoke').catch(() => {
+        console.error('Не удалось сохранить отчёт. Проверьте права и свободное место. Можно включить VPN.')
+        process.exitCode = 1
+    })
+} else {
+    console.log('Для проверки без VPN откройте vps-test.cmd. Для короткой проверки используйте --smoke вместо --run при запуске vpsTest.mjs.')
+}

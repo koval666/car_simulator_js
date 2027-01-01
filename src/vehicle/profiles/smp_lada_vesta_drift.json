@@ -150,8 +150,8 @@
       "detail": "sounds.ini ENGINE.POSITION"
     },
     "sound.tone": {
-      "kind": "estimate",
-      "detail": "SHA-256 банка dbfa6989ef10b7c17520def0936fba17d258ba4e18c77458e431f4f7acec8e3a. Имена в GUIDs.txt без гарантии воспроизведения: backfire_ext, backfire_int, bodywork, door, engine_ext, engine_int, gear_ext, gear_grind, gear_int, horn, limiter, skid_ext, skid_int, tractioncontrol_ext, tractioncontrol_int, transmission, turbo, wheel, wind. exterior без отдельного спектра. exterior on по общей модели. exterior off по общей модели. cabin без отдельного спектра. cabin on по общей модели. cabin off по общей модели. Выпуск по общей модели с уровнем двигателя"
+      "kind": "derived",
+      "detail": "SHA-256 банка dbfa6989ef10b7c17520def0936fba17d258ba4e18c77458e431f4f7acec8e3a. Имена в GUIDs.txt без гарантии воспроизведения: backfire_ext, backfire_int, bodywork, door, engine_ext, engine_int, gear_ext, gear_grind, gear_int, horn, limiter, skid_ext, skid_int, tractioncontrol_ext, tractioncontrol_int, transmission, turbo, wheel, wind. measurements.csv, строк 19. Выпуск по общей модели с уровнем двигателя"
     },
     "sound.engineOrders": {
       "kind": "estimate",
@@ -189,42 +189,172 @@
   "sound": {
     "cylinders": 6,
     "driveHarmonics": [
-      1,
-      1,
-      1,
-      1,
-      1,
-      1
+      1.09,
+      0.97,
+      0.818,
+      0.78,
+      0.78,
+      0.78
     ],
     "coastHarmonics": [
-      1,
-      1,
-      1,
-      1,
-      1,
-      1
+      0.941,
+      0.854,
+      0.814,
+      0.78,
+      0.78,
+      0.78
     ],
     "idleHarmonics": [
-      1,
-      1,
-      1,
-      1,
-      1,
-      1
+      1.001,
+      0.883,
+      0.78,
+      0.78,
+      0.78,
+      0.78
     ],
     "exterior": {
       "gain": 1,
       "driveGamma": 1,
       "coastGamma": 1,
-      "drive": [],
-      "coast": []
+      "drive": [
+        [
+          2670,
+          1.083,
+          0.55,
+          0.6,
+          1,
+          0,
+          0
+        ],
+        [
+          5383,
+          1.008,
+          1.377,
+          0.6,
+          0,
+          0,
+          1
+        ],
+        [
+          6819,
+          0.972,
+          1.311,
+          1.207,
+          0,
+          1,
+          0
+        ],
+        [
+          8713,
+          0.819,
+          0.976,
+          0.6
+        ]
+      ],
+      "coast": [
+        [
+          2071,
+          0.653,
+          0.686,
+          0.6
+        ],
+        [
+          4541,
+          1.184,
+          0.927,
+          0.6,
+          0,
+          0,
+          1
+        ],
+        [
+          5067,
+          1.147,
+          0.858,
+          0.6
+        ],
+        [
+          7422,
+          1.299,
+          1.3,
+          0.986,
+          0,
+          1,
+          0
+        ]
+      ]
     },
     "cabin": {
       "gain": 1,
       "driveGamma": 1,
       "coastGamma": 1,
-      "drive": [],
-      "coast": []
+      "drive": [
+        [
+          3566,
+          1.224,
+          0.873,
+          0.986,
+          0.876,
+          0.181,
+          0.447
+        ],
+        [
+          4966,
+          1.155,
+          1.332,
+          0.6,
+          1,
+          0,
+          0
+        ],
+        [
+          6514,
+          1.162,
+          0.982,
+          0.6,
+          0.979,
+          0,
+          0.202
+        ],
+        [
+          7472,
+          0.883,
+          0.976,
+          0.6,
+          0.902,
+          0,
+          0.432
+        ]
+      ],
+      "coast": [
+        [
+          1929,
+          0.921,
+          0.55,
+          0.6,
+          0.977,
+          0,
+          0.213
+        ],
+        [
+          3903,
+          0.849,
+          0.579,
+          1.207,
+          0.891,
+          0.454,
+          0
+        ],
+        [
+          7472,
+          0.883,
+          0.976,
+          0.6,
+          0.902,
+          0,
+          0.432
+        ]
+      ]
     },
     "exhaustDrive": [],
     "exhaustCoast": [],
@@ -135390,5 +135520,5 @@
     "tcStrength": 1,
     "pressure": 206.84271879
   },
-  "revision": "0fa027b653e03192"
+  "revision": "e8b2ed9bbb92f4d8"
 }

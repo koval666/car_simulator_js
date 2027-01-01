@@ -43,7 +43,10 @@ npm.cmd run vehicle:import -- "$data" .\references\formula-open.json --geometry 
 $cars = 'C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content\cars'
 $id = 'smp_lada2108_t1600'
 $profile = "src/vehicle/profiles/$id.json"
-npm.cmd run vehicle:import -- "$cars/$id/data" $profile --geometry --name "LADA 2108 SMP Historic Cup"
+$out = "references/sound/$id"
+npm.cmd run vehicle:sound -- "$cars/$id/sfx" $out --cylinders 4
+if ($LASTEXITCODE -ne 0) { throw 'Анализ банка не завершён' }
+npm.cmd run vehicle:import -- "$cars/$id/data" $profile --geometry --name "LADA 2108 SMP Historic Cup" --measurements "$out/measurements.csv"
 node --experimental-strip-types tools/vehicle/model.mjs "$cars/$id" $profile "public/cars/$id" --skin 108
 ```
 
@@ -254,7 +257,10 @@ npm.cmd run vehicle:import -- "$data" .\references\gr86-usdm.json --geometry --f
 
 ```powershell
 $data = 'C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content\cars\ad_sodi_rt10\data'
-node tools/vehicle/import.mjs $data references/sodi-6823.json --final-drive 68/23 --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2 --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map
+$out = 'references/sound/ad_sodi_rt10'
+node tools/vehicle/soundBank.mjs "$(Split-Path $data)/sfx" $out --cylinders 1
+if ($LASTEXITCODE -ne 0) { throw 'Анализ банка не завершён' }
+node tools/vehicle/import.mjs $data references/sodi-6823.json --final-drive 68/23 --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2 --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map --measurements "$out/measurements.csv"
 ```
 
 С 2026.34.0 выбираем Slicks Soft по индексу 2 на обеих осях, включая температурную кривую и износ. Без `--compound 2` мод выбирает Slicks Medium по индексу 1, как в §99. После переноса профиля в сборку сверяйте его ревизию с `public/cars/ad_sodi_rt10/view.json`.
@@ -286,6 +292,8 @@ AUTO_CUTOFF_TIME ограничивает газ независимо от ок�
 ## Индивидуальный звук
 
 ### Измерения из банка FMOD
+
+Для [штатных профилей SMP и Sodi](../SOUND.md#тембр-smp-и-sodi) перед повторным импортом подготовьте CSV из каталога каждой машины. В анализаторе укажите 1 цилиндр для картов, 6 для Vesta Drift и 4 для остальных SMP. При импорте четырёхцилиндровых SMP оставьте штатное значение 4 по умолчанию, чтобы сохранить отметку об оценке в `sound.cylinders`. Включите `--measurements` даже при обновлении одной физики, иначе исчезнут кривые тембра.
 
 Когда в `sfx` есть `<имя папки автомобиля>.bank` и `GUIDs.txt`, подготовьте измерения [анализатором](../../tools/vehicle/soundBank.mjs). Нужен Node.js 22.17.1 или новее. Ни FMOD Studio, ни Python для этой команды не нужны. В примере указан установленный мод BMW. Для другой машины замените каталог, число цилиндров четырёхтактного двигателя и параметры профиля. Выберите отдельный каталог результата для каждой редакции. Повторный запуск заменит отчёт и CSV.
 
@@ -346,11 +354,14 @@ node tools/vehicle/sound.mjs references/tbb_toyota_gr86_premium/sfx --measuremen
 
 ```powershell
 $car = "$ac/content/cars/ad_sodi_rt10_gx390"
-node --experimental-strip-types tools/vehicle/import.mjs "$car/data" references/gx390.json --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2 --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map
+$out = 'references/sound/ad_sodi_rt10_gx390'
+node tools/vehicle/soundBank.mjs "$car/sfx" $out --cylinders 1
+if ($LASTEXITCODE -ne 0) { throw 'Анализ банка не завершён' }
+node --experimental-strip-types tools/vehicle/import.mjs "$car/data" references/gx390.json --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2 --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map --measurements "$out/measurements.csv"
 node --experimental-strip-types tools/vehicle/model.mjs "$car" references/gx390.json references/models/ad_sodi_rt10_gx390 --skin "default (0)"
 ```
 
-У GX390 оставлена штатная главная пара 68//31 (2,848623367). Обе оси используют Slicks Soft с индексом 2. Задний ход симметричен первой передаче. Пять литров учитываются в массе и инерции, расход отключён. Сверьте ревизию профиля и view.json (d546dfd78d195cc2 для этой редакции). В сборке профиль хранится в `src/vehicle/profiles/gx390.json`, его камера и ревизия — в `public/cars/ad_sodi_rt10_gx390/view.json`. Для штатной ливреи все четыре GLB совпадают с GX270. Перед повторным использованием сравните SHA-256 каждого файла с одноимённым из `public/cars/ad_sodi_rt10`. При расхождении уберите связь в `sharedModels` и подключите собственный комплект GX390.
+У GX390 оставлена штатная главная пара 68//31 (2,848623367). Обе оси используют Slicks Soft с индексом 2. Задний ход симметричен первой передаче. Пять литров учитываются в массе и инерции, расход отключён. Сверьте ревизию профиля и view.json (39890b67db1d299e для этой редакции). В сборке профиль хранится в `src/vehicle/profiles/gx390.json`, его камера и ревизия — в `public/cars/ad_sodi_rt10_gx390/view.json`. Для штатной ливреи все четыре GLB совпадают с GX270. Перед повторным использованием сравните SHA-256 каждого файла с одноимённым из `public/cars/ad_sodi_rt10`. При расхождении уберите связь в `sharedModels` и подключите собственный комплект GX390.
 
 Следующий карт добавляйте в список `karts` в [каталоге](../../src/vehicle/catalog.ts). Группа не подразумевает общую геометрию. Связь в `sharedModels` указывайте только после проверки файлов, совместимости кузова, осей, камеры и оформления. Базовый профиль должен идти в каталоге раньше использующего его модель.
 

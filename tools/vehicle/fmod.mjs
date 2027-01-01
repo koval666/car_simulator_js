@@ -144,11 +144,13 @@ function readParameters(project, eventId) {
     return parameters
 }
 
-function readCurves(target, property, parameters, tables) {
+function readCurves(target, properties, parameters, tables) {
     const result = []
     for (const { data } of records(target.parts, 'PRPS', 'PROP')) {
         if (data.length === 28 && id(data, 8) === emptyId && data.readUInt32LE(24) === 0x10001) continue
-        check(data.length >= 26 && data.readUInt32LE(0) === property, 'неподдерживаемая автоматизация инструмента или шины')
+        check(data.length >= 26, 'оборванная запись PROP')
+        const property = data.readUInt32LE(0)
+        check(properties.includes(property), 'неподдерживаемая автоматизация инструмента или шины ' + property)
         const map = tables.maps.get(id(data, 8))?.data
         check(map, 'неизвестная шкала MAP')
         const mapping = offsets(map, 16, 8).map(offset => [number(map, offset), number(map, offset + 4)])
@@ -185,16 +187,7 @@ function route(instrument, tables) {
     return { groups, master: key }
 }
 
-function readPlacement(wait, instrument, groups, event, parameters, tables) {
-    const key = id(wait.data)
-    const rpms = parameters.get('rpms')
-    const throttle = parameters.get('throttle')
-    const rpm = rpms.regions.get(key)
-    check(rpm && groups.length, 'нет области rpms или шины GBUS для WAIT' + wait.index)
-    const binding = id(instrument, 53)
-    const anchor = number(instrument, 69)
-    check(binding === emptyId ? anchor === 1 : binding === rpms.key && anchor > 0,
-        'неподдерживаемая привязка тона WAIT' + wait.index)
+function readWait(wait, instrument, tables) {
     const { waveOffset, waveSize } = tables.layout
     check(wait.data.length === waveOffset + 16 && (waveOffset === 16 || wait.data.readUInt32LE(16) === 0),
         'неподдерживаемый формат WAIB')
@@ -203,13 +196,48 @@ function readPlacement(wait, instrument, groups, event, parameters, tables) {
         'неизвестная ссылка WAIT → WAV')
     const index = wave.readUInt32LE(22)
     check(index < tables.sampleCount, 'неизвестный индекс FSB5 ' + index)
+    return { index, wait: wait.index, loop: instrument.readInt32LE(24) }
+}
+
+function readPlaylist(playlist, instrument, tables) {
+    const data = section(playlist.parts, 'PLST')
+    check(playlist.data.length === 16 && instrument.readInt32LE(24) === 0 && data.length >= 12
+        && data.readUInt32LE(0) === 2 && data.readUInt32LE(4) === 1, 'неподдерживаемый формат MUIT')
+    const entries = offsets(data, 8, 20)
+    check(entries.length && data.length === 12 + 20 * entries.length, 'неверный размер PLST')
+    return entries.map(offset => {
+        const wait = tables.waits.get(id(data, offset))
+        const weight = number(data, offset + 16)
+        check(wait && weight > 0, 'неизвестный WAIT или неверный вес в PLST')
+        const child = section(wait.parts, 'INST')
+        check(child.length === tables.layout.instrumentSize && id(child, 83) === emptyId
+            && number(child, 16) === 0 && number(child, 20) === 0 && id(child, 53) === emptyId
+            && number(child, 69) === 1 && !records(wait.parts, 'PRPS', 'PROP').length,
+            'неподдерживаемые настройки вложенного WAIT' + wait.index)
+        return { ...readWait(wait, child, tables), playlist: playlist.index, weight }
+    })
+}
+
+function readPlacement(target, instrument, groups, engine, tables) {
+    const { event, parameters } = engine
+    const key = id(target.data)
+    const rpms = parameters.get('rpms')
+    const throttle = parameters.get('throttle')
+    const rpm = rpms.regions.get(key)
+    const pedal = throttle.regions.get(key)
+    check((rpm || pedal) && groups.length, 'нет области rpms/throttle или шины GBUS для ' + key)
+    const binding = id(instrument, 53)
+    const anchor = number(instrument, 69)
+    check(binding === emptyId ? anchor === 1 : binding === rpms.key && rpm && anchor > 0,
+        'неподдерживаемая привязка тона для ' + key)
+
     return {
-        event, index, wait: wait.index, group: 'GBUS' + groups[0].index, rpm,
-        throttle: throttle.regions.get(key) ?? throttle.range,
+        event, group: 'GBUS' + groups[0].index,
+        rpm: rpm ?? rpms.range, throttle: pedal ?? throttle.range,
         referenceRpm: binding === emptyId ? null : anchor,
-        db: number(instrument, 16), pitch: number(instrument, 20), loop: instrument.readInt32LE(24),
-        curves: readCurves(wait, 4, parameters, tables),
-        groupCurves: groups.flatMap(group => readCurves(group, 0, parameters, tables))
+        db: number(instrument, 16), pitch: number(instrument, 20),
+        curves: readCurves(target, [0, 1, 4], parameters, tables),
+        groupCurves: groups.flatMap(group => readCurves(group, [0], parameters, tables))
     }
 }
 
@@ -218,6 +246,7 @@ export function readEngineEvents({ project, fsb, layout }, guids) {
     const tables = {
         layout,
         sampleCount: fsb.readUInt32LE(8),
+        waits: table(records(project, 'WAIS', 'WAIT', 'WAIB'), 'WAIT'),
         waves: table(records(project, 'WAVS', 'WAV '), 'WAV'),
         groups: table(records(project, 'GBSS', 'GBUS', 'GBSB'), 'GBUS'),
         masters: table(records(project, 'MBSS', 'MBUS', 'MBSB'), 'MBUS'),
@@ -231,29 +260,33 @@ export function readEngineEvents({ project, fsb, layout }, guids) {
         if (!event) continue
         const master = id(data, 64)
         check(tables.masters.has(master) && !engines.has(master), 'неверный мастер события ' + event)
-        engines.set(master, { event, parameters: readParameters(project, id(data)), waits: new Set() })
+        engines.set(master, { event, parameters: readParameters(project, id(data)), instruments: new Set() })
     }
     check(engines.size === 2 && new Set([...engines.values()].map(engine => engine.event)).size === 2,
         'нужны engine_int и engine_ext из GUIDs.txt этого банка')
 
-    for (const { parts } of records(project, 'MUIS', 'MUIT', 'MUIB')) {
-        check(!engines.has(route(section(parts, 'INST'), tables).master), 'плейлист MUIT в событии двигателя не поддерживается')
-    }
     const placements = []
-    for (const wait of records(project, 'WAIS', 'WAIT', 'WAIB')) {
-        const instrument = section(wait.parts, 'INST')
+    const playlists = records(project, 'MUIS', 'MUIT', 'MUIB')
+    for (const target of [...tables.waits.values(), ...playlists]) {
+        const instrument = section(target.parts, 'INST')
         const { groups, master } = route(instrument, tables)
         const engine = engines.get(master)
         if (!engine) continue
-        check(!engine.waits.has(id(wait.data)), 'повтор GUID инструмента WAIT')
-        engine.waits.add(id(wait.data))
-        placements.push(readPlacement(wait, instrument, groups, engine.event, engine.parameters, tables))
+        const key = id(target.data)
+        check(!engine.instruments.has(key), 'повтор GUID инструмента ' + key)
+        engine.instruments.add(key)
+
+        const placement = readPlacement(target, instrument, groups, engine, tables)
+        const sources = tables.waits.get(key) === target
+            ? [readWait(target, instrument, tables)]
+            : readPlaylist(target, instrument, tables)
+        for (const source of sources) placements.push({ ...placement, ...source })
     }
-    for (const { event, parameters, waits } of engines.values()) {
-        check(waits.size, 'нет инструментов WAIT для ' + event)
+    for (const { event, parameters, instruments } of engines.values()) {
+        check(instruments.size, 'нет инструментов для ' + event)
         for (const parameter of parameters.values()) {
             for (const key of parameter.regions.keys()) {
-                check(waits.has(key), 'область ' + parameter.name + ' не связана с WAIT события ' + event)
+                check(instruments.has(key), 'область ' + parameter.name + ' не связана с инструментом события ' + event)
             }
         }
     }

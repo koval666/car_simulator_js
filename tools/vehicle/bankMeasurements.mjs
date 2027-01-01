@@ -1,7 +1,8 @@
 import { measurePcm16 } from './spectrum.mjs'
 
 function gainDirection(event, parameter) {
-    const curve = event.groupCurves?.find(c => c.param === parameter && c.property === 0)
+    const isGain = curve => curve.param === parameter && curve.property === 0
+    const curve = event.groupCurves?.find(isGain) ?? event.curves?.find(isGain)
     if (!curve?.points.length) return 0
     return Math.sign(curve.points.at(-1)[1] - curve.points[0][1])
 }
@@ -123,8 +124,12 @@ export function measureBank(samples, events, cylinders) {
             skip(events.some(item => item.index === index) ? 'Нет непрерывной петли двигателя' : 'Нет привязки к двигателю')
             continue
         }
-        if (/(?:^|_)limiter(?:_|$)/i.test(name)) {
+        if (/(?:^|_)limiter\d*(?:_|\s|$)/i.test(name)) {
             skip('Ограничитель оборотов')
+            continue
+        }
+        if (/^(?:turbo|noise|als backfires)(?:_|\s|$)/i.test(name)) {
+            skip('Отдельный эффект двигателя')
             continue
         }
         const shared = new Set(placements.map(item => item.event)).size > 1
@@ -149,5 +154,18 @@ export function measureBank(samples, events, cylinders) {
             rows.push({ index, name: prefix + name, group, ...metrics })
         }
     }
-    return { rows, skipped }
+    const exteriorIdle = rows.filter(row => row.group === 'idle' && /^exterior_idle_ext$/i.test(row.name))
+    const selected = []
+    for (const row of rows) {
+        if (row.group === 'idle' && /^exterior_idle_int$/i.test(row.name)
+            && exteriorIdle.some(other => other.measured === row.measured)) {
+            skipped.push({
+                index: row.index, name: row.name.slice('exterior_'.length),
+                reason: 'Для тех же оборотов снаружи выбрана петля Idle_Ext'
+            })
+            continue
+        }
+        selected.push(row)
+    }
+    return { rows: selected, skipped }
 }

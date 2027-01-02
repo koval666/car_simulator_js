@@ -20,11 +20,18 @@ PING_PATHS = {
 
 
 def services_active():
+    # The system bus can reject DynamicUser UIDs. Ask systemd directly over Varlink.
     try:
-        result = subprocess.run(['/usr/bin/systemctl', 'is-active', *SERVICES],
-                                capture_output=True, timeout=3)
-        return result.returncode == 0 and result.stdout.splitlines() == [b'active'] * len(SERVICES)
-    except (OSError, subprocess.SubprocessError):
+        for name in SERVICES:
+            result = subprocess.run(
+                ['/usr/bin/varlinkctl', 'call', '/run/systemd/io.systemd.Manager',
+                 'io.systemd.Unit.List', json.dumps({'name': name})],
+                capture_output=True, check=True, timeout=2)
+            unit = json.loads(result.stdout)
+            if unit['context']['ID'] != name or unit['runtime']['ActiveState'] != 'active':
+                return False
+        return True
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
         return False
 
 

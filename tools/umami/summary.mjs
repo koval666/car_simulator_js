@@ -1,3 +1,4 @@
+import turnFields from '../../src/app/turnFields.json' with { type: 'json' }
 import roleFields from '../../src/multiplayer/roleFields.json' with { type: 'json' }
 
 const count = (rows, key) => rows.filter(row => Number(row.data[key]) > 0).length
@@ -107,13 +108,28 @@ function relays(lines, events) {
 const routeName = /^(unknown|(direct|local|remote|both)-(udp|tcp|tls|unknown))$/
 const isTurn = path => /^(local|remote|both)-/.test(path)
 
+function turnSummary(text, maxLevel = turnFields.length) {
+    if (text === undefined) return {}
+    if (typeof text !== 'string' || !/^[1-9](?:\.(?:[1-9a-z][0-9a-z]*)?)*$/.test(text) || text.endsWith('.')) {
+        throw new Error('Некорректная сводка TURN.')
+    }
+    const [level, ...values] = text.split('.')
+    const fields = turnFields.slice(0, Number(level)).flat()
+    if (Number(level) > maxLevel || values.length > fields.length) throw new Error('Неизвестный формат сводки TURN.')
+    return Object.fromEntries(fields.map((key, index) => {
+        const value = Number.parseInt(values[index] || '0', 36)
+        if (!Number.isSafeInteger(value)) throw new Error('Некорректный счётчик TURN.')
+        return [key, value]
+    }))
+}
+
 function iceSummary(data) {
     const parts = Object.keys(data).filter(key => /^ice\d+$/.test(key))
     if (!parts.length) return
     if (parts.some((_, index) => data['ice' + index] === undefined)) {
         throw new Error('Нарушена нумерация частей ICE.')
     }
-    const { counts, routes, roles = [] } = JSON.parse(parts.map((_, index) => data['ice' + index]).join(''))
+    const { counts, routes, roles = [], t } = JSON.parse(parts.map((_, index) => data['ice' + index]).join(''))
     const valid = row => row && typeof row === 'object' && !Array.isArray(row)
         && Object.values(row).every(value => Number.isSafeInteger(value) && value >= 0)
     if (!valid(counts) || !routes || typeof routes !== 'object' || Array.isArray(routes)
@@ -125,7 +141,7 @@ function iceSummary(data) {
         throw new Error('Некорректные счётчики выбора ролей.')
     }
     roles.forEach((value, index) => { counts[roleFields[index]] = value })
-    return { counts, routes }
+    return { counts, routes, turn: turnSummary(t) }
 }
 
 function roomRoutes(lines, finals) {
@@ -200,18 +216,60 @@ function roleSelection(lines, finals) {
     lines.push('', 'Замеры нового хоста включают все плановые передачи. Они не связаны с отдельными прогнозами прежнего хоста.')
 }
 
+function turnDiagnostics(lines, entries, finals, sessions) {
+    const attempts = entries.map(({ data }) => ({ data: turnSummary(data.t, 1) }))
+    const http = []
+    for (const [label, rows, total] of [['Входы без отмен', attempts, entries.length], ['Заезды', finals, sessions]]) {
+        if (!total) continue
+        const covered = rows.filter(row => row.data.http429 !== undefined)
+        http.push([label, ratio(covered.length, total), covered.length ? sum(covered, 'http429') : '—',
+            covered.length ? sum(covered, 'http503') : '—'])
+    }
+    table(lines, 'Ответы службы выдачи TURN', ['Наблюдение', 'С данными', 'HTTP 429', 'HTTP 503'], http)
+    if (!http.length) return
+    lines.push('', 'Покрытие считается по событиям, ответы — по запросам. Старые записи и группы, не поместившиеся в сводку, '
+        + 'не считаются нулями. Входы и заезды показаны отдельно.')
+    if (!sessions) return
+
+    const changes = finals.filter(row => row.data.renewObserved !== undefined)
+    const streams = finals.filter(row => row.data.toHostReceived !== undefined)
+    lines.push('', 'Заезды с ICE — ' + ratio(finals.length, sessions) + ', с данными о продлениях и сменах пар — '
+        + ratio(changes.length, sessions) + ', с данными о снимках — ' + ratio(streams.length, sessions) + '.')
+    if (changes.length) {
+        const resumed = sum(changes, 'renewResumed')
+        const maxGap = changes.reduce((max, row) => Math.max(max, row.data.renewGapMs), 0)
+        table(lines, 'Поток после замены соединения и обрывы после смены пары ICE',
+            ['Замен с активным потоком', 'Поток возобновился', 'Макс. интервал, мс', 'Смен пар', 'Обрыв за 10 с'],
+            [[sum(changes, 'renewObserved'), ratio(resumed, sum(changes, 'renewObserved')), resumed ? maxGap : '—',
+                sum(changes, 'changes'), ratio(sum(changes, 'changeDrops'), sum(changes, 'changes'))]])
+        lines.push('', 'Активность определяется по последней секунде до замены. Возобновление учитывается до следующей замены '
+            + 'или закрытия. Близость обрыва к смене пары не доказывает причинную связь.')
+    }
+    if (streams.length) {
+        table(lines, 'Личные снимки через TURN без пересылки', ['Направление', 'Переходов', 'Пропущено номеров', 'Доля пропусков'],
+            [['К хосту', 'toHost'], ['От хоста', 'fromHost']].map(([label, key]) => {
+                const received = sum(streams, key + 'Received')
+                const skipped = sum(streams, key + 'Skipped')
+                return [label, received, skipped, ratio(skipped, received + skipped)]
+            }))
+        lines.push('', 'Сравниваются соседние принятые снимки одного потока на одном маршруте. Пропуски номеров могут возникать до отправки.')
+    }
+}
+
 function iceConnections(lines, events) {
     const entries = named(events, 'room_entry').filter(e => e.data.result !== 'cancelled'
         && (e.data.direct || e.data.signal || e.data.catalog || e.data.denied))
     const admitted = entries.filter(e => e.data.result === 'admitted')
     const finals = []
     const links = []
-    for (const { data } of named(events, 'room_session')) {
+    const sessions = named(events, 'room_session')
+    for (const { data } of sessions) {
         const ice = iceSummary(data)
         if (!ice) continue
-        finals.push({ data: { ...ice.counts, seconds: data.seconds } })
+        finals.push({ data: { ...ice.counts, ...ice.turn, seconds: data.seconds } })
         for (const [path, row] of Object.entries(ice.routes)) links.push({ path, data: row })
     }
+    turnDiagnostics(lines, named(events, 'room_entry').filter(e => e.data.result !== 'cancelled'), finals, sessions.length)
     if (!entries.length && !finals.length) return
 
     if (entries.length) {

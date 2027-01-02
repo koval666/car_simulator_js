@@ -621,6 +621,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         if (slot === room.host && !sendSwitch(link, 'start')) return stopSnapshotRoute(link, false)
         clearTimeout(route.timer)
         route.phase = 'active'
+        ice.resetSnapshotStream(link.peer)
         route.metrics?.activate()
     }
 
@@ -813,7 +814,9 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         }
         if (snapshot.slot === room.host) decision = Math.max(decision, snapshot.decision)
         snapshot.time -= link.offset
-        if (feed.accept(snapshot)) receive?.({ type: 'groupSnapshot', snapshot })
+        if (!feed.accept(snapshot)) return
+        if (route?.phase !== 'active') ice.snapshot(link.peer, snapshot, link.via)
+        receive?.({ type: 'groupSnapshot', snapshot })
     }
 
     function eventFrom(link, event) {

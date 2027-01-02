@@ -20,7 +20,7 @@ type RenewalOptions = {
     route: TurnRoute
     stun: RTCIceServer[]
     traffic?: ChannelTraffic
-    access(status: string): void
+    access(status: string, httpStatus?: number): void
     onRenewal?(applied: boolean): void
     send(message: object): boolean
     pause(): void
@@ -274,7 +274,7 @@ export function createTurnRenewal(options: RenewalOptions) {
             if (relay) {
                 const result = await loadTurnAccess(attempt.controller.signal, route.tlsOnly, renewalToken)
                 if (current !== attempt) return
-                access(result.status)
+                access(result.status, result.blocked ? undefined : result.httpStatus)
                 if (attempt.remoteFailure === 'stop') return defer('stop', false)
                 if (result.status === 'http' && result.rateLimited) return defer('rateLimited')
                 if (attempt.remoteFailure) return defer(attempt.remoteFailure, false)

@@ -35,7 +35,7 @@ type TurnOptions = {
     preferHost: boolean
     tlsOnly: boolean
     send(message: string, stage?: TurnStage): Promise<unknown>
-    access(status: string): void
+    access(status: string, httpStatus?: number): void
     begin(attempt: TurnAttempt): void
     offer(attempt: TurnAttempt): void
     failed(reason: string): void
@@ -165,7 +165,7 @@ export function createTurnFallback(options: TurnOptions) {
         if (!negotiated || stage.turnMode === 'both' || stage.turnMode === role) {
             const result = await loadTurnAccess(attempt.signal, tlsOnly)
             if (attempt.signal.aborted) return
-            access(result.status)
+            access(result.status, result.blocked ? undefined : result.httpStatus)
             if (result.status !== 'ok') {
                 if (negotiated) {
                     if (role === 'guest') {

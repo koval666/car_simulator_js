@@ -29,7 +29,7 @@ type InvitationOptions = {
     slot?: number
     peer?: number
     onTurnAvailable?(): void
-    ice?: { access(status: string): void }
+    ice?: { access(status: string, httpStatus?: number): void }
 }
 
 type Connection = {
@@ -101,7 +101,7 @@ export async function connectGrPair(pc: RTCPeerConnection,
         role, signal, tlsOnly, preferHost, deadline: turnDeadline,
         joining: !!options.turnJoining, extendEntry: options.extendEntry, stun: route.iceServers,
         send: (room, stage) => peer.send(partner, { roomId, attempt, proof, room, turn: stage && 'relay', ...stage }),
-        access: status => ice?.access(status),
+        access: (status, httpStatus) => ice?.access(status, httpStatus),
         begin: beginRelay,
         offer: current => void offerRelay(current),
         failed: reason => fail(reason, 'initialConnectionFailed'),

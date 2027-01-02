@@ -66,8 +66,12 @@ export async function loadTurnAccess(signal, tlsOnly = false, renewalToken = '')
     if (signal.aborted) return { status: 'cancelled' }
 
     const coturn = provider === 'coturn'
-    if (coturn && performance.now() < rateLimitedUntil) return { status: 'http', httpStatus: 429, rateLimited: true }
-    if (coturn && !renewalToken && performance.now() < admissionBlockedUntil) return { status: 'http', httpStatus: 503 }
+    if (coturn && performance.now() < rateLimitedUntil) {
+        return { status: 'http', httpStatus: 429, rateLimited: true, blocked: true }
+    }
+    if (coturn && !renewalToken && performance.now() < admissionBlockedUntil) {
+        return { status: 'http', httpStatus: 503, blocked: true }
+    }
 
     const controller = new AbortController()
     const cancel = () => controller.abort()

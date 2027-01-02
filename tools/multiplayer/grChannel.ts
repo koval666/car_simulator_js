@@ -427,7 +427,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
                     pause: () => { pendingEvents = [] },
                     replace, dispose,
                     onRenewal: applied => options.ice?.renewal(applied),
-                    access: status => options.ice?.access(status), send, fail,
+                    access: (status, httpStatus) => options.ice?.access(status, httpStatus), send, fail,
                 })
             }
             signaling.abort()

@@ -1,7 +1,9 @@
+import type { GroupSnapshot } from './groupTypes'
 import { RoleMetrics } from './roleMetrics'
 
 type Counters = Record<string, number>
 type Candidate = { candidateType?: string, protocol?: string | null, relayProtocol?: string | null }
+type SnapshotSample = { snapshot: GroupSnapshot, at: number }
 type Link = {
     peer: number
     owner: boolean
@@ -17,6 +19,9 @@ type Link = {
     initial?: string
     route: string
     received: number
+    changedAt?: number
+    lastSnapshot?: SnapshotSample
+    renewalSnapshot?: SnapshotSample
     pending?: boolean
     timer?: number
 }
@@ -56,11 +61,18 @@ function routesConflict(sampled: string, selected: string) {
         || (protocol !== 'unknown' && selectedProtocol !== 'unknown')
 }
 
+function continuesStream(previous: GroupSnapshot, current: GroupSnapshot) {
+    return previous.host === current.host && previous.epoch === current.epoch
+        && previous.occupant === current.occupant && previous.generation === current.generation
+        && previous.sequence < current.sequence
+}
+
 export class IceMetrics {
     readonly roles = new RoleMetrics()
     private links = new Map<RTCPeerConnection, Link>()
     private routes: Record<string, Counters> = {}
     private counts: Counters = {}
+    private turnStats: Counters = {}
     private activeRelays = 0
     private relayTime = 0
     private entry?: Counters
@@ -69,7 +81,7 @@ export class IceMetrics {
     private admitted?: Link
 
     signal(turnEnabled = false) {
-        this.entry = { enabled: Number(turnEnabled) }
+        this.entry = { enabled: Number(turnEnabled), http429: 0 }
         this.requested = performance.now()
     }
 
@@ -108,10 +120,13 @@ export class IceMetrics {
         for (const [key, value] of Object.entries(entry)) add(totals, key, value)
     }
 
-    access(status: string) {
+    access(status: string, httpStatus?: number) {
         if (!['ok', 'disabled', 'cancelled', 'timeout', 'network', 'http', 'invalid', 'expired', 'quota', 'plan'].includes(status)) return
         add(this.counts, 'access_' + status)
         if (this.entry) add(this.entry, 'access_' + status)
+        if (status === 'http' && (httpStatus === 429 || httpStatus === 503)) {
+            add(this.entry ?? this.turnStats, 'http' + httpStatus)
+        }
     }
 
     renewal(applied: boolean) {
@@ -192,8 +207,13 @@ export class IceMetrics {
         if (!link) return
         this.links.delete(previous)
         clearInterval(link.timer)
-        this.accountTime(link, performance.now())
+        const now = performance.now()
+        this.accountTime(link, now)
         this.recordOpening(link)
+        link.renewalSnapshot = link.lastSnapshot && now - link.lastSnapshot.at <= 1000 ? link.lastSnapshot : undefined
+        if (link.renewalSnapshot) add(this.turnStats, 'renewObserved')
+        link.lastSnapshot = undefined
+        link.changedAt = undefined
         link.route = initialRoute(next)
         link.received = 0
         link.pair = link.sampledAt = undefined
@@ -241,6 +261,7 @@ export class IceMetrics {
             const transport = [...stats.values()].find(item => item.type === 'transport' && item.selectedCandidatePairId)
             const pair = stats.get(transport?.selectedCandidatePairId)
             if (!pair) {
+                link.lastSnapshot = undefined
                 link.sampledAt = undefined
                 return
             }
@@ -250,6 +271,7 @@ export class IceMetrics {
             const bytes = transport.bytesReceived
             const total = bytes + transport.bytesSent
             const elapsed = started - (link.sampledAt ?? started)
+            if (elapsed >= 3000) link.lastSnapshot = undefined
             link.bytesPerSecond = link.pair === pair.id && link.route === route && elapsed > 0 && elapsed < 3000
                 && link.transportBytes !== undefined && Number.isSafeInteger(total) && total >= link.transportBytes
                 ? (total - link.transportBytes) * 1000 / elapsed : undefined
@@ -258,8 +280,13 @@ export class IceMetrics {
                 ['host', 'srflx', 'prflx', 'relay'].includes(candidate?.candidateType))
                 ? Number(local.candidateType === 'relay') + Number(remote.candidateType === 'relay') : undefined
             if (link.pair && (link.pair !== pair.id || link.route !== route)) {
-                this.accountTime(link, performance.now())
-                if (link.owner && link.pair !== pair.id) add(this.counts, 'changes')
+                const now = performance.now()
+                this.accountTime(link, now)
+                link.lastSnapshot = undefined
+                if (link.owner && link.pair !== pair.id) {
+                    link.changedAt = now
+                    add(this.counts, 'changes')
+                }
             }
             link.route = route
             link.pair = pair.id
@@ -279,7 +306,10 @@ export class IceMetrics {
             if (direct && turn) this.counts.mixed = 1
         } catch {
             // Получение RTCStatsReport может завершиться после закрытия транспорта.
-            if (this.links.get(pc) === link) link.sampledAt = undefined
+            if (this.links.get(pc) === link) {
+                link.lastSnapshot = undefined
+                link.sampledAt = undefined
+            }
         } finally {
             if (this.links.get(pc) === link) link.pending = false
         }
@@ -291,6 +321,42 @@ export class IceMetrics {
         const row = this.row(link)
         add(row, 'ping', rttMs)
         add(row, 'samples')
+    }
+
+    resetSnapshotStream(peer: number) {
+        for (const link of this.links.values()) {
+            if (link.peer !== peer) continue
+            link.lastSnapshot = undefined
+            link.renewalSnapshot = undefined
+        }
+    }
+
+    snapshot(peer: number, snapshot: GroupSnapshot, via?: number) {
+        if (snapshot.slot !== peer) return
+        if (via !== undefined || snapshot.hz !== 60) return this.resetSnapshotStream(peer)
+        for (const link of this.links.values()) {
+            if (link.peer !== peer || link.ready === undefined) continue
+            const renewal = link.renewalSnapshot
+            link.renewalSnapshot = undefined
+
+            const now = performance.now()
+            if (renewal && continuesStream(renewal.snapshot, snapshot)) {
+                add(this.turnStats, 'renewResumed')
+                this.turnStats.renewGapMs = Math.max(this.turnStats.renewGapMs ?? 0, now - renewal.at)
+            }
+
+            if (link.sampledAt === undefined || now - link.sampledAt >= 3000 || !link.relays) {
+                link.lastSnapshot = undefined
+                return
+            }
+            const previous = link.lastSnapshot?.snapshot
+            link.lastSnapshot = { snapshot, at: now }
+            if (!previous || !continuesStream(previous, snapshot)) return
+            const direction = snapshot.slot === snapshot.host ? 'fromHost' : 'toHost'
+            add(this.turnStats, direction + 'Received')
+            add(this.turnStats, direction + 'Skipped', snapshot.sequence - previous.sequence - 1)
+            return
+        }
     }
 
     probe(peer: number, lost?: boolean) {
@@ -309,10 +375,14 @@ export class IceMetrics {
         if (!link) return
         this.links.delete(pc)
         clearInterval(link.timer)
-        this.accountTime(link, performance.now())
+        const now = performance.now()
+        this.accountTime(link, now)
         if (link.ready !== undefined) {
             this.recordOpening(link)
-            if (link.owner && reason === 'drop') add(this.row(link), 'drops')
+            if (link.owner && reason === 'drop') {
+                add(this.row(link), 'drops')
+                if (link.changedAt !== undefined && now - link.changedAt <= 10000) add(this.turnStats, 'changeDrops')
+            }
         } else if (reason === 'signal' || reason === 'channel') {
             if (link.owner) add(this.counts, reason)
             if (this.entry && this.host === link.peer) {
@@ -328,7 +398,8 @@ export class IceMetrics {
         this.accountRelayTime(now)
         const roles = includeRoles ? this.roles.summary() : undefined
         if (!roles && !Object.keys(this.counts).length && !Object.keys(this.routes).length) return
-        return JSON.stringify({ counts: this.counts, routes: this.routes, roles },
+        const turnStats = includeRoles ? this.turnStats : undefined
+        return JSON.stringify({ counts: this.counts, routes: this.routes, roles, turnStats },
             (_, value) => typeof value === 'number' ? Math.round(value) : value)
     }
 }

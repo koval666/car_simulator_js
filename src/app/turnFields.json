@@ -1,0 +1,5 @@
+[
+    ["http429", "http503"],
+    ["renewObserved", "renewResumed", "renewGapMs", "changeDrops"],
+    ["toHostReceived", "toHostSkipped", "fromHostReceived", "fromHostSkipped"]
+]

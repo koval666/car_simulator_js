@@ -2,7 +2,7 @@ import { bundleProbe, launchChrome, openProbe } from './vpsBrowser.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
 import {
     createRoomReport, hasRoomTraffic, loadObservationNote, roomPairCount, roomVpsIntervals, sessionLimitBps,
-    summarizeTwoRooms, summarizeVps
+    summarizeRooms, summarizeVps
 } from './vpsRoomReport.mjs'
 import { assessRoute, readRouteCounters } from './vpsRoute.mjs'
 
@@ -31,13 +31,13 @@ function monitorSession(stage, index, progress, local, cancel) {
     }
 }
 
-function createRoomStart() {
+function createRoomStart(roomCount) {
     const ready = new Set()
     const start = Promise.withResolvers()
     return {
         wait(index) {
             ready.add(index)
-            if (ready.size === 2) start.resolve(true)
+            if (ready.size === roomCount) start.resolve(true)
             return start.promise
         },
         cancel() {
@@ -101,16 +101,16 @@ async function measureRoom(page, stage, iceServers, signal) {
     return room
 }
 
-async function measureTwoRooms(pages, stage, backend, signal) {
-    // Сборщик обрабатывает только один запрос за раз. Выдаём обе партии до открытия связей.
-    const servers = [
-        await issueRoomServers(backend, stage.size, signal),
-        await issueRoomServers(backend, stage.size, signal)
-    ]
+async function measureRooms(pages, stage, backend, signal) {
+    // Сборщик обрабатывает только один запрос за раз. Выдаём все партии до открытия связей.
+    const servers = []
+    for (let index = 0; index < pages.length; index++) {
+        servers.push(await issueRoomServers(backend, stage.size, signal))
+    }
     await Promise.all(pages.map(async (page, index) => {
         stage.rooms[index] = await measureRoom(page, stage, servers[index], signal)
     }))
-    const error = summarizeTwoRooms(stage, !backend)
+    const error = summarizeRooms(stage, !backend)
     if (error) throw new MeasurementError(error)
 }
 
@@ -140,15 +140,18 @@ async function confirmTlsPair(stage, intervals, signal) {
     if (!stage.tlsReleased) throw new MeasurementError('После завершения пары остались порты coturn или соединения TLS.')
 }
 
-async function run(mode, twoRooms, reserveHz, tls, long) {
+async function run(mode, roomCount, reserveHz, tls, long, shortScenario) {
+    const multiRoom = roomCount > 1
     const local = mode === '--local'
     const chrome = mode === '--chrome'
     const loadTest = chrome || mode === '--run'
     const pairOnly = mode === '--pair' || tls
     const verify = mode === '--pair' || mode === '--verified'
     const schedule = long ? [[2, 'normal'], [16, 'dense', 600]]
-        : twoRooms ? twoRoomStages : pairOnly ? stages.slice(0, 1) : stages
-    const { report, save } = createRoomReport(local, pairOnly, chrome, twoRooms, reserveHz, tls)
+        : shortScenario ? [[2, 'normal'], [16, shortScenario]]
+        : multiRoom ? twoRoomStages : pairOnly ? stages.slice(0, 1) : stages
+    const { report, save } = createRoomReport(local, pairOnly, chrome, roomCount, reserveHz, tls)
+    if (shortScenario) report.shortScenario = shortScenario
     if (verify) report.route = null
     const controller = new AbortController()
     const { signal } = controller
@@ -181,7 +184,9 @@ async function run(mode, twoRooms, reserveHz, tls, long) {
             console.log(tls ? 'Установленный Chrome. Одна пара через TURN TLS 443, 20 с передачи.'
                 : long ? 'Установленный Chrome. Пара 20 с, затем 2 × 16 игроков в плотной группе 600 с. ' +
                     'Около 11 мин и 3 ГБ суммарно. После игры до 650 с на освобождение портов TURN.'
-                : twoRooms ? 'Установленный Chrome. Первая пара, затем два заезда по 2 × 16 игроков. Около 2 мин и 180–220 МБ за серию.'
+                : shortScenario ? `Установленный Chrome. Пара 20 с, затем ${roomCount} × 16 игроков (${shortScenario}) 20 с. ` +
+                    `Около ${roomCount * (shortScenario === 'dense' ? 55 : 20)} МБ суммарно. После игры до 650 с на освобождение портов TURN.`
+                : multiRoom ? 'Установленный Chrome. Первая пара, затем два заезда по 2 × 16 игроков. Около 2 мин и 180–220 МБ за серию.'
                 : 'Установленный Chrome. После проверки обмена первой пары ещё 5 этапов. Около 3 мин и 200–300 МБ за серию.')
         } else if (verify) {
             console.log('Проверка маршрута Chrome при активном AmneziaVPN. Одна пара через TURN, 20 с передачи.')
@@ -196,25 +201,25 @@ async function run(mode, twoRooms, reserveHz, tls, long) {
         const code = await bundleProbe('turnRoom.js')
         signal.throwIfAborted()
         report.status = 'Запуск Chrome'
-        browser = await launchChrome(chrome || twoRooms)
+        browser = await launchChrome(chrome || multiRoom)
         signal.throwIfAborted()
         report.chrome = browser.version()
         report.status = 'Подготовка локальной страницы WebRTC'
         const pages = []
-        for (let index = 0; index < (twoRooms ? 2 : 1); index++) {
+        for (let index = 0; index < roomCount; index++) {
             const page = await openProbe(browser, code, data => {
                 if (!current || signal.aborted) return false
                 const progress = current.rooms ? JSON.parse(data) : data
                 monitorSession(current, index, progress, local, cancel)
                 if (local && !signal.aborted) {
-                    // Объединяем близкие отсчёты обеих комнат, не задерживая ответ игровому циклу записью на диск.
+                    // Объединяем близкие отсчёты комнат, не задерживая ответ игровому циклу записью на диск.
                     pendingCheckpoint ??= setTimeout(() => {
                         pendingCheckpoint = undefined
                         checkpoint()
                     }, 50)
                 }
                 return !signal.aborted
-            }, twoRooms ? () => roomStart?.wait(index) ?? false : undefined)
+            }, multiRoom ? () => roomStart?.wait(index) ?? false : undefined)
             pages.push(page)
             signal.throwIfAborted()
         }
@@ -257,14 +262,15 @@ async function run(mode, twoRooms, reserveHz, tls, long) {
                 size, scenario, seconds, reserveRates: report.reserveRates, reserveHz, tls,
                 startedMs: Date.now(), samples: []
             }
-            const concurrent = twoRooms && index > 0
+            const concurrent = multiRoom && index > 0
             if (concurrent) {
+                current.roomCount = roomCount
                 current.rooms = []
                 current.roomProgress = []
-                roomStart = createRoomStart()
+                roomStart = createRoomStart(roomCount)
             }
             report.stages.push(current)
-            const players = concurrent ? '2 × ' + size : size
+            const players = concurrent ? roomCount + ' × ' + size : size
             report.status = '[' + report.stages.length + '/' + schedule.length + '] ' + players + ' · ' + scenario
             console.log(report.status)
             save()
@@ -277,7 +283,7 @@ async function run(mode, twoRooms, reserveHz, tls, long) {
             signal.addEventListener('abort', abort)
             try {
                 if (concurrent) {
-                    await measureTwoRooms(pages, current, backend, signal)
+                    await measureRooms(pages, current, backend, signal)
                     signal.throwIfAborted()
                     continue
                 }
@@ -302,7 +308,7 @@ async function run(mode, twoRooms, reserveHz, tls, long) {
                         || !room.handover.firstBackupForwardMs?.every(Number.isFinite))) {
                     throw new MeasurementError('Не все резервы приняли новые снимки после смены хоста.')
                 }
-                if ((chrome || twoRooms) && index === 0
+                if ((chrome || multiRoom) && index === 0
                     && !room.sessions.every(session => session.sent > 0 && session.received > 0)) {
                     throw new MeasurementError('Не подтверждён двусторонний обмен первой пары.')
                 }
@@ -348,7 +354,7 @@ async function run(mode, twoRooms, reserveHz, tls, long) {
             process.exitCode = 1
         }
         clearTimeout(timeout)
-        if (long && backend && !signal.aborted) {
+        if ((long || shortScenario) && backend && !signal.aborted) {
             const status = report.status
             report.status += ' Проверяется освобождение портов TURN после закрытия Chrome и сборщика.'
             console.log(report.status)
@@ -376,22 +382,28 @@ async function run(mode, twoRooms, reserveHz, tls, long) {
 
 const [mode, ...extra] = process.argv.slice(2)
 const tls = mode === '--chrome' && extra.length === 1 && extra[0] === '--tls'
+const shortRooms = extra.find(value => /^--rooms=[34]$/.test(value))
+const shortScenario = extra.find(value => value === '--normal' || value === '--dense')?.slice(2)
 const twoRooms = extra.includes('--two-rooms')
 const long = extra.includes('--long')
 const options = extra.filter(value => value !== '--two-rooms' && value !== '--long')
 const adaptive = options[0]?.match(/^--adaptive-reserves(?:=(15|10|5|2))?$/)
-const hostOnly = options[0] === '--host-only'
+const hostOnly = extra.includes('--host-only')
+const validSeries = shortRooms ? extra.length === 3 && hostOnly && Boolean(shortScenario)
+    : long ? twoRooms && hostOnly && extra.length === 3
+    : extra.length === Number(twoRooms) + Number(hostOnly || Boolean(adaptive))
 const validOptions = ['--local', '--chrome'].includes(mode)
-    ? tls || (long ? twoRooms && hostOnly && extra.length === 3
-        : extra.length === Number(twoRooms) + Number(hostOnly || Boolean(adaptive)))
+    ? tls || validSeries
     : ['--run', '--pair', '--verified'].includes(mode) && !extra.length
 if (!validOptions) {
     console.error('node tools/turn-probe/vpsRoom.mjs (--local | --chrome) ([--two-rooms] [--host-only | --adaptive-reserves[=15|10|5|2]] | --two-rooms --host-only --long) | --chrome --tls | --run | --pair | --verified')
-    console.error('С --chrome --two-rooms --host-only --long после игры до 650 с на проверку освобождения портов TURN.')
+    console.error('node tools/turn-probe/vpsRoom.mjs (--local | --chrome) (--rooms=3 | --rooms=4) --host-only (--normal | --dense)')
+    console.error('С --chrome для --long, --rooms=3 и --rooms=4 после игры до 650 с на проверку освобождения портов TURN.')
     process.exitCode = 1
 } else {
+    const roomCount = shortRooms ? Number(shortRooms.slice('--rooms='.length)) : twoRooms ? 2 : 1
     const reserveHz = hostOnly ? 0 : adaptive ? Number(adaptive[1] ?? 15) : 60
-    run(mode, twoRooms, reserveHz, tls, long).catch(() => {
+    run(mode, roomCount, reserveHz, tls, long, shortScenario).catch(() => {
         console.error('Не удалось записать отчёт или завершить стенд.')
         process.exitCode = 1
     })

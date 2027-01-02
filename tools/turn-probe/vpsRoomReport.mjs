@@ -46,16 +46,20 @@ export function summarizeVps(samples, observeCpu = false) {
     return summary
 }
 
-function twoRoomRequirements(seconds) {
-    return { overlapMs: seconds * 1000 - 500, intervals: seconds - 5 }
-}
 const nodeCount = 3
-const roomLinks = roomPairCount(16)
-const roomDirections = 2 * roomLinks
-const requiredAllocations = 2 * roomDirections
+const parallelRoomSize = 16
+const roomLinks = roomPairCount(parallelRoomSize)
+
+function requiredAllocations(roomCount) {
+    return roomCount * roomLinks * 2
+}
+
+function parallelRoomRequirements({ seconds, roomCount }) {
+    return { overlapMs: seconds * 1000 - 500, intervals: seconds - 5, allocations: requiredAllocations(roomCount) }
+}
 
 function roomResults(stage) {
-    return [0, 1].map(index => stage.rooms[index] ?? stage.roomProgress?.[index])
+    return Array.from({ length: stage.roomCount }, (_, index) => stage.rooms[index] ?? stage.roomProgress?.[index])
 }
 
 export function roomPairCount(size) {
@@ -102,35 +106,36 @@ function commonWindow(rooms) {
     return { startedAtMs, elapsedMs: Math.max(0, endMs - startedAtMs) }
 }
 
-function twoRoomMetrics(stage, local) {
+function parallelRoomMetrics(stage, local) {
     const overlap = commonWindow(roomResults(stage))
     if (local || !overlap) return { overlap }
 
     const intervals = roomVpsIntervals(stage.samples, overlap)
     const vps = summarizeVps(intervals, true)
+    const required = parallelRoomRequirements(stage)
     vps.minAllocations = intervals.length ? Math.min(...intervals.map(sample => sample.allocations)) : null
-    vps.activeIntervals = intervals.filter(sample => sample.allocations >= requiredAllocations
+    vps.activeIntervals = intervals.filter(sample => sample.allocations >= required.allocations
         && sample.rxMbps > 0 && sample.txMbps > 0
         && Number.isFinite(sample.cpuPercent) && Number.isFinite(sample.coturnCpuPercent)
         && Number.isFinite(sample.stealPercent)).length
     return { overlap, vps }
 }
 
-export function summarizeTwoRooms(stage, local) {
-    for (const index of [0, 1]) {
-        if (stage.size !== 16 || !hasRoomTraffic(stage.rooms[index], stage, local)) {
-            return `В комнате №${index + 1} не подтверждены готовность всех 42 связей и обмен по игровым маршрутам.`
+export function summarizeRooms(stage, local) {
+    for (let index = 0; index < stage.roomCount; index++) {
+        if (stage.size !== parallelRoomSize || !hasRoomTraffic(stage.rooms[index], stage, local)) {
+            return `В комнате №${index + 1} не подтверждены готовность всех ${roomLinks} связей и обмен по игровым маршрутам.`
         }
     }
-    const metrics = twoRoomMetrics(stage, local)
-    const required = twoRoomRequirements(stage.seconds)
+    const metrics = parallelRoomMetrics(stage, local)
+    const required = parallelRoomRequirements(stage)
     if (!(metrics.overlap?.elapsedMs >= required.overlapMs)) {
-        return `Общее игровое окно двух комнат короче ${number(required.overlapMs / 1000, 1)} с.`
+        return `Общее игровое окно всех комнат короче ${number(required.overlapMs / 1000, 1)} с.`
     }
     if (!local && (metrics.vps.activeIntervals < required.intervals
         || metrics.vps.activeIntervals !== metrics.vps.intervals)) {
-        return `Нужно от ${required.intervals} полных интервалов двух комнат с показателями CPU, coturn, steal, ` +
-            'двусторонним трафиком и хотя бы 168 выделениями в каждом.'
+        return `Нужно от ${required.intervals} полных интервалов всех комнат с показателями CPU, coturn, steal, ` +
+            `двусторонним трафиком и минимумом в ${required.allocations} выделений в каждом.`
     }
 
     Object.assign(stage, metrics)
@@ -180,7 +185,7 @@ function roomRow(stage, name = stageName(stage)) {
 
 function stageName(stage) {
     if (!stage.rooms) return stage.size + ' ' + stage.scenario
-    return '2 × ' + stage.size + ' ' + stage.scenario + (stage.overlap ? '' : ' (частично)')
+    return stage.roomCount + ' × ' + stage.size + ' ' + stage.scenario + (stage.overlap ? '' : ' (частично)')
 }
 
 function roomRows(stage) {
@@ -195,10 +200,12 @@ function roomRows(stage) {
     })
 }
 
-function twoRoomDetails(report) {
+function parallelRoomDetails(report) {
     const lines = [
-        '', '## Одновременная работа двух комнат', '',
-        'Для завершения этапа нужны 42 связи в каждой комнате. Допустимое сокращение общего окна — 0,5 с от заданной длительности. ' +
+        '', '## Одновременная работа комнат', '',
+        `Плановая нагрузка — ${report.roomCount} × ${parallelRoomSize} игроков, ` +
+        `всего ${report.roomCount * parallelRoomSize} участников и ${report.roomCount * roomLinks} связей. ` +
+        `Для завершения этапа нужны ${roomLinks} связи в каждой комнате. Допустимое сокращение общего окна — 0,5 с от заданной длительности. ` +
         'Показатели WebRTC относятся к собственному окну каждой комнаты. Пики комнат не суммируются.',
         '', 'Этап | Общее окно, с | Комната | Игра, с | Средняя отправка, Мбит/с | Средний приём, Мбит/с | Доставлено пакетов',
         '---|---:|---:|---:|---:|---:|---:'
@@ -215,8 +222,9 @@ function twoRoomDetails(report) {
     }
     lines.push('', 'В частичных этапах показаны последние доступные данные. Пакеты в пути могут ещё не учитываться как доставленные.')
     if (!report.local) {
-        lines.push('', 'Для двух комнат учтены только интервалы VPS внутри пересечения игровых окон. ' +
-            'Допустимо потерять до 5 интервалов от заданного числа секунд. В каждом нужны данные CPU, coturn и steal, ненулевые RX и TX и от 168 выделений. ' +
+        lines.push('', 'Учтены только интервалы VPS внутри пересечения игровых окон всех комнат. ' +
+            'Допустимо потерять до 5 интервалов от заданного числа секунд. В каждом нужны данные CPU, coturn и steal, ' +
+            `ненулевые RX и TX и не менее ${report.requiredAllocations} выделений. ` +
             'Диапазон выделений включает возможный остаток от предыдущего этапа.')
     }
     return lines
@@ -260,7 +268,7 @@ function hostOnlyDetails(report) {
             const checks = Math.min(...room.sessions.map(session => session.transportChecks))
             const sent = room.sessions.reduce((sum, session) => sum + session.sent, 0)
             lines.push([name, active + ' / ' + (room.links - active), checks,
-                number(1000 * sent / room.elapsedMs), room.reserveStats.sent].join(' | '))
+                number(1000 * sent / room.elapsedMs), room.reserveStats?.sent ?? '—'].join(' | '))
             for (const [group, label] of [['players', 'Игроки'], ['backups', 'Резервы']]) {
                 const stats = room.forwardDelay?.[group]
                 if (!stats?.count) continue
@@ -355,10 +363,11 @@ function tlsDetails(stage) {
 
 function markdown(report) {
     const lines = [
-        (report.twoRooms ? '# Две комнаты WebRTC · ' : '# Комната WebRTC · ') +
+        (report.roomCount > 1 ? `# ${report.roomCount} комнаты WebRTC · ` : '# Комната WebRTC · ') +
             (report.local ? 'локально, без TURN' : report.tls ? 'закрытый TURN, TLS 443' : 'закрытый TURN, UDP'),
         '',
-        report.startedAt + ' · Chrome ' + (report.chrome ?? '—'),
+        report.startedAt + ' · Chrome ' + (report.chrome ?? '—') +
+            (report.shortScenario ? ' · Сценарий после пары — ' + report.shortScenario : ''),
         '',
         report.status,
         '',
@@ -382,7 +391,7 @@ function markdown(report) {
     else if (report.stages.some(stage => stage.size > 2)) lines.push(...reserveDetails(report))
     const handover = report.stages.find(stage => stage.scenario === 'handover')
     if (handover) lines.push(...handoverDetails(handover))
-    if (report.twoRooms) lines.push(...twoRoomDetails(report))
+    if (report.roomCount > 1) lines.push(...parallelRoomDetails(report))
     if (report.route === null) {
         lines.push('', 'Маршрут Chrome через счётчики не подтверждён. Для продолжения нужны данные обоих адаптеров и первой пары.')
     } else if (report.route) {
@@ -413,7 +422,7 @@ function markdown(report) {
             'RX и TX включают все службы интерфейса. Доли пиков рассчитаны от 35 Мбит/с в каждую сторону. CPU VPS включает steal. CPU coturn и steal указаны в процентах общего процессорного времени VPS.',
             '',
             'Этап | Интервалы | RX Мбит/с | TX Мбит/с | CPU VPS % | CPU coturn % | Steal % | RAM % | RSS coturn МиБ | ' +
-                (report.twoRooms ? 'Выделения, пик или мин–макс' : 'Пик выделений'),
+                (report.roomCount > 1 ? 'Выделения, пик или мин–макс' : 'Пик выделений'),
             '---|---:|---:|---:|---:|---:|---:|---:|---:|---:',
             networkRow('Фон', summarizeVps(report.baseline)),
             ...report.stages.map(stage => networkRow(stageName(stage), stage.vps ?? stage.partial?.vps)))
@@ -437,14 +446,16 @@ export function replaceFile(path, content) {
     }
 }
 
-export function createRoomReport(local, pairOnly = false, chrome = false, twoRooms = false, reserveHz = 60, tls = false) {
+export function createRoomReport(local, pairOnly = false, chrome = false, roomCount = 1, reserveHz = 60, tls = false) {
     const startedAt = new Date().toISOString()
-    const prefix = twoRooms ? (local ? 'local-two-rooms-' : 'vps-two-rooms-')
+    const countName = { 2: 'two', 3: 'three', 4: 'four' }[roomCount]
+    const prefix = roomCount > 1 ? `${local ? 'local' : 'vps'}-${countName}-rooms-`
         : local ? 'local-room-' : tls ? 'vps-tls-pair-' : pairOnly ? 'vps-pair-' : 'vps-room-'
     const path = join(directory, prefix + startedAt.replace(/[:.]/g, '-'))
     const reserveRates = reserveHz === 0 ? 'host-only' : reserveHz === 60 ? 'full' : 'adaptive'
-    const report = { startedAt, local, reserveRates, reserveHz, status: 'Подготовка', baseline: [], stages: [] }
-    if (twoRooms) report.twoRooms = true
+    const report = { startedAt, local, roomCount, reserveRates, reserveHz, status: 'Подготовка', baseline: [], stages: [] }
+    if (roomCount === 2) report.twoRooms = true
+    if (roomCount > 1 && !local) report.requiredAllocations = requiredAllocations(roomCount)
     if (tls) report.tls = true
     if (chrome && !local) {
         report.observeCpu = true
@@ -455,7 +466,7 @@ export function createRoomReport(local, pairOnly = false, chrome = false, twoRoo
 
     function save() {
         const stage = report.stages.at(-1)
-        if (stage?.rooms && !stage.overlap) stage.partial = twoRoomMetrics(stage, local)
+        if (stage?.rooms && !stage.overlap) stage.partial = parallelRoomMetrics(stage, local)
         replaceFile(path + '.json', JSON.stringify(report, null, 2) + '\n')
         replaceFile(path + '.md', markdown(report))
     }

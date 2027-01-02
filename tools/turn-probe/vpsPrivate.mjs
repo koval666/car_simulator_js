@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { sshArgs, VPS_HOST } from './vpsChannel.mjs'
@@ -31,6 +31,17 @@ function readSample(data, clock, tls) {
         const value = data[name]
         if (value !== null && (!Number.isFinite(value) || value < 0 || value > 100)) throw new Error(reasons.monitor)
         sample[name] = value
+    }
+    const rss = data.coturnRssMiB
+    if (rss !== null && (!Number.isFinite(rss) || rss < 0)) throw new Error(reasons.monitor)
+    sample.coturnRssMiB = rss
+    if (!Number.isFinite(data.collectorRssMiB) || data.collectorRssMiB < 0
+        || !Number.isSafeInteger(data.collectorFds) || data.collectorFds < 0) throw new Error(reasons.monitor)
+    sample.collectorRssMiB = data.collectorRssMiB
+    sample.collectorFds = data.collectorFds
+    if (data.allocationRecheck !== undefined) {
+        if (!Number.isSafeInteger(data.allocationRecheck) || data.allocationRecheck < 0) throw new Error(reasons.monitor)
+        sample.allocationRecheck = data.allocationRecheck
     }
     if (tls) {
         for (const name of ['tlsConnections', 'tlsStarted']) {
@@ -75,6 +86,22 @@ function readServers(pairs, count, tls) {
         }
         return { urls: [url], username, credential }
     })
+}
+
+export async function waitForTurnRelease(signal) {
+    const source = await readFile(new URL('./vpsPrivate.py', import.meta.url))
+    const stdout = await new Promise((resolve, reject) => {
+        const options = { windowsHide: true, timeout: 665_000, signal }
+        const ssh = execFile('ssh.exe', sshArgs('python3 -IB - --release'), options, (error, output) => {
+            if (error) reject(error)
+            else resolve(output)
+        })
+        ssh.stdin.on('error', reject)
+        ssh.stdin.end(source)
+    })
+    const changes = JSON.parse(stdout)
+    if (!Array.isArray(changes) || !changes.length) throw new Error(reasons.monitor)
+    return changes
 }
 
 export async function startPrivateTurn({ signal, onSample, onStop, onIssue,

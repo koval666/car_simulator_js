@@ -12,7 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 
 
 class StopProbe(Exception):
@@ -33,7 +33,8 @@ def request(port, method, path):
 
 def read_load_state(monitor, previous_timestamp):
     # Монитор публикует состояние до фиксации соответствующей строки в SQLite.
-    with sqlite3.connect(f"file:{monitor['HISTORY']}?mode=ro", uri=True, timeout=0.5) as db:
+    # Контекст самого соединения завершает транзакцию, но оставляет файл открытым.
+    with closing(sqlite3.connect(f"file:{monitor['HISTORY']}?mode=ro", uri=True, timeout=0.5)) as db:
         db.row_factory = sqlite3.Row
         for _ in range(5):
             state = json.loads(monitor['STATE'].read_text())
@@ -118,16 +119,24 @@ def open_coturn_stat():
     return nullcontext()
 
 
-def coturn_ticks(stat):
+def coturn_usage(stat):
     if stat is None:
-        return None
+        return None, None
     try:
         stat.seek(0)
         # Имя процесса во втором поле может содержать пробелы и закрывающие скобки.
         fields = stat.read().rpartition(b')')[2].split()
-        return int(fields[11]) + int(fields[12])
+        # Поле 24 /proc/PID/stat — резидентная память в страницах.
+        return int(fields[11]) + int(fields[12]), int(fields[21]) * os.sysconf('SC_PAGE_SIZE') / 2**20
     except (OSError, ValueError, IndexError):
-        return None
+        return None, None
+
+
+def collector_usage():
+    with open('/proc/self/statm', 'rb') as stat:
+        rss = int(stat.read().split()[1]) * os.sysconf('SC_PAGE_SIZE') / 2**20
+    # Исключаем дескриптор самого каталога, открытый на время listdir.
+    return {'collectorRssMiB': rss, 'collectorFds': len(os.listdir('/proc/self/fd')) - 1}
 
 
 def steal_ticks():
@@ -165,8 +174,9 @@ def serve(monitor, interface, capacity, coturn_stat, load_test, tls=False):
             raise StopProbe('busy')
         previous.update(initial_tls)
     previous_steal = steal_ticks()
-    previous_coturn = coturn_ticks(coturn_stat)
+    previous_coturn, _ = coturn_usage(coturn_stat)
     start = time.monotonic()
+    previous_allocations = 0
     batches = 0
     sizes = (1,) if tls else (24,) if capacity else (1, 6, 18, 42)
     max_batches = 1 if capacity or tls else 6
@@ -199,7 +209,7 @@ def serve(monitor, interface, capacity, coturn_stat, load_test, tls=False):
                 raise StopProbe('busy')
             current.update(counters)
         steal = steal_ticks()
-        coturn = coturn_ticks(coturn_stat)
+        coturn, rss = coturn_usage(coturn_stat)
         now = time.monotonic()
         delta = monitor['differences'](current, previous)
         elapsed = now - start
@@ -211,6 +221,8 @@ def serve(monitor, interface, capacity, coturn_stat, load_test, tls=False):
             'clockMs': now * 1000, 'durationMs': elapsed * 1000, 'blocked': blocked,
             'stealPercent': cpu_share(previous_steal, steal, delta['ticks']),
             'coturnCpuPercent': cpu_share(previous_coturn, coturn, delta['ticks']),
+            'coturnRssMiB': rss,
+            **collector_usage(),
             'rxMbps': 8 * delta['rx_bytes'] / elapsed / 1e6,
             'txMbps': 8 * delta['tx_bytes'] / elapsed / 1e6,
             'cpuPercent': 100 * (1 - delta['idle'] / delta['ticks']),
@@ -219,12 +231,31 @@ def serve(monitor, interface, capacity, coturn_stat, load_test, tls=False):
             'rxDrops': delta['rx_dropped'], 'txDrops': delta['tx_dropped'],
             'rxErrors': delta['rx_errors'], 'txErrors': delta['tx_errors'],
         }
+        if sample['allocations'] < previous_allocations:
+            # Повторяем обход /proc/net/udp для диагностики, не заменяя первый отсчёт.
+            sample['allocationRecheck'] = monitor['relay_allocations']()
+        previous_allocations = sample['allocations']
         if tls:
             sample.update(tlsConnections=connections, tlsStarted=current['sessions'] - initial_tls['sessions'],
                           tlsRxMbps=8 * delta['tls_rx'] / elapsed / 1e6,
                           tlsTxMbps=8 * delta['tls_tx'] / elapsed / 1e6)
         previous_steal, previous_coturn = steal, coturn
         send(sample=sample)
+
+
+def wait_for_release(monitor):
+    deadline = time.monotonic() + 650
+    changes = []
+    while True:
+        count = monitor['relay_allocations']()
+        if count == 0:
+            count = monitor['relay_allocations']()
+        if not changes or count != changes[-1]['allocations']:
+            changes.append(dict(allocations=count, timestamp=int(time.time()), ramPercent=monitor['memory_usage']()))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or count == 0:
+            return changes
+        time.sleep(min(5, remaining))
 
 
 def main():
@@ -234,6 +265,9 @@ def main():
     signal.alarm(90 if capacity or tls else 900)
     try:
         monitor = runpy.run_path('/usr/local/lib/ya-turn/monitor.py')
+        if sys.argv[1:] == ['--release']:
+            print(json.dumps(wait_for_release(monitor)))
+            return
         # Ask the kernel which interface carries this SSH connection. No packets are sent.
         peer = os.environ['SSH_CONNECTION'].split()[0]
         route = subprocess.check_output(['/usr/sbin/ip', '-j', '-4', 'route', 'get', peer], timeout=2)

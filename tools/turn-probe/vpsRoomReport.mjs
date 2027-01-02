@@ -28,7 +28,7 @@ export function summarizeVps(samples, observeCpu = false) {
         intervals: samples.length,
         peakAllocations: samples.length ? Math.max(...samples.map(sample => sample.allocations)) : null
     }
-    for (const field of ['rxMbps', 'txMbps', 'cpuPercent', 'coturnCpuPercent', 'stealPercent', 'ramPercent']) {
+    for (const field of ['rxMbps', 'txMbps', 'cpuPercent', 'coturnCpuPercent', 'stealPercent', 'ramPercent', 'coturnRssMiB']) {
         const valid = samples.filter(sample => Number.isFinite(sample[field]))
         const durationMs = valid.reduce((sum, sample) => sum + sample.durationMs, 0)
         const total = valid.reduce((sum, sample) => sum + sample[field] * sample.durationMs, 0)
@@ -46,8 +46,9 @@ export function summarizeVps(samples, observeCpu = false) {
     return summary
 }
 
-const minimumOverlapMs = 19_500
-const minimumIntervals = 15
+function twoRoomRequirements(seconds) {
+    return { overlapMs: seconds * 1000 - 500, intervals: seconds - 5 }
+}
 const nodeCount = 3
 const roomLinks = roomPairCount(16)
 const roomDirections = 2 * roomLinks
@@ -122,12 +123,13 @@ export function summarizeTwoRooms(stage, local) {
         }
     }
     const metrics = twoRoomMetrics(stage, local)
-    if (!(metrics.overlap?.elapsedMs >= minimumOverlapMs)) {
-        return 'Общее игровое окно двух комнат короче 19,5 с.'
+    const required = twoRoomRequirements(stage.seconds)
+    if (!(metrics.overlap?.elapsedMs >= required.overlapMs)) {
+        return `Общее игровое окно двух комнат короче ${number(required.overlapMs / 1000, 1)} с.`
     }
-    if (!local && (metrics.vps.activeIntervals < minimumIntervals
+    if (!local && (metrics.vps.activeIntervals < required.intervals
         || metrics.vps.activeIntervals !== metrics.vps.intervals)) {
-        return 'Нужно от 15 полных интервалов двух комнат с показателями CPU, coturn, steal, ' +
+        return `Нужно от ${required.intervals} полных интервалов двух комнат с показателями CPU, coturn, steal, ` +
             'двусторонним трафиком и хотя бы 168 выделениями в каждом.'
     }
 
@@ -147,7 +149,7 @@ function networkRow(name, summary) {
     const allocations = Number.isFinite(summary?.minAllocations)
         ? summary.minAllocations + '–' + summary.peakAllocations : number(summary?.peakAllocations, 0)
     return [name, summary?.intervals ?? 0, metric('rxMbps'), metric('txMbps'), metric('cpuPercent'),
-        metric('coturnCpuPercent'), metric('stealPercent'), metric('ramPercent'),
+        metric('coturnCpuPercent'), metric('stealPercent'), metric('ramPercent'), metric('coturnRssMiB'),
         allocations].join(' | ')
 }
 
@@ -196,7 +198,7 @@ function roomRows(stage) {
 function twoRoomDetails(report) {
     const lines = [
         '', '## Одновременная работа двух комнат', '',
-        'Для завершения этапа нужны 42 связи в каждой комнате и не менее 19,5 с совместной игры. ' +
+        'Для завершения этапа нужны 42 связи в каждой комнате. Допустимое сокращение общего окна — 0,5 с от заданной длительности. ' +
         'Показатели WebRTC относятся к собственному окну каждой комнаты. Пики комнат не суммируются.',
         '', 'Этап | Общее окно, с | Комната | Игра, с | Средняя отправка, Мбит/с | Средний приём, Мбит/с | Доставлено пакетов',
         '---|---:|---:|---:|---:|---:|---:'
@@ -214,7 +216,7 @@ function twoRoomDetails(report) {
     lines.push('', 'В частичных этапах показаны последние доступные данные. Пакеты в пути могут ещё не учитываться как доставленные.')
     if (!report.local) {
         lines.push('', 'Для двух комнат учтены только интервалы VPS внутри пересечения игровых окон. ' +
-            'Нужны минимум 15 интервалов, в каждом — данные CPU, coturn и steal, ненулевые RX и TX и от 168 выделений. ' +
+            'Допустимо потерять до 5 интервалов от заданного числа секунд. В каждом нужны данные CPU, coturn и steal, ненулевые RX и TX и от 168 выделений. ' +
             'Диапазон выделений включает возможный остаток от предыдущего этапа.')
     }
     return lines
@@ -369,6 +371,11 @@ function markdown(report) {
         'RTT и джиттер усреднены по связям с данными. Недоставка игровых пакетов включает задержки и не измеряет потери транспорта напрямую. Прочерк означает отсутствие данных.'
     ]
     if (report.routeNote) lines.push('', report.routeNote)
+    if (report.release?.length) {
+        lines.push('', 'После завершения нагрузки, время UTC | Выделения TURN | RAM %', '---|---:|---:',
+            ...report.release.map(row => [new Date(row.timestamp * 1000).toISOString(), row.allocations,
+                number(row.ramPercent)].join(' | ')))
+    }
     if (report.observeBandwidth) lines.push('', loadObservationNote)
     if (report.tls && report.stages.length) lines.push(...tlsDetails(report.stages[0]))
     if (report.reserveRates === 'host-only') lines.push(...hostOnlyDetails(report))
@@ -405,9 +412,9 @@ function markdown(report) {
             '',
             'RX и TX включают все службы интерфейса. Доли пиков рассчитаны от 35 Мбит/с в каждую сторону. CPU VPS включает steal. CPU coturn и steal указаны в процентах общего процессорного времени VPS.',
             '',
-            'Этап | Интервалы | RX Мбит/с | TX Мбит/с | CPU VPS % | CPU coturn % | Steal % | RAM % | ' +
+            'Этап | Интервалы | RX Мбит/с | TX Мбит/с | CPU VPS % | CPU coturn % | Steal % | RAM % | RSS coturn МиБ | ' +
                 (report.twoRooms ? 'Выделения, пик или мин–макс' : 'Пик выделений'),
-            '---|---:|---:|---:|---:|---:|---:|---:|---:',
+            '---|---:|---:|---:|---:|---:|---:|---:|---:|---:',
             networkRow('Фон', summarizeVps(report.baseline)),
             ...report.stages.map(stage => networkRow(stageName(stage), stage.vps ?? stage.partial?.vps)))
         if (report.observeCpu) lines.push(...cpuObservations(report.stages))

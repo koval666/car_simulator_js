@@ -41,6 +41,14 @@
                         <input type="range" name="pressure" min="180" max="300" step="5">
                         <small>Общее для четырёх колёс. Каждый заезд начинается на холодных шинах.</small>
                     </label>
+                    <div id="axle-pressures" hidden>
+                        <label>Передние шины <bdi id="frontPsi-value"></bdi>
+                            <input type="range" name="frontPsi" min="5" max="30" step="1">
+                        </label>
+                        <label>Задние шины <bdi id="rearPsi-value"></bdi>
+                            <input type="range" name="rearPsi" min="5" max="30" step="1">
+                        </label>
+                    </div>
                     <p>При прогреве давление растёт. В этой модели сцепление при прочих равных максимально при рабочем давлении 250 кПа.</p>
                 </div>
                 <div id="garage-electronics" hidden>

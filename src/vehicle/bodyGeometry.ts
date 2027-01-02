@@ -5,7 +5,10 @@ export const gravity = 9.81
 
 function axleGeometry(axle: AxleProfile, load: number) {
     const { tire } = axle
-    return { load, ...staticHubGeometry(axle, load, verticalRate(tire, tire.coldPressure)) }
+    const rate = verticalRate(tire, tire.coldPressure)
+    const { shoulderGap, hubHeight } = staticHubGeometry(axle, load, rate)
+    const rightHubHeight = axle.kinematics?.camberOffset ? staticHubGeometry(axle, load, rate, true).hubHeight : hubHeight
+    return { load, shoulderGap, hubHeight, rightHubHeight }
 }
 
 function calculateGeometry({ body, front, rear }: VehicleProfile) {
@@ -13,9 +16,9 @@ function calculateGeometry({ body, front, rear }: VehicleProfile) {
     const rearAxle = axleGeometry(rear, (1 - body.frontWeightShare) * body.mass * gravity / 2)
     const hubs = [
         [-front.track / 2, frontAxle.hubHeight, -body.wheelbase / 2],
-        [front.track / 2, frontAxle.hubHeight, -body.wheelbase / 2],
+        [front.track / 2, frontAxle.rightHubHeight, -body.wheelbase / 2],
         [-rear.track / 2, rearAxle.hubHeight, body.wheelbase / 2],
-        [rear.track / 2, rearAxle.hubHeight, body.wheelbase / 2]
+        [rear.track / 2, rearAxle.rightHubHeight, body.wheelbase / 2]
     ] as const
     const massCenter = [
         0, body.massCenterHeight, body.wheelbase * (.5 - body.frontWeightShare)

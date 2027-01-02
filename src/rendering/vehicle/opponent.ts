@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { shadowScale as bodyShadowScale } from './dimensions'
 import { bodyGeometry } from '../../vehicle/bodyGeometry'
+import { createHubPose, sampleHub } from '../../vehicle/kinematics'
 import type { VehicleProfile } from '../../vehicle/profile'
 import { createBodyGroup } from './body'
 import type { OpponentPose } from '../../multiplayer/types'
@@ -39,6 +40,15 @@ export function createOpponent(profile: VehicleProfile,
     wheels: Wheels) {
 
     const { hubs, sprungCenter } = bodyGeometry(profile)
+    const restCamber = hubs.map((_, i) => {
+        const { kinematics, bump, droop } = i < 2 ? profile.front : profile.rear
+        if (!kinematics?.camberOffset) return 0
+
+        const hub = createHubPose()
+        sampleHub(hub, kinematics, bump, droop, 0, 0, i % 2 === 1)
+        return hub.camber
+    })
+
     const shadowScale = new T.Vector3(...bodyShadowScale(profile.body))
     const car = new T.Group()
     const detail = rollingGroup(profile, body, cabin, wheels)
@@ -103,7 +113,7 @@ export function createOpponent(profile: VehicleProfile,
         if (active === far) return
         const rolling = model.wheels
         for (let i = 0; i < rolling.length; i++) {
-            rolling[i].carrier.rotation.set(0, i < 2 ? steer : 0, 0)
+            rolling[i].carrier.rotation.set(0, i < 2 ? steer : 0, -restCamber[i], 'YZX')
             rolling[i].wheel.rotation.x = -spin[i]
         }
     }

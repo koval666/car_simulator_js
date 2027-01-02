@@ -188,6 +188,7 @@ export function createDriveController(session: Session,
     function canContinueWith(setup: VehicleSetup) {
         return session.mode.kind === 'drive' && !session.finished &&
             setup.differential === activeSetup.differential && setup.pressure === activeSetup.pressure &&
+            setup.rearPressure === activeSetup.rearPressure &&
             setup.lsdPreload === activeSetup.lsdPreload && setup.lsdDrive === activeSetup.lsdDrive &&
             setup.lsdCoast === activeSetup.lsdCoast
     }

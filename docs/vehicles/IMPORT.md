@@ -261,20 +261,34 @@ npm.cmd run vehicle:import -- "$data" .\references\gr86-usdm.json --geometry --f
 
 ### Sodi RT10 GX270
 
+С 2027.7.4 оба Sodi используют ElRioSetup 1.3 из Sodi.zip на всех трассах. Распакуйте каталог `ElRio_Setups` в `references`. Сохраните имя `elrio.ini`, оно входит в описание источника и влияет на ревизию. В PowerShell для обеих команд задайте `$setups = 'references/ElRio_Setups/Assetto Corsa/setups'`. Встроенные значения Lua совпадают с двумя файлами `generic/elrio.ini`. Приложение CSP делает однократную попытку загрузки при заводских настройках. В игре достаточно выбрать карт, а для возврата после экспериментов нажать «По умолчанию» в гараже.
+
+| Параметр | GX270 | GX390 |
+| --- | --- | --- |
+| Холодное давление спереди / сзади | 13 / 6 psi | 13 / 6 psi |
+| Развал спереди слева / справа | −2,3° / −2,5° | −2,3° / −2,5° |
+| Развал сзади слева / справа | −0,6° / −0,3° | −0,6° / −0,3° |
+| Баланс тормозов спереди / сзади | 38 / 62 % | 38 / 62 % |
+| Состав и топливо | Slicks Soft (2), 5 л | Slicks Soft (2), 5 л |
+| Внутренняя передача | 0 → 1,0 | 0 → 1,0 |
+| Главная пара | 0 → 68//23 | 4 → 68//27 |
+
+Значения развала в INI заданы в десятых долях градуса. В таблицу кинематики добавлены поправки каждой стороны относительно STATIC_CAMBER. Фактический угол зависит от подвески и руля. Регулировка не меняет схождение. В гараже давление меняется по осям от 5 до 30 psi с шагом 1. В профиле и записях давление в кПа. При сравнении со старыми замерами на 12 psi учитывайте также различия в развале, тормозах и передаче GX390.
+
 Использован Alpadev 0.9.2 из каталога `ad_sodi_rt10`. Открытую папку data получили штатной командой Unpack data в Content Manager. Из корня проекта на Node 24 в PowerShell выполните
 
 ```powershell
 $data = 'C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content\cars\ad_sodi_rt10\data'
-node tools/vehicle/import.mjs $data references/sodi-6823.json --final-drive 68/23 --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2 --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map
+node tools/vehicle/import.mjs $data references/sodi-6823.json --sodi-setup "$setups/ad_sodi_rt10/generic/elrio.ini" --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map
 ```
 
-С 2026.34.0 выбираем Slicks Soft по индексу 2 на обеих осях, включая температурную кривую и износ. Без `--compound 2` мод выбирает Slicks Medium по индексу 1, как в §99. После переноса профиля в сборку сверяйте его ревизию с `public/cars/ad_sodi_rt10/view.json`.
+С 2026.34.0 выбираем Slicks Soft по индексу 2 на обеих осях, включая температурную кривую и износ. Без сетапа и `--compound 2` мод выбирает Slicks Medium по индексу 1, как в §99. После переноса профиля в сборку сверяйте его ревизию с `public/cars/ad_sodi_rt10/view.json`.
 
 Ключ `--reverse-like-first` задаёт игровую R = −1 для симметричного разгона по просьбе владельца. Исходное отношение −6,3195 сохраняется в provenance. Для сравнения с оригиналом уберите ключ. Этот режим увеличивает также предельную скорость заднего хода.
 
 В firstgear.rto единственная передача 1. В final.rto метке 68//23 соответствует 3,846291917, штатной 51//23 соответствует 2,887645605. Простое деление 68 на 23 ошибочно для этого мода. При 4250 об/мин и радиусе 0,139 м расчёт без нагрузки даёт 57,9 км/ч. В меню AC указано 57 км/ч. Фактическая скорость зависит от радиуса качения, нагрузки и скольжения.
 
-На обеих осях мод использует DWB. Привод задний, дифференциал LSD с POWER и COAST по 1 и преднатягом 450 Н·м. Отдельная модель жёсткой оси отсутствует. Тормоза распределены 48% вперёд, ручника нет. Сцепление 27 Н·м, автоматическое замыкание 2000–2600 об/мин. Если у одноступенчатой машины нет AUTO_SHIFTER, незадействованные пороги повышения и понижения заполняются оборотами отсечки и холостого хода.
+На обеих осях мод использует DWB. Привод задний, дифференциал LSD с POWER и COAST по 1 и преднатягом 450 Н·м. Отдельная модель жёсткой оси отсутствует. В ElRio на переднюю ось приходится 38% тормозного усилия вместо штатных 48%, ручника нет. Сцепление 27 Н·м, автоматическое замыкание 2000–2600 об/мин. Если у одноступенчатой машины нет AUTO_SHIFTER, незадействованные пороги повышения и понижения заполняются оборотами отсечки и холостого хода.
 
 При явно пустом DAMP_FAST_BUMP и нулевом пороге используем DAMP_BUMP на всём ходе сжатия, здесь 580 Н·с/м сзади. Для открытого кузова без colliders.ini с равными высотами точек RIDE принимаем плоское днище между осями по меньшему просвету между шинами. Толщина 4,5% высоты кузова. Это оценка, без переноса формы collider.kn5. До подключения GLB внешний вид схематичный. В sfx имеются события engine_int и engine_ext, звук игры синтезирован для одного цилиндра. Спектр этого двигателя отдельно не измерялся.
 
@@ -367,11 +381,11 @@ node tools/vehicle/sound.mjs references/tbb_toyota_gr86_premium/sfx --measuremen
 
 ```powershell
 $car = "$ac/content/cars/ad_sodi_rt10_gx390"
-node --experimental-strip-types tools/vehicle/import.mjs "$car/data" references/gx390.json --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --fuel 5 --compound 2 --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map
+node --experimental-strip-types tools/vehicle/import.mjs "$car/data" references/gx390.json --sodi-setup "$setups/ad_sodi_rt10_gx390/generic/elrio.ini" --reverse-like-first --cylinders 1 --body-style open-wheel --geometry --powertrain-measurement tools/vehicle/sodi-powertrain.json --throttle-map
 node --experimental-strip-types tools/vehicle/model.mjs "$car" references/gx390.json references/models/ad_sodi_rt10_gx390 --skin "default (0)"
 ```
 
-У GX390 оставлена штатная главная пара 68//31 (2,848623367). Обе оси используют Slicks Soft с индексом 2. Задний ход симметричен первой передаче. Пять литров учитываются в массе и инерции, расход отключён. Сверьте ревизию профиля и view.json (39890b67db1d299e для этой редакции). В сборке профиль хранится в `src/vehicle/profiles/gx390.json`, его камера и ревизия — в `public/cars/ad_sodi_rt10_gx390/view.json`. Для штатной ливреи все четыре GLB совпадают с GX270. Перед повторным использованием сравните SHA-256 каждого файла с одноимённым из `public/cars/ad_sodi_rt10`. При расхождении уберите связь в `sharedModels` и подключите собственный комплект GX390.
+У GX390 в ElRio выбрана главная пара 68//27 (3,277867984) вместо штатной 68//31 (2,848623367). Обе оси используют Slicks Soft с индексом 2. Задний ход симметричен первой передаче. Пять литров учитываются в массе и инерции, расход отключён. Сверьте ревизию профиля и view.json. В сборке профиль хранится в `src/vehicle/profiles/gx390.json`, его камера и ревизия — в `public/cars/ad_sodi_rt10_gx390/view.json`. Для штатной ливреи все четыре GLB совпадают с GX270. Перед повторным использованием сравните SHA-256 каждого файла с одноимённым из `public/cars/ad_sodi_rt10`. При расхождении уберите связь в `sharedModels` и подключите собственный комплект GX390.
 
 Следующий карт добавляйте в список `karts` в [каталоге](../../src/vehicle/catalog.ts). Группа не подразумевает общую геометрию. Связь в `sharedModels` указывайте только после проверки файлов, совместимости кузова, осей, камеры и оформления. Базовый профиль должен идти в каталоге раньше использующего его модель.
 

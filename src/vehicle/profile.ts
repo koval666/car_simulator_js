@@ -33,6 +33,7 @@ export type Kinematics = {
     travelSteps: number
     steeringSteps: number
     samples: number[]
+    camberOffset?: readonly [left: number, right: number]
     maxResidual: number
     maxPositionError: number
     maxAngleError: number
@@ -349,7 +350,12 @@ function validateAxle(axle: AxleProfile) {
         && (!axle.liveAxle || (!linkage && axle.camberGain === 0))), 'кинематику неразрезного моста')
     requireValue(!!linkage === !!kinematics, 'геометрию и таблицу кинематики')
     if (kinematics) {
-        const { travelSteps, steeringSteps, samples } = kinematics
+        const { travelSteps, steeringSteps, samples, camberOffset } = kinematics
+        if (camberOffset !== undefined) {
+            requireValue(Array.isArray(camberOffset) && camberOffset.length === 2
+                && camberOffset.every(angle => Number.isFinite(angle) && Math.abs(angle) < Math.PI / 2),
+                'поправки развала колёс')
+        }
         requireValue(Number.isInteger(travelSteps) && travelSteps > 0 && travelSteps % 2 === 0
             && Number.isInteger(steeringSteps) && steeringSteps >= 0 && steeringSteps % 2 === 0
             && (steeringSteps > 0) === !!linkage?.rackTravelPerDegree
@@ -616,6 +622,7 @@ export function validateVehicleProfile(value: unknown): asserts value is Vehicle
     requireValue((!setup.abs || !!brakes.abs) && (!setup.tc || !!brakes.tc), 'наличие помощников')
     numbers(setup, ['lsdPreload', 'lsdDrive', 'lsdCoast', 'tcStrength'], 0)
     numbers(setup, ['pressure'], Number.EPSILON)
+    if (setup.rearPressure !== undefined) numbers(setup, ['rearPressure'], Number.EPSILON)
     requireValue(['torsen', 'open', 'lsd', 'locked'].includes(setup.differential)
         && typeof setup.abs === 'boolean' && typeof setup.tc === 'boolean', 'настройки')
     numbers(profile, ['dragArea'], 0)

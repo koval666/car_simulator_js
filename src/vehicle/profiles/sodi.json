@@ -11,7 +11,7 @@
   "provenance": {
     "files": {
       "kind": "source",
-      "detail": "F3soft_front.lut, F3soft_rear.lut, aero.ini, brakes.ini, car.ini, drivetrain.ini, electronics.ini, empty.lut, engine.ini, final.rto, lods.ini, power.lut, setup.ini, sounds.ini, suspensions.ini, tcurve_F3soft.lut, throttle.lut, tyres.ini, wing_body_AOA_CD.lut, wing_body_AOA_CL.lut, wing_brake.lut, wing_front_AOA_CD.lut, wing_front_AOA_CL.lut, wing_gas.lut, wing_rear_AOA_CD.lut, wing_rear_AOA_CL.lut. car.ini HEADER.VERSION=1, tyres.ini HEADER.VERSION=10"
+      "detail": "F3soft_front.lut, F3soft_rear.lut, aero.ini, brakes.ini, car.ini, drivetrain.ini, electronics.ini, empty.lut, engine.ini, final.rto, firstgear.rto, lods.ini, power.lut, setup.ini, sounds.ini, suspensions.ini, tcurve_F3soft.lut, throttle.lut, tyres.ini, wing_body_AOA_CD.lut, wing_body_AOA_CL.lut, wing_brake.lut, wing_front_AOA_CD.lut, wing_front_AOA_CL.lut, wing_gas.lut, wing_rear_AOA_CD.lut, wing_rear_AOA_CL.lut. car.ini HEADER.VERSION=1, tyres.ini HEADER.VERSION=10"
     },
     "name,steering.lock": {
       "kind": "source",
@@ -27,7 +27,7 @@
     },
     "body.pose": {
       "kind": "estimate",
-      "detail": "Вращение вокруг X в рад по разности высот над осями, положительный угол поднимает нос. Высоты спереди и сзади в м 0.320972656310834 / 0.30877080588828776. Начало в ЦМ сухого кузова, Z сохраняет переднюю долю после поворота бака. Ступицы оставлены по девяти опорам. Отклонение Y / Z в осях кузова от BASEY + статический ход и положения оси в мм спереди 0.01 / 2.20, сзади 0.01 / 2.04"
+      "detail": "Вращение вокруг X в рад по разности высот над осями, положительный угол поднимает нос. Высоты спереди и сзади в м 0.321160941260836 / 0.30766317054107856. Начало в ЦМ сухого кузова, Z сохраняет переднюю долю после поворота бака. Ступицы оставлены по девяти опорам. Отклонение Y / Z в осях кузова от BASEY + статический ход и положения оси в мм спереди -0.17 / 2.43, сзади 0.00 / 2.26"
     },
     "body.sprungInertia,body.sprungInertiaYZ": {
       "kind": "estimate",
@@ -39,7 +39,7 @@
     },
     "body.massCenterHeight,body.mountHeight": {
       "kind": "estimate",
-      "detail": "Нагруженный радиус при холодном давлении минус BASEY и ход ступицы от проектного нуля. По подрессоренной нагрузке, SPRING_RATE и ROD_LENGTH обычной пружины и HEAVE на колесо. При отсутствии ROD_LENGTH принято 0. Без прогрессии DWB и HEAVE и без упоров. Радиус / ход / высота в мм спереди 121.32 / -19.65 / 320.97, сзади 129.14 / -19.63 / 308.77. Высоты взвешены по CG_LOCATION для центра масс сухого кузова. Крепление на 80 мм выше. Общий ЦМ учитывает топливо и высоты ступиц по пятну контакта с развалом"
+      "detail": "Нагруженный радиус при холодном давлении минус BASEY и ход ступицы от проектного нуля. По подрессоренной нагрузке, SPRING_RATE и ROD_LENGTH обычной пружины и HEAVE на колесо. При отсутствии ROD_LENGTH принято 0. Без прогрессии DWB и HEAVE и без упоров. Радиус / ход / высота в мм спереди 121.51 / -19.65 / 321.16, сзади 128.04 / -19.63 / 307.66. Высоты взвешены по CG_LOCATION для центра масс сухого кузова. Крепление на 80 мм выше. Общий ЦМ учитывает топливо и высоты ступиц по пятну контакта с развалом"
     },
     "steering.centerAngle,steering.caster": {
       "kind": "derived",
@@ -75,7 +75,7 @@
     },
     "front.tire,rear.tire": {
       "kind": "source",
-      "detail": "tyres.ini, индекс 2, пары FRONT/REAR и THERMAL, давление psi → кПа, исходное холодное давление из PRESSURE_STATIC"
+      "detail": "tyres.ini, индекс 2, пары FRONT/REAR и THERMAL. Давление осей из elrio.ini в psi → кПа, RATE пересчитана от PRESSURE_STATIC по PRESSURE_SPRING_GAIN"
     },
     "tire.compound": {
       "kind": "estimate",
@@ -131,7 +131,7 @@
     },
     "transmission.finalDrive": {
       "kind": "derived",
-      "detail": "Главная пара 68/23 вместо GEARS.FINAL, источник — final.rto"
+      "detail": "Главная пара 68/23 вместо GEARS.FINAL, источник — final.rto, индекс 0 из elrio.ini"
     },
     "rear.spring.fastBumpDamping": {
       "kind": "estimate",
@@ -188,6 +188,14 @@
     "sound.noise": {
       "kind": "source",
       "detail": "sounds.ini SKIDS, TYRE_ROLLING, WIND"
+    },
+    "sourceSetup,brakes.frontShare,transmission.gearRatios": {
+      "kind": "source",
+      "detail": "elrio.ini TYRES, FUEL, FRONT_BIAS в процентах, INTERNAL_GEAR_2 — индекс 0 в firstgear.rto"
+    },
+    "front.kinematics.camberOffset,rear.kinematics.camberOffset": {
+      "kind": "derived",
+      "detail": "elrio.ini CAMBER в десятых долях градуса минус STATIC_CAMBER, слева и справа в радианах"
     },
     "body.ridePoints": {
       "kind": "derived",
@@ -463,40 +471,40 @@
     "frontOverhang": 0.4961744489660085,
     "mass": 218.725,
     "frontWeightShare": 0.4544300127806814,
-    "massCenterHeight": 0.2728315194258429,
+    "massCenterHeight": 0.27229665192001723,
     "sprungInertia": [
       42.476876467624834,
-      67.20551118068605,
-      29.17136528693878
+      67.20469772373858,
+      29.17217874388625
     ],
-    "sprungInertiaYZ": 0.3228093113953108,
-    "mountHeight": 0.3947497125953355,
+    "sprungInertiaYZ": 0.36761981724274906,
+    "mountHeight": 0.39427707819375973,
     "pose": {
       "origin": [
         0,
-        0.31474971259533546,
-        0.01098288100071525
+        0.3142770781937597,
+        0.010981123171942074
       ],
-      "pitch": 0.011092818788211773,
+      "pitch": 0.012271008608617602,
       "dryFrontShare": 0.49
     },
     "ridePoints": {
       "front": [
         0,
-        0.07098803748169469,
-        -0.5527557514751795
+        0.07117976323118766,
+        -0.5530443154901701
       ],
       "rear": [
         0,
-        0.058786187059148454,
-        0.5471765713730338
+        0.05768199251143019,
+        0.5468728678402828
       ]
     },
     "floorColliders": [
       {
         "center": [
           0,
-          0.08682812285162038,
+          0.08635548845004463,
           0
         ],
         "size": [
@@ -589,12 +597,12 @@
     "tire": {
       "width": 0.122,
       "radius": 0.131,
-      "rate": 50388,
+      "rate": 51388,
       "inertia": 0.12,
       "damping": 750,
       "halfPatchWidth": 0.04575,
       "rollingResistance": 0.006,
-      "coldPressure": 82.737087516,
+      "coldPressure": 89.631844809,
       "compound": {
         "name": "Slicks Soft",
         "referenceLoad": 230,
@@ -703,7 +711,7 @@
           ]
         ]
       },
-      "halfPatchLength": 0.03952831339930998
+      "halfPatchLength": 0.0391564185452216
     },
     "linkage": {
       "upperFront": [
@@ -17657,7 +17665,11 @@
       ],
       "maxResidual": 9.999623351575337e-11,
       "maxPositionError": 0.00001335024097265686,
-      "maxAngleError": 0.00008767767881667776
+      "maxAngleError": 0.00008767767881667776,
+      "camberOffset": [
+        -0.036651914291880916,
+        -0.04014257279586958
+      ]
     }
   },
   "rear": {
@@ -17684,12 +17696,12 @@
     "tire": {
       "width": 0.18,
       "radius": 0.139,
-      "rate": 59388,
+      "rate": 53388,
       "inertia": 0.15,
       "damping": 760,
       "halfPatchWidth": 0.0675,
       "rollingResistance": 0.006,
-      "coldPressure": 82.737087516,
+      "coldPressure": 41.368543758,
       "compound": {
         "name": "Slicks Soft",
         "referenceLoad": 310,
@@ -17798,7 +17810,7 @@
           ]
         ]
       },
-      "halfPatchLength": 0.041126224690559356
+      "halfPatchLength": 0.043286007518396924
     },
     "linkage": {
       "upperFront": [
@@ -17920,7 +17932,11 @@
       ],
       "maxResidual": 9.111750243206984e-11,
       "maxPositionError": 0.000004223801241840832,
-      "maxAngleError": 0.000008321459049629408
+      "maxAngleError": 0.000008321459049629408,
+      "camberOffset": [
+        -0.00715584993317675,
+        -0.0019198621771937619
+      ]
     }
   },
   "engine": {
@@ -18351,7 +18367,7 @@
   },
   "brakes": {
     "torque": 400,
-    "frontShare": 0.48,
+    "frontShare": 0.38,
     "handbrakePerWheel": 0
   },
   "wings": [
@@ -18360,8 +18376,8 @@
       "area": 0.6756249999999999,
       "position": [
         0,
-        0.04191819316949258,
-        -0.039144104940535204
+        0.04198042627374247,
+        -0.039145862769308384
       ],
       "angle": 0,
       "drag": [
@@ -18392,8 +18408,8 @@
       "area": 0.0975,
       "position": [
         -0.5,
-        -0.03730040346530636,
-        -0.11002720551615214
+        -0.03715460164994227,
+        -0.11012224866995593
       ],
       "angle": 10,
       "drag": [
@@ -18424,8 +18440,8 @@
       "area": 0.0975,
       "position": [
         0.5,
-        -0.03730040346530636,
-        -0.11002720551615214
+        -0.03715460164994227,
+        -0.11012224866995593
       ],
       "angle": 10,
       "drag": [
@@ -18456,8 +18472,8 @@
       "area": 0.1625,
       "position": [
         0,
-        0.04996032185707987,
-        -0.7640994995450393
+        0.05087668424812805,
+        -0.7640912790552886
       ],
       "angle": 30,
       "drag": [
@@ -18488,8 +18504,8 @@
       "area": 1,
       "position": [
         0,
-        0.04191819316949258,
-        -0.039144104940535204
+        0.04198042627374247,
+        -0.039145862769308384
       ],
       "angle": 0,
       "drag": [
@@ -18538,8 +18554,8 @@
       "area": 1,
       "position": [
         0,
-        0.04191819316949258,
-        -0.039144104940535204
+        0.04198042627374247,
+        -0.039145862769308384
       ],
       "angle": 0,
       "drag": [
@@ -18593,10 +18609,11 @@
     "abs": false,
     "tc": false,
     "tcStrength": 1,
-    "pressure": 82.737087516
+    "pressure": 89.631844809,
+    "rearPressure": 41.368543758
   },
   "presentation": {
     "kind": "open-wheel"
   },
-  "revision": "65b9bbadba8c78fa"
+  "revision": "f4f7220970dd149c"
 }

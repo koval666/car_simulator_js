@@ -237,11 +237,16 @@ function buildSpringForceDelta(axle, restTravel, springForce) {
     }
 }
 
-function loadAxle(suspensions, name, axle, axleMass, centerAngle, provenance) {
+function loadAxle(suspensions, name, axle, axleMass, centerAngle, provenance, wheelSetup) {
     const section = suspensions.section(name)
     const { tire, spring, heave, wheelMass } = axle
     const load = axleMass * 9.81 / 2
-    const tireRate = verticalRate(tire, tire.coldPressure)
+    const tireRate = verticalRate(tire, wheelSetup?.pressure ?? tire.coldPressure)
+    if (wheelSetup) {
+        tire.rate = tireRate
+        tire.coldPressure = wheelSetup.pressure
+    }
+
     const deflection = load / tireRate
     const loadedRadius = tire.radius - deflection
     tire.halfPatchLength = Math.sqrt(deflection * (2 * tire.radius - deflection)) * .8
@@ -280,7 +285,12 @@ function loadAxle(suspensions, name, axle, axleMass, centerAngle, provenance) {
     }
     if (axle.linkage) axle.kinematics = prepareKinematics(axle.linkage, axle.bump, axle.droop, centerAngle)
     if (springForceDelta) axle.springForceDelta = springForceDelta
-    const { hubHeight } = staticHubGeometry(axle, load, tireRate)
+    if (wheelSetup) {
+        axle.kinematics.camberOffset = wheelSetup.camber.map(angle => angle - axle.linkage.staticCamber)
+    }
+    const left = staticHubGeometry(axle, load, tireRate)
+    const right = wheelSetup ? staticHubGeometry(axle, load, tireRate, true) : left
+    const hubHeight = (left.hubHeight + right.hubHeight) / 2
     const height = loadedRadius - section.number('BASEY') - travel
     return { loadedRadius, travel, height, hubHeight }
 }
@@ -326,7 +336,7 @@ function bodyInertia([w, h, l], dryMass, fuelMass, [x, y, z], pitch) {
     }
 }
 
-function loadBody(car, suspensions, front, rear, fuel, colliders, centerAngle, provenance) {
+function loadBody(car, suspensions, front, rear, fuel, colliders, centerAngle, provenance, wheels) {
     const tank = car.optional('FUEL')
     const litres = fuel ?? tank?.number('FUEL') ?? 0
     if (!Number.isFinite(litres) || litres < 0 || litres > (tank?.number('MAX_FUEL') ?? 0)) {
@@ -347,8 +357,8 @@ function loadBody(car, suspensions, front, rear, fuel, colliders, centerAngle, p
     const sprungMass = drySprungMass + fuelMass
     const frontWeightShare = (sprungMass * drySprungFrontShare + 2 * front.wheelMass + fuelMass * z / wheelbase) / mass
     const axleHeights = {
-        front: loadAxle(suspensions, 'FRONT', front, mass * frontWeightShare, centerAngle, provenance),
-        rear: loadAxle(suspensions, 'REAR', rear, mass * (1 - frontWeightShare), centerAngle, provenance)
+        front: loadAxle(suspensions, 'FRONT', front, mass * frontWeightShare, centerAngle, provenance, wheels?.front),
+        rear: loadAxle(suspensions, 'REAR', rear, mass * (1 - frontWeightShare), centerAngle, provenance, wheels?.rear)
     }
     const { pose, tank: tankOffset, modelZ } = prepareBodyPose(
         wheelbase, drySprungFrontShare, axleHeights, [-x, y, -z], fuelMass / sprungMass)
@@ -407,7 +417,8 @@ function openWheelShell(body, front) {
     return points
 }
 
-export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measureBody, alignment, axleTyreCurves) {
+export function readChassis(data, car, tyres, options) {
+    const { compound, fuel, bodyStyle, measureBody, alignment, axleTyreCurves, wheels } = options
     const suspensions = data.ini('suspensions.ini', {
         includeSections: ['HEADER', 'BASIC', 'ARB', 'FRONT', 'REAR', 'HEAVE_FRONT', 'HEAVE_REAR', 'AXLE']
     })
@@ -458,7 +469,7 @@ export function readChassis(data, car, tyres, compound, fuel, bodyStyle, measure
 
     const colliders = data.optional('colliders.ini')
     const { body, litres, centerShift, axleHeights } = loadBody(
-        car, suspensions, front, rear, fuel, colliders, steering.centerAngle, provenance)
+        car, suspensions, front, rear, fuel, colliders, steering.centerAngle, provenance, wheels)
     if (measureBody) Object.assign(body, measureBody(body, front, rear))
     if (bodyStyle === 'open-wheel') {
         if (!colliders && body.ridePoints) {

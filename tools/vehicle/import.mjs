@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { rotateBodyVector, validateVehicleProfile, vehicleFormat } from '../../src/vehicle/profile.ts'
 import { BotPace } from '../../src/multiplayer/botPace.ts'
 import { openData } from './data.mjs'
+import { readSodiSetup } from './sodiSetup.mjs'
 import { readChassis } from './chassis.mjs'
 import { readDimensions } from './dimensions.mjs'
 import { applyPowertrainMeasurement, readEngine, readTransmission } from './powertrain.mjs'
@@ -199,18 +200,26 @@ function finalDriveRatio(data, pair) {
 }
 
 export function importVehicle(dataDirectory, options = {}) {
-    const { id, version, compound, fuel, sfx, measurements, cylinders, bodyStyle, geometry } = options
+    const { id, version, sfx, measurements, cylinders, bodyStyle, geometry } = options
     if (bodyStyle !== undefined && bodyStyle !== 'open-wheel') throw new Error('Ожидается --body-style open-wheel')
     const directory = resolve(dataDirectory)
     const carId = basename(basename(directory).toLowerCase() === 'data' ? dirname(directory) : directory)
     const alignment = options.alignment === undefined ? undefined : { directory: options.alignment, car: carId }
     const data = openData(directory)
+    const preset = options.sodiSetup === undefined ? undefined : readSodiSetup(data, carId, options.sodiSetup)
+    if (preset && [options.compound, options.fuel, options.finalDrive, alignment].some(value => value !== undefined)) {
+        throw new Error('Для --sodi-setup не задавайте --compound, --fuel, --final-drive и --alignment')
+    }
+    const { compound, fuel } = preset ?? options
     const car = data.ini('car.ini', {
         includeSections: ['HEADER', 'INFO', 'BASIC', 'CONTROLS', 'FUEL', 'FUELTANK', 'RIDE']
     })
     const tyres = data.ini('tyres.ini')
     const dimensions = geometry ? readDimensions(data, directory) : undefined
-    const chassis = readChassis(data, car, tyres, compound, fuel, bodyStyle, dimensions?.measureBody, alignment, options.axleTyreCurves)
+    const chassis = readChassis(data, car, tyres, {
+        compound, fuel, bodyStyle, measureBody: dimensions?.measureBody,
+        alignment, axleTyreCurves: options.axleTyreCurves, wheels: preset?.wheels
+    })
     const engineData = data.ini('engine.ini')
     const engine = readEngine(engineData)
     if (options.throttleMap) {
@@ -220,8 +229,9 @@ export function importVehicle(dataDirectory, options = {}) {
     const measured = options.powertrainMeasurement === undefined ? undefined : applyPowertrainMeasurement(
         engineData, engine, drive.transmission, JSON.parse(readFileSync(options.powertrainMeasurement, 'utf8')))
     const audio = readSound(data, directory, engine, { sfx, measurements, cylinders })
-    const finalDrive = options.finalDrive === undefined ? undefined : finalDriveRatio(data, options.finalDrive)
+    const finalDrive = options.finalDrive === undefined ? preset?.finalDrive : finalDriveRatio(data, options.finalDrive)
     if (finalDrive) drive.transmission.finalDrive = finalDrive.ratio
+    if (preset) drive.transmission.gearRatios[0] = preset.first.ratio
     if (options.reverseLikeFirst) {
         const { gearRatios, reverse } = drive.transmission
         drive.transmission.reverse = -gearRatios[0]
@@ -242,7 +252,8 @@ export function importVehicle(dataDirectory, options = {}) {
             ...(finalDrive && {
                 'transmission.finalDrive': {
                     kind: 'derived',
-                    detail: 'Главная пара ' + options.finalDrive + ' вместо GEARS.FINAL, источник — ' + finalDrive.source
+                    detail: 'Главная пара ' + (finalDrive.label ?? options.finalDrive) + ' вместо GEARS.FINAL, источник — ' + finalDrive.source
+                        + (preset ? ', индекс ' + finalDrive.index + ' из ' + preset.name : '')
                 }
             }),
             ...chassis.provenance,
@@ -263,6 +274,22 @@ export function importVehicle(dataDirectory, options = {}) {
         engine, transmission: drive.transmission, brakes: stopping.brakes,
         wings, dragArea: 0,
         setup: { ...drive.setup, ...stopping.setup, pressure: chassis.front.tire.coldPressure }
+    }
+    if (preset) {
+        profile.brakes.frontShare = preset.frontShare
+        profile.setup.rearPressure = chassis.rear.tire.coldPressure
+        profile.provenance['sourceSetup,brakes.frontShare,transmission.gearRatios'] = {
+            kind: 'source',
+            detail: preset.name + ' TYRES, FUEL, FRONT_BIAS в процентах, INTERNAL_GEAR_2 — индекс '
+                + preset.first.index + ' в ' + preset.first.source
+        }
+        profile.provenance['front.tire,rear.tire'].detail = 'tyres.ini, индекс ' + compound
+            + ', пары FRONT/REAR и THERMAL. Давление осей из ' + preset.name
+            + ' в psi → кПа, RATE пересчитана от PRESSURE_STATIC по PRESSURE_SPRING_GAIN'
+        profile.provenance['front.kinematics.camberOffset,rear.kinematics.camberOffset'] = {
+            kind: 'derived',
+            detail: preset.name + ' CAMBER в десятых долях градуса минус STATIC_CAMBER, слева и справа в радианах'
+        }
     }
     if (options.name?.trim()) {
         profile.provenance['name,steering.lock'].detail = 'Название задано при импорте, car.ini CONTROLS.STEER_LOCK от центра'
@@ -308,7 +335,7 @@ function main() {
     const { positionals, values } = parseArgs({
         options: {
             id: { type: 'string' }, name: { type: 'string' }, version: { type: 'string' },
-            compound: { type: 'string' }, fuel: { type: 'string' },
+            compound: { type: 'string' }, fuel: { type: 'string' }, 'sodi-setup': { type: 'string' },
             sfx: { type: 'string' }, measurements: { type: 'string' }, cylinders: { type: 'string' },
             'throttle-map': { type: 'boolean' }, 'static-aero': { type: 'boolean' },
             'axle-tyre-curves': { type: 'boolean' },
@@ -320,7 +347,7 @@ function main() {
     })
     const [input, output] = positionals
     if (positionals.length !== 2 || extname(output).toLowerCase() !== '.json') {
-        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--name NAME] [--version VERSION] [--compound INDEX] [--fuel LITRES] [--throttle-map] [--static-aero] [--axle-tyre-curves] [--powertrain-measurement JSON] [--final-drive TEETH/TEETH] [--reverse-like-first] [--sfx PATH] [--measurements CSV] [--cylinders N] [--body-style open-wheel] [--geometry] [--alignment SESSION]')
+        throw new Error('node --experimental-strip-types tools/vehicle/import.mjs <data> <profile.json> [--id ID] [--name NAME] [--version VERSION] [--sodi-setup INI] [--compound INDEX] [--fuel LITRES] [--throttle-map] [--static-aero] [--axle-tyre-curves] [--powertrain-measurement JSON] [--final-drive TEETH/TEETH] [--reverse-like-first] [--sfx PATH] [--measurements CSV] [--cylinders N] [--body-style open-wheel] [--geometry] [--alignment SESSION]')
     }
     if (values.compound !== undefined && !/^\d+$/.test(values.compound)) throw new Error('Ожидается индекс состава шин')
     const compound = values.compound === undefined ? undefined : Number(values.compound)
@@ -333,7 +360,7 @@ function main() {
     const powertrainMeasurement = values['powertrain-measurement']?.[0]
     const profile = importVehicle(input, {
         ...values, compound, fuel, alignment, powertrainMeasurement, finalDrive, reverseLikeFirst: values['reverse-like-first'],
-        throttleMap: values['throttle-map'], bodyStyle: values['body-style'],
+        throttleMap: values['throttle-map'], bodyStyle: values['body-style'], sodiSetup: values['sodi-setup'],
         staticAero: values['static-aero'], axleTyreCurves: values['axle-tyre-curves']
     })
     const pace = new BotPace(profile)

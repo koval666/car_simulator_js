@@ -105,8 +105,9 @@ export class Dynamics {
         this.ground = new GroundContacts(surface)
         if (vehicleProfile.wings.length) this.wings = new WingForces(surface)
         this.barriers = environment?.barriers
-        const pressureChange = setup.pressure - defaultSetup.pressure
-        this.wheels = wheelAxles.map((axle, i) => new Wheel(i, frictionAt, surface, axle.tire.coldPressure + pressureChange))
+        const rearPressure = setup.rearPressure ?? defaultSetup.rearPressure ??
+            vehicleProfile.rear.tire.coldPressure + (setup.pressure - defaultSetup.pressure)
+        this.wheels = wheelAxles.map((_, i) => new Wheel(i, frictionAt, surface, i < 2 ? setup.pressure : rearPressure))
         this.setSteeringTorqueEnabled(calculateSteeringTorque)
         this.rollingResistance = rollingResistance
         this.orientation.setFromAxisAngle(this.axis.set(0,0,1), roll)

@@ -1,4 +1,5 @@
 import { vehicleProfile } from './coupe'
+import type { TireProfile } from './profile'
 
 export type VehicleSetup = {
     differential: 'open' | 'torsen' | 'lsd' | 'locked'
@@ -9,22 +10,30 @@ export type VehicleSetup = {
     tc: boolean
     tcStrength: number
     pressure: number
+    rearPressure?: number
 }
 
 export type Electronics = Pick<VehicleSetup, 'abs' | 'tc' | 'tcStrength'>
 
 export let defaultSetup: Readonly<VehicleSetup>
 export let minimumColdPressure: number
+let minimumRearPressure: number
+
+function pressureFloor({ compound, coldPressure, rate }: TireProfile) {
+    const boundary = compound && compound.pressureRate > 0
+        ? Math.max(0, coldPressure - rate / compound.pressureRate) : 0
+    return Math.min(coldPressure, Math.floor(boundary) + 1)
+}
 
 export function refreshVehicleSetup() {
     defaultSetup = Object.freeze(vehicleProfile.setup)
-    minimumColdPressure = Math.max(...[vehicleProfile.front, vehicleProfile.rear].map(({ tire }) => {
-        const { compound, coldPressure } = tire
-        const boundary = compound && compound.pressureRate > 0
-            ? Math.max(0, coldPressure - tire.rate / compound.pressureRate) : 0
-        const minimum = Math.min(coldPressure, Math.floor(boundary) + 1)
-        return defaultSetup.pressure - (coldPressure - minimum)
-    }))
+    const { front, rear } = vehicleProfile
+    minimumColdPressure = pressureFloor(front.tire)
+    minimumRearPressure = pressureFloor(rear.tire)
+    if (defaultSetup.rearPressure === undefined) {
+        const offset = rear.tire.coldPressure - front.tire.coldPressure
+        minimumColdPressure = Math.max(minimumColdPressure, minimumRearPressure - offset)
+    }
 }
 
 refreshVehicleSetup()
@@ -37,5 +46,12 @@ export function normalizeSetup(setup: Partial<VehicleSetup>): VehicleSetup {
     const normalized = { ...defaultSetup, ...setup }
     normalized.pressure = Number.isFinite(normalized.pressure)
         ? Math.max(minimumColdPressure, normalized.pressure) : defaultSetup.pressure
+    if (defaultSetup.rearPressure === undefined) {
+        delete normalized.rearPressure
+    } else {
+        const rear = normalized.rearPressure
+        normalized.rearPressure = rear !== undefined && Number.isFinite(rear)
+            ? Math.max(minimumRearPressure, rear) : defaultSetup.rearPressure
+    }
     return { ...normalized, ...normalizeElectronics(normalized) }
 }

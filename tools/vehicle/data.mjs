@@ -136,18 +136,26 @@ export function openData(directory) {
         return files.get(name)
     }
 
+    function ratios(file) {
+        if (!/\.rto$/i.test(file)) throw new Error('Ожидается таблица передач RTO')
+        return lines(read(file)).filter(Boolean).map(row => {
+            const fields = row.split('|')
+            if (fields.length !== 2) throw new Error('Некорректная строка в ' + file)
+            return { label: fields[0].trim().replace('//', '/'), value: fields[1] }
+        })
+    }
+
     return {
+        ratioAt(file, index) {
+            const row = ratios(file)[index]
+            const ratio = row && numeric(row.value, file)
+            if (!(ratio > 0)) throw new Error('Нет допустимой передачи ' + index + ' в ' + file)
+            return { label: row.label, ratio, source: file, index }
+        },
         ratio(file, pair) {
-            if (!/\.rto$/i.test(file)) throw new Error('Ожидается таблица передач RTO')
-            let ratio
-            for (const row of lines(read(file))) {
-                if (!row) continue
-                const fields = row.split('|')
-                if (fields.length !== 2) throw new Error('Некорректная строка в ' + file)
-                if (fields[0].trim().replace('//', '/') !== pair) continue
-                if (ratio !== undefined) throw new Error('Повтор главной пары ' + pair + ' в ' + file)
-                ratio = numeric(fields[1], file)
-            }
+            const matches = ratios(file).filter(row => row.label === pair)
+            if (matches.length > 1) throw new Error('Повтор главной пары ' + pair + ' в ' + file)
+            const ratio = matches.length && numeric(matches[0].value, file)
             if (!(ratio > 0)) throw new Error('Нет допустимой главной пары ' + pair + ' в ' + file)
             return ratio
         },

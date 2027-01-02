@@ -211,7 +211,10 @@ function readSession(directory, profile, diagnose) {
     if (absMode !== undefined) setup.abs = absMode > 0
     if (last?.staticPsi_FL) {
         const psi = corners.map(corner => number(last, 'staticPsi_' + corner))
-        if (psi.some(value => value !== psi[0]) || profile.front.tire.coldPressure !== profile.rear.tire.coldPressure) {
+        if (setup.rearPressure !== undefined) {
+            if (psi[0] !== psi[1] || psi[2] !== psi[3]) throw new Error('Давление слева и справа должно совпадать')
+            setup.rearPressure = psi[2] * 6.894757293
+        } else if (psi.some(value => value !== psi[0]) || profile.front.tire.coldPressure !== profile.rear.tire.coldPressure) {
             throw new Error('Для разных давлений по осям нужен отдельный профиль')
         }
         setup.pressure = psi[0] * 6.894757293
@@ -300,7 +303,7 @@ function compare(directory, profile, solver, normalizeSetup, diagnose, launchClu
     const simulated = simulate(samples, setup, solver, end, coast, diagnose)
     const model = durations(simulated, start, release, neutral ? Infinity : braking)
     console.log(directory, profile.revision, profile.front.tire.compound?.name,
-        setup.pressure.toFixed(1), 'кПа')
+        [setup.pressure, setup.rearPressure].filter(value => value !== undefined).map(value => value.toFixed(1)).join(' / '), 'кПа')
     console.log(describeAssist('TC', tcMode, !!profile.brakes.tc, setup.tc && setup.tcStrength > 0))
     console.log(describeAssist('ABS', absMode, !!profile.brakes.abs, setup.abs))
     console.log(physics)

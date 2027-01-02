@@ -3,6 +3,7 @@ import { driverProfile, saveDriver } from '../storage/driver'
 import { isKart } from '../vehicle/catalog'
 import { defaultSetup, minimumColdPressure, type VehicleSetup } from '../vehicle/setup'
 import { vehicleProfile } from '../vehicle/coupe'
+import { kPaPerPsi } from '../vehicle/profile'
 
 const descriptions = {
     open: 'Одинаковый момент на обеих полуосях. Если одно колесо буксует, тяга второго ограничена.',
@@ -46,7 +47,7 @@ export function createGarage(preview: (page: Page) => void,
         }
     })
 
-    function range(name: string, unit: string) {
+    function range(name: string, unit: string, scale = 1) {
         const input = form.elements.namedItem(name) as HTMLInputElement
         const output = document.getElementById(name + '-value')!
         const { min, max } = input
@@ -57,15 +58,16 @@ export function createGarage(preview: (page: Page) => void,
                 input.min = min
                 input.max = max
             },
-            get value() { return original ?? input.valueAsNumber },
+            get value() { return original ?? input.valueAsNumber * scale },
             set value(value: number) {
+                original = value
+                value /= scale
                 const step = Number(input.step) || 1
                 if (value < Number(input.min)) input.min = String(Math.max(0, Math.floor(value / step) * step))
                 if (value > Number(input.max)) input.max = String(Math.ceil(value / step) * step)
-                original = value
                 input.valueAsNumber = value
             },
-            display() { output.textContent = Number(this.value.toFixed(1)) + unit }
+            display() { output.textContent = Number((this.value / scale).toFixed(1)) + unit }
         }
     }
 
@@ -75,10 +77,14 @@ export function createGarage(preview: (page: Page) => void,
     const tireInfo = form.querySelector('#garage-tires p')!
     const defaultTireInfo = tireInfo.textContent
     const pressure = range('pressure', ' кПа')
+    const axlePressures = document.getElementById('axle-pressures')!
+    const frontPsi = range('frontPsi', ' psi', kPaPerPsi)
+    const rearPsi = range('rearPsi', ' psi', kPaPerPsi)
     const preload = range('preload', ' Н·м')
     const drive = range('drive', '%')
     const coast = range('coast', '%')
     const strength = range('strength', '%')
+    const controls = [pressure, frontPsi, rearPsi, preload, drive, coast, strength]
     const lsdSettings = document.getElementById('lsd-settings')!
     const tcSettings = document.getElementById('tc-settings')!
     const abs = form.querySelector<HTMLInputElement>('[name=abs]')!
@@ -103,13 +109,18 @@ export function createGarage(preview: (page: Page) => void,
 
     function configureVehicle() {
         const { front, rear, brakes, transmission } = vehicleProfile
-        for (const control of [pressure, preload, drive, coast, strength]) control.restoreLimits()
+        for (const control of controls) control.restoreLimits()
         const lower = Math.min(Number(pressureInput.min), 5 * Math.floor(defaultSetup.pressure / 5) - 30)
         pressureInput.min = String(Math.max(lower, minimumColdPressure))
         pressureInput.max = String(Math.max(Number(pressureInput.max), 5 * Math.ceil(defaultSetup.pressure / 5)))
         pressureHint.textContent = front.tire.coldPressure === rear.tire.coldPressure ? defaultHint
             : 'Давление передних шин. Заднее меняется на ту же величину относительно заводской настройки.'
-        if (front.tire.compound && rear.tire.compound) {
+        const independent = defaultSetup.rearPressure !== undefined
+        pressureInput.closest('label')!.hidden = independent
+        axlePressures.hidden = !independent
+        if (independent) {
+            tireInfo.textContent = 'Давление на холодных шинах. При прогреве оно растёт. Кнопка «По умолчанию» вернёт настройки ElRio.'
+        } else if (front.tire.compound && rear.tire.compound) {
             const ideal = [front.tire.compound.idealPressure, rear.tire.compound.idealPressure].map(Math.round)
             tireInfo.textContent = `Оптимальное давление прогретых шин спереди и сзади — ${ideal.join(' / ')} кПа.`
         } else {
@@ -127,10 +138,13 @@ export function createGarage(preview: (page: Page) => void,
     let describeAction: () => void
 
     function read(): VehicleSetup {
-        if (isKart(vehicleProfile.id)) return { ...defaultSetup, pressure: pressure.value }
+        const pressures = defaultSetup.rearPressure === undefined
+            ? { pressure: pressure.value }
+            : { pressure: frontPsi.value, rearPressure: rearPsi.value }
+        if (isKart(vehicleProfile.id)) return { ...defaultSetup, ...pressures }
         return { differential: diff.value as VehicleSetup['differential'],
             lsdPreload: preload.value, lsdDrive: drive.value / 100, lsdCoast: coast.value / 100,
-            pressure: pressure.value, abs: abs.checked, tc: tc.checked, tcStrength: strength.value / 100 }
+            ...pressures, abs: abs.checked, tc: tc.checked, tcStrength: strength.value / 100 }
     }
 
     function describe() {
@@ -140,7 +154,7 @@ export function createGarage(preview: (page: Page) => void,
         info.textContent = axle + descriptions[mode]
         lsdSettings.hidden = mode !== 'lsd'
         tcSettings.hidden = !tc.checked
-        for (const control of [pressure, preload, drive, coast, strength]) control.display()
+        for (const control of controls) control.display()
         describeAction()
     }
 
@@ -150,6 +164,10 @@ export function createGarage(preview: (page: Page) => void,
         drive.value = setup.lsdDrive * 100
         coast.value = setup.lsdCoast * 100
         pressure.value = setup.pressure
+        if (setup.rearPressure !== undefined) {
+            frontPsi.value = setup.pressure
+            rearPsi.value = setup.rearPressure
+        }
         strength.value = setup.tcStrength * 100
         abs.checked = !abs.disabled && setup.abs
         tc.checked = !tc.disabled && setup.tc

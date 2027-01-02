@@ -54,7 +54,8 @@ export function sampleHub(pose: HubPose,
     pose.steerSlope = mirror * rowsPerMetre * ((1 - v) * (samples[c + 2] - samples[a + 2])
         + v * (samples[d + 2] - samples[b + 2]))
     const camber = samples[a + 3] + u * (samples[c + 3] - samples[a + 3])
-    pose.camber = mirror * (camber + v * (samples[b + 3] + u * (samples[d + 3] - samples[b + 3]) - camber))
+    const offset = table.camberOffset?.[right ? 1 : 0] ?? 0
+    pose.camber = mirror * (camber + v * (samples[b + 3] + u * (samples[d + 3] - samples[b + 3]) - camber) - offset)
 }
 
 export function contactRateScale(meanSquaredDeflection: number, shoulderGap: number) {
@@ -66,11 +67,12 @@ export function contactRateScale(meanSquaredDeflection: number, shoulderGap: num
 function solveHubGeometry(axle: AxleProfile,
     load: number,
     rate: number,
-    rateScale: typeof contactRateScale) {
+    rateScale: typeof contactRateScale,
+    rightWheel = false) {
     const { tire, kinematics } = axle
     const shoulderGap = tire.radius - Math.sqrt(tire.radius ** 2 - tire.halfPatchLength ** 2)
     const hub = createHubPose()
-    if (kinematics) sampleHub(hub, kinematics, axle.bump, axle.droop, 0, 0, false)
+    if (kinematics) sampleHub(hub, kinematics, axle.bump, axle.droop, 0, 0, rightWheel)
     const c = Math.cos(hub.camber), s = Math.sin(hub.camber)
     let lower = 0, upper = Math.hypot(tire.radius, tire.halfPatchWidth)
     for (let i = 0; i < 48; i++) {
@@ -92,8 +94,8 @@ function solveHubGeometry(axle: AxleProfile,
     return { shoulderGap, hubHeight: (lower + upper) / 2 }
 }
 
-export function staticHubGeometry(axle: AxleProfile, load: number, rate: number) {
-    return solveHubGeometry(axle, load, rate, contactRateScale)
+export function staticHubGeometry(axle: AxleProfile, load: number, rate: number, right = false) {
+    return solveHubGeometry(axle, load, rate, contactRateScale, right)
 }
 
 export function modelHubHeight(axle: AxleProfile, load: number) {

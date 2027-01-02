@@ -1,7 +1,7 @@
 import { readIceCandidate } from './nostr.js'
 import { createEndpoint } from './rtcLink.js'
 import { createTrickleIce } from './trickleIce.js'
-import { loadTurnAccess } from './turnAccess.js'
+import { loadTurnAccess, turnRateLimitMs } from './turnAccess.js'
 import type { ChannelTraffic, Endpoint } from './grChannel'
 import type { TurnRoute } from './grTurn'
 
@@ -12,6 +12,7 @@ const legacyMaxRemainingMs = 300000 + legacyMarginMs
 const peerToleranceMs = 15000
 const attemptTimeoutMs = 20000
 const retryDelayMs = 5000
+const rateLimitJitterMs = 5000
 export const snapshotProbe = 'turnProbe'
 
 type RenewalOptions = {
@@ -28,9 +29,12 @@ type RenewalOptions = {
     fail(reason: string): void
 }
 
+type RenewalFailure = 'retry' | 'rateLimited' | 'stop'
+
 type RenewalMessage = {
     action: string
     round: number
+    rateLimited?: boolean
     candidate?: unknown
     description?: RTCSessionDescriptionInit
 }
@@ -40,7 +44,7 @@ type Attempt = {
     ice: ReturnType<typeof createTrickleIce>
     phase: 'waiting' | 'loading' | 'ready' | 'exchanging' | 'offered' | 'checking' | 'verified' | 'barrier' | 'committing'
     remoteReady?: boolean
-    remoteFailure?: 'retry' | 'stop'
+    remoteFailure?: RenewalFailure
     endpoint?: Endpoint
     expiresAt?: number
     renewalToken?: string
@@ -57,6 +61,7 @@ export function createTurnRenewal(options: RenewalOptions) {
     let attemptTimer: number
     let round = 0
     let attempts = 0
+    let receivedRateLimit = false
     let blocked = false
     let closed = false
     let current: Attempt | undefined
@@ -112,19 +117,26 @@ export function createTurnRenewal(options: RenewalOptions) {
         }, Math.max(0, left - margin))
     }
 
-    function defer(retry: boolean, notify = true) {
+    function defer(reason: RenewalFailure, notify = true) {
         if (closed || blocked) return
         if (current?.phase === 'barrier' || current?.phase === 'committing') return failed()
         retire()
         clearTimeout(dueTimer)
+
         const left = expiresAt === undefined ? Infinity : expiresAt - Date.now()
-        const repeat = retry && attempts < 2 && left > retryDelayMs + attemptTimeoutMs
-        if ((notify || retry && !repeat) && !transmit(repeat ? 'retry' : 'stop')) return
+        const rateLimited = reason === 'rateLimited'
+        const maxDelay = rateLimited ? turnRateLimitMs + rateLimitJitterMs : retryDelayMs
+        const repeat = reason !== 'stop' && attempts < 2 && left > maxDelay + attemptTimeoutMs
+        if (notify || reason !== 'stop' && !repeat) {
+            if (!transmit(repeat ? 'retry' : 'stop', repeat && rateLimited ? { rateLimited } : undefined)) return
+        }
         if (!repeat) {
             blocked = true
             if (role === 'host') onRenewal?.(false)
         } else if (role === 'guest') {
-            dueTimer = window.setTimeout(start, retryDelayMs)
+            receivedRateLimit = rateLimited && !notify
+            const delay = rateLimited ? turnRateLimitMs + Math.random() * rateLimitJitterMs : retryDelayMs
+            dueTimer = window.setTimeout(start, delay)
         }
     }
 
@@ -135,6 +147,7 @@ export function createTurnRenewal(options: RenewalOptions) {
         retire()
         if (!options.replace(next)) return
         attempts = 0
+        receivedRateLimit = false
         expiresAt = attempt.expiresAt
         renewalToken = attempt.renewalToken
         schedule()
@@ -150,7 +163,7 @@ export function createTurnRenewal(options: RenewalOptions) {
             if (traffic) traffic.sentBytes += data.length
             return true
         } catch {
-            defer(true)
+            defer('retry')
             return false
         }
     }
@@ -189,7 +202,7 @@ export function createTurnRenewal(options: RenewalOptions) {
         }
 
         function lost() {
-            if (current === attempt) defer(true)
+            if (current === attempt) defer('retry')
         }
 
         pc.onconnectionstatechange = () => {
@@ -238,16 +251,19 @@ export function createTurnRenewal(options: RenewalOptions) {
         if (expiresAt !== undefined && expiresAt <= Date.now()) return failed()
         clearTimeout(dueTimer)
         started = performance.now()
+        if (attempts && role === 'guest' && expiresAt !== undefined && expiresAt - Date.now() <= attemptTimeoutMs) {
+            return defer('stop')
+        }
         round++
         attempts++
         const controller = new AbortController()
         const { signal } = controller
         const ice = createTrickleIce(signal,
             (candidate: RTCIceCandidateInit) => !signal.aborted && transmit('candidate', { candidate }),
-            () => { if (!signal.aborted) defer(true) })
+            () => { if (!signal.aborted) defer('retry') })
         const attempt: Attempt = { phase: 'waiting', controller, ice }
         current = attempt
-        attemptTimer = window.setTimeout(() => { if (current === attempt) defer(true) }, attemptTimeoutMs)
+        attemptTimer = window.setTimeout(() => { if (current === attempt) defer('retry') }, attemptTimeoutMs)
         if (role === 'guest' && !transmit('request')) return
         if (!route.swap || expiresAt !== undefined) void prepare(attempt, expiresAt !== undefined)
     }
@@ -259,9 +275,11 @@ export function createTurnRenewal(options: RenewalOptions) {
                 const result = await loadTurnAccess(attempt.controller.signal, route.tlsOnly, renewalToken)
                 if (current !== attempt) return
                 access(result.status)
-                if (attempt.remoteFailure) return defer(attempt.remoteFailure === 'retry', false)
+                if (attempt.remoteFailure === 'stop') return defer('stop', false)
+                if (result.status === 'http' && result.rateLimited) return defer('rateLimited')
+                if (attempt.remoteFailure) return defer(attempt.remoteFailure, false)
                 if (result.status === 'ok') {
-                    if (expiresAt !== undefined && result.expiresAt <= expiresAt) return defer(true)
+                    if (expiresAt !== undefined && result.expiresAt <= expiresAt) return defer('retry')
                     attempt.endpoint = createEndpoint(result.iceServers, 'relay')
                     attempt.expiresAt = result.expiresAt
                     attempt.renewalToken = result.renewalToken
@@ -269,7 +287,7 @@ export function createTurnRenewal(options: RenewalOptions) {
                     const retry = result.status === 'timeout' || result.status === 'network'
                         || result.status === 'http' && (result.httpStatus === 408
                             || result.httpStatus >= 500 && result.httpStatus !== 503)
-                    return defer(retry)
+                    return defer(retry ? 'retry' : 'stop')
                 }
             }
             if (route.swap && expiresAt !== undefined
@@ -281,7 +299,7 @@ export function createTurnRenewal(options: RenewalOptions) {
             if (role === 'host') transmit('ready')
             else if (attempt.remoteReady) await describe(attempt)
         } catch {
-            if (current === attempt) defer(true)
+            if (current === attempt) defer('retry')
         }
     }
 
@@ -293,7 +311,7 @@ export function createTurnRenewal(options: RenewalOptions) {
         else attempt.phase = 'checking'
     }
 
-    async function receive({ action, round: id, description, candidate }: RenewalMessage) {
+    async function receive({ action, round: id, description, candidate, rateLimited }: RenewalMessage) {
         if (closed || blocked || !route.renewable) return
         if (!current && (role === 'guest' && !attempts && action === 'due' && id === round
             || role === 'host' && action === 'request' && id === round + 1)) {
@@ -301,18 +319,25 @@ export function createTurnRenewal(options: RenewalOptions) {
             return start()
         }
         if (id !== round) return
-        if (current?.phase === 'loading' && (action === 'retry' || action === 'stop')) {
-            if (current.remoteFailure !== 'stop') current.remoteFailure = action
+        if (attempts && (action === 'retry' || action === 'stop')) {
+            const reason = action === 'stop' ? 'stop' : rateLimited === true ? 'rateLimited' : 'retry'
+            if (current?.phase === 'loading') {
+                if (!current.remoteFailure || current.remoteFailure === 'retry' || reason === 'stop') {
+                    current.remoteFailure = reason
+                }
+                return
+            }
+            if (current || reason === 'stop' || role === 'guest' && reason === 'rateLimited' && !receivedRateLimit) {
+                defer(reason, false)
+            }
             return
         }
-        if (attempts && action === 'stop') return defer(false, false)
         const attempt = current
         if (!attempt) return
         try {
             if (attempt.phase === 'waiting' && (action === 'direct' || action === 'relay')) {
                 await prepare(attempt, action === 'direct')
-            } else if (action === 'retry') defer(true, false)
-            else if (action === 'candidate') {
+            } else if (action === 'candidate') {
                 const value = readIceCandidate(candidate)
                 if (value) attempt.ice.receive('peer', { candidate: value, attempt: round })
             } else if (action === 'ready' && role === 'guest') {
@@ -330,7 +355,7 @@ export function createTurnRenewal(options: RenewalOptions) {
                 }
             }
         } catch {
-            if (current === attempt) defer(true)
+            if (current === attempt) defer('retry')
         }
     }
 

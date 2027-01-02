@@ -1,10 +1,11 @@
 import { readTurnixCredentials, turnixTimestamp, turnixTtlSeconds } from '../turn-probe/turnix.js'
 
 export const turnAccessTimeoutMs = 2500
+export const turnRateLimitMs = 60000
 const expiryMarginMs = 60000
 const provider = import.meta.env?.VITE_TURN_PROVIDER
-let retryAt = 0
-let retryStatus
+let rateLimitedUntil = 0
+let admissionBlockedUntil = 0
 const coturnUrls = [
     'turn:turn.ya-gonka.teadev.ru:3478?transport=udp',
     'turn:turn.ya-gonka.teadev.ru:3478?transport=tcp',
@@ -65,7 +66,8 @@ export async function loadTurnAccess(signal, tlsOnly = false, renewalToken = '')
     if (signal.aborted) return { status: 'cancelled' }
 
     const coturn = provider === 'coturn'
-    if (coturn && !renewalToken && performance.now() < retryAt) return { status: 'http', httpStatus: retryStatus }
+    if (coturn && performance.now() < rateLimitedUntil) return { status: 'http', httpStatus: 429, rateLimited: true }
+    if (coturn && !renewalToken && performance.now() < admissionBlockedUntil) return { status: 'http', httpStatus: 503 }
 
     const controller = new AbortController()
     const cancel = () => controller.abort()
@@ -82,14 +84,11 @@ export async function loadTurnAccess(signal, tlsOnly = false, renewalToken = '')
             referrerPolicy: 'no-referrer', signal: controller.signal
         })
         if (!response.ok) {
-            if (coturn && (response.status === 429 || response.status === 503)) {
-                const delay = response.status === 429 ? 60000 : 15000
-                const until = performance.now() + delay
-                if (until > retryAt) {
-                    retryStatus = response.status
-                    retryAt = until
-                }
+            if (coturn && response.status === 429) {
+                rateLimitedUntil = performance.now() + turnRateLimitMs
+                return { status: 'http', httpStatus: 429, rateLimited: true }
             }
+            if (coturn && response.status === 503) admissionBlockedUntil = performance.now() + 15000
             return { status: 'http', httpStatus: response.status }
         }
 

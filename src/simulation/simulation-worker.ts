@@ -363,7 +363,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             break
         case 'groupLink':
             if (run.clock.paused) run.group?.stop()
-            if (run.group?.link(message.peer, message.connected, message.offsetMs, message.host, message.bot)) {
+            if (run.group?.link(message.peer, message.connected, message.offsetMs, message.host, message.bot, message.epoch)) {
                 resetRoomPerformance()
                 if (message.release) send({ type: 'hostReleased', release: message.release })
             }
@@ -374,7 +374,7 @@ self.onmessage = ({ data: message }: MessageEvent<ToSimulation>) => {
             if (run.clock.paused) run.group?.serveGuests(nowMs())
             break
         case 'groupEvent':
-            run.group?.receiveEvent(message.event)
+            run.group?.receiveEvent(message.event, message.epoch)
             break
         case 'pairLink':
             run.pair?.link(message.connected, message.offsetMs)

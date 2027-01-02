@@ -37,6 +37,8 @@ export class LiveGroup {
     private readonly peers: GroupPeer[]
     private readonly since: number[]
     private host: GroupSlot = 0
+    private epoch = 0
+    private publishStart?: number = 0
     private solver?: GroupContacts
     private batch?: ContactBatch
     private stopped = false
@@ -94,9 +96,15 @@ export class LiveGroup {
         return !!this.line && this.slot === this.host
     }
 
-    link(slot: GroupSlot, connected: boolean, offsetMs: number, host: GroupSlot, bot?: BotLink) {
+    link(slot: GroupSlot,
+        connected: boolean,
+        offsetMs: number,
+        host: GroupSlot,
+        bot?: BotLink,
+        epoch = 0) {
+
         if (slot === this.slot) return false
-        const hostChanged = host !== this.host
+        const hostChanged = host !== this.host || epoch !== this.epoch
         if (hostChanged && this.host === this.slot) {
             if (this.batch) this.flush(this.batch)
             this.bots.clear()
@@ -112,16 +120,20 @@ export class LiveGroup {
         if (!connected) this.revoke(slot)
         if (hostChanged) {
             this.host = host
+            this.epoch = epoch
+            this.publishStart = undefined
+            this.nextService = 0
             if (this.stopped && this.slot === host) this.generation++
             this.decision = 0
             this.clear(this.time)
         }
-        if (joined && this.stopped && this.slot !== this.host) this.sendStop()
+        if (this.stopped && this.slot !== this.host && (joined || connected && slot === host)) this.sendStop()
         return hostChanged
     }
 
     private sendStop() {
-        this.emit({ type: 'groupEvent', event: { type: 'stop', slot: this.slot, generation: this.generation } })
+        const event = { type: 'stop' as const, slot: this.slot, generation: this.generation }
+        this.emit({ type: 'groupEvent', event, epoch: this.epoch })
     }
 
     stop() {
@@ -185,7 +197,7 @@ export class LiveGroup {
     }
 
     receive(snapshot: GroupSnapshot) {
-        if (snapshot.slot === this.slot || snapshot.host !== this.host) return
+        if (snapshot.slot === this.slot || snapshot.host !== this.host || snapshot.epoch !== this.epoch) return
         if (this.stopped && this.slot !== this.host) return
         const peer = this.members[snapshot.slot]
         if (peer.receive(snapshot) !== 'restart') return
@@ -193,7 +205,8 @@ export class LiveGroup {
         if (peer.slot === this.host) this.decision = snapshot.decision
     }
 
-    receiveEvent(event: GroupEvent) {
+    receiveEvent(event: GroupEvent, epoch: number) {
+        if (epoch !== this.epoch) return
         const peer = this.members[event.slot]
         if (!peer.connected || (this.stopped && this.slot !== this.host)) return
         if (event.type === 'stop') {
@@ -315,7 +328,8 @@ export class LiveGroup {
         }
         this.updateGroup(own, step * wakeHz % stepsPerSecond < wakeHz)
         this.slipstream?.step(dt)
-        if (step * publishHz % stepsPerSecond < publishHz) {
+        this.publishStart ??= step
+        if ((step - this.publishStart) * publishHz % stepsPerSecond < publishHz) {
             this.sendSnapshot(this.sampler.capture(this.car, dueMs, brake))
         }
     }
@@ -367,7 +381,7 @@ export class LiveGroup {
         const generations = this.members.map(peer => this.generationAt(peer.slot))
         if (this.batch) this.flush(this.batch)
         const snapshot: GroupSnapshot = {
-            ...state(own), sequence: ++this.sequence, occupant: 0, epoch: 0, hz: publishHz, forwarded: false,
+            ...state(own), sequence: ++this.sequence, occupant: 0, epoch: this.epoch, hz: publishHz, forwarded: false,
             slot: this.slot, host: this.host, generation: this.generation, generations,
             step: this.groupStep, flags: this.flags, grants: this.grants.slice(), decision: this.decision,
             steer: own.steering, brake: own.brake > 0, paused: this.stopped,
@@ -434,7 +448,7 @@ export class LiveGroup {
             const event = batch.decision(this.slot, peer.slot, this.decision)
             if (!event) continue
             peer.pending.push(event)
-            this.emit({ type: 'groupEvent', event })
+            this.emit({ type: 'groupEvent', event, epoch: this.epoch })
         }
     }
 

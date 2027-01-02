@@ -64,7 +64,7 @@ export class GroupSession {
                             this.peerVoted = true
                             this.tryTransfer()
                         } else {
-                            this.receive({ type: 'groupEvent', event })
+                            this.receive({ type: 'groupEvent', event, epoch: 0 })
                         }
                     },
                     onClose: reason => {

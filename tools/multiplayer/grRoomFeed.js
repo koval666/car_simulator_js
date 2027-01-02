@@ -53,22 +53,20 @@ export class RoomFeed {
         return true
     }
 
-    publish(host, channels, reserves, connected) {
+    publish(host, channels) {
         this.#tick++
         for (const [peer, channel] of publicationOrder(channels, this.#tick)) {
-            const reserve = reserves.includes(peer)
             const recipient = this.#states.get(peer)
             const routes = this.#routes[peer]
             const due = []
             for (const [owner, state] of this.#states) {
                 if (owner === peer || state.epoch !== host.epoch || host.time - state.time > 250) continue
-                if (reserve && connected(peer, owner)) continue
 
                 const route = routes[owner]
                 if (route.last === state) continue
                 const first = state.generation !== route.last?.generation
                 if (first || this.#tick % 6 === 0) {
-                    const distance = !reserve && recipient && host.time - recipient.time <= 250
+                    const distance = recipient && host.time - recipient.time <= 250
                         ? distanceSquared(state, recipient) : 0
                     const band = nextBand(route.band, distance)
                     if (first || route.band !== band) route.next = Math.min(route.next, this.#tick)

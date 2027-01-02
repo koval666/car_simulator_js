@@ -79,7 +79,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
     const performanceHistory = new RoomPerformance()
     let routes = new RoomRoutes()
     let nextRelayCheck = 0
-    const feed = new RoomFeed(drive.limit)
+    let feed = new RoomFeed(drive.limit)
     let occupants = seats.map(() => 0)
     let botLimit = drive.botRoster?.length ?? 0
     let bots = []
@@ -148,7 +148,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
     }
 
     function dispatch(peer, connected, bot) {
-        receive?.({ type: 'groupLink', peer, connected, offsetMs: 0, host: room.host, bot })
+        receive?.({ type: 'groupLink', peer, connected, offsetMs: 0, host: room.host, epoch: room.chain.length, bot })
     }
 
     function updateBots() {
@@ -763,8 +763,8 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
     }
 
     function fromOwner(link, state) {
-        return !closing && !retired && council.hasQuorum() && link.offset !== undefined && state.slot !== slot && activeRoute(link.peer)
-            && (link.peer === state.slot || link.peer === room.host)
+        return !closing && !retired && council.hasQuorum() && link.offset !== undefined && state.slot !== slot
+            && (slot === room.host ? link.peer === state.slot : link.peer === room.host)
             && state.epoch === room.chain.length
             && (bots.includes(state.slot)
                 ? link.peer === room.host && state.occupant === room.revision + 1
@@ -805,7 +805,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
                 }
             }
         } else return
-        receive?.({ type: 'groupEvent', event })
+        receive?.({ type: 'groupEvent', event, epoch: event.epoch })
     }
 
     function send(message) {
@@ -817,14 +817,16 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         const epoch = room.chain.length
         const occupant = occupants[slot]
         if (message.type === 'groupEvent') {
+            if (message.epoch !== epoch) return
             const event = { ...message.event, epoch, occupant }
             if (event.type === 'impact' && slot === room.host) channels.get(event.recipient)?.sendEvent(event)
             else if (event.type === 'stop') channels.get(room.host)?.sendEvent(event)
             return
         }
 
-        if (message.snapshot.host !== room.host || message.snapshot.vehicleId !== drive.vehicleId) return
-        const snapshot = { ...message.snapshot, epoch, occupant, hz: 60 }
+        if (message.snapshot.epoch !== epoch || message.snapshot.host !== room.host
+            || message.snapshot.vehicleId !== drive.vehicleId) return
+        const snapshot = { ...message.snapshot, occupant, hz: 60 }
         if (slot === room.host) {
             decision = Math.max(decision, snapshot.decision)
             for (const frame of message.bots ?? []) {
@@ -838,12 +840,9 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
                     trackDay.recordBot(peer, frame.lap)
                 }
             }
-            feed.publish(snapshot, snapshotChannels(), reserves, routes.connected)
-        } else {
-            const host = channels.has(room.host) ? snapshotLink(room.host) : undefined
-            if (host && host.via === undefined) host.channel.sendSnapshot(snapshot)
-            for (const peer of reserves) channels.get(peer)?.sendSnapshot(snapshot)
-            if (host && host.via !== undefined) host.channel.sendSnapshot(snapshot)
+            feed.publish(snapshot, snapshotChannels())
+        } else if (channels.has(room.host)) {
+            snapshotLink(room.host).channel.sendSnapshot(snapshot)
         }
         if (planRelay) sendSnapshotProbes(snapshot)
     }
@@ -1174,7 +1173,10 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
             releaseReply = token => {
                 if (token === undefined || token === release) resolve(token === release)
             }
-            receive({ type: 'groupLink', peer: successor, connected: true, offsetMs: 0, host: successor, release })
+            receive({
+                type: 'groupLink', peer: successor, connected: true, offsetMs: 0,
+                host: successor, epoch: room.chain.length + 1, release,
+            })
         })
     }
 
@@ -1235,6 +1237,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
             link.directReserves = undefined
         }
         reserves = reserves.filter(peer => peer !== successor)
+        feed = new RoomFeed(room.limit)
         routes = new RoomRoutes(true, retained ? current.keys[former] : undefined)
         probe = undefined
         decision = 0
@@ -1273,7 +1276,6 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         }
         status(recovering ? recoveryStatus() : '')
         trackDay.transfer(retained ? undefined : former)
-        for (const peer of bots) feed.forget(peer)
         if (drive.botRoster && successor === slot) {
             botStates = bots.map((_, index) => {
                 const saved = message.botStates?.[index]

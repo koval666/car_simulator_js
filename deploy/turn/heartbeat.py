@@ -12,6 +12,11 @@ SERVICES = ('coturn.service', 'haproxy.service', 'turn-credentials.service', 'tu
 MAX_AGE = 15
 FIRST_LOOKBACK = 90
 PENDING = -1
+HEALTHCHECKS = 'hc-ping.com'
+PING_PATHS = {
+    HEALTHCHECKS: r'/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',
+    'monisite.ru': r'/hb/[a-zA-Z0-9_-]+',
+}
 
 
 def services_active():
@@ -63,19 +68,28 @@ def prepare_signal():
 
 def check_paths():
     credentials = Path(os.environ['CREDENTIALS_DIRECTORY']) / 'ping-urls'
-    urls = credentials.read_text(encoding='ascii').splitlines()
-    pattern = r'https://hc-ping\.com/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})'
-    if len(urls) != 2 or urls[0] == urls[1] or not all(re.fullmatch(pattern, url) for url in urls):
+    urls = credentials.read_text(encoding='ascii').removesuffix('\n').split('\n')
+    if len(urls) != 2 or urls[0] == urls[1]:
         raise ValueError()
-    return [url.removeprefix('https://hc-ping.com') for url in urls]
+
+    for host, pattern in PING_PATHS.items():
+        origin = 'https://' + host
+        if not all(url.startswith(origin) for url in urls):
+            continue
+        uptime, turn = (url.removeprefix(origin) for url in urls)
+        if re.fullmatch(pattern, uptime) and re.fullmatch(pattern, turn):
+            return host, uptime, turn
+    raise ValueError()
 
 
-def ping(path):
-    client = http.client.HTTPSConnection('hc-ping.com', timeout=5)
+def ping(host, path):
+    client = http.client.HTTPSConnection(host, timeout=5)
     try:
         client.request('POST', path, body=b'')
         response = client.getresponse()
-        return response.status == 200 and response.read(3) == b'OK'
+        if host == HEALTHCHECKS:
+            return response.status == 200 and response.read(3) == b'OK'
+        return 200 <= response.status < 300
     except (OSError, ValueError, http.client.HTTPException):
         return False
     finally:
@@ -84,7 +98,7 @@ def ping(path):
 
 def heartbeat():
     try:
-        uptime, turn = check_paths()
+        host, uptime, turn = check_paths()
     except (OSError, KeyError, ValueError):
         raise SystemExit('TURN: проверьте настройки внешнего оповещения') from None
 
@@ -93,8 +107,8 @@ def heartbeat():
     except OSError:
         failed, last_alert = True, None
 
-    online = ping(uptime)
-    delivered = ping(turn + '/fail' if failed else turn)
+    online = ping(host, uptime)
+    delivered = ping(host, turn + '/fail' if failed else turn)
     if failed and delivered and last_alert is not None:
         save_marker(last_alert)
     if not online or not delivered or last_alert is None:

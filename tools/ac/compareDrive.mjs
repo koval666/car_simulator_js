@@ -199,6 +199,9 @@ function readSession(directory, profile, diagnose) {
 
     const last = forces?.at(-1)
     const setup = { ...profile.setup }
+    if (profile.id === 'ad_sodi_rt10' || profile.id === 'ad_sodi_rt10_gx390') {
+        setup.kart = { frontGrip: 1, rearGrip: 1 }
+    }
     if (last?.compound && profile.sourceSetup) {
         if (number(last, 'compound') !== profile.sourceSetup.compoundIndex
             || Math.abs(number(last, 'fuel') - profile.sourceSetup.fuelLitres) > .01) {

@@ -1,6 +1,6 @@
 import { vehicleProfile } from './coupe'
 import { isKart } from './catalog'
-import type { TireProfile } from './profile'
+import { kPaPerPsi, type TireProfile } from './profile'
 
 export type KartSetup = Readonly<{
     frontGrip: number
@@ -56,10 +56,12 @@ function pressureFloor({ compound, coldPressure, rate }: TireProfile) {
 
 export function refreshVehicleSetup() {
     const kart = isKart(vehicleProfile.id) ? Object.freeze({
-        frontGrip: 1, rearGrip: 1, frontCamber: 0, rearCamber: 0,
+        frontGrip: 1.2, rearGrip: 1, frontCamber: 0, rearCamber: 0,
         frontRoll: 1, rearRoll: 1, frontBias: vehicleProfile.brakes.frontShare
     }) : undefined
-    defaultSetup = Object.freeze(kart ? { ...vehicleProfile.setup, kart } : vehicleProfile.setup)
+    defaultSetup = Object.freeze(kart ? {
+        ...vehicleProfile.setup, pressure: 16 * kPaPerPsi, rearPressure: 7 * kPaPerPsi, kart
+    } : vehicleProfile.setup)
     const { front, rear } = vehicleProfile
     minimumColdPressure = pressureFloor(front.tire)
     minimumRearPressure = pressureFloor(rear.tire)

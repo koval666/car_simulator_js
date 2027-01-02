@@ -130,7 +130,7 @@ export function createGarage(preview: (page: Page) => void,
         pressureInput.closest('label')!.hidden = independent
         axlePressures.hidden = !independent
         if (independent) {
-            tireInfo.textContent = 'Ползунки задают холодное давление. Оптимум по давлению при прогреве — 20 psi. «По умолчанию» вернёт настройки ElRio.'
+            tireInfo.textContent = 'Ползунки задают холодное давление. Оптимум по давлению при прогреве — 20 psi. «По умолчанию» вернёт 16/7 psi и зацеп 120/100%.'
         } else if (front.tire.compound && rear.tire.compound) {
             const ideal = [front.tire.compound.idealPressure, rear.tire.compound.idealPressure].map(Math.round)
             tireInfo.textContent = `Оптимальное давление прогретых шин спереди и сзади — ${ideal.join(' / ')} кПа.`

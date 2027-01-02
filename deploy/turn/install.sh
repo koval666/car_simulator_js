@@ -93,7 +93,9 @@ systemctl daemon-reload
 systemctl enable coturn turn-credentials haproxy certbot.timer
 systemctl restart coturn turn-credentials haproxy
 systemctl start certbot.timer
-systemctl is-active coturn turn-credentials haproxy certbot.timer
+for unit in coturn turn-credentials haproxy certbot.timer; do
+    systemctl is-active "$unit"
+done
 bash monitor-install.sh
 "$server" --version
 dpkg-query -W coturn certbot haproxy nftables python3

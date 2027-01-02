@@ -1,0 +1,22 @@
+[Unit]
+Description=Ya Gonka VPS and TURN heartbeat
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+LoadCredential=ping-urls:/etc/ya-turn/heartbeat-urls
+StateDirectory=turn-heartbeat
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/ya-turn/heartbeat.py
+TimeoutStartSec=25s
+TimeoutStopSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/etc/ya-turn -/etc/turnserver.conf -/etc/haproxy/turn.pem -/etc/letsencrypt -/var/lib/turn-monitor
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+LimitCORE=0

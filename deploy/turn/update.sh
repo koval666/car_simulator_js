@@ -10,6 +10,7 @@ files=(
     "$proxy" "$lib/credentials.py" "$units/turn-credentials.service"
     "$lib/monitor.py" "$lib/turn-monitor.nft" "$units/turn-monitor.service"
     "$units/turn-monitor.timer" "$units/turn-monitor.alert.service"
+    "$lib/heartbeat.py" "$units/turn-heartbeat.service" "$units/turn-heartbeat.timer"
 )
 
 save_previous() {
@@ -19,7 +20,7 @@ save_previous() {
             cp -p --parents "$file" "$backup/"
         fi
     done
-    for unit in turn-credentials.service turn-monitor.service turn-monitor.timer; do
+    for unit in turn-credentials.service turn-monitor.service turn-monitor.timer turn-heartbeat.timer; do
         if systemctl is-active --quiet "$unit"; then
             touch "$backup/$unit.active"
         fi
@@ -42,7 +43,8 @@ rollback() {
     elif [ ! -e "$backup/turn-credentials.service.active" ]; then
         systemctl stop turn-credentials
     fi
-    if [ -f "$units/turn-monitor.service" ] || [ -f "$units/turn-monitor.timer" ]; then
+    if [ -f "$units/turn-monitor.service" ] || [ -f "$units/turn-monitor.timer" ] ||
+        [ -f "$units/turn-heartbeat.timer" ] || [ -f "$units/turn-heartbeat.service" ]; then
         bash monitor-install.sh --rollback || monitor_status=$?
     fi
 
@@ -56,7 +58,7 @@ rollback() {
     systemctl daemon-reload
     systemctl try-restart turn-credentials
     systemctl reload haproxy
-    for unit in turn-monitor.service turn-monitor.timer; do
+    for unit in turn-monitor.service turn-monitor.timer turn-heartbeat.timer; do
         if [ -e "$backup/$unit.enabled" ]; then
             systemctl enable "$unit"
         fi
@@ -64,7 +66,8 @@ rollback() {
             systemctl start "$unit"
         fi
     done
-    systemctl is-active coturn haproxy
+    systemctl is-active coturn
+    systemctl is-active haproxy
     return "$monitor_status"
 }
 
@@ -85,6 +88,9 @@ haproxy -c -f "$backup/new.cfg"
 printf '%s\n' "$backup" > "$pointer.new"
 mv "$pointer.new" "$pointer"
 trap 'rollback; exit 1' ERR HUP INT TERM
+if [ -e "$backup/turn-heartbeat.timer.active" ]; then
+    systemctl stop turn-heartbeat.timer turn-heartbeat.service
+fi
 install -m644 credentials.py "$lib/credentials.py"
 install -m644 turn-credentials.service "$units/turn-credentials.service"
 systemctl daemon-reload
@@ -92,9 +98,13 @@ systemctl try-restart turn-credentials
 install -m644 "$backup/new.cfg" "$proxy"
 systemctl reload haproxy
 bash monitor-install.sh
-systemctl is-active coturn haproxy
+systemctl is-active coturn
+systemctl is-active haproxy
 if [ -e "$backup/turn-credentials.service.active" ]; then
     systemctl is-active turn-credentials
+fi
+if [ -e "$backup/turn-heartbeat.timer.active" ]; then
+    systemctl start turn-heartbeat.timer
 fi
 trap - ERR HUP INT TERM
 printf 'Backup: %s\n' "$backup"

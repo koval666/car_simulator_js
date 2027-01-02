@@ -242,8 +242,9 @@ def show_history(minutes):
         print(json.dumps(dict(row), separators=(',', ':')))
 
 
-def publish(timestamp, gate):
-    state = {'timestamp': timestamp, 'blocked': gate.blocked, 'warning': gate.warning}
+def publish(timestamp, gate, alerts):
+    state = {'timestamp': timestamp, 'blocked': gate.blocked, 'warning': gate.warning,
+             'alert': bool(alerts.active), 'last_alert': alerts.last_alert}
     temporary = STATE.with_suffix('.tmp')
     temporary.write_text(json.dumps(state))
     temporary.chmod(0o644)
@@ -270,8 +271,9 @@ class Alerts:
     def __init__(self):
         self.window = deque(maxlen=60 // PERIOD)
         self.active = set()
+        self.last_alert = 0
 
-    def update(self, row, missing):
+    def update(self, row, missing, timestamp):
         self.window.append((row.get('requests', 0), row.get('limited', 0)))
         requests = sum(item[0] for item in self.window)
         limited = sum(item[1] for item in self.window)
@@ -284,6 +286,11 @@ class Alerts:
             active.add('монитор рекомендует приостановить новые выдачи TURN')
         if row['burst']:
             active.add('всплеск запросов или повторные 429')
+        if row.get('stale'):
+            active.add('служба выдачи не видит свежего состояния монитора')
+        if active and not self.active:
+            self.last_alert = timestamp
+
         for message in sorted(active - self.active):
             print(f"<4>TURN: {message}, CPU={row.get('cpu_pct')}%, "
                   f"RX={row.get('rx_mbps')} Мбит/с, TX={row.get('tx_mbps')} Мбит/с, "
@@ -300,7 +307,7 @@ def monitor():
     db = sqlite3.connect(HISTORY, timeout=1)
     db.execute(f"CREATE TABLE IF NOT EXISTS samples (timestamp INTEGER, {','.join((*GAUGES, *TOTALS, *FLAGS))})")
     db.execute('CREATE INDEX IF NOT EXISTS samples_time ON samples(timestamp)')
-    publish(int(time.time()), gate)
+    publish(int(time.time()), gate, alerts)
     collector.sample()
 
     while True:
@@ -309,8 +316,8 @@ def monitor():
         row, missing = collector.sample()
         gate.update(row.get('rx_mbps'), row.get('tx_mbps'), row.get('cpu_pct'))
         row.update(blocked=gate.blocked, warning=gate.warning)
-        alerts.update(row, missing)
-        publish(timestamp, gate)
+        alerts.update(row, missing, timestamp)
+        publish(timestamp, gate, alerts)
         save_sample(db, timestamp, row)
 
 

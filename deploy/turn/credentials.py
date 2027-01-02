@@ -78,6 +78,10 @@ def renew_credentials(token, now):
     return issue_credentials(now, expires + TTL - RENEWAL_WINDOW, nonce)
 
 
+class CredentialServer(HTTPServer):
+    request_queue_size = max(32, HTTPServer.request_queue_size)
+
+
 class CredentialHandler(BaseHTTPRequestHandler):
     timeout = 3
 
@@ -134,9 +138,9 @@ class CredentialHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
-    servers = [HTTPServer(('127.0.0.1', 9080), CredentialHandler)]
+    servers = [CredentialServer(('127.0.0.1', 9080), CredentialHandler)]
     if not PUBLIC:
-        servers.append(HTTPServer(('127.0.0.1', 9081), CredentialHandler))
+        servers.append(CredentialServer(('127.0.0.1', 9081), CredentialHandler))
     while True:
         ready, _, _ = select.select(servers, [], [])
         for server in ready:

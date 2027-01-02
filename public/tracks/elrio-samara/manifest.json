@@ -89,13 +89,13 @@
     },
     "scene": {
       "path": "scene.bin",
-      "bytes": 9420687,
-      "sha256": "1369dd7ca12ef3afe2fcbd7f1d56f0c7a2e2fd509eba7b60867d4d78d1703e6a"
+      "bytes": 9463289,
+      "sha256": "84811a8b741d2fc90abb935a80e4021c07db6aa01754a99d954ecf7671a2b96f"
     },
     "wear": {
       "path": "wear.jpg",
-      "bytes": 4975274,
-      "sha256": "a5cf37f55bccb09aeea743da0dddfd1389399f919b461a9af133e23c2dd0af06"
+      "bytes": 4939641,
+      "sha256": "0269a818f0a075cb259012325e57726bd3c48530d4460e6d2fe9de078e6f621b"
     },
     "grain": {
       "path": "grain.jpg",

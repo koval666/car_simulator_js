@@ -17,8 +17,8 @@ const file = 'elrio_samara.kn5'
 const id = 'elrio-samara'
 const target = join('public/tracks', id)
 const track = JSON.parse(read('ui/ui_track.json'))
-if (track.version !== '0.118' || track.run !== 'anti-clockwise' || Number(track.length) !== 339 ||
-    Number(track.pitboxes) !== 8) throw new Error('Ожидается El Rio Samara 0.118 с восемью боксами')
+if (track.version !== '0.129' || track.run !== 'anti-clockwise' || Number(track.length) !== 339 ||
+    Number(track.pitboxes) !== 8) throw new Error('Ожидается El Rio Samara 0.129 с восемью боксами')
 
 const surfaces = sections(read, 'data/surfaces.ini')
 const materials = surfaces.map(({KEY, FRICTION}) => ({

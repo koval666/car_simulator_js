@@ -19,13 +19,34 @@ BLOCK_MBPS = 35
 BLOCK_CPU_PCT = 90
 RESUME_MBPS = 30
 RESUME_CPU_PCT = 80
+WARNING_SECONDS = 15
+RECOVERY_SECONDS = 30
 MAX_AGE = 15
 RETENTION = 7 * 86400
-TOTALS = ('rx_errors', 'tx_errors', 'rx_dropped', 'tx_dropped', 'requests', 'limited',
+PACKET_COUNTERS = ('rx_errors', 'tx_errors', 'rx_dropped', 'tx_dropped')
+TOTALS = (*PACKET_COUNTERS, 'requests', 'limited',
           'issued', 'renewed', 'rejected', 'would_reject', 'invalid')
 GAUGES = ('rx_mbps', 'tx_mbps', 'turn_rx_mbps', 'turn_tx_mbps', 'tls_rx_mbps', 'tls_tx_mbps',
           'cpu_pct', 'link_pct', 'memory_pct', 'allocations')
 FLAGS = ('blocked', 'warning', 'burst', 'missing', 'enforce', 'stale')
+ALERT_REASONS = ('link', 'cpu', 'requests', 'monitor', 'memory', 'packets')
+
+
+def load_pressure(rx_mbps, tx_mbps, cpu_pct):
+    if (not all(type(value) in (int, float) and math.isfinite(value) and value >= 0
+                for value in (rx_mbps, tx_mbps, cpu_pct)) or cpu_pct > 100):
+        return None
+
+    warm = set()
+    critical = set()
+    for reason, value, resume, block in (
+            ('link', max(rx_mbps, tx_mbps), RESUME_MBPS, BLOCK_MBPS),
+            ('cpu', cpu_pct, RESUME_CPU_PCT, BLOCK_CPU_PCT)):
+        if value > resume:
+            warm.add(reason)
+        if value >= block:
+            critical.add(reason)
+    return warm, critical
 
 
 class AdmissionGate:
@@ -35,32 +56,32 @@ class AdmissionGate:
         self.warm = self.cool = 0
 
     def update(self, rx_mbps, tx_mbps, cpu_pct):
-        if (not all(type(value) in (int, float) and math.isfinite(value) and value >= 0
-                    for value in (rx_mbps, tx_mbps, cpu_pct)) or cpu_pct > 100):
+        pressure = load_pressure(rx_mbps, tx_mbps, cpu_pct)
+        if pressure is None:
             self.blocked = self.warning = True
             self.warm = self.cool = 0
             return
 
-        peak_mbps = max(rx_mbps, tx_mbps)
-        if peak_mbps <= RESUME_MBPS and cpu_pct <= RESUME_CPU_PCT:
+        warm, critical = pressure
+        if not warm:
             self.warm = 0
             self.cool += PERIOD
-            if self.cool >= 30:
+            if self.cool >= RECOVERY_SECONDS:
                 self.blocked = self.warning = False
             return
 
         self.cool = 0
         self.warm += PERIOD
-        if peak_mbps >= BLOCK_MBPS or cpu_pct >= BLOCK_CPU_PCT:
+        if critical:
             self.blocked = self.warning = True
-        elif self.warm >= 15:
+        elif self.warm >= WARNING_SECONDS:
             self.warning = True
 
 
 def system_counters(interface):
     fields = (Path('/sys/class/net') / interface / 'statistics')
     counters = {key: int((fields / key).read_text()) for key in
-                ('rx_bytes', 'tx_bytes', 'rx_errors', 'tx_errors', 'rx_dropped', 'tx_dropped')}
+                ('rx_bytes', 'tx_bytes', *PACKET_COUNTERS)}
     with open('/proc/stat') as stats:
         cpu = list(map(int, stats.readline().split()[1:9]))
     counters['ticks'] = sum(cpu)
@@ -244,7 +265,8 @@ def show_history(minutes):
 
 def publish(timestamp, gate, alerts):
     state = {'timestamp': timestamp, 'blocked': gate.blocked, 'warning': gate.warning,
-             'alert': bool(alerts.active), 'last_alert': alerts.last_alert}
+             'alert': bool(alerts.active), 'last_alert': alerts.last_alert,
+             'reasons': sorted(alerts.reasons), 'last_alerts': alerts.last_alerts}
     temporary = STATE.with_suffix('.tmp')
     temporary.write_text(json.dumps(state))
     temporary.chmod(0o644)
@@ -267,9 +289,73 @@ def check_heartbeat():
     raise SystemExit(1)
 
 
+class SustainedAlert:
+    def __init__(self, delay):
+        self.delay = delay
+        self.active = False
+        self.elapsed = 0
+
+    def update(self, high, recovered):
+        # Пропуск или промежуточное значение прерывает серию в обе стороны.
+        consecutive = recovered if self.active else high
+        self.elapsed = self.elapsed + PERIOD if consecutive else 0
+        if self.elapsed >= (RECOVERY_SECONDS if self.active else self.delay):
+            self.active = not self.active
+            self.elapsed = 0
+        return self.active
+
+
+class LoadAlerts:
+    def __init__(self):
+        self.warm = deque(maxlen=WARNING_SECONDS // PERIOD)
+        self.cool = {}
+        self.active = set()
+
+    def update(self, row):
+        pressure = load_pressure(row.get('rx_mbps'), row.get('tx_mbps'), row.get('cpu_pct'))
+        if pressure is None:
+            self.warm.clear()
+            self.cool = dict.fromkeys(self.active, 0)
+            return {'monitor', *self.active}
+
+        warm, critical = pressure
+        self.warm.append(warm)
+        # Даже краткое превышение прерывает восстановление общего допуска.
+        self.cool = {reason: age + PERIOD for reason, age in self.cool.items()
+                     if age + PERIOD < RECOVERY_SECONDS}
+        self.cool.update(dict.fromkeys(warm, 0))
+        if not row['warning']:
+            self.active.clear()
+            return set()
+
+        if len(self.warm) == self.warm.maxlen and all(self.warm):
+            sustained = set.intersection(*self.warm)
+            # Канал и CPU могут чередоваться на протяжении всего окна допуска.
+            if not sustained and not self.active and not critical:
+                sustained = set.union(*self.warm)
+            self.active.update(sustained)
+        self.active.update(critical)
+
+        # Первая потеря системных метрик сама вызывает предупреждение допуска.
+        if not self.active:
+            return {'monitor'}
+
+        # Если все подтверждённые причины сняты, остаётся только та нагрузка,
+        # которая задержала восстановление допуска.
+        self.active.intersection_update(self.cool)
+        if not self.active:
+            self.active.update(self.cool)
+        return self.active.copy()
+
+
 class Alerts:
     def __init__(self):
         self.window = deque(maxlen=60 // PERIOD)
+        self.load = LoadAlerts()
+        self.memory = SustainedAlert(30)
+        self.packets = SustainedAlert(3 * PERIOD)
+        self.reasons = set()
+        self.last_alerts = dict.fromkeys(ALERT_REASONS, 0)
         self.active = set()
         self.last_alert = 0
 
@@ -279,15 +365,34 @@ class Alerts:
         limited = sum(item[1] for item in self.window)
         row['burst'] = requests >= 120 or limited >= 3
         row['missing'] = bool(missing)
+        reasons = self.load.update(row)
         active = {f'нет метрик {key}' for key in missing}
+        if missing or row.get('stale'):
+            reasons.add('monitor')
         if row['warning']:
             active.add('предупреждение по нагрузке или потере данных')
         if row['blocked'] and row['warning']:
             active.add('монитор рекомендует приостановить новые выдачи TURN')
         if row['burst']:
+            reasons.add('requests')
             active.add('всплеск запросов или повторные 429')
         if row.get('stale'):
             active.add('служба выдачи не видит свежего состояния монитора')
+
+        memory = row.get('memory_pct')
+        if self.memory.update(memory is not None and memory >= 90, memory is not None and memory <= 85):
+            reasons.add('memory')
+            active.add('устойчиво высокая загрузка памяти')
+
+        packets = [row.get(key) for key in PACKET_COUNTERS]
+        complete = None not in packets
+        if self.packets.update(complete and any(packets), complete and not any(packets)):
+            reasons.add('packets')
+            active.add('повторные ошибки или потери пакетов интерфейса')
+
+        for reason in reasons - self.reasons:
+            self.last_alerts[reason] = timestamp
+        self.reasons = reasons
         if active and not self.active:
             self.last_alert = timestamp
 

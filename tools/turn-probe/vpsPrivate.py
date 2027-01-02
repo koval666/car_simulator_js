@@ -1,5 +1,6 @@
 """One-shot helper. Receives only batch sizes on stdin over the existing SSH session."""
 
+import csv
 import http.client
 import json
 import math
@@ -90,13 +91,14 @@ class PrivateAccess:
         raise StopProbe('monitor')
 
 
-def issue_pair():
+def issue_pair(tls=False):
     payload = request(9081, 'POST', '/turn-credentials')
     server, = payload['iceServers']
+    url = ('turns:turn.ya-gonka.teadev.ru:443?transport=tcp' if tls else
+           'turn:turn.ya-gonka.teadev.ru:3478?transport=udp')
     if (payload['provider'] != 'coturn' or payload['ttl'] != 3600 or
-            'turn:turn.ya-gonka.teadev.ru:3478?transport=udp' not in server['urls']):
+            not isinstance(server['urls'], list) or url not in server['urls']):
         raise StopProbe('issuer')
-    # Keep the renewal token and all other transports on the VPS.
     return [server['username'], server['credential']]
 
 
@@ -143,29 +145,43 @@ def cpu_share(previous, current, total_ticks):
     return 100 * elapsed / total_ticks if 0 <= elapsed <= total_ticks else None
 
 
-def serve(monitor, interface, capacity, coturn_stat, load_test):
+def tls_counters(monitor):
+    rows = csv.DictReader(monitor['proxy_stats'](b'show stat').removeprefix('# ').splitlines())
+    for row in rows:
+        if row['pxname'] == 'turn' and row['svname'] == 'BACKEND':
+            return int(row['scur']), dict(tls_rx=int(row['bin']), tls_tx=int(row['bout']), sessions=int(row['stot']))
+    raise StopProbe('monitor')
+
+
+def serve(monitor, interface, capacity, coturn_stat, load_test, tls=False):
     access = PrivateAccess(monitor if load_test else None)
     (issued, renewed), _ = access.check()
     if monitor['relay_allocations']():
         raise StopProbe('busy')
     previous = monitor['system_counters'](interface)
+    if tls:
+        connections, initial_tls = tls_counters(monitor)
+        if connections:
+            raise StopProbe('busy')
+        previous.update(initial_tls)
     previous_steal = steal_ticks()
     previous_coturn = coturn_ticks(coturn_stat)
     start = time.monotonic()
     batches = 0
+    sizes = (1,) if tls else (24,) if capacity else (1, 6, 18, 42)
+    max_batches = 1 if capacity or tls else 6
     while True:
         if select.select([sys.stdin], [], [], max(0, start + 1 - time.monotonic()))[0]:
             line = sys.stdin.buffer.readline(8)
             if not line:
                 return
             count = int(line)
-            sizes = (24,) if capacity else (1, 6, 18, 42)
-            if count not in sizes or batches >= (1 if capacity else 6):
+            if count not in sizes or batches >= max_batches:
                 raise StopProbe('issuer')
             counts, blocked_before = access.check()
             if counts != (issued, renewed) or (not batches and monitor['relay_allocations']()):
                 raise StopProbe('busy')
-            pairs = [issue_pair() for _ in range(count)]
+            pairs = [issue_pair(tls) for _ in range(count)]
             issued += count
             batches += 1
             counts, blocked_after = access.check()
@@ -177,6 +193,11 @@ def serve(monitor, interface, capacity, coturn_stat, load_test):
             continue
 
         current = monitor['system_counters'](interface)
+        if tls:
+            connections, counters = tls_counters(monitor)
+            if not batches and (connections or counters != initial_tls):
+                raise StopProbe('busy')
+            current.update(counters)
         steal = steal_ticks()
         coturn = coturn_ticks(coturn_stat)
         now = time.monotonic()
@@ -198,21 +219,26 @@ def serve(monitor, interface, capacity, coturn_stat, load_test):
             'rxDrops': delta['rx_dropped'], 'txDrops': delta['tx_dropped'],
             'rxErrors': delta['rx_errors'], 'txErrors': delta['tx_errors'],
         }
+        if tls:
+            sample.update(tlsConnections=connections, tlsStarted=current['sessions'] - initial_tls['sessions'],
+                          tlsRxMbps=8 * delta['tls_rx'] / elapsed / 1e6,
+                          tlsTxMbps=8 * delta['tls_tx'] / elapsed / 1e6)
         previous_steal, previous_coturn = steal, coturn
         send(sample=sample)
 
 
 def main():
     capacity = sys.argv[1:] == ['--chrome40']
-    load_test = capacity or sys.argv[1:] == ['--room-load']
-    signal.alarm(90 if capacity else 900)
+    tls = sys.argv[1:] == ['--room-tls']
+    load_test = capacity or tls or sys.argv[1:] == ['--room-load']
+    signal.alarm(90 if capacity or tls else 900)
     try:
         monitor = runpy.run_path('/usr/local/lib/ya-turn/monitor.py')
         # Ask the kernel which interface carries this SSH connection. No packets are sent.
         peer = os.environ['SSH_CONNECTION'].split()[0]
         route = subprocess.check_output(['/usr/sbin/ip', '-j', '-4', 'route', 'get', peer], timeout=2)
         with open_coturn_stat() as coturn_stat:
-            serve(monitor, json.loads(route)[0]['dev'], capacity, coturn_stat, load_test)
+            serve(monitor, json.loads(route)[0]['dev'], capacity, coturn_stat, load_test, tls)
     except StopProbe as error:
         send(error=str(error))
     except Exception:

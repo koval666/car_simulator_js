@@ -1,7 +1,8 @@
 import { bundleProbe, launchChrome, openProbe } from './vpsBrowser.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
 import {
-    createRoomReport, hasRoomTraffic, roomPairCount, roomVpsIntervals, sessionLimitBps, summarizeTwoRooms, summarizeVps
+    createRoomReport, hasRoomTraffic, loadObservationNote, roomPairCount, roomVpsIntervals, sessionLimitBps,
+    summarizeTwoRooms, summarizeVps
 } from './vpsRoomReport.mjs'
 import { assessRoute, readRouteCounters } from './vpsRoute.mjs'
 
@@ -56,7 +57,7 @@ async function issueRoomServers(backend, size, signal) {
 }
 
 async function measureRoom(page, stage, iceServers, signal) {
-    const { size, scenario, seconds, reserveRates, reserveHz } = stage
+    const { size, scenario, seconds, reserveRates, reserveHz, tls } = stage
     const pairs = roomPairCount(size)
     const { room, failure } = await page.evaluate(async options => {
         const { runTurnRoom, TurnRoomError } = await import('/probe.js')
@@ -72,7 +73,7 @@ async function measureRoom(page, stage, iceServers, signal) {
         } catch (error) {
             return { failure: error instanceof TurnRoomError ? error.message : 'Сбой сценария WebRTC' }
         }
-    }, { size, scenario, seconds, reserveRates, reserveHz, iceServers, concurrent: Boolean(stage.rooms) })
+    }, { size, scenario, seconds, reserveRates, reserveHz, iceServers, tls, concurrent: Boolean(stage.rooms) })
     signal.throwIfAborted()
     if (failure) throw new MeasurementError(failure + '.')
     if (room.relay !== Boolean(iceServers.length) || room.links !== pairs || !Array.isArray(room.sessions)
@@ -80,6 +81,9 @@ async function measureRoom(page, stage, iceServers, signal) {
         throw new MeasurementError('Не подтверждены все маршруты WebRTC.')
     }
     for (const session of room.sessions) {
+        if (tls && (session.localType !== 'relay' || session.relayProtocol !== 'tls')) {
+            throw new MeasurementError('Не подтверждён TURN через TLS на обеих сторонах пары.')
+        }
         if (!hasValidPeaks(session)) throw new MeasurementError(invalidPeaks)
         if (room.relay && Math.max(session.peakSendBps, session.peakReceiveBps) >= sessionLimitBps) {
             throw new MeasurementError(sessionLimitReached)
@@ -110,14 +114,40 @@ async function measureTwoRooms(pages, stage, backend, signal) {
     if (error) throw new MeasurementError(error)
 }
 
-async function run(mode, twoRooms, reserveHz) {
+async function confirmTlsPair(stage, intervals, signal) {
+    const { room, samples, admission } = stage
+    const { selected, total } = room.tlsRelayPorts
+    const end = room.startedAtMs + room.elapsedMs
+    const released = () => samples.some(sample => sample.earliestStartMs >= end
+        && sample.allocations === 0 && sample.tlsConnections === 0)
+    for (let attempt = 0; attempt < 20 && !released(); attempt++) {
+        await wait(250, undefined, { signal })
+    }
+    stage.tlsReleased = released()
+
+    if (admission?.length !== 1 || admission[0].count !== 1 || !hasRoomTraffic(room, stage, false)
+        || selected !== 2 || total < selected) {
+        throw new MeasurementError('Не подтверждены одна выдача и две выбранные стороны TLS.')
+    }
+    if (samples.some(sample => sample.allocations > total || sample.tlsConnections > total || sample.tlsStarted > total)) {
+        throw new MeasurementError('Порты coturn или соединения HAProxy не объясняются кандидатами Chrome.')
+    }
+    if (!intervals.some(sample => sample.allocations === total && sample.tlsConnections === total
+        && sample.tlsStarted === total && sample.rxMbps > 0 && sample.txMbps > 0
+        && sample.tlsRxMbps > 0 && sample.tlsTxMbps > 0)) {
+        throw new MeasurementError('Не совпали порты Chrome, coturn и двусторонний трафик TLS в одном интервале.')
+    }
+    if (!stage.tlsReleased) throw new MeasurementError('После завершения пары остались порты coturn или соединения TLS.')
+}
+
+async function run(mode, twoRooms, reserveHz, tls) {
     const local = mode === '--local'
     const chrome = mode === '--chrome'
     const loadTest = chrome || mode === '--run'
-    const pairOnly = mode === '--pair'
-    const verify = pairOnly || mode === '--verified'
+    const pairOnly = mode === '--pair' || tls
+    const verify = mode === '--pair' || mode === '--verified'
     const schedule = twoRooms ? twoRoomStages : pairOnly ? stages.slice(0, 1) : stages
-    const { report, save } = createRoomReport(local, pairOnly, chrome, twoRooms, reserveHz)
+    const { report, save } = createRoomReport(local, pairOnly, chrome, twoRooms, reserveHz, tls)
     if (verify) report.route = null
     const controller = new AbortController()
     const { signal } = controller
@@ -145,9 +175,9 @@ async function run(mode, twoRooms, reserveHz) {
             console.log('Локальный WebRTC без VPS, SSH и TURN. VPN можно оставить включённым.')
         } else if (chrome) {
             console.log(report.routeNote)
-            console.log('После выдачи CPU только измеряется. Сигнал blocked в observe не прерывает закрытый замер.')
-            console.log(twoRooms
-                ? 'Установленный Chrome. Первая пара, затем два заезда по 2 × 16 игроков. Около 2 мин и 180–220 МБ за серию.'
+            console.log(loadObservationNote)
+            console.log(tls ? 'Установленный Chrome. Одна пара через TURN TLS 443, 20 с передачи.'
+                : twoRooms ? 'Установленный Chrome. Первая пара, затем два заезда по 2 × 16 игроков. Около 2 мин и 180–220 МБ за серию.'
                 : 'Установленный Chrome. После проверки обмена первой пары ещё 5 этапов. Около 3 мин и 200–300 МБ за серию.')
         } else if (verify) {
             console.log('Проверка маршрута Chrome при активном AmneziaVPN. Одна пара через TURN, 20 с передачи.')
@@ -191,7 +221,7 @@ async function run(mode, twoRooms, reserveHz) {
             const { startPrivateTurn } = await import('./vpsPrivate.mjs')
             signal.throwIfAborted()
             backend = await startPrivateTurn({
-                signal, loadTest, observeCpu: chrome,
+                signal, loadTest, observeLoad: chrome, tls,
                 onStop: cancel,
                 onIssue(admission) {
                     if (loadTest) {
@@ -220,7 +250,7 @@ async function run(mode, twoRooms, reserveHz) {
                 if (!before) throw new MeasurementError('Нужны активный AmneziaVPN, один физический адаптер и доступ к их счётчикам.')
             }
             current = {
-                size, scenario, seconds: 20, reserveRates: report.reserveRates, reserveHz,
+                size, scenario, seconds: 20, reserveRates: report.reserveRates, reserveHz, tls,
                 startedMs: Date.now(), samples: []
             }
             const concurrent = twoRooms && index > 0
@@ -273,9 +303,8 @@ async function run(mode, twoRooms, reserveHz) {
                     throw new MeasurementError('Не подтверждён двусторонний обмен первой пары.')
                 }
                 if (chrome && index === 0) {
-                    const measured = intervals.some(sample =>
-                        sample.allocations === 2 && sample.rxMbps > 0 && sample.txMbps > 0)
-                    if (!measured) {
+                    if (tls) await confirmTlsPair(current, intervals, signal)
+                    else if (!intervals.some(sample => sample.allocations === 2 && sample.rxMbps > 0 && sample.txMbps > 0)) {
                         throw new MeasurementError('Не подтверждён двусторонний трафик VPS при двух выделениях TURN.')
                     }
                     console.log('Первая пара передала игровые пакеты в обе стороны. На VPS есть входящий и исходящий трафик.')
@@ -300,7 +329,8 @@ async function run(mode, twoRooms, reserveHz) {
                 save()
             }
         }
-        report.status = pairOnly ? 'Проверена одна пара. Счётчики подтверждают обход AmneziaVPN.' : 'Выполнены все этапы.'
+        report.status = tls ? 'Подтверждён двусторонний обмен одной пары через TURN TLS 443.'
+            : pairOnly ? 'Проверена одна пара. Счётчики подтверждают обход AmneziaVPN.' : 'Выполнены все этапы.'
     } catch (error) {
         const fallback = current ? 'Прервано выполнение этапа в браузере.' : 'Не удалось подготовить стенд.'
         const reason = error instanceof MeasurementError ? error.message : fallback
@@ -326,19 +356,20 @@ async function run(mode, twoRooms, reserveHz) {
 }
 
 const [mode, ...extra] = process.argv.slice(2)
+const tls = mode === '--chrome' && extra.length === 1 && extra[0] === '--tls'
 const twoRooms = extra.includes('--two-rooms')
 const options = extra.filter(value => value !== '--two-rooms')
 const adaptive = options[0]?.match(/^--adaptive-reserves(?:=(15|10|5|2))?$/)
 const hostOnly = options[0] === '--host-only'
 const validOptions = ['--local', '--chrome'].includes(mode)
-    ? extra.length === Number(twoRooms) + Number(hostOnly || Boolean(adaptive))
+    ? tls || extra.length === Number(twoRooms) + Number(hostOnly || Boolean(adaptive))
     : ['--run', '--pair', '--verified'].includes(mode) && !extra.length
 if (!validOptions) {
-    console.error('node tools/turn-probe/vpsRoom.mjs (--local | --chrome) [--two-rooms] [--host-only | --adaptive-reserves[=15|10|5|2]] | --run | --pair | --verified')
+    console.error('node tools/turn-probe/vpsRoom.mjs (--local | --chrome) [--two-rooms] [--host-only | --adaptive-reserves[=15|10|5|2]] | --chrome --tls | --run | --pair | --verified')
     process.exitCode = 1
 } else {
     const reserveHz = hostOnly ? 0 : adaptive ? Number(adaptive[1] ?? 15) : 60
-    run(mode, twoRooms, reserveHz).catch(() => {
+    run(mode, twoRooms, reserveHz, tls).catch(() => {
         console.error('Не удалось записать отчёт или завершить стенд.')
         process.exitCode = 1
     })

@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { bundleProbe, launchChrome, openProbe } from './vpsBrowser.mjs'
-import { replaceFile } from './vpsRoomReport.mjs'
+import { loadObservationNote, replaceFile } from './vpsRoomReport.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
 const directory = resolve(root, 'reports/multiplayer')
@@ -56,7 +56,7 @@ function format(value) {
 }
 
 function markdown(report) {
-    const { local, status, chrome, summary: s, targetMbps, observeCpu } = report
+    const { local, status, chrome, summary: s, targetMbps } = report
     const lines = [
         `# Chrome · ${targetMbps} Мбит/с на входе и выходе`,
         '',
@@ -86,8 +86,7 @@ function markdown(report) {
             `RX / TX в среднем ${format(s.rxMbps)} / ${format(s.txMbps)} Мбит/с, минимум ${format(s.minRxMbps)} / ${format(s.minTxMbps)} Мбит/с.`,
             `Пики за весь запуск RX / TX ${format(s.peakRxMbps)} / ${format(s.peakTxMbps)} Мбит/с, CPU ${format(s.peakCpuPercent)}%, RAM ${format(s.peakRamPercent)}%.`,
             `Пиковая загрузка CPU процессом coturn ${percent(s.peakCoturnCpuPercent)}, пик steal ${percent(s.peakStealPercent)}.`,
-            observeCpu ? 'CPU до выдачи ограничен порогом 80%. Под нагрузкой превышение CPU только регистрируется.'
-                : 'При загрузке CPU от 80% замер останавливается.',
+            loadObservationNote,
             `Отсчётов CPU VPS ≥80% — ${threshold(s.cpuAt80)}. Отсчётов ≥95% — ${threshold(s.cpuAt95)}. Время получения на ПК в UTC.`,
             `Ошибок и отбросов интерфейса ${s.interfaceLosses}. Отсчётов с сигналом blocked в observe ${s.blockedSamples}.`,
             '',
@@ -102,9 +101,12 @@ function save(path, report) {
     replaceFile(path + '.md', markdown(report))
 }
 
-async function run(local, targetMbps, observeCpu) {
+async function run(local, targetMbps) {
     const startedAt = new Date().toISOString()
-    const report = { local, targetMbps, observeCpu, startedAt, samples: [], status: 'Подготовка Chrome', completed: false }
+    const report = {
+        local, targetMbps, observeCpu: !local, observeBandwidth: !local,
+        startedAt, samples: [], status: 'Подготовка Chrome', completed: false
+    }
     const prefix = local ? 'local-capacity-' : 'vps-capacity-'
     const path = resolve(directory, prefix + startedAt.replace(/[:.]/g, '-'))
     mkdirSync(directory, { recursive: true })
@@ -112,6 +114,7 @@ async function run(local, targetMbps, observeCpu) {
     console.log('Отчёт', path + '.md')
     console.log(local ? 'Локальный WebRTC без VPS.'
         : `Закрытый TURN. Маршрут VPN не проверяется. До 90 с, около ${targetMbps * 10} МБ.`)
+    if (!local) console.log(loadObservationNote)
 
     const controller = new AbortController()
     const { signal } = controller
@@ -151,7 +154,7 @@ async function run(local, targetMbps, observeCpu) {
             report.status = 'Проверка закрытого TURN и фона VPS'
             const { startPrivateTurn } = await import('./vpsPrivate.mjs')
             backend = await startPrivateTurn({
-                capacity: true, observeCpu, signal, onStop: cancel,
+                capacity: true, signal, onStop: cancel,
                 onIssue(admission) {
                     report.admission = admission
                 },
@@ -216,13 +219,13 @@ async function run(local, targetMbps, observeCpu) {
 const [mode, option, ...extra] = process.argv.slice(2)
 const local = ['--local', '--local30', '--local35'].includes(mode)
 const remote = ['--chrome30', '--chrome35', '--chrome40'].includes(mode)
-const observeCpu = remote && option === '--observe-cpu'
-if (extra.length || !(local || remote) || (option !== undefined && !observeCpu)) {
+const legacyOption = remote && option === '--observe-cpu'
+if (extra.length || !(local || remote) || (option !== undefined && !legacyOption)) {
     console.error('node tools/turn-probe/vpsCapacity.mjs --local | --local30 | --local35 | (--chrome30 | --chrome35 | --chrome40) [--observe-cpu]')
     process.exitCode = 1
 } else {
     const targetMbps = mode === '--local' ? 40 : Number(mode.slice(-2))
-    run(local, targetMbps, observeCpu).catch(() => {
+    run(local, targetMbps).catch(() => {
         console.error('Не удалось записать отчёт или завершить стенд.')
         process.exitCode = 1
     })

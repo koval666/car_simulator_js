@@ -7,7 +7,7 @@ const errors = {
     counters: 'Некорректное изменение счётчиков WebRTC',
     sequence: 'Не найдена отправка игрового пакета',
     keys: 'Нужен один ключ TURN на каждую пару',
-    credentials: 'Ожидался один адрес TURN UDP с ключом на пару',
+    credentials: 'Ожидался один адрес TURN выбранного транспорта с ключом на пару',
     limit: 'Измерение остановлено по порогу трафика',
     handover: 'Не состоялась смена хоста',
     delivery: 'Нет принятых состояний на игровом маршруте',
@@ -37,7 +37,11 @@ function safeState(value) {
     return knownStates.has(value) ? value : 'неизвестно'
 }
 
-async function readTransport({ pc, events, snapshots }, relay, id, peer, requireExchange) {
+function recordRelayPort(ports, port) {
+    if (Number.isInteger(port) && port >= 49152 && port <= 50175) ports.add(port)
+}
+
+async function readTransport({ pc, events, snapshots }, expectedRelay, id, peer, requireExchange, tlsPorts) {
     const stats = await pc.getStats()
     const transport = [...stats.values()].find(item => item.type === 'transport' && item.selectedCandidatePairId)
     const pair = stats.get(transport?.selectedCandidatePairId)
@@ -46,12 +50,20 @@ async function readTransport({ pc, events, snapshots }, relay, id, peer, require
     const localType = local?.candidateType
     const remoteType = remote?.candidateType
     const relayProtocol = local?.relayProtocol ?? null
+    if (tlsPorts) {
+        for (const candidate of stats.values()) {
+            if (candidate.type === 'local-candidate' && candidate.candidateType === 'relay') {
+                recordRelayPort(tlsPorts.stats, candidate.port)
+            }
+        }
+        if (localType === 'relay' && relayProtocol === 'tls') recordRelayPort(tlsPorts.selected, local.port)
+    }
 
-    // Для TURN разрешён единственный URL с transport=udp. Проверяем локальный relay на обоих концах:
-    // удалённый адрес до доставки trickle-кандидата может быть обнаружен проверкой ICE как prflx.
-    const udp = relayProtocol === 'udp' || (relayProtocol === null && local?.protocol === 'udp')
-    const validCandidates = relay
-        ? localType === 'relay' && (remoteType === 'relay' || remoteType === 'prflx') && udp
+    // До доставки trickle-кандидата проверка ICE может обнаружить удалённый адрес как prflx.
+    const matchingRelay = relayProtocol === expectedRelay
+        || (expectedRelay === 'udp' && relayProtocol === null && local?.protocol === 'udp')
+    const validCandidates = expectedRelay
+        ? localType === 'relay' && (remoteType === 'relay' || remoteType === 'prflx') && matchingRelay
         : localType === 'host' && remoteType === 'host'
     const connected = pc.connectionState === 'connected' && events.readyState === 'open' && snapshots.readyState === 'open'
     const { bytesSent, bytesReceived } = transport ?? {}
@@ -64,7 +76,7 @@ async function readTransport({ pc, events, snapshots }, relay, id, peer, require
     const received = pair?.bytesReceived ?? bytesReceived
     const exchanged = Number.isSafeInteger(sent) && sent > 0 && Number.isSafeInteger(received) && received > 0
     const activePair = pair?.state === 'succeeded' || (pair?.state === 'in-progress' && iceReady && exchanged)
-    const route = connected && (!relay || iceReady) && activePair && validCandidates
+    const route = connected && (!expectedRelay || iceReady) && activePair && validCandidates
         && (!requireExchange || (iceReady && exchanged))
     if (!route || !counters) {
         const error = new TurnRoomError(route ? 'stats' : 'route')
@@ -78,12 +90,13 @@ async function readTransport({ pc, events, snapshots }, relay, id, peer, require
 
     return {
         bytesSent, bytesReceived, rtt: pair.currentRoundTripTime, pairState: pair.state,
-        localType, remoteType, relayProtocol: relay ? relayProtocol : null
+        localType, remoteType, relayProtocol: expectedRelay ? relayProtocol : null
     }
 }
 
 export class TurnSession {
-    #relay
+    #expectedRelay
+    #tlsPorts
     #previous
     #first
     #sawInProgress = false
@@ -103,15 +116,21 @@ export class TurnSession {
     peakSendBps = 0
     peakReceiveBps = 0
 
-    constructor(id, peer, server) {
+    constructor(id, peer, server, tlsPorts) {
         this.id = id
         this.peer = peer
-        this.#relay = Boolean(server)
+        this.#tlsPorts = tlsPorts
+        this.#expectedRelay = server ? (tlsPorts ? 'tls' : 'udp') : null
         this.endpoint = server ? createEndpoint([server], 'relay') : createEndpoint()
+        if (tlsPorts) {
+            this.endpoint.pc.addEventListener('icecandidate', ({ candidate }) => {
+                if (candidate?.type === 'relay') recordRelayPort(tlsPorts.events, candidate.port)
+            })
+        }
     }
 
     readTransport(requireExchange) {
-        return readTransport(this.endpoint, this.#relay, this.id, this.peer, requireExchange)
+        return readTransport(this.endpoint, this.#expectedRelay, this.id, this.peer, requireExchange, this.#tlsPorts)
     }
 
     recordSample(timeMs, current) {

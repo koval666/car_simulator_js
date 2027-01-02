@@ -6,7 +6,7 @@ import { TurnRoomError, TurnSession } from './turnSession.js'
 
 export { TurnRoomError }
 
-function assignServers(size, iceServers) {
+function assignServers(size, iceServers, tls) {
     const servers = Array.from({ length: size }, () => [])
     let pairs = 0
     for (let a = 0; a < nodeCount; a++) {
@@ -19,8 +19,9 @@ function assignServers(size, iceServers) {
     if (iceServers.length !== pairs) throw new TurnRoomError('keys')
     for (const server of iceServers) {
         const urls = Array.isArray(server?.urls) ? server.urls : [server?.urls]
-        if (urls.length !== 1 || !/^turn:[^/?#@\s]+\?transport=udp$/.test(urls[0])
-            || !server?.username || !server.credential) {
+        const validUrl = tls ? urls[0] === 'turns:turn.ya-gonka.teadev.ru:443?transport=tcp'
+            : /^turn:[^/?#@\s]+\?transport=udp$/.test(urls[0])
+        if (urls.length !== 1 || !validUrl || !server?.username || !server.credential) {
             throw new TurnRoomError('credentials')
         }
     }
@@ -40,6 +41,7 @@ function delaySummary(delays) {
 
 class RoomProbe {
     #servers
+    #tlsPorts
     #routes
     #sessions = []
     #connections = new AbortController()
@@ -67,9 +69,10 @@ class RoomProbe {
     }
     #rejections = {}
 
-    constructor(size, iceServers, durationMs, migrate, onProgress, onReady, hostOnly) {
+    constructor({ size, iceServers, durationMs, migrate, onProgress, onReady, hostOnly, tls }) {
         this.#hostOnly = hostOnly
-        this.#servers = assignServers(size, iceServers)
+        if (tls) this.#tlsPorts = { events: new Set(), stats: new Set(), selected: new Set() }
+        this.#servers = assignServers(size, iceServers, tls)
         this.#routes = Array.from({ length: size }, () => [])
         this.#onProgress = onProgress
         this.#onReady = onReady
@@ -80,7 +83,7 @@ class RoomProbe {
     }
 
     openEndpoint = (id, peer) => {
-        const session = new TurnSession(id, peer, this.#servers[id][peer])
+        const session = new TurnSession(id, peer, this.#servers[id][peer], this.#tlsPorts)
         this.#sessions.push(session)
         this.#routes[id][peer] = session
         return session.endpoint
@@ -277,7 +280,14 @@ class RoomProbe {
             if (expected && !session.accepted) throw new TurnRoomError('delivery')
         }
 
-        return this.snapshot()
+        const result = this.snapshot()
+        if (this.#tlsPorts) {
+            const { events, stats, selected } = this.#tlsPorts
+            result.tlsRelayPorts = {
+                events: events.size, stats: stats.size, selected: selected.size, total: new Set([...events, ...stats]).size
+            }
+        }
+        return result
     }
 
     snapshot() {
@@ -290,7 +300,7 @@ class RoomProbe {
     }
 }
 
-export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgress, onReady,
+export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgress, onReady, tls = false,
     reserveRates = 'full', reserveHz = reserveRates === 'host-only' ? 0 : reserveRates === 'adaptive' ? 15 : 60 }) {
 
     const supported = scenario === 'normal' ? [2, 4, 8, 16].includes(size)
@@ -303,11 +313,14 @@ export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgr
         throw new TurnRoomError('settings')
     }
 
+    if (tls !== false && (tls !== true || size !== 2 || seconds !== 20 || reserveRates !== 'full'
+        || iceServers.length !== 1 || onReady)) throw new TurnRoomError('settings')
+
     const migrate = scenario === 'handover'
     const durationMs = seconds * 1000
     const relay = iceServers.length > 0
     const progress = onReady ? sample => onProgress({ size, scenario, relay, ...sample }) : onProgress
-    const probe = new RoomProbe(size, iceServers, durationMs, migrate, progress, onReady, hostOnly)
+    const probe = new RoomProbe({ size, iceServers, durationMs, migrate, onProgress: progress, onReady, hostOnly, tls })
     const sampleCar = scenario === 'dense' ? sampleDenseGroup : sampleApproach
     const cars = Array.from({ length: size }, () => ({}))
     function sample(id, step) {

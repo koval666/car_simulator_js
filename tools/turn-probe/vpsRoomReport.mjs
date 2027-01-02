@@ -2,6 +2,9 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const sessionLimitBps = 250_000
+export const loadObservationNote = 'До первой выдачи TURN действуют проверки простоя и порог CPU 80%. ' +
+    'Затем в закрытом режиме observe CPU, RX, TX и сигнал blocked только регистрируются. ' +
+    'При заполнении памяти от 90% или потере мониторинга замер останавливается.'
 const channelMbps = 35
 const directory = join(import.meta.dirname, '../../reports/multiplayer')
 
@@ -220,7 +223,6 @@ function twoRoomDetails(report) {
 function cpuObservations(stages) {
     const lines = [
         '', '## Наблюдение за CPU VPS', '',
-        'До выдачи TURN действует порог 80%. Во время игры высокая загрузка CPU не останавливает замер. ' +
         'Учитываются только полные игровые интервалы. Отсчёт входит во все достигнутые пороги.',
         '', 'Этап | Отсчёты CPU | ≥ 80% | ≥ 90% | ≥ 95%',
         '---|---:|---:|---:|---:'
@@ -327,10 +329,32 @@ function handoverDetails(stage) {
     ]
 }
 
+function tlsDetails(stage) {
+    const { room, samples, tlsReleased } = stage
+    const ports = room?.tlsRelayPorts
+    const intervals = room ? roomVpsIntervals(samples, room) : []
+    const peakValue = field => intervals.length ? Math.max(...intervals.map(sample => sample[field])) : null
+    return [
+        '', '## Одна пара через TURN TLS 443', '',
+        'Уникальные локальные relay-порты Chrome по icecandidate / getStats / объединению — ' +
+            [ports?.events, ports?.stats, ports?.total].map(value => value ?? '—').join(' / ') +
+            '. Выбрано портов за время обмена — ' + (ports?.selected ?? '—') + '.',
+        '',
+        'Пики в полных интервалах. Занято UDP-портов coturn — ' + (peakValue('allocations') ?? '—') +
+            ', соединений TLS HAProxy — ' + (peakValue('tlsConnections') ?? '—') +
+            ', открыто с начала замера — ' + (samples.at(-1)?.tlsStarted ?? '—') + '. ' +
+            'Вход / выход TLS в HAProxy, Мбит/с — ' + number(peakValue('tlsRxMbps'), 3) +
+            ' / ' + number(peakValue('tlsTxMbps'), 3) + '.',
+        '',
+        'Освобождение портов и соединений после закрытия пары — ' +
+            (tlsReleased === undefined ? 'ожидается' : tlsReleased ? 'подтверждено' : 'не подтверждено') + '.'
+    ]
+}
+
 function markdown(report) {
     const lines = [
         (report.twoRooms ? '# Две комнаты WebRTC · ' : '# Комната WebRTC · ') +
-            (report.local ? 'локально, без TURN' : 'закрытый TURN, UDP'),
+            (report.local ? 'локально, без TURN' : report.tls ? 'закрытый TURN, TLS 443' : 'закрытый TURN, UDP'),
         '',
         report.startedAt + ' · Chrome ' + (report.chrome ?? '—'),
         '',
@@ -342,9 +366,11 @@ function markdown(report) {
         '',
         'Пики транспорта WebRTC в окнах около секунды. Для комнаты и хоста взята одновременная отправка по всем их связям, для сеанса — наибольший поток в каждом направлении относительно 250 000 Б/с. Накладные расходы TURN и IP не входят.',
         '',
-        'RTT и джиттер усреднены по связям с данными. Недоставка игровых пакетов включает задержки и не измеряет потери UDP напрямую. Прочерк означает отсутствие данных.'
+        'RTT и джиттер усреднены по связям с данными. Недоставка игровых пакетов включает задержки и не измеряет потери транспорта напрямую. Прочерк означает отсутствие данных.'
     ]
     if (report.routeNote) lines.push('', report.routeNote)
+    if (report.observeBandwidth) lines.push('', loadObservationNote)
+    if (report.tls && report.stages.length) lines.push(...tlsDetails(report.stages[0]))
     if (report.reserveRates === 'host-only') lines.push(...hostOnlyDetails(report))
     else if (report.stages.some(stage => stage.size > 2)) lines.push(...reserveDetails(report))
     const handover = report.stages.find(stage => stage.scenario === 'handover')
@@ -404,17 +430,19 @@ export function replaceFile(path, content) {
     }
 }
 
-export function createRoomReport(local, pairOnly = false, chrome = false, twoRooms = false, reserveHz = 60) {
+export function createRoomReport(local, pairOnly = false, chrome = false, twoRooms = false, reserveHz = 60, tls = false) {
     const startedAt = new Date().toISOString()
     const prefix = twoRooms ? (local ? 'local-two-rooms-' : 'vps-two-rooms-')
-        : local ? 'local-room-' : pairOnly ? 'vps-pair-' : 'vps-room-'
+        : local ? 'local-room-' : tls ? 'vps-tls-pair-' : pairOnly ? 'vps-pair-' : 'vps-room-'
     const path = join(directory, prefix + startedAt.replace(/[:.]/g, '-'))
     const reserveRates = reserveHz === 0 ? 'host-only' : reserveHz === 60 ? 'full' : 'adaptive'
     const report = { startedAt, local, reserveRates, reserveHz, status: 'Подготовка', baseline: [], stages: [] }
     if (twoRooms) report.twoRooms = true
+    if (tls) report.tls = true
     if (chrome && !local) {
         report.observeCpu = true
-        report.routeNote = 'Режим --chrome. Маршрут через VPN не проверяется.'
+        report.observeBandwidth = true
+        report.routeNote = `Режим --chrome${tls ? ' --tls' : ''}. Маршрут через VPN не проверяется.`
     }
     mkdirSync(directory, { recursive: true })
 

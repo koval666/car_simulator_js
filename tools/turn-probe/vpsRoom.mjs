@@ -73,7 +73,10 @@ async function measureRoom(page, stage, iceServers, signal) {
         } catch (error) {
             return { failure: error instanceof TurnRoomError ? error.message : 'Сбой сценария WebRTC' }
         }
-    }, { size, scenario, seconds, reserveRates, reserveHz, iceServers, tls, concurrent: Boolean(stage.rooms) })
+    }, {
+        size, scenario, seconds, reserveRates, reserveHz, iceServers, tls, concurrent: Boolean(stage.rooms),
+        deliveryDetails: size === 16 && (stage.roomCount === 3 || stage.roomCount === 4)
+    })
     signal.throwIfAborted()
     if (failure) throw new MeasurementError(failure + '.')
     if (room.relay !== Boolean(iceServers.length) || room.links !== pairs || !Array.isArray(room.sessions)

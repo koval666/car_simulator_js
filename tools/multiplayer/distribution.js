@@ -74,8 +74,7 @@ class DistributionLinks {
         } finally {
             signal?.removeEventListener('abort', abort)
         }
-        if (this.#transportProbe) await this.#transportProbe.start()
-        this.#start = performance.now()
+        this.#start = this.#transportProbe ? await this.#transportProbe.start() : performance.now()
         return this.#start
     }
 
@@ -112,6 +111,7 @@ class DistributionLinks {
             const packet = status === null ? payload : payload.subarray(0, -1)
             const host = packet[0] % 2
             this.#metrics.received(from, to, data.byteLength, host, packet[0])
+            if (this.#transportProbe?.draining) return
 
             const batch = this.#feed.isBatch(to, host)
             let releaseMs = batch ? packet[1] : 0
@@ -264,7 +264,11 @@ export async function runDistribution(settings) {
             signal?.throwIfAborted()
             links.deliver(performance.now() - start)
         }
-        if (transportProbe) await transportProbe.sample(feed.host, start, elapsedMs, skipped)
+        if (transportProbe) {
+            await transportProbe.sample(feed.host, start, elapsedMs, skipped)
+            await transportProbe.observeLateMessages()
+            if (transportProbe.draining) links.deliver(performance.now() - start)
+        }
         onProgress?.(1)
         const result = { ...links.report(), elapsedMs, skipped }
         if (transportProbe) result.startedAtMs = performance.timeOrigin + start

@@ -41,7 +41,18 @@ function recordRelayPort(ports, port) {
     if (Number.isInteger(port) && port >= 49152 && port <= 50175) ports.add(port)
 }
 
-async function readTransport({ pc, events, snapshots }, expectedRelay, id, peer, requireExchange, tlsPorts) {
+function addDelta(totals, field, previous, current) {
+    const before = previous[field]
+    const after = current[field]
+    if (totals[field] === null) return
+    if (!Number.isSafeInteger(before) || !Number.isSafeInteger(after) || after < before) {
+        totals[field] = null
+        return
+    }
+    totals[field] += after - before
+}
+
+async function readTransport({ pc, events, snapshots }, expectedRelay, id, peer, requireExchange, tlsPorts, details) {
     const stats = await pc.getStats()
     const transport = [...stats.values()].find(item => item.type === 'transport' && item.selectedCandidatePairId)
     const pair = stats.get(transport?.selectedCandidatePairId)
@@ -88,10 +99,21 @@ async function readTransport({ pc, events, snapshots }, expectedRelay, id, peer,
         throw error
     }
 
-    return {
+    const result = {
         bytesSent, bytesReceived, rtt: pair.currentRoundTripTime, pairState: pair.state,
         localType, remoteType, relayProtocol: expectedRelay ? relayProtocol : null
     }
+    if (details) {
+        const channel = [...stats.values()].find(item =>
+            item.type === 'data-channel' && item.dataChannelIdentifier === snapshots.id)
+        result.messagesSent = channel?.messagesSent
+        result.messagesReceived = channel?.messagesReceived
+        result.packetsSent = transport.packetsSent
+        result.packetsReceived = transport.packetsReceived
+        result.packetsDiscardedOnSend = pair.packetsDiscardedOnSend
+        result.pairId = transport.selectedCandidatePairId
+    }
+    return result
 }
 
 export class TurnSession {
@@ -129,11 +151,12 @@ export class TurnSession {
         }
     }
 
-    readTransport(requireExchange) {
-        return readTransport(this.endpoint, this.#expectedRelay, this.id, this.peer, requireExchange, this.#tlsPorts)
+    readTransport(requireExchange, details) {
+        return readTransport(this.endpoint, this.#expectedRelay, this.id, this.peer, requireExchange,
+            this.#tlsPorts, details && (this.id === 0 || this.peer === 0))
     }
 
-    recordSample(timeMs, current) {
+    recordSample(timeMs, current, interval) {
         this.#transportChecks++
         current.timeMs = timeMs
         if (current.pairState === 'in-progress') this.#sawInProgress = true
@@ -149,6 +172,21 @@ export class TurnSession {
             return 0
         }
 
+        if (interval && current.pairId) {
+            const outgoing = this.id === 0 ? interval.fromHost : interval.toHost
+            const incoming = this.id === 0 ? interval.toHost : interval.fromHost
+            addDelta(outgoing, 'messagesSent', previous, current)
+            addDelta(incoming, 'messagesReceived', previous, current)
+            addDelta(outgoing, 'packetsSent', previous, current)
+            addDelta(incoming, 'packetsReceived', previous, current)
+            if (current.pairId === previous.pairId) {
+                addDelta(outgoing, 'packetsDiscardedOnSend', previous, current)
+            } else {
+                outgoing.routeChanges++
+                outgoing.packetsDiscardedOnSend = null
+            }
+        }
+
         const perSecond = 1000 / (timeMs - previous.timeMs)
         const sent = (current.bytesSent - previous.bytesSent) * perSecond
         const received = (current.bytesReceived - previous.bytesReceived) * perSecond
@@ -160,18 +198,40 @@ export class TurnSession {
         return sent
     }
 
-    sent(sequence, count) {
-        this.#pending.set(sequence, { time: performance.now(), count })
+    sent(sequence, count, bytes, buffered, interval) {
+        this.#pending.set(sequence, { time: performance.now(), count, bytes, interval })
+        if (interval) {
+            interval.sent++
+            interval.sentStates += count
+            interval.sentBytes += bytes
+            interval.lost++
+            interval.lostStates += count
+            interval.lostBytes += bytes
+            interval.peakBufferedBytes = Math.max(interval.peakBufferedBytes, buffered)
+        }
         this.#sent++
         this.#sentStates += count
     }
 
-    received(sender, sequence) {
+    received(sender, sequence, draining) {
         const message = sender.#pending.get(sequence)
         if (!message) throw new TurnRoomError('sequence')
         sender.#pending.delete(sequence)
 
+        const { interval, count, bytes } = message
+        if (draining) {
+            interval.afterDrain++
+            return
+        }
+
         const delay = performance.now() - message.time
+        if (interval) {
+            interval.received++
+            interval.lost--
+            interval.lostStates -= count
+            interval.lostBytes -= bytes
+            if (delay > 100) interval.over100Ms++
+        }
         if (this.#received) this.#variation += Math.abs(delay - this.#delay)
         this.#delay = delay
         this.#received++

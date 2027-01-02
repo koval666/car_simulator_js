@@ -19,8 +19,20 @@ const sampleFields = [
     'rxMbps', 'txMbps', 'cpuPercent', 'ramPercent', 'allocations', 'rxDrops', 'txDrops', 'rxErrors', 'txErrors'
 ]
 
+export const udpFields = ['InDatagrams', 'OutDatagrams', 'InErrors', 'RcvbufErrors', 'SndbufErrors', 'NoPorts']
+
+function readUdpDeltas(data) {
+    if (data == null) return null
+    const deltas = {}
+    for (const field of udpFields) {
+        if (!Number.isSafeInteger(data[field]) || data[field] < 0) throw new Error(reasons.monitor)
+        deltas[field] = data[field]
+    }
+    return deltas
+}
+
 function readSample(data, clock, tls) {
-    const sample = { timestampMs: Date.now() }
+    const sample = { timestampMs: Date.now(), udp: readUdpDeltas(data.udp) }
     for (const name of sampleFields) {
         if (!Number.isFinite(data[name]) || data[name] < 0) throw new Error(reasons.monitor)
         sample[name] = data[name]

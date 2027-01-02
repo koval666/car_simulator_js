@@ -147,6 +147,30 @@ def steal_ticks():
         return None
 
 
+UDP_FIELDS = ('InDatagrams', 'OutDatagrams', 'InErrors', 'RcvbufErrors', 'SndbufErrors', 'NoPorts')
+
+
+def udp_counters():
+    try:
+        with open('/proc/net/snmp') as stats:
+            rows = (line.split()[1:] for line in stats if line.startswith('Udp:'))
+            names, values = next(rows), next(rows)
+            if len(names) != len(values):
+                return None
+            counters = dict(zip(names, values))
+            return {name: int(counters[name]) for name in UDP_FIELDS}
+    except (OSError, StopIteration, ValueError, KeyError):
+        return None
+
+
+def udp_deltas(previous, current):
+    if previous is None or current is None:
+        return None
+    if any(previous[name] < 0 or current[name] < previous[name] for name in UDP_FIELDS):
+        return None
+    return {name: current[name] - previous[name] for name in UDP_FIELDS}
+
+
 def cpu_share(previous, current, total_ticks):
     if previous is None or current is None or total_ticks <= 0:
         return None
@@ -173,6 +197,7 @@ def serve(monitor, interface, capacity, coturn_stat, load_test, tls=False):
         if connections:
             raise StopProbe('busy')
         previous.update(initial_tls)
+    previous_udp = udp_counters()
     previous_steal = steal_ticks()
     previous_coturn, _ = coturn_usage(coturn_stat)
     start = time.monotonic()
@@ -208,6 +233,7 @@ def serve(monitor, interface, capacity, coturn_stat, load_test, tls=False):
             if not batches and (connections or counters != initial_tls):
                 raise StopProbe('busy')
             current.update(counters)
+        udp = udp_counters()
         steal = steal_ticks()
         coturn, rss = coturn_usage(coturn_stat)
         now = time.monotonic()
@@ -219,6 +245,7 @@ def serve(monitor, interface, capacity, coturn_stat, load_test, tls=False):
             raise StopProbe('busy')
         sample = {
             'clockMs': now * 1000, 'durationMs': elapsed * 1000, 'blocked': blocked,
+            'udp': udp_deltas(previous_udp, udp),
             'stealPercent': cpu_share(previous_steal, steal, delta['ticks']),
             'coturnCpuPercent': cpu_share(previous_coturn, coturn, delta['ticks']),
             'coturnRssMiB': rss,
@@ -239,6 +266,7 @@ def serve(monitor, interface, capacity, coturn_stat, load_test, tls=False):
             sample.update(tlsConnections=connections, tlsStarted=current['sessions'] - initial_tls['sessions'],
                           tlsRxMbps=8 * delta['tls_rx'] / elapsed / 1e6,
                           tlsTxMbps=8 * delta['tls_tx'] / elapsed / 1e6)
+        previous_udp = udp
         previous_steal, previous_coturn = steal, coturn
         send(sample=sample)
 

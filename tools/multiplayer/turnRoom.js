@@ -39,6 +39,20 @@ function delaySummary(delays) {
     }
 }
 
+function deliveryCounters() {
+    return {
+        sent: 0, received: 0, lost: 0, sentStates: 0, lostStates: 0, sentBytes: 0, lostBytes: 0,
+        over100Ms: 0, afterDrain: 0, queueDrops: 0, budgetDrops: 0, peakBufferedBytes: 0
+    }
+}
+
+function transportCounters() {
+    return {
+        messagesSent: 0, messagesReceived: 0, packetsSent: 0, packetsReceived: 0,
+        packetsDiscardedOnSend: 0, routeChanges: 0
+    }
+}
+
 class RoomProbe {
     #servers
     #tlsPorts
@@ -68,8 +82,12 @@ class RoomProbe {
         staleGaps: 0, maxAgeMs: null, fallbacks: 0
     }
     #rejections = {}
+    #deliveryDetails
+    #startedMs
+    #sampleMs
+    draining = false
 
-    constructor({ size, iceServers, durationMs, migrate, onProgress, onReady, hostOnly, tls }) {
+    constructor({ size, iceServers, durationMs, migrate, onProgress, onReady, hostOnly, tls, deliveryDetails }) {
         this.#hostOnly = hostOnly
         if (tls) this.#tlsPorts = { events: new Set(), stats: new Set(), selected: new Set() }
         this.#servers = assignServers(size, iceServers, tls)
@@ -80,6 +98,13 @@ class RoomProbe {
         const phases = migrate ? 2 : 1
         this.#windows = phases * Math.max(1, Math.round(durationMs / phases / 1000))
         this.#windowMs = durationMs / this.#windows
+        if (deliveryDetails) {
+            const intervals = Array.from({ length: this.#windows }, (_, i) => ({
+                startMs: i * this.#windowMs, endMs: (i + 1) * this.#windowMs,
+                toHost: deliveryCounters(), fromHost: deliveryCounters()
+            }))
+            this.#deliveryDetails = { intervals, transport: [] }
+        }
     }
 
     openEndpoint = (id, peer) => {
@@ -103,7 +128,10 @@ class RoomProbe {
         const deadline = performance.now() + 2000
         while (true) {
             try {
-                if (!this.#onReady) return await this.#sampleSessions()
+                if (!this.#onReady) {
+                    await this.#sampleSessions()
+                    return performance.now()
+                }
                 await this.#readSessions()
                 break
             } catch (error) {
@@ -115,17 +143,28 @@ class RoomProbe {
         // Время ожидания второй комнаты не должно попасть в первую секунду замера.
         if (!await this.#onReady()) throw new TurnRoomError('connection')
         await this.#sampleSessions()
+        this.#startedMs = performance.now()
+        return this.#startedMs
     }
 
     #readSessions() {
-        return Promise.all(this.#sessions.map(session => session.readTransport(this.#hostOnly)))
+        return Promise.all(this.#sessions.map(session => session.readTransport(this.#hostOnly, this.#deliveryDetails)))
     }
 
     async #sampleSessions() {
         const timeMs = performance.now()
         const samples = await this.#readSessions()
+        let interval
+        if (this.#deliveryDetails && this.#sampleMs !== undefined) {
+            interval = {
+                startMs: this.#sampleMs - this.#startedMs, endMs: timeMs - this.#startedMs,
+                toHost: transportCounters(), fromHost: transportCounters()
+            }
+            this.#deliveryDetails.transport.push(interval)
+        }
+        this.#sampleMs = timeMs
         // Начинаем общее окно только после подтверждения обеих сторон всех пар.
-        return this.#sessions.map((session, index) => session.recordSample(timeMs, samples[index]))
+        return this.#sessions.map((session, index) => session.recordSample(timeMs, samples[index], interval))
     }
 
     due(nowMs) {
@@ -160,20 +199,44 @@ class RoomProbe {
         }
     }
 
+    #deliveryInterval(from) {
+        if (!this.#deliveryDetails) return
+        const index = Math.floor((performance.now() - this.#startedMs) / this.#windowMs)
+        // Последняя публикация может завершиться сразу за границей игрового окна.
+        const interval = this.#deliveryDetails.intervals[Math.min(index, this.#windows - 1)]
+        return from === this.#host ? interval.fromHost : interval.toHost
+    }
+
+    async observeLateMessages() {
+        if (!this.#deliveryDetails) return
+        this.draining = true
+        const start = performance.now()
+        this.#deliveryDetails.cutoffMs = start - this.#startedMs
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        this.#deliveryDetails.drainMs = performance.now() - start
+    }
+
     sent(from, to, bytes, count, buffered, host, sequence) {
         if (this.#hostOnly && from !== host && to !== host) throw new TurnRoomError('standby')
         if (to < nodeCount && to !== host && from !== host) this.#reserveStats.sent++
-        this.#routes[from][to].sent(sequence, count)
+        this.#routes[from][to].sent(sequence, count, bytes, buffered, this.#deliveryInterval(from))
     }
 
     received(from, to, bytes, host, sequence) {
-        this.#routes[to][from].received(this.#routes[from][to], sequence)
+        this.#routes[to][from].received(this.#routes[from][to], sequence, this.draining)
     }
 
     dropped(from, to, reason, count) {
         const session = this.#routes[from][to]
-        if (reason === 'budget') session.budgetDrops += count
-        if (reason === 'queue') session.queueDrops += count
+        const interval = this.#deliveryInterval(from)
+        if (reason === 'budget') {
+            session.budgetDrops += count
+            if (interval) interval.budgetDrops += count
+        }
+        if (reason === 'queue') {
+            session.queueDrops += count
+            if (interval) interval.queueDrops += count
+        }
     }
 
     rejected(to, reason) {
@@ -270,7 +333,7 @@ class RoomProbe {
         if (this.#hostOnly) {
             this.#checkPhase()
             return {
-                ...this.snapshot(),
+                ...this.snapshot(), deliveryDetails: this.#deliveryDetails,
                 forwardDelay: { players: delaySummary(this.#playerDelays), backups: delaySummary(this.#backupDelays) }
             }
         }
@@ -300,7 +363,7 @@ class RoomProbe {
     }
 }
 
-export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgress, onReady, tls = false,
+export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgress, onReady, tls = false, deliveryDetails = false,
     reserveRates = 'full', reserveHz = reserveRates === 'host-only' ? 0 : reserveRates === 'adaptive' ? 15 : 60 }) {
 
     const supported = scenario === 'normal' ? [2, 4, 8, 16].includes(size)
@@ -320,7 +383,10 @@ export async function runTurnRoom({ size, scenario, seconds, iceServers, onProgr
     const durationMs = seconds * 1000
     const relay = iceServers.length > 0
     const progress = onReady ? sample => onProgress({ size, scenario, relay, ...sample }) : onProgress
-    const probe = new RoomProbe({ size, iceServers, durationMs, migrate, onProgress: progress, onReady, hostOnly, tls })
+    const probe = new RoomProbe({
+        size, iceServers, durationMs, migrate, onProgress: progress, onReady, hostOnly, tls,
+        deliveryDetails: deliveryDetails && hostOnly && onReady && !migrate
+    })
     const sampleCar = scenario === 'dense' ? sampleDenseGroup : sampleApproach
     const cars = Array.from({ length: size }, () => ({}))
     function sample(id, step) {

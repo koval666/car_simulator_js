@@ -1,5 +1,6 @@
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { udpFields } from './vpsPrivate.mjs'
 
 export const sessionLimitBps = 250_000
 export const loadObservationNote = 'До первой выдачи TURN действуют проверки простоя и порог CPU 80%. ' +
@@ -23,9 +24,19 @@ export function roomVpsIntervals(samples, room) {
         && sample.earliestStartMs >= room.startedAtMs && sample.latestEndMs <= endMs)
 }
 
+function summarizeUdp(samples) {
+    const valid = samples.filter(sample => sample.udp != null)
+    const totals = { count: valid.length }
+    for (const field of udpFields) {
+        totals[field] = valid.length ? valid.reduce((sum, sample) => sum + sample.udp[field], 0) : null
+    }
+    return totals
+}
+
 export function summarizeVps(samples, observeCpu = false) {
     const summary = {
         intervals: samples.length,
+        udp: summarizeUdp(samples),
         peakAllocations: samples.length ? Math.max(...samples.map(sample => sample.allocations)) : null
     }
     for (const field of ['rxMbps', 'txMbps', 'cpuPercent', 'coturnCpuPercent', 'stealPercent', 'ramPercent', 'coturnRssMiB']) {
@@ -143,6 +154,13 @@ export function summarizeRooms(stage, local) {
     delete stage.partial
 }
 
+function udpRow(stage) {
+    const summary = stage.vps ?? stage.partial?.vps
+    const udp = summary?.udp
+    const coverage = summary ? (udp?.count ?? 0) + ' / ' + summary.intervals : '—'
+    return [stageName(stage), coverage, ...udpFields.map(field => number(udp?.[field], 0))].join(' | ')
+}
+
 function networkRow(name, summary) {
     const metric = field => {
         const values = summary?.[field]
@@ -198,6 +216,41 @@ function roomRows(stage) {
         } : room
         return roomRow({ room, progress }, stageName(stage) + ' №' + (index + 1))
     })
+}
+
+function deliveryRow(name, details, direction, label) {
+    const { intervals, drainMs } = details
+    const sum = field => intervals.every(interval => Number.isFinite(interval[direction][field]))
+        ? intervals.reduce((total, interval) => total + interval[direction][field], 0) : '—'
+    const worst = intervals.reduce((peak, interval) => interval[direction].lost > peak[direction].lost ? interval : peak)
+    const missed = worst[direction].lost
+    const window = missed ? number(worst.startMs / 1000, 3) + '–' + number(worst.endMs / 1000, 3) : '—'
+    return [name, label, sum('sent'), sum('lost'), sum('over100Ms'), sum('afterDrain'),
+        number(drainMs, 0), window, missed].join(' | ')
+}
+
+function deliveryDetails(stages) {
+    const rows = []
+    for (const stage of stages) {
+        const rooms = stage.rooms ? roomResults(stage) : [stage.room]
+        for (const [index, room] of rooms.entries()) {
+            const details = room?.deliveryDetails
+            if (!details?.intervals?.length) continue
+            const name = stageName(stage) + (stage.rooms ? ' №' + (index + 1) : '')
+            rows.push(deliveryRow(name, details, 'toHost', 'К хосту'),
+                deliveryRow(name, details, 'fromHost', 'От хоста'))
+        }
+    }
+    if (!rows.length) return []
+    return [
+        '', '## Доставка сообщений по направлениям', '',
+        'Этап и комната | Направление | Отправлено | Не дошло к срезу | Задержка > 100 мс | Дошло позже | Доп. ожидание, мс | Худший интервал отправки, с | Не дошло в нём',
+        '---|---|---:|---:|---:|---:|---:|---:|---:',
+        ...rows,
+        '',
+        'Сообщения, полученные за дополнительное время ожидания, уже входят в число недоставленных к срезу. ' +
+        'Интервалы отправки отсчитываются от старта комнаты. При одинаковом максимуме пропусков показан первый интервал.'
+    ]
 }
 
 function parallelRoomDetails(report) {
@@ -392,6 +445,7 @@ function markdown(report) {
     const handover = report.stages.find(stage => stage.scenario === 'handover')
     if (handover) lines.push(...handoverDetails(handover))
     if (report.roomCount > 1) lines.push(...parallelRoomDetails(report))
+    lines.push(...deliveryDetails(report.stages))
     if (report.route === null) {
         lines.push('', 'Маршрут Chrome через счётчики не подтверждён. Для продолжения нужны данные обоих адаптеров и первой пары.')
     } else if (report.route) {
@@ -426,6 +480,18 @@ function markdown(report) {
             '---|---:|---:|---:|---:|---:|---:|---:|---:|---:',
             networkRow('Фон', summarizeVps(report.baseline)),
             ...report.stages.map(stage => networkRow(stageName(stage), stage.vps ?? stage.partial?.vps)))
+        lines.push('',
+            '### UDP на VPS за игровое окно',
+            '',
+            'Суммы изменений счётчиков IPv4 из `/proc/net/snmp` по всем службам VPS, включая фон. ' +
+            'Для параллельных комнат учитывается только общее игровое окно. Указано число интервалов с данными UDP из всех полных интервалов.',
+            '',
+            'Ошибки UDP учитываются отдельно от потерь на интерфейсе и недоставки игровых пакетов. ' +
+            'RcvbufErrors входит в InErrors. Складывать их нельзя.',
+            '',
+            'Этап | Интервалы с UDP / всего | ' + udpFields.join(' | '),
+            '---|---:|---:|---:|---:|---:|---:|---:',
+            ...report.stages.map(udpRow))
         if (report.observeCpu) lines.push(...cpuObservations(report.stages))
     }
     return lines.join('\n') + '\n'

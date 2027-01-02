@@ -414,7 +414,7 @@ class Alerts:
         self.window.append((row.get('requests', 0), row.get('limited', 0)))
         requests = sum(item[0] for item in self.window)
         limited = sum(item[1] for item in self.window)
-        row['burst'] = requests >= 120 or limited >= 3
+        row['burst'] = requests >= 600 or limited >= 3
         row['missing'] = bool(missing)
         reasons = self.load.update(row)
         active = {f'нет метрик {key}' for key in missing}

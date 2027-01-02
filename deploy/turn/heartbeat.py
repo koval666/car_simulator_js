@@ -60,7 +60,7 @@ def valid_reasons(state):
     return (isinstance(reasons, list) and all(key in REASONS for key in reasons)
             and len(reasons) == len(set(reasons))
             and bool(reasons) == state['alert']
-            and (not state['warning'] or any(key in reasons for key in ('link', 'cpu', 'monitor')))
+            and (not state['warning'] or any(key in reasons for key in ('link', 'cpu', 'memory', 'monitor')))
             and (state['warning'] or ('link' not in reasons and 'cpu' not in reasons))
             and isinstance(starts, dict) and starts.keys() == set(REASONS)
             and all(type(value) is int and 0 <= value <= state['timestamp']

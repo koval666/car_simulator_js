@@ -20,6 +20,11 @@ BLOCK_CPU_PCT = 90
 RESUME_MBPS = 30
 RESUME_CPU_PCT = 80
 WARNING_SECONDS = 15
+WARN_MEMORY_PCT = 70
+BLOCK_MEMORY_PCT = 80
+RESUME_MEMORY_PCT = 65
+MEMORY_WARNING_SECONDS = 30
+MEMORY_BLOCK_SECONDS = 15
 RECOVERY_SECONDS = 30
 MAX_AGE = 15
 RETENTION = 7 * 86400
@@ -49,7 +54,7 @@ def load_pressure(rx_mbps, tx_mbps, cpu_pct):
     return warm, critical
 
 
-class AdmissionGate:
+class LoadGate:
     def __init__(self):
         self.warning = False
         self.blocked = True
@@ -78,6 +83,50 @@ class AdmissionGate:
             self.warning = True
 
 
+class MemoryGate:
+    def __init__(self):
+        self.warning = False
+        self.blocked = True
+        self.unavailable = False
+        self.warm = self.critical = self.cool = 0
+
+    def update(self, memory_pct):
+        if type(memory_pct) not in (int, float) or not 0 <= memory_pct <= 100:
+            self.unavailable = self.blocked = True
+            self.warm = self.critical = self.cool = 0
+            return
+
+        self.warm = self.warm + PERIOD if memory_pct >= WARN_MEMORY_PCT else 0
+        self.critical = self.critical + PERIOD if memory_pct >= BLOCK_MEMORY_PCT else 0
+        self.cool = self.cool + PERIOD if memory_pct <= RESUME_MEMORY_PCT else 0
+        if self.cool >= RECOVERY_SECONDS:
+            self.unavailable = self.blocked = self.warning = False
+        elif self.critical >= MEMORY_BLOCK_SECONDS:
+            self.blocked = self.warning = True
+        elif self.warm >= MEMORY_WARNING_SECONDS:
+            self.warning = True
+
+
+class AdmissionGate:
+    def __init__(self):
+        self.load = LoadGate()
+        self.memory = MemoryGate()
+
+    @property
+    def blocked(self):
+        return self.load.blocked or self.memory.blocked
+
+    @property
+    def warning(self):
+        return self.load.warning or self.memory.warning or self.memory.unavailable
+
+    def update(self, row):
+        self.load.update(row.get('rx_mbps'), row.get('tx_mbps'), row.get('cpu_pct'))
+        self.memory.update(row.get('memory_pct'))
+        row.update(blocked=self.blocked, warning=self.warning, load_warning=self.load.warning,
+                   memory_warning=self.memory.warning, memory_unavailable=self.memory.unavailable)
+
+
 def system_counters(interface):
     fields = (Path('/sys/class/net') / interface / 'statistics')
     counters = {key: int((fields / key).read_text()) for key in
@@ -96,7 +145,10 @@ def memory_usage():
             name, value, *_ = line.split()
             if name in ('MemAvailable:', 'MemTotal:'):
                 values[name] = int(value)
-    return 100 * (1 - values['MemAvailable:'] / values['MemTotal:'])
+    total, available = values['MemTotal:'], values['MemAvailable:']
+    if not 0 <= available <= total or total == 0:
+        raise ValueError('MemAvailable/MemTotal')
+    return 100 * (total - available) / total
 
 
 def relay_allocations():
@@ -324,7 +376,7 @@ class LoadAlerts:
         self.cool = {reason: age + PERIOD for reason, age in self.cool.items()
                      if age + PERIOD < RECOVERY_SECONDS}
         self.cool.update(dict.fromkeys(warm, 0))
-        if not row['warning']:
+        if not row['load_warning']:
             self.active.clear()
             return set()
 
@@ -352,7 +404,6 @@ class Alerts:
     def __init__(self):
         self.window = deque(maxlen=60 // PERIOD)
         self.load = LoadAlerts()
-        self.memory = SustainedAlert(30)
         self.packets = SustainedAlert(3 * PERIOD)
         self.reasons = set()
         self.last_alerts = dict.fromkeys(ALERT_REASONS, 0)
@@ -367,7 +418,7 @@ class Alerts:
         row['missing'] = bool(missing)
         reasons = self.load.update(row)
         active = {f'нет метрик {key}' for key in missing}
-        if missing or row.get('stale'):
+        if missing or row.get('stale') or row['memory_unavailable']:
             reasons.add('monitor')
         if row['warning']:
             active.add('предупреждение по нагрузке или потере данных')
@@ -379,8 +430,7 @@ class Alerts:
         if row.get('stale'):
             active.add('служба выдачи не видит свежего состояния монитора')
 
-        memory = row.get('memory_pct')
-        if self.memory.update(memory is not None and memory >= 90, memory is not None and memory <= 85):
+        if row['memory_warning']:
             reasons.add('memory')
             active.add('устойчиво высокая загрузка памяти')
 
@@ -397,7 +447,7 @@ class Alerts:
             self.last_alert = timestamp
 
         for message in sorted(active - self.active):
-            print(f"<4>TURN: {message}, CPU={row.get('cpu_pct')}%, "
+            print(f"<4>TURN: {message}, CPU={row.get('cpu_pct')}%, RAM={row.get('memory_pct')}%, "
                   f"RX={row.get('rx_mbps')} Мбит/с, TX={row.get('tx_mbps')} Мбит/с, "
                   f"запросы={requests}, 429={limited}, enforce={row.get('enforce')}")
         for message in sorted(self.active - active):
@@ -419,8 +469,7 @@ def monitor():
         time.sleep(max(0, collector.next_sample_at - time.monotonic()))
         timestamp = int(time.time())
         row, missing = collector.sample()
-        gate.update(row.get('rx_mbps'), row.get('tx_mbps'), row.get('cpu_pct'))
-        row.update(blocked=gate.blocked, warning=gate.warning)
+        gate.update(row)
         alerts.update(row, missing, timestamp)
         publish(timestamp, gate, alerts)
         save_sample(db, timestamp, row)

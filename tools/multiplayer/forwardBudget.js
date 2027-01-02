@@ -1,5 +1,9 @@
 const windowTicks = 6
 
+export function batchCapacity(forwardBytes) {
+    return Math.max(1, Math.floor(1100 / forwardBytes))
+}
+
 export class ForwardBudget {
     #queueLimit
     #hostBytes

@@ -1,3 +1,5 @@
+import { RoleMetrics } from './roleMetrics'
+
 type Counters = Record<string, number>
 type Candidate = { candidateType?: string, protocol?: string | null, relayProtocol?: string | null }
 type Link = {
@@ -9,6 +11,9 @@ type Link = {
     last?: number
     pair?: string
     sampledAt?: number
+    relays?: number
+    transportBytes?: number
+    bytesPerSecond?: number
     initial?: string
     route: string
     received: number
@@ -52,6 +57,7 @@ function routesConflict(sampled: string, selected: string) {
 }
 
 export class IceMetrics {
+    readonly roles = new RoleMetrics()
     private links = new Map<RTCPeerConnection, Link>()
     private routes: Record<string, Counters> = {}
     private counts: Counters = {}
@@ -201,13 +207,28 @@ export class IceMetrics {
         link.timer = window.setInterval(() => void this.sample(pc, link), 2000)
     }
 
-    path(peer: number) {
+    private freshLink(peer: number) {
         for (const [pc, link] of this.links) {
             if (link.peer !== peer || link.sampledAt === undefined || performance.now() - link.sampledAt >= 3000
                 || pc.connectionState !== 'connected' || link.route === 'unknown') continue
             if (routesConflict(link.route, initialRoute(pc))) return
-            return link.route.startsWith('direct-') ? 'direct' : 'turn'
+            return link
         }
+    }
+
+    path(peer: number) {
+        const link = this.freshLink(peer)
+        if (link) return link.route.startsWith('direct-') ? 'direct' : 'turn'
+    }
+
+    relayCount(peer: number) {
+        return this.freshLink(peer)?.relays
+    }
+
+    turnBytesPerSecond(peer: number) {
+        const link = this.freshLink(peer)
+        if (link?.relays === undefined) return
+        return link.relays ? link.bytesPerSecond : 0
     }
 
     private async sample(pc: RTCPeerConnection, link: Link) {
@@ -223,7 +244,19 @@ export class IceMetrics {
                 link.sampledAt = undefined
                 return
             }
-            const route = routeName(stats.get(pair.localCandidateId), stats.get(pair.remoteCandidateId))
+            const local = stats.get(pair.localCandidateId)
+            const remote = stats.get(pair.remoteCandidateId)
+            const route = routeName(local, remote)
+            const bytes = transport.bytesReceived
+            const total = bytes + transport.bytesSent
+            const elapsed = started - (link.sampledAt ?? started)
+            link.bytesPerSecond = link.pair === pair.id && link.route === route && elapsed > 0 && elapsed < 3000
+                && link.transportBytes !== undefined && Number.isSafeInteger(total) && total >= link.transportBytes
+                ? (total - link.transportBytes) * 1000 / elapsed : undefined
+            link.transportBytes = Number.isSafeInteger(total) ? total : undefined
+            link.relays = [local, remote].every(candidate =>
+                ['host', 'srflx', 'prflx', 'relay'].includes(candidate?.candidateType))
+                ? Number(local.candidateType === 'relay') + Number(remote.candidateType === 'relay') : undefined
             if (link.pair && (link.pair !== pair.id || link.route !== route)) {
                 this.accountTime(link, performance.now())
                 if (link.owner && link.pair !== pair.id) add(this.counts, 'changes')
@@ -232,7 +265,6 @@ export class IceMetrics {
             link.pair = pair.id
             link.sampledAt = started
             this.recordOpening(link)
-            const bytes = transport.bytesReceived
             if (Number.isSafeInteger(bytes) && bytes >= link.received) {
                 add(this.row(link), 'rx', bytes - link.received)
                 link.received = bytes
@@ -290,12 +322,13 @@ export class IceMetrics {
         }
     }
 
-    summary() {
+    summary(includeRoles = false) {
         const now = performance.now()
         for (const link of this.links.values()) this.accountTime(link, now)
         this.accountRelayTime(now)
-        if (!Object.keys(this.counts).length && !Object.keys(this.routes).length) return
-        return JSON.stringify({ counts: this.counts, routes: this.routes },
+        const roles = includeRoles ? this.roles.summary() : undefined
+        if (!roles && !Object.keys(this.counts).length && !Object.keys(this.routes).length) return
+        return JSON.stringify({ counts: this.counts, routes: this.routes, roles },
             (_, value) => typeof value === 'number' ? Math.round(value) : value)
     }
 }

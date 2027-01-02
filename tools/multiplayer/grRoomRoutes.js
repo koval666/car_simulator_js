@@ -1,4 +1,5 @@
 import { compareQuality, hostQuality, routeQuality, validQuality } from './grRoomQuality.js'
+import { compareTurn, estimateTurnTraffic } from './grRoomTurn.js'
 
 const firstAttemptMs = 5000
 const maxAttemptMs = 30000
@@ -14,13 +15,16 @@ export function reserveCount(size) {
 
 export class RoomRoutes {
     #pairs = new Map()
+    #turn
     #leading = new Map()
     #nextTransfer = 0
     #previousHostKey
+    #exitDecision
     #pending
     #retryAt = 0
     #deadline
     #probeReady
+    #probeBeatsBoth
     #tried = new Set()
     #guests = []
     #coordinators = []
@@ -28,20 +32,27 @@ export class RoomRoutes {
     reserves = []
     probe
 
-    constructor(afterTransfer = false, previousHostKey) {
+    constructor(afterTransfer = false, previousHostKey, turn) {
+        this.#turn = turn
         this.#previousHostKey = previousHostKey
         if (afterTransfer) this.#nextTransfer = performance.now() + 60000
     }
 
     update({ host, coordinators, revision }, slots, links) {
         this.#coordinators = coordinators
-        if (this.#revision !== revision) {
-            this.#revision = revision
-            for (const pair of this.#pairs.values()) pair.quality = undefined
-        }
-
         const count = reserveCount(slots.length)
         const guests = slots.filter(peer => peer !== host)
+        const choice = this.#revision === revision ? this.#initialReserve(host, guests, links) : undefined
+        if (this.#revision !== revision) {
+            this.#revision = revision
+            this.#probeBeatsBoth = false
+            if (this.#pending) this.#pending.beatsBoth = false
+            for (const pair of this.#pairs.values()) {
+                pair.quality = undefined
+                pair.relays = undefined
+            }
+            if (coordinators.length === 3) this.reserves = coordinators.slice(1)
+        }
         if (guests.length !== this.#guests.length || guests.some((peer, i) => this.#guests[i] !== peer)) {
             this.#finishProbe(performance.now())
             this.#leading.clear()
@@ -55,6 +66,8 @@ export class RoomRoutes {
             this.reserves.sort((a, b) => Number(relays.has(b)) - Number(relays.has(a)))
             this.reserves.length = count
         }
+        if (choice && this.reserves.length < count) this.reserves.push(choice.peer)
+        if (choice && this.reserves.includes(choice.peer)) this.#turn.ice.roles?.decision(choice.decision)
         for (const peer of guests) {
             if (this.reserves.length === count) break
             if (!this.reserves.includes(peer)) this.reserves.push(peer)
@@ -110,6 +123,7 @@ export class RoomRoutes {
             const allowTurn = quorum || replace && coverage
             pair.ready.clear()
             pair.quality = undefined
+            pair.relays = undefined
             pair.ticket = ticket
             pair.allowTurn = allowTurn
             pair.retryAt = now + pair.timeoutMs
@@ -159,14 +173,15 @@ export class RoomRoutes {
 
     connected = (a, b) => this.#pairs.get(pairId(a, b))?.ready.size === 2
 
-    reportQuality(sender, samples) {
+    reportQuality(sender, samples, relays) {
         if (!this.reserves.includes(sender) && sender !== this.probe) return
         for (const pair of this.#pairs.values()) {
             if (pair.measuredBy === sender) pair.quality = undefined
+            pair.relays?.delete(sender)
         }
         if (!Array.isArray(samples) || samples.length > 14) return
         const now = performance.now()
-        for (const sample of samples) {
+        for (const [index, sample] of samples.entries()) {
             if (!Array.isArray(sample) || sample.length !== 3) continue
             const [peer, ticket, data] = sample
             const pair = this.#pairForTicket(sender, peer, ticket)
@@ -174,6 +189,11 @@ export class RoomRoutes {
             pair.quality = data
             pair.measuredBy = sender
             pair.measuredAt = now
+            if (this.#turn) {
+                const count = Array.isArray(relays) && relays.length === samples.length ? relays[index] : undefined
+                pair.relays ??= new Map()
+                pair.relays.set(sender, { count, at: now })
+            }
         }
     }
 
@@ -258,6 +278,93 @@ export class RoomRoutes {
             && guests.every(other => other === peer || this.connected(peer, other))
     }
 
+    #relayCount(a, b, host, now) {
+        if (a === host || b === host) return this.#turn.ice.relayCount(a === host ? b : a)
+        const pair = this.#pairs.get(pairId(a, b))
+        if (pair?.ready.size !== 2 || !pair.relays) return
+        let count
+        for (const report of pair.relays.values()) {
+            if (now - report.at >= 3000) continue
+            if (![0, 1, 2].includes(report.count) || count !== undefined && report.count !== count) return
+            count = report.count
+        }
+        return count
+    }
+
+    #traffic(peer, { host, slots, links, now }) {
+        return estimateTurnTraffic(peer, slots, {
+            limit: this.#turn.limit, bots: this.#turn.bots ?? 0,
+            relayCount: (a, b) => this.#relayCount(a, b, host, now),
+            via: peer === host ? guest => {
+                const link = links.get(guest)
+                return link?.snapshotRoute?.phase === 'active' ? link.snapshotRoute.via : link?.via
+            } : undefined,
+        })
+    }
+
+    #turnCandidate({ peer, quality }, context) {
+        const { host, slots, links, now } = context
+        if (!quality?.measured || quality.missing || links.get(peer).departing) return
+        const traffic = this.#traffic(peer, context)
+        if (!traffic) return
+        const samples = new Map()
+        for (const guest of slots) {
+            if (guest === peer) continue
+            const sample = guest === host ? links.get(peer).quality.read(now)
+                : routeQuality(this.#pairs.get(pairId(peer, guest)), now)
+            if (!sample) return
+            samples.set(guest, sample)
+        }
+        return { peer, quality, traffic, samples }
+    }
+
+    #turnChoice(role, best, candidates, context) {
+        if (!this.#turn || candidates.length < 2) return
+        const { host, slots } = context
+        const known = role === 'leave' || this.#traffic(host, context)
+        const baseline = known && this.#turnCandidate(best, context)
+        let result
+        for (const other of candidates) {
+            if (other.peer === best.peer) continue
+            const candidate = baseline && this.#turnCandidate(other, context)
+            const decision = compareTurn(role, slots.length, baseline, candidate)
+            const accepted = decision.reason === 'accepted'
+            if (result) {
+                const previous = result.decision
+                if (accepted !== (previous.reason === 'accepted')) {
+                    if (!accepted) continue
+                } else if ((decision.candidateBytes ?? Infinity) > (previous.candidateBytes ?? Infinity)
+                    || decision.candidateBytes === previous.candidateBytes
+                    && decision.candidateRelayBytes >= previous.candidateRelayBytes) continue
+            }
+            result = { peer: accepted ? other.peer : best.peer, decision }
+        }
+        return result
+    }
+
+    #initialReserve(host, guests, links) {
+        if (!this.#turn || this.reserves.filter(peer => guests.includes(peer)).length >= reserveCount(guests.length + 1)) return
+        const available = guests.filter(peer => !this.reserves.includes(peer))
+        if (available.length < 2 || guests.some(peer => !links.has(peer)) || !this.#ready(available[0], guests, links)) return
+        const now = performance.now()
+        const incumbent = this.#incumbent(guests, links, now)
+        const candidates = available.filter(peer => this.#ready(peer, guests, links))
+            .map(peer => ({ peer, quality: this.#quality(peer, guests, links, now, incumbent) }))
+        return this.#turnChoice('reserve', candidates[0], candidates, { host, slots: [host, ...guests], links, now })
+    }
+
+    #selectHost(role, best, candidates, context) {
+        const choice = this.#turnChoice(role, best, candidates, context)
+        if (role === 'leave') this.#exitDecision = choice?.decision
+        else if (choice) this.#turn.ice.roles?.decision(choice.decision)
+        return context.links.get(choice?.peer ?? best.peer)
+    }
+
+    recordExitChoice() {
+        if (this.#exitDecision) this.#turn.ice.roles?.decision(this.#exitDecision)
+        this.#exitDecision = undefined
+    }
+
     preferredHost(room, slots, links, sample, version) {
         const now = performance.now()
         const guests = slots.filter(peer => peer !== room.host)
@@ -267,6 +374,7 @@ export class RoomRoutes {
         if (!host?.measured || now < this.#nextTransfer) return
 
         let best
+        const eligible = []
         for (const peer of this.reserves) {
             if (slots.length > 2 && !room.coordinators.includes(peer)) continue
             const link = links.get(peer)
@@ -279,12 +387,14 @@ export class RoomRoutes {
             const rounds = streak && now - streak.last <= 2000 ? streak.rounds + 1 : 1
             this.#leading.set(peer, { rounds, last: now })
             if (rounds < 10) continue
-            if (!best || quality.cost < best.cost) best = { peer, cost: quality.cost }
+            const candidate = { peer, quality }
+            eligible.push(candidate)
+            if (!best || quality.cost < best.quality.cost) best = candidate
         }
         if (!best) return
 
         this.#leading.clear()
-        return links.get(best.peer)
+        return this.#selectHost('rotation', best, eligible, { host: room.host, slots, links, now })
     }
 
     review(host, slots, links, sample) {
@@ -301,6 +411,7 @@ export class RoomRoutes {
         }
 
         const incumbent = this.#incumbent(guests, links, now, sample)
+        const reserves = []
         let weakest
         for (const peer of this.reserves) {
             const quality = this.#quality(peer, guests, links, now, incumbent)
@@ -308,7 +419,9 @@ export class RoomRoutes {
                 this.#pending = undefined
                 return false
             }
-            if (!weakest || compareQuality(quality, weakest.quality) > 0) weakest = { peer, quality }
+            const reserve = { peer, quality }
+            reserves.push(reserve)
+            if (!weakest || compareQuality(quality, weakest.quality) > 0) weakest = reserve
         }
 
         let best
@@ -326,37 +439,53 @@ export class RoomRoutes {
             return false
         }
 
+        const retained = reserves.find(reserve => reserve !== weakest)
+        const beatsBoth = !!this.#turn && !!retained && compareQuality(best.quality, retained.quality) < 0
         if (this.#pending?.peer !== best.peer || this.#pending.replace !== weakest.peer) {
-            this.#pending = { peer: best.peer, replace: weakest.peer, rounds: 1 }
+            this.#pending = { peer: best.peer, replace: weakest.peer, rounds: 1, beatsBoth }
             return false
         }
+        this.#pending.beatsBoth &&= beatsBoth
         const requiredRounds = this.probe === undefined ? 7 : 3
         if (++this.#pending.rounds < requiredRounds) return false
 
         if (this.probe === undefined) {
             if (best.tried) this.#tried.clear()
             this.probe = best.peer
+            this.#probeBeatsBoth = this.#pending.beatsBoth
             this.#probeReady = false
             this.#deadline = now + 15000
             this.#pending = undefined
             return true
         }
-        this.reserves = this.reserves.map(peer => peer === weakest.peer ? best.peer : peer)
+        let replace = weakest.peer
+        if (this.#probeBeatsBoth && this.#pending.beatsBoth && best.quality.suitable
+            && this.#ready(best.peer, guests, links) && reserves.every(({ peer }) => this.#ready(peer, guests, links))) {
+            const choice = this.#turnChoice('reserve', retained, reserves, { host, slots, links, now })
+            this.#turn.ice.roles?.decision(choice.decision)
+            if (choice.peer === weakest.peer) replace = retained.peer
+        }
+        this.reserves = this.reserves.map(peer => peer === replace ? best.peer : peer)
         return this.#finishProbe(now)
     }
 
     successor(slots, host, links) {
+        this.#exitDecision = undefined
         const guests = slots.filter(peer => peer !== host)
         const now = performance.now()
         let best, bestQuality
+        const eligible = []
         for (const peer of this.reserves) {
             if (!this.#ready(peer, guests, links)) continue
             const quality = this.#quality(peer, guests, links, now)
+            eligible.push({ peer, quality })
             if (!best || quality && (!bestQuality || compareQuality(quality, bestQuality) < 0)) {
                 best = links.get(peer)
                 bestQuality = quality
             }
         }
-        return best
+        if (!best || !this.#turn || eligible.length < 2) return best
+        return this.#selectHost('leave', { peer: best.peer, quality: bestQuality }, eligible,
+            { host, slots: guests, links, now })
     }
 }

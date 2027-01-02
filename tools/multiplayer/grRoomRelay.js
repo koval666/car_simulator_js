@@ -4,6 +4,7 @@ import { utf8ToBytes } from '@noble/hashes/utils.js'
 import { decrypt, encrypt, getConversationKey } from 'nostr-tools/nip44'
 
 const tagBytes = sha256.outputLen
+export const tunnelOverhead = 1 + tagBytes
 
 export function readRelayMessage(link, identity, via, epoch, occupant, content) {
     if (typeof content !== 'string') return
@@ -43,14 +44,14 @@ export function createTunnel(link, identity, slot, guest, relay, epoch, occupant
             this.onMessage?.(message.data)
         },
         sendPacket(data) {
-            const packet = new Uint8Array(1 + data.byteLength + tagBytes)
+            const packet = new Uint8Array(data.byteLength + tunnelOverhead)
             packet[0] = guest
             packet.set(data instanceof ArrayBuffer ? new Uint8Array(data) : data, 1)
             packet.set(hmac(sha256, outgoing, packet.subarray(0, -tagBytes)), packet.length - tagBytes)
             return relay.channel.sendTransit(packet)
         },
         receivePacket(packet) {
-            if (packet.length <= tagBytes + 1) return
+            if (packet.length <= tunnelOverhead) return
             const expected = hmac(sha256, incoming, packet.subarray(0, -tagBytes))
             let difference = 0
             for (let i = 0; i < tagBytes; i++) difference |= packet[packet.length - tagBytes + i] ^ expected[i]

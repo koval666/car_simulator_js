@@ -1,3 +1,5 @@
+import roleFields from '../../src/multiplayer/roleFields.json' with { type: 'json' }
+
 const count = (rows, key) => rows.filter(row => Number(row.data[key]) > 0).length
 const sum = (rows, key) => rows.reduce((n, row) => n + Number(row.data[key] ?? 0), 0)
 const named = (rows, name) => rows.filter(row => row.name === name)
@@ -111,13 +113,18 @@ function iceSummary(data) {
     if (parts.some((_, index) => data['ice' + index] === undefined)) {
         throw new Error('Нарушена нумерация частей ICE.')
     }
-    const { counts, routes } = JSON.parse(parts.map((_, index) => data['ice' + index]).join(''))
+    const { counts, routes, roles = [] } = JSON.parse(parts.map((_, index) => data['ice' + index]).join(''))
     const valid = row => row && typeof row === 'object' && !Array.isArray(row)
         && Object.values(row).every(value => Number.isSafeInteger(value) && value >= 0)
     if (!valid(counts) || !routes || typeof routes !== 'object' || Array.isArray(routes)
         || Object.entries(routes).some(([path, row]) => !routeName.test(path) || !valid(row))) {
         throw new Error('Некорректные счётчики ICE.')
     }
+    if (!Array.isArray(roles) || roles.length > roleFields.length
+        || !roles.every(value => Number.isSafeInteger(value) && value >= 0)) {
+        throw new Error('Некорректные счётчики выбора ролей.')
+    }
+    roles.forEach((value, index) => { counts[roleFields[index]] = value })
     return { counts, routes }
 }
 
@@ -139,6 +146,58 @@ function roomRoutes(lines, finals) {
         lines.push('', 'Продления TURN с подтверждённым применением ICE — ' + ratio(applied, applied + failed)
             + '. Подтверждение не гарантирует доставку снимков после продления.')
     }
+}
+
+function roleSelection(lines, finals) {
+    const total = key => sum(finals, 'role' + key)
+    const scenarios = [['Reserve', 'Резерв'], ['Rotation', 'Смена по качеству'], ['Leave', 'Выход хоста']]
+    const decisions = scenarios.filter(([key]) => total(key))
+    if (decisions.length) {
+        table(lines, 'Выбор ролей с учётом TURN',
+            ['Сценарий', 'Выбран более экономный вариант из сравнений'],
+            decisions.map(([key, label]) => [label, ratio(total('Accepted' + key), total(key))]))
+        table(lines, 'Почему сохранён исходный выбор',
+            ['Нет данных', 'Качество', 'Потери', 'Нет экономии', 'Пинг гостя', 'Средний пинг'],
+            [['Unknown', 'Quality', 'Loss', 'Traffic', 'Ping', 'Average'].map(total)])
+    }
+
+    const predictions = [['Allow', 'Выбраны'], ['Block', 'Отклонены по пингу']]
+        .filter(([key]) => total(key))
+    if (predictions.length) {
+        table(lines, 'Прогноз для вариантов с экономией TURN',
+            ['Варианты', 'Сравнений', 'Игроков в среднем', 'Изменение среднего пинга, мс',
+                'Исходно, Б/с', 'Вариант, Б/с', 'Экономия, Б/с', 'Экономия на реле, Б/с'],
+            predictions.map(([key, label]) => {
+                const n = total(key)
+                const average = (field, subtract) => mean(total(key + field) - (subtract ? total(key + subtract) : 0), n)
+                const ping = mean(total(key + 'AverageUpMs') - total(key + 'AverageDownMs'), total(key + 'PingCount'))
+                return [label, n, average('Size'), ping,
+                    average('Base'), average('Pick'), average('Base', 'Pick'), average('BaseRelay', 'PickRelay')]
+            }))
+        const bands = [['30', '≤ 30'], ['50', '30–50'], ['80', '50–80'], ['100', '80–100'], ['Over', '> 100']]
+        table(lines, 'Гость с наименьшим запасом по пингу',
+            ['Итоговый пинг, мс', 'Выбрано', 'Отклонено по пингу', 'Средний рост при выборе, мс', 'При отказе, мс'],
+            bands.filter(([band]) => total('Allow' + band) + total('Block' + band))
+                .map(([band, label]) => {
+                    const a = 'Allow' + band
+                    const b = 'Block' + band
+                    return [label, total(a), total(b), mean(total(a + 'Ms'), total(a)), mean(total(b + 'Ms'), total(b))]
+                }))
+        lines.push('', 'В расчёте роста улучшение пинга даёт ноль. Прогноз для резерва относится к его возможной работе хостом.')
+    }
+
+    const starts = total('StartRotation') + total('StartLeave')
+    if (!starts) return
+    const n = total('Observed')
+    table(lines, 'После плановой передачи хоста',
+        ['По качеству', 'При выходе', 'Есть замер', 'Прервано', 'Изменилось число игроков', 'Нет данных'],
+        [[total('StartRotation'), total('StartLeave'), ratio(n, starts), total('Interrupted'), total('Changed'), total('Missing')]])
+    if (n) {
+        table(lines, 'Средние показатели по завершённым окнам',
+            ['Окон', 'Отсчётов', 'Игроков', 'Пинг, мс', 'Пинг худшего пути, мс', 'TURN хоста, Б/с'],
+            [[n, total('Samples'), ...['Size', 'AverageMs', 'WorstMs', 'Turn'].map(key => mean(total('Observed' + key), n))]])
+    }
+    lines.push('', 'Замеры нового хоста включают все плановые передачи. Они не связаны с отдельными прогнозами прежнего хоста.')
 }
 
 function iceConnections(lines, events) {
@@ -200,6 +259,7 @@ function iceConnections(lines, events) {
     if (!finals.length) return
 
     roomRoutes(lines, finals)
+    roleSelection(lines, finals)
     const relay = links.filter(row => isTurn(row.path))
     const local = links.filter(row => /^(local|both)-/.test(row.path))
     const hours = sum(finals, 'seconds') / 3600

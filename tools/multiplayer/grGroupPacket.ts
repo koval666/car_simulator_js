@@ -9,9 +9,9 @@ import type { Response } from '../../src/multiplayer/types'
 import { startChannel, type ChannelTraffic, type Endpoint, type RoomConnection, type Tunnel } from './grChannel'
 import { readTrackPacket, writeTrackPacket } from './grChannelPacket'
 
+import { forwardBytes, headerBytes, snapshotBytesFor } from './grRoomPackets.js'
+
 const groupVersion = 5
-const headerBytes = 94
-const forwardBytes = headerBytes + 4
 const frequencies = [2, 5, 15, 30, 60]
 
 function identifier(value: number) {
@@ -133,7 +133,7 @@ export function startGroupChannel(options: GroupCallbacks & RoomLink): Channel {
     const role = slot < peer ? 'host' : 'guest'
     const route = driveRoute(track, `${Math.min(slot, peer)}-${Math.max(slot, peer)}:${room}`)
     const seats = slots.slice(0, limit)
-    const snapshotBytes = headerBytes + 8 * (seats.length - 1)
+    const snapshotBytes = snapshotBytesFor(seats.length)
 
     return startChannel<GroupSnapshot, GroupSignal>({ ...options, profiles: true, role, room: route }, {
         invitation: `group-v${groupVersion}:`,

@@ -2,7 +2,7 @@ import { isPaintId, validNickname, type DriverProfile } from '../../src/profile'
 import { driveRoute } from '../../src/multiplayer/availability'
 import { nowMs } from '../../src/simulation/clock'
 import { createEndpoint } from './rtcLink.js'
-import { ForwardBudget } from './forwardBudget.js'
+import { batchCapacity, ForwardBudget } from './forwardBudget.js'
 import { flatProtocol, trackProtocol } from './grChannelPacket'
 import { connectGrPair } from './grChannelSignal'
 import { createTurnRenewal, snapshotProbe } from './grTurnRenewal'
@@ -138,7 +138,7 @@ export function startChannel<S extends SnapshotHeader, E extends object>(options
     const forwardBytes = protocol.forwardBytes ?? snapshotBytes
     const queueLimit = protocol.queueLimit ?? 4 * snapshotBytes
     const budget = new ForwardBudget(queueLimit, snapshotBytes, forwardBytes)
-    const capacity = protocol.batch ? Math.max(1, Math.floor(1100 / forwardBytes)) : 1
+    const capacity = protocol.batch ? batchCapacity(forwardBytes) : 1
     const buffer = new ArrayBuffer(forwardBytes * capacity)
     const blocks = Array.from({ length: capacity }, (_, index) =>
         new DataView(buffer, index * forwardBytes, forwardBytes))

@@ -186,13 +186,13 @@ class RoomStats {
         return true
     }
 
-    summary(): Properties {
+    summary(includeRoles: boolean): Properties {
         const data: Properties = {
             peakPlayers: this.peakPlayers, shared: Number(this.shared),
             hostChanges: this.hostChanges, recoveries: this.recoveries, viaBackup: Number(this.viaBackup),
             endRole: this.host === this.slot ? 'host' : 'guest'
         }
-        const ice = this.ice.summary()
+        const ice = this.ice.summary(includeRoles)
         if (ice) data.ice = ice
         if (this.recoveries) {
             data.maxRecoveryMs = this.maxRecoveryMs()
@@ -295,9 +295,9 @@ class DriveStats {
 
     private elapsed() { return Math.round((performance.now() - this.start) / 1000) }
 
-    private summary() {
+    private summary(includeRoles = false) {
         const data: Properties = {
-            ...this.initial, ...this.room?.summary(), seconds: this.elapsed(), activeSeconds: Math.round(this.seconds),
+            ...this.initial, ...this.room?.summary(includeRoles), seconds: this.elapsed(), activeSeconds: Math.round(this.seconds),
             meters: Math.round(this.previousDistance + this.distance), restarts: this.restarts,
             laps: this.laps, invalidLaps: this.invalidLaps, interruptions: this.interruptions
         }
@@ -309,7 +309,7 @@ class DriveStats {
     }
 
     finish(reason: string) {
-        recordGameEvent(this.room ? 'room_session' : 'solo_session', { ...this.summary(), reason })
+        recordGameEvent(this.room ? 'room_session' : 'solo_session', { ...this.summary(true), reason })
     }
 }
 

@@ -77,7 +77,8 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
     const profiles = new Map()
     const traffic = new ChannelTraffic()
     const performanceHistory = new RoomPerformance()
-    let routes = new RoomRoutes()
+    const turn = turnEnabled ? { ice, limit: drive.limit, get bots() { return bots.length } } : undefined
+    let routes = new RoomRoutes(false, undefined, turn)
     let nextRelayCheck = 0
     let feed = new RoomFeed(drive.limit)
     let occupants = seats.map(() => 0)
@@ -373,6 +374,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         host.sendRoom({
             type: 'quality', epoch: room.chain.length, revision: room.revision,
             version: trackDay.version(), samples, performance: sample && { ...sample, relayMissed },
+            relays: turn && samples.length ? samples.map(([peer]) => ice.relayCount(peer)) : undefined,
             directReserves: planRelay && ice.path(room.host) === 'turn'
                 ? reserves.filter(peer => canRelayThrough(peer, now)) : undefined,
         })
@@ -395,6 +397,27 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         })
     }
 
+    function observeHost(now) {
+        if (!turn || !ice.roles.observing) return
+        let total = 0
+        let worstMs = 0
+        let turnBytesPerSecond = 0
+        for (const peer of info.slots) {
+            if (peer === slot) continue
+            const link = links.get(peer)
+            if (link.via !== undefined || link.snapshotRoute?.phase === 'active') return
+            const quality = link.quality.read(now)
+            const speed = ice.turnBytesPerSecond(peer)
+            if (!quality || speed === undefined) return
+            const ping = quality[2] / 2
+            total += ping
+            worstMs = Math.max(worstMs, ping)
+            turnBytesPerSecond += speed
+        }
+        const size = info.slots.length
+        ice.roles.observe({ size, averageMs: total / (size - 1), worstMs, turnBytesPerSecond })
+    }
+
     function reviewRoutes() {
         const pressure = traffic.takePressure()
         const relayMissed = takeRelayMissed()
@@ -409,6 +432,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         if (slot !== room.host) return reportQuality(now, sample, relayMissed)
         if (info.slots.some(peer => peer !== slot && !links.has(peer))) return
 
+        observeHost(now)
         const successor = routes.preferredHost(room, info.slots, links, stableRoom() ? sample : undefined, trackDay.version())
         if (successor) {
             void rotateHost(successor).catch(() => status('Не удалось передать роль хоста'))
@@ -1109,7 +1133,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
                 routes.report(link.peer, message)
             }
             if (message.type === 'quality' && message.epoch === room.chain.length && message.revision === room.revision) {
-                routes.reportQuality(link.peer, message.samples)
+                routes.reportQuality(link.peer, message.samples, message.relays)
                 link.performance = validPerformance(message.performance) ? message.performance : undefined
                 link.directReserves = Array.isArray(message.directReserves) && message.directReserves.length <= 2
                     ? message.directReserves : undefined
@@ -1238,7 +1262,8 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         }
         reserves = reserves.filter(peer => peer !== successor)
         feed = new RoomFeed(room.limit)
-        routes = new RoomRoutes(true, retained ? current.keys[former] : undefined)
+        routes = new RoomRoutes(true, retained ? current.keys[former] : undefined, turn)
+        if (turn && slot === former) ice.roles.stop()
         probe = undefined
         decision = 0
         lastTransfer = message
@@ -1284,6 +1309,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         }
         attach()
         if (successor === slot) {
+            if (turn && !state) ice.roles.start(retained ? 'rotation' : 'leave', info.slots.length)
             routes.reserves = reserves
             for (const peer of channels.keys()) {
                 links.get(peer).synced = false
@@ -1319,6 +1345,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
     }
 
     async function handover(successor) {
+        routes.recordExitChoice()
         const next = succession(successor.peer)
         if (!next) throw new Error('Нет готового резерва')
         const record = await Promise.race([
@@ -1334,6 +1361,7 @@ export async function openRoom(settings, signal, listing, observer, ice = new Ic
         if (disposed) return
         window.removeEventListener('pagehide', closeOnPageHide)
         disposed = true
+        if (turn) ice.roles.stop()
         stopInactivityMonitor()
         stopSnapshotRoutes()
         clearInterval(reviewTimer)

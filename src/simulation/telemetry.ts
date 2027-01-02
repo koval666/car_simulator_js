@@ -1,5 +1,6 @@
 import { Quaternion, Vector3 } from 'three'
-import { sprungCenter } from '../vehicle/coupe'
+import { isKart } from '../vehicle/catalog'
+import { sprungCenter, vehicleProfile } from '../vehicle/coupe'
 import { dt, stepsPerSecond } from './clock'
 import type { Command, Dynamics } from '../physics/dynamics'
 import type { Pose } from '../rendering/poses'
@@ -67,6 +68,9 @@ export function captureInstruments(car: Dynamics, handbrake: number, diagnostics
             clutchSlip: drive.clutchSlip, lockingTorque: drive.lockingTorque
         },
         arms: car.wheels.map(w => w.arm.toArray()),
+        kartTires: isKart(vehicleProfile.id) ? car.wheels.map(({ tire }) => ({
+            pressure: tire.pressure, temperature: tire.temperature
+        })) : undefined,
         wheels: diagnostics ? car.wheels.map(w => ({
             omega: w.omega, driveTorque: w.driveTorque, brakeTorque: w.brakeTorque,
             patchMoment: w.patchMoment, camber: w.camber, travel: w.travel,

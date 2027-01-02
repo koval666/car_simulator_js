@@ -1,7 +1,7 @@
 import { isPaintId, paints, type PaintId } from '../profile'
 import { driverProfile, saveDriver } from '../storage/driver'
 import { isKart } from '../vehicle/catalog'
-import { defaultSetup, minimumColdPressure, type VehicleSetup } from '../vehicle/setup'
+import { customGrip, defaultSetup, kartAdjustments, minimumColdPressure, type KartSetup, type VehicleSetup } from '../vehicle/setup'
 import { vehicleProfile } from '../vehicle/coupe'
 import { kPaPerPsi } from '../vehicle/profile'
 
@@ -13,7 +13,7 @@ const descriptions = {
 }
 const names = { open: 'Свободный', torsen: 'Torsen', lsd: 'LSD', locked: 'Заварка' }
 
-type Page = 'diff' | 'tires' | 'electronics' | 'paint'
+type Page = 'diff' | 'tires' | 'electronics' | 'paint' | 'balance' | 'grip'
 
 function createPaintOption(id: PaintId, select: (id: PaintId) => void) {
     const label = document.createElement('label')
@@ -84,7 +84,18 @@ export function createGarage(preview: (page: Page) => void,
     const drive = range('drive', '%')
     const coast = range('coast', '%')
     const strength = range('strength', '%')
-    const controls = [pressure, frontPsi, rearPsi, preload, drive, coast, strength]
+    const kartKeys = Object.keys(kartAdjustments) as (keyof KartSetup)[]
+    const kartControls = kartKeys.map(key => {
+        const { min, max, step, unit, scale } = kartAdjustments[key]
+        const input = form.elements.namedItem(key) as HTMLInputElement
+        input.min = String(min)
+        input.max = String(max)
+        input.step = String(step)
+        return { key, control: range(key, unit, scale) }
+    })
+    const controls = [pressure, frontPsi, rearPsi, preload, drive, coast, strength, ...kartControls.map(item => item.control)]
+    const gripRecord = document.getElementById('grip-record')!
+    const gripTab = form.querySelector('[data-page=grip]')!
     const lsdSettings = document.getElementById('lsd-settings')!
     const tcSettings = document.getElementById('tc-settings')!
     const abs = form.querySelector<HTMLInputElement>('[name=abs]')!
@@ -119,7 +130,7 @@ export function createGarage(preview: (page: Page) => void,
         pressureInput.closest('label')!.hidden = independent
         axlePressures.hidden = !independent
         if (independent) {
-            tireInfo.textContent = 'Давление на холодных шинах. При прогреве оно растёт. Кнопка «По умолчанию» вернёт настройки ElRio.'
+            tireInfo.textContent = 'Ползунки задают холодное давление. Оптимум по давлению при прогреве — 20 psi. «По умолчанию» вернёт настройки ElRio.'
         } else if (front.tire.compound && rear.tire.compound) {
             const ideal = [front.tire.compound.idealPressure, rear.tire.compound.idealPressure].map(Math.round)
             tireInfo.textContent = `Оптимальное давление прогретых шин спереди и сзади — ${ideal.join(' / ')} кПа.`
@@ -137,17 +148,42 @@ export function createGarage(preview: (page: Page) => void,
     const apply = document.getElementById('apply-setup')!
     let describeAction: () => void
 
+    function readKart() {
+        if (!defaultSetup.kart) return
+        const kart = { ...defaultSetup.kart }
+        for (const { key, control } of kartControls) kart[key] = control.value
+        return kart
+    }
+
     function read(): VehicleSetup {
         const pressures = defaultSetup.rearPressure === undefined
             ? { pressure: pressure.value }
             : { pressure: frontPsi.value, rearPressure: rearPsi.value }
-        if (isKart(vehicleProfile.id)) return { ...defaultSetup, ...pressures }
+        if (defaultSetup.kart) return { ...defaultSetup, ...pressures, kart: readKart() }
         return { differential: diff.value as VehicleSetup['differential'],
             lsdPreload: preload.value, lsdDrive: drive.value / 100, lsdCoast: coast.value / 100,
             ...pressures, abs: abs.checked, tc: tc.checked, tcStrength: strength.value / 100 }
     }
 
+    function showCamber(axis: 'front' | 'rear', adjustment: number) {
+        const { linkage, kinematics } = vehicleProfile[axis]
+        const output = document.getElementById(axis + '-camber-angles')!
+        const angles = kinematics?.camberOffset?.map(offset =>
+            ((linkage!.staticCamber + offset + adjustment) * 180 / Math.PI).toFixed(1).replace('.', ',') + '°')
+        output.textContent = angles ? 'Слева ' + angles[0] + ' · справа ' + angles[1] : ''
+    }
+
     function describe() {
+        const kart = readKart()
+        if (kart) {
+            showCamber('front', kart.frontCamber)
+            showCamber('rear', kart.rearCamber)
+            const modified = customGrip(kart)
+            gripTab.classList.toggle('modified', modified)
+            gripRecord.classList.toggle('experimental', modified)
+            gripRecord.textContent = modified ? 'Личный рекорд с изменённым зацепом сохраняется отдельно.'
+                : 'Действует обычный зачёт личных рекордов.'
+        }
         const mode = diff.value as VehicleSetup['differential']
         const { frontShare } = vehicleProfile.transmission
         const axle = frontShare === 1 ? 'Передняя ось. ' : frontShare > 0 ? 'Задняя ось. ' : ''
@@ -164,6 +200,9 @@ export function createGarage(preview: (page: Page) => void,
         drive.value = setup.lsdDrive * 100
         coast.value = setup.lsdCoast * 100
         pressure.value = setup.pressure
+        if (setup.kart) {
+            for (const { key, control } of kartControls) control.value = setup.kart[key]
+        }
         if (setup.rearPressure !== undefined) {
             frontPsi.value = setup.pressure
             rearPsi.value = setup.rearPressure
@@ -206,7 +245,8 @@ export function createGarage(preview: (page: Page) => void,
         dialog.returnValue = ''
         const kart = isKart(vehicleProfile.id)
         for (const tab of tabs) {
-            tab.hidden = kart && (tab.dataset.page === 'diff' || tab.dataset.page === 'electronics')
+            const page = tab.dataset.page
+            tab.hidden = kart ? page === 'diff' || page === 'electronics' : page === 'balance' || page === 'grip'
         }
         dialog.showModal()
         select(kart ? 'tires' : 'diff')
@@ -226,6 +266,12 @@ export function createGarage(preview: (page: Page) => void,
     }
 
     form.oninput = describe
+    document.getElementById('reset-grip')!.onclick = () => {
+        for (const { key, control } of kartControls) {
+            if (key === 'frontGrip' || key === 'rearGrip') control.value = 1
+        }
+        describe()
+    }
     document.getElementById('defaults')!.onclick = () => {
         fill(defaultSetup)
         paint.value = driverProfile.color

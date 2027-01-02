@@ -21,9 +21,9 @@ export class WheelBrake {
     private sampledPerformance = 1
     temperature = ambientTemperature
 
-    constructor(front: boolean) {
+    constructor(front: boolean, frontBias = brakes.frontShare) {
         this.thermal = front ? frontThermal : rearThermal
-        this.axleShare = front ? brakes.frontShare : 1 - brakes.frontShare
+        this.axleShare = front ? frontBias : 1 - frontBias
         this.handbrakeTorque = front ? 0 : brakes.handbrakePerWheel
     }
 

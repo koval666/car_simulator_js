@@ -68,6 +68,22 @@ class WheelSpin {
     }
 }
 
+function tuneKartAxle(axle: Wheel['axle'],
+    grip: number,
+    camber: number,
+    roll: number): Wheel['axle'] {
+    if (grip === 1 && camber === 0 && roll === 1) return axle
+
+    const { compound, kinematics } = axle
+    const [left, right] = kinematics?.camberOffset ?? [0, 0]
+    return {
+        ...axle,
+        antiRollRate: axle.antiRollRate * roll,
+        compound: compound && { ...compound, gripY: compound.gripY * grip },
+        kinematics: kinematics && { ...kinematics, camberOffset: [left + camber, right + camber] }
+    }
+}
+
 export class Dynamics {
     readonly center = new Vector3().fromArray(sprungCenter)
     readonly orientation = new Quaternion()
@@ -107,7 +123,11 @@ export class Dynamics {
         this.barriers = environment?.barriers
         const rearPressure = setup.rearPressure ?? defaultSetup.rearPressure ??
             vehicleProfile.rear.tire.coldPressure + (setup.pressure - defaultSetup.pressure)
-        this.wheels = wheelAxles.map((_, i) => new Wheel(i, frictionAt, surface, i < 2 ? setup.pressure : rearPressure))
+        const { kart } = setup
+        const front = kart ? tuneKartAxle(coupe.front, kart.frontGrip, kart.frontCamber, kart.frontRoll) : coupe.front
+        const rear = kart ? tuneKartAxle(coupe.rear, kart.rearGrip, kart.rearCamber, kart.rearRoll) : coupe.rear
+        this.wheels = [front, front, rear, rear].map((axle, i) =>
+            new Wheel(i, frictionAt, surface, i < 2 ? setup.pressure : rearPressure, axle, kart?.frontBias))
         this.setSteeringTorqueEnabled(calculateSteeringTorque)
         this.rollingResistance = rollingResistance
         this.orientation.setFromAxisAngle(this.axis.set(0,0,1), roll)

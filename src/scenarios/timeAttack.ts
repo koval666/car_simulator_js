@@ -22,15 +22,16 @@ export class TimeAttack {
     private trackDay = false
 
     start(track?: { start: TrackStart, geometry: { course: Course } },
-        mode: 'solo' | 'trackDay' | 'resetTrackDay' = 'solo') {
+        mode: 'solo' | 'trackDay' | 'resetTrackDay' = 'solo',
+        experimental = false) {
 
         this.deltaMs = undefined
-        if (mode === 'resetTrackDay' && track) return
+        if (mode === 'resetTrackDay' && track && this.record?.experimental === experimental) return
 
         this.trackDay = mode !== 'solo'
         this.comparison = undefined
         this.course = track?.geometry.course
-        this.record = track && new LapRecord(track.start)
+        this.record = track && new LapRecord(track.start, experimental)
         if (!this.trackDay && track && this.record?.samples) {
             this.comparison = new LapComparison(track.geometry.course, this.record.samples)
         }

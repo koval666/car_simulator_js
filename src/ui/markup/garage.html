@@ -5,6 +5,8 @@
             <nav>
                 <button type="button" data-page="diff">Дифференциал</button>
                 <button type="button" data-page="tires">Шины</button>
+                <button type="button" data-page="balance" hidden>Баланс</button>
+                <button type="button" data-page="grip" hidden>Зацеп</button>
                 <button type="button" data-page="electronics">Электроника</button>
                 <button type="button" data-page="paint">Цвет</button>
             </nav>
@@ -48,8 +50,43 @@
                         <label>Задние шины <bdi id="rearPsi-value"></bdi>
                             <input type="range" name="rearPsi" min="5" max="30" step="1">
                         </label>
+                        <div id="kart-tire-readings" hidden></div>
                     </div>
                     <p>При прогреве давление растёт. В этой модели сцепление при прочих равных максимально при рабочем давлении 250 кПа.</p>
+                </div>
+                <div id="garage-balance" hidden>
+                    <label>Тормоза на переднюю ось <bdi id="frontBias-value"></bdi>
+                        <input type="range" name="frontBias">
+                    </label>
+                    <p>Развал · поправка к ElRio для обоих колёс оси</p>
+                    <label>Передняя ось <bdi id="frontCamber-value"></bdi>
+                        <input type="range" name="frontCamber">
+                        <small id="front-camber-angles"></small>
+                    </label>
+                    <label>Задняя ось <bdi id="rearCamber-value"></bdi>
+                        <input type="range" name="rearCamber">
+                        <small id="rear-camber-angles"></small>
+                    </label>
+                    <p>Жёсткость стабилизаторов · 100% соответствует ElRio</p>
+                    <label>Передний <bdi id="frontRoll-value"></bdi>
+                        <input type="range" name="frontRoll">
+                    </label>
+                    <label>Задний <bdi id="rearRoll-value"></bdi>
+                        <input type="range" name="rearRoll">
+                    </label>
+                </div>
+                <div id="garage-grip" hidden>
+                    <p><strong>Экспериментальная настройка</strong><br>
+                        Меняет боковое сцепление шин напрямую. При 100% действует исходная модель.</p>
+                    <label>Передняя ось <bdi id="frontGrip-value"></bdi>
+                        <input type="range" name="frontGrip">
+                    </label>
+                    <label>Задняя ось <bdi id="rearGrip-value"></bdi>
+                        <input type="range" name="rearGrip">
+                        <small>Уменьшите зацеп сзади, чтобы карт охотнее поворачивал.</small>
+                    </label>
+                    <p id="grip-record"></p>
+                    <button type="button" id="reset-grip">Вернуть 100% на обеих осях</button>
                 </div>
                 <div id="garage-electronics" hidden>
                     <label><input type="checkbox" name="abs">ABS: Антиблокировка

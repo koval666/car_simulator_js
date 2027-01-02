@@ -34,6 +34,12 @@ body:has(#garage.in-showroom[open]) #start-screen > :not(#showroom) { visibility
 }
 #garage #lsd-settings label { padding: 8px 12px }
 #garage #lsd-settings small { margin-top: 0 }
+#garage #garage-balance label { padding: 8px 12px }
+#garage #garage-balance small { margin-top: 0; font-variant-numeric: tabular-nums }
+#garage #garage-grip strong, #garage #grip-record.experimental { color: #ffcc89 }
+#garage #reset-grip { width: 100% }
+#garage nav button[hidden] { display: none }
+#garage nav button.modified::after { content: ' •'; color: #ffcc89 }
 #garage .heading { padding: 0; color: white }
 #garage h2 { margin: 0; font-size: clamp(23px,2.4vw,36px) }
 #garage button { padding: 6px 10px; min-height: 44px; font-size: 14px }
@@ -98,4 +104,14 @@ body:has(#garage.in-showroom[open]) #start-screen > :not(#showroom) { visibility
 #tire-data { color: #c3daee; font-size: 12px; line-height: 1.55; white-space: pre-wrap }
 @container (max-width: 405px) {
     #tire-data { font-size: 11px }
+}
+#kart-tire-readings:not([hidden]) {
+    display: grid; grid-template-columns: 1fr auto auto; gap: 5px 12px;
+    margin-top: 10px; padding: 10px 12px; background: var(--surface); border-radius: 4px;
+    color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums;
+}
+#kart-tire-readings strong { grid-column: 1 / -1; color: white; margin-bottom: 2px }
+#kart-tire-readings b { color: var(--accent); text-align: right; white-space: nowrap }
+@container (max-width: 330px) {
+    #kart-tire-readings:not([hidden]) { font-size: 12px; column-gap: 7px; padding: 8px }
 }

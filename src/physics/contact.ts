@@ -123,14 +123,16 @@ export class Wheel {
     constructor(index: number,
         frictionAt?: SurfaceFriction,
         surface?: Surface,
-        coldPressure?: number) {
+        coldPressure?: number,
+        axle = wheelAxles[index],
+        frontBias?: number) {
         resetWork(this.work)
-        this.brake = new WheelBrake(index < 2)
-        this.tire = new Tire(wheelAxles[index], coldPressure)
-        this.patch = new ContactPatch(wheelAxles[index], frictionAt, surface)
+        this.brake = new WheelBrake(index < 2, frontBias)
+        this.tire = new Tire(axle, coldPressure)
+        this.patch = new ContactPatch(axle, frictionAt, surface)
         this.traction = this.patch.samples.map(sample => new Traction(sample))
         this.index = index
-        this.axle = wheelAxles[index]
+        this.axle = axle
         this.rollingRadius = this.axle.tire.radius
         this.preload = this.axle.preload
         this.restLength = mountHeight - hubs[index][1]

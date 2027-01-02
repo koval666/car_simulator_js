@@ -17,8 +17,9 @@ export class LapRecord {
     samples?: LapSample[]
     saved = false
 
-    constructor(track: Pick<TrackStart, 'id' | 'physicsVersion'>) {
+    constructor(track: Pick<TrackStart, 'id' | 'physicsVersion'>, readonly experimental = false) {
         this.key = 'lap.v1.' + modelVersion() + '.' + track.id + '.' + track.physicsVersion
+        if (experimental) this.key += '.customGrip'
         this.samples = memory.get(this.key)
         const stored = readJson(this.key)
         if (validSamples(stored) && stored.at(-1)![0] <= (this.time ?? Infinity)) {

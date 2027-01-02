@@ -6,7 +6,7 @@ import { createDriveDisplay } from './app/driveDisplay'
 import { setupVehicleMenu, updateVehicleAddress } from './app/vehicleMenu'
 import { activateVehicle, prepareVehicleContext } from './vehicle/coupe'
 import type { VehicleProfile } from './vehicle/profile'
-import { refreshVehicleSetup } from './vehicle/setup'
+import { customGrip, refreshVehicleSetup } from './vehicle/setup'
 import { createDriveController } from './app/driveController'
 import { createNavigation } from './app/navigation'
 import { startGameUpdates } from './app/gameUpdate'
@@ -24,6 +24,7 @@ import { createMixer } from './ui/mixer'
 import { currentDrive, endDriveStats, recordFirstTrackLoad, recordGameEvent, startDriveStats } from './app/analytics'
 import { Sound } from './audio/sound'
 import { createGarage } from './ui/garage'
+import { createKartTireReadings } from './ui/kartTireReadings'
 import { setupLiveForcePanel } from './ui/diagnostics/liveForcePanel'
 import { isPulse } from './ffb/liveForce'
 import { Vector3 } from 'three'
@@ -59,6 +60,7 @@ const start = document.querySelector<HTMLButtonElement>('#start')!
 const mixer = createMixer(sound)
 const mainMenu = document.querySelector<HTMLDialogElement>('#start-screen')!
 const replayError = document.querySelector<HTMLDialogElement>('#replay-error')!
+const displayKartTires = createKartTireReadings(element('kart-tire-readings'))
 const garage = createGarage(page => {
     stand.showroom.inspect(page === 'diff' ? 'rear' : page === 'tires' ? 'wheel' : 'body')
 }, stand.showroom.setPaint)
@@ -199,8 +201,9 @@ function ready(message: Extract<FromSimulation, { type: 'ready' }>) {
     } else endDriveStats(session.mode.kind === 'replay' ? 'replay' : 'trial')
     const parking = session.parking
     renderLoop.resetMap()
-    if (session.inRoom) timeAttack.start(session.timedTrack, fromMenu ? 'trackDay' : 'resetTrackDay')
-    else timeAttack.start(session.multiplayer ? undefined : session.timedTrack)
+    const experimental = customGrip(message.setup.kart)
+    if (session.inRoom) timeAttack.start(session.timedTrack, fromMenu ? 'trackDay' : 'resetTrackDay', experimental)
+    else timeAttack.start(session.multiplayer ? undefined : session.timedTrack, 'solo', experimental)
     stand.setArea(track?.view ?? (parking ? 'parking' : 'grid'), message.surface)
     const promoStart = fromMenu && session.mode === promoDrive
     stand.prepareOpponents(!!session.multiplayer, promoStart)
@@ -272,7 +275,7 @@ const promo = setupPromoRoom(session, stand.releaseEntryMaterials, room => {
     session.attachRoom({ slot, pit, limit: room.room.limit })
     multiplayerMenu.ready(true, room)
     startStats(room, frame?.distance)
-    timeAttack.start(session.timedTrack, 'trackDay')
+    timeAttack.start(session.timedTrack, 'trackDay', customGrip(drive.setup.kart))
     display.displayDriveMode()
 })
 
@@ -308,6 +311,7 @@ function endDrive() {
     endDriveStats('leave')
     const oldView = session.stop()
     frame = undefined
+    displayKartTires(undefined)
     renderLoop.resetMap()
     timeAttack.start()
     stand.setArea('parking')
@@ -432,6 +436,7 @@ function render(time: number) {
     requestAnimationFrame(render)
     if (session.paused || session.pending) vibration?.stop()
     if (session.failed) return
+    if (garage.dialog.open) displayKartTires(frame?.instruments.kartTires)
     if (mainMenu.open) {
         if (input.polling) sampleInput()
         stand.showroom.draw()

@@ -6,7 +6,7 @@ import type { createGarage } from '../ui/garage'
 import type { Sound } from '../audio/sound'
 import type { RoomSession } from '../multiplayer/roomSession'
 import { selectedVehicle } from '../vehicle/catalog'
-import { defaultSetup, type Electronics, type VehicleSetup } from '../vehicle/setup'
+import { defaultSetup, sameKartSetup, type Electronics, type VehicleSetup } from '../vehicle/setup'
 
 const element = (id: string) => document.getElementById(id)!
 
@@ -189,6 +189,7 @@ export function createDriveController(session: Session,
         return session.mode.kind === 'drive' && !session.finished &&
             setup.differential === activeSetup.differential && setup.pressure === activeSetup.pressure &&
             setup.rearPressure === activeSetup.rearPressure &&
+            sameKartSetup(setup.kart, activeSetup.kart) &&
             setup.lsdPreload === activeSetup.lsdPreload && setup.lsdDrive === activeSetup.lsdDrive &&
             setup.lsdCoast === activeSetup.lsdCoast
     }

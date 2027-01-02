@@ -1,8 +1,5 @@
 import type { Wheel } from './contact'
-import { coupe } from '../vehicle/coupe'
 import type { SuspensionForces } from '../vehicle/profile'
-
-const { front, rear } = coupe
 
 function damper(profile: SuspensionForces, speed: number) {
     const bump = speed >= 0
@@ -20,8 +17,8 @@ function stop(profile: SuspensionForces, travel: number) {
         + (profile.progressiveStopRate ?? 0) * (compression ** 2 - extension ** 2)
 }
 
-function measureWheel(wheel: Wheel, tune: typeof front | typeof rear, side: number) {
-    const { travel, speed, preload } = wheel
+function measureWheel(wheel: Wheel, side: number) {
+    const { travel, speed, preload, axle: tune } = wheel
     const ratio = 1 + tune.leverageGain * travel
     if (tune.springForceDeltaAt) {
         wheel.spring = preload + tune.springForceDeltaAt(travel)
@@ -36,10 +33,11 @@ function measureWheel(wheel: Wheel, tune: typeof front | typeof rear, side: numb
     wheel.stopForce = stop(tune.spring, travel)
 }
 
-function measureAxle(left: Wheel, right: Wheel, tune: typeof front | typeof rear) {
-    measureWheel(left, tune, -1)
-    measureWheel(right, tune, 1)
+function measureAxle(left: Wheel, right: Wheel) {
+    measureWheel(left, -1)
+    measureWheel(right, 1)
 
+    const tune = left.axle
     const heave = tune.heave
     if (heave) {
         const travel = (left.travel + right.travel) / 2
@@ -68,6 +66,6 @@ function measureAxle(left: Wheel, right: Wheel, tune: typeof front | typeof rear
 }
 
 export function measureSuspension(wheels: readonly Wheel[]) {
-    measureAxle(wheels[0], wheels[1], front)
-    measureAxle(wheels[2], wheels[3], rear)
+    measureAxle(wheels[0], wheels[1])
+    measureAxle(wheels[2], wheels[3])
 }

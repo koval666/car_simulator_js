@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  schedule:
-    - cron: '17 */6 * * *'
 
 permissions:
   contents: read
@@ -16,10 +14,8 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name != 'schedule' || (github.ref == 'refs/heads/main' && vars.TURN_ENABLED == 'true' && vars.TURNIX_ENABLED == 'true')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    outputs:
-      turnix: ${{ steps.turnix.outcome }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -30,28 +26,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-        env:
-          VITE_TURN_PROVIDER: >-
-            ${{ github.ref == 'refs/heads/main' && vars.TURN_ENABLED == 'true' &&
-                (vars.TURNIX_ENABLED == 'true' && 'turnix' || vars.COTURN_DISABLED != 'true' && 'coturn') || '' }}
-      - name: Подготовить временный доступ Turnix
-        id: turnix
-        if: github.ref == 'refs/heads/main' && vars.TURN_ENABLED == 'true' && vars.TURNIX_ENABLED == 'true'
-        continue-on-error: true
-        shell: bash
-        env:
-          TURNIX_API_TOKEN: ${{ secrets.TURNIX_API_TOKEN }}
-        run: |
-          node tools/turn-probe/turnix-publish.js > "$RUNNER_TEMP/turnix-issue.json"
-      - name: Показать результат выдачи Turnix
-        if: always() && (steps.turnix.outcome == 'success' || steps.turnix.outcome == 'failure')
-        run: node tools/turn-probe/summary.js issue "$RUNNER_TEMP/turnix-issue.json" >> "$GITHUB_STEP_SUMMARY"
-      - name: Сообщить об ошибке выдачи в Umami
-        if: always() && steps.turnix.outcome == 'failure'
-        continue-on-error: true
-        env:
-          TURNIX_ENABLED: ${{ vars.TURNIX_ENABLED }}
-        run: node tools/turn-probe/umami.js issue "$RUNNER_TEMP/turnix-issue.json"
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist
@@ -59,8 +33,6 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
-    outputs:
-      site: ${{ steps.deployment.outputs.page_url }}
     permissions:
       pages: write
       id-token: write
@@ -70,41 +42,3 @@ jobs:
     steps:
       - uses: actions/deploy-pages@v4
         id: deployment
-
-  turnix:
-    name: Проверка Turnix после публикации
-    needs: [build, deploy]
-    if: github.ref == 'refs/heads/main' && vars.TURN_ENABLED == 'true' && vars.TURNIX_ENABLED == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 6
-    steps:
-      - name: Проверить выдачу доступа
-        if: needs.build.outputs.turnix != 'success'
-        run: |
-          echo "::error::Игра опубликована без TURN. Причина указана в сводке выдачи."
-          exit 1
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - name: Проверить опубликованный пароль и передачу через UDP и TLS
-        id: relay
-        shell: bash
-        env:
-          SITE: ${{ needs.deploy.outputs.site }}
-        run: |
-          export CHROME_PATH="$(command -v google-chrome)"
-          node tools/turn-probe/turnix-check.js --published "${SITE%/}/turn.json" > "$RUNNER_TEMP/turnix-check.json"
-      - name: Показать результат проверки реле
-        if: always() && (steps.relay.outcome == 'success' || steps.relay.outcome == 'failure')
-        run: node tools/turn-probe/summary.js check "$RUNNER_TEMP/turnix-check.json" >> "$GITHUB_STEP_SUMMARY"
-      - name: Передать плановый результат или сбой Turnix в Umami
-        if: always() && (steps.relay.outcome == 'failure' || (github.event_name == 'schedule' && steps.relay.outcome == 'success'))
-        continue-on-error: true
-        env:
-          TURNIX_ENABLED: ${{ vars.TURNIX_ENABLED }}
-        run: node tools/turn-probe/umami.js check "$RUNNER_TEMP/turnix-check.json"
